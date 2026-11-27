@@ -4,8 +4,8 @@ An author publishes a saved report showing one succeeded run of its report,
 moves the page to newer runs as versions and withdraws it; anyone reads it.
 The database deletes a published report with its saved report, and so with
 its owner's account, refuses to repoint a published saved report to another
-report, and keeps every run a page has shown. The revision before this one
-has none of the published-report tables.
+report, and keeps every run a page has shown. The revision itself is tested
+in ``test_alembic_v2_published_reports``.
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from policyengine_api.data.v2.models import (
     User,
     UserReportAssociation,
 )
-from policyengine_api.data.v2.privileges import declared_privileges
 from policyengine_api.services.v2.published_reports.database_session import (
     PublishedReportDatabaseSession,
 )
@@ -50,9 +49,7 @@ from policyengine_api.services.v2.user_reports.database_session import (
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
 from policyengine_api.services.v2.user_reports.types import UserReportUpdateInput
 from tests.fixtures.database_sessions import (
-    grant_declared_v2_privileges,
     recorded_statements,
-    schema_inspector,
 )
 from tests.fixtures.economy_results import us_economy_result
 from tests.fixtures.integration.alembic_v2 import alembic_v2_config
@@ -83,10 +80,7 @@ if TYPE_CHECKING:
     from tests.integration.conftest import ManagedV2Roles
     from tests.integration.stored_report_rows import CatalogRows, StoredReport
 
-# The revision before the published-report tables: dropping dynamic_id.
-PREVIOUS_REVISION = "1c651058fac5"
 NEWER_VERSIONS = {**CURRENT_VERSIONS, "policyengine_version": "4.3.0"}
-PUBLISHED_TABLES = ("published_reports", "published_report_versions")
 PUBLISHED_REPORT_KEY = "fk_published_reports_user_report_report"
 
 
@@ -445,55 +439,6 @@ def test_a_version_names_exactly_one_run(
             report_run_id=None if runs == "none" else published["newer_run_id"],
             budget_window_run_id=None if runs == "none" else window_run_id,
         )
-
-
-def test_the_previous_revision_has_no_published_report_tables(
-    owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
-    disposable_v2_database_url: str,
-) -> None:
-    try:
-        command.downgrade(alembic_v2_config(), PREVIOUS_REVISION)
-        with owner_sessions() as session:
-            inspector = schema_inspector(session)
-            downgraded_tables = set(inspector.get_table_names())
-            downgraded_unique = {
-                constraint["name"]
-                for constraint in inspector.get_unique_constraints(
-                    "user_report_associations"
-                )
-            }
-    finally:
-        # The upgrade creates the tables afresh, without the roles' grants.
-        command.upgrade(alembic_v2_config(), "head")
-        grant_declared_v2_privileges(
-            disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
-        )
-    with owner_sessions() as session:
-        inspector = schema_inspector(session)
-        upgraded_tables = set(inspector.get_table_names())
-        upgraded_unique = {
-            constraint["name"]
-            for constraint in inspector.get_unique_constraints(
-                "user_report_associations"
-            )
-        }
-        foreign_keys = {
-            key["name"]: (
-                key["options"].get("ondelete"),
-                key["options"].get("onupdate"),
-            )
-            for key in inspector.get_foreign_keys("published_reports")
-        }
-
-    assert downgraded_tables.isdisjoint(PUBLISHED_TABLES)
-    assert "uq_user_report_associations_id_report_id" not in downgraded_unique
-    assert set(PUBLISHED_TABLES) <= upgraded_tables
-    assert "uq_user_report_associations_id_report_id" in upgraded_unique
-    assert foreign_keys == {
-        "fk_published_reports_user_report_report": ("CASCADE", "RESTRICT")
-    }
 
 
 def _locks(statements: list[str], table: str) -> bool:
