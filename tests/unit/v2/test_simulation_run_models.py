@@ -523,7 +523,6 @@ def test_household_jobs_calculate_one_household_year_and_policy() -> None:
     household_jobs = model_columns("household_jobs")
 
     for column_name in (
-        "household_id",
         "year",
         "tax_benefit_model_version_id",
         "country_package_version",
@@ -532,10 +531,30 @@ def test_household_jobs_calculate_one_household_year_and_policy() -> None:
         "updated_at",
     ):
         assert not household_jobs[column_name].nullable, column_name
-    for column_name in ("policy_id", "dynamic_id", "modal_call_id"):
+    # The household is a stored one, or the situation and parameter values a
+    # /calculate caller sent.
+    for column_name in (
+        "household_id",
+        "household_situation",
+        "policy_parameter_values",
+        "policy_id",
+        "dynamic_id",
+        "modal_call_id",
+    ):
         assert household_jobs[column_name].nullable, column_name
     assert household_jobs.modal_call_id.type.length == 255
-    assert "ck_household_jobs_year" in _check_names("household_jobs")
+    assert {
+        "ck_household_jobs_year",
+        "ck_household_jobs_one_household_source",
+        "ck_household_jobs_inline_policy",
+    } <= _check_names("household_jobs")
+    # json_typeof is PostgreSQL's, so the SQLite copy leaves this check out.
+    assert "ck_household_jobs_household_situation_object" not in _check_names(
+        "household_jobs"
+    )
+    assert "CONSTRAINT ck_household_jobs_household_situation_object CHECK" in (
+        _create_table_statement("household_jobs")
+    )
     assert "ix_household_jobs_household_id" in _indexes("household_jobs")
     assert _foreign_key("household_jobs", "household_id").target == "households.id"
     assert _foreign_key("household_jobs", "tax_benefit_model_version_id").target == (
