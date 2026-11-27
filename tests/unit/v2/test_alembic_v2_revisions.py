@@ -28,6 +28,8 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
+        "published_report_versions",
+        "published_reports",
         "labor_supply_decile_responses",
         "labor_supply_responses",
         "simulation_runs",
