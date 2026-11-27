@@ -301,3 +301,60 @@ class MigrationRun:
     policyengine_version: str
     results: tuple[SavedRecordResult, ...]
     closing_check: ClosingCheck
+
+
+@dataclass(frozen=True)
+class MigratedReportRun:
+    """A migrated economy report's newest successful run.
+
+    ``legacy_report_id`` is the v1 report output a saved report migrated
+    from, and ``report_id`` the report it now names.
+    """
+
+    country_id: str
+    legacy_report_id: int
+    report_id: UUID
+    report_run_id: UUID
+    country_package_version: str
+
+
+@dataclass(frozen=True)
+class V1ReportResult:
+    """A v1 report output's stored result and the package version it ran on.
+
+    ``output`` is the stored JSON as v1 kept it; ``country_package_version``
+    is its latest successful run's, or None when v1 recorded none.
+    """
+
+    output: object
+    country_package_version: str | None
+
+
+@dataclass(frozen=True)
+class ReportComparison:
+    """One migrated report's budgetary impact, as v1 stored it and as run since.
+
+    ``relative_difference`` is the run's value minus v1's, as a fraction of
+    v1's, or None without both values or when v1's is zero. ``note`` says why
+    a value is missing.
+    """
+
+    country_id: str
+    legacy_report_id: int
+    report_id: UUID
+    report_run_id: UUID
+    v1_budgetary_impact: float | None
+    v1_country_package_version: str | None
+    detailed_save_budgetary_impact: float | None
+    detailed_save_country_package_version: str
+    relative_difference: float | None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class SampleComparison:
+    """A sample of migrated reports' results next to v1's, for a person to read."""
+
+    size: int
+    country_ids: tuple[str, ...]
+    comparisons: tuple[ReportComparison, ...]

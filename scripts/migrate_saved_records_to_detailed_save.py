@@ -62,6 +62,7 @@ from policyengine_api.data.v1_sessions import unpooled_v1_sessions
 from policyengine_api.data.v2.settings import load_v2_runtime_database_settings
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     migration_document,
+    sample_comparison_document,
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
     MigrationOptions,
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.saved_record_migration.types import (
         MigrationRun,
+        SampleComparison,
     )
 
 COUNTRIES = ("uk", "us")
@@ -92,6 +94,12 @@ class SavedRecordMigrator(Protocol):
 
     def migrate(self, options: MigrationOptions) -> MigrationRun:
         """Migrate the rows ``options`` selects and check what is left."""
+        ...
+
+    def compare_sample(
+        self, *, size: int, country_ids: tuple[str, ...]
+    ) -> SampleComparison:
+        """Put up to ``size`` migrated reports' run results next to v1's."""
         ...
 
 
@@ -199,6 +207,15 @@ def _parser() -> argparse.ArgumentParser:
         help="Migrate at most this many rows of each kind, oldest first",
     )
     parser.add_argument(
+        "--compare-sample",
+        type=_positive_integer,
+        metavar="N",
+        help=(
+            "Migrate nothing: print v1's stored budgetary impact next to the "
+            "newest successful run's for N migrated economy reports"
+        ),
+    )
+    parser.add_argument(
         "--user-id",
         action="append",
         type=_user_id,
@@ -231,11 +248,32 @@ def main(
 ) -> int:
     """Run the migration and print its document; return 0 when its check passes.
 
-    Bad arguments exit 2 before anything connects. Any other failure, such
+    A sample comparison reads only, prints its document and returns 0. Bad
+    arguments exit 2 before anything connects. Any other failure, such
     as missing settings or an unreachable database, raises, so Python prints
     its traceback and exits with 1.
     """
-    arguments = _parser().parse_args(argv)
+    parser = _parser()
+    arguments = parser.parse_args(argv)
+    countries = (
+        COUNTRIES
+        if arguments.countries is None
+        else tuple(sorted(set(arguments.countries)))
+    )
+    if arguments.compare_sample is not None:
+        if (
+            arguments.dry_run
+            or arguments.drop_missing_parameters
+            or arguments.limit is not None
+            or arguments.user_ids is not None
+        ):
+            parser.error("--compare-sample takes only --country")
+        with migrator_factory(dry_run=True) as migrator:
+            comparison = migrator.compare_sample(
+                size=arguments.compare_sample, country_ids=countries
+            )
+        print(json.dumps(sample_comparison_document(comparison), indent=2))
+        return 0
     options = _options(arguments)
     with migrator_factory(dry_run=arguments.dry_run) as migrator:
         run = migrator.migrate(options)

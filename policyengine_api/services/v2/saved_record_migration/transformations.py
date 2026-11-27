@@ -8,6 +8,7 @@ document.
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.saved_record_migration.types import (
         MigrationRun,
         PolicySide,
+        SampleComparison,
         SavedRecordResult,
         V1ReportDefinition,
     )
@@ -281,4 +283,62 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
                 for item in run.closing_check.remaining
             },
         },
+    }
+
+
+def v1_budgetary_impact(output: object) -> float | None:
+    """Return the budgetary impact a v1 economy report output stored, if any.
+
+    v1 stored the result as JSON, in some older rows as a JSON string; a
+    budget-window or household output, or none, has no single figure.
+    """
+    if isinstance(output, str):
+        try:
+            output = json.loads(output)
+        except ValueError:
+            return None
+    if not isinstance(output, dict):
+        return None
+    budget = output.get("budget")
+    value = budget.get("budgetary_impact") if isinstance(budget, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def relative_difference(
+    v1_value: float | None, detailed_save_value: float | None
+) -> float | None:
+    """Return the detailed-save value's difference from v1's, as a fraction of v1's.
+
+    None without both values, or when v1's is zero.
+    """
+    if v1_value is None or detailed_save_value is None or v1_value == 0:
+        return None
+    return (detailed_save_value - v1_value) / abs(v1_value)
+
+
+def sample_comparison_document(comparison: SampleComparison) -> dict[str, object]:
+    """Return the sample comparison as the JSON document the command prints."""
+    return {
+        "mode": "compare_sample",
+        "sample_size": comparison.size,
+        "countries": list(comparison.country_ids),
+        "reports": [
+            {
+                "country_id": item.country_id,
+                "legacy_report_id": item.legacy_report_id,
+                "report_id": str(item.report_id),
+                "report_run_id": str(item.report_run_id),
+                "v1_budgetary_impact": item.v1_budgetary_impact,
+                "v1_country_package_version": item.v1_country_package_version,
+                "detailed_save_budgetary_impact": (item.detailed_save_budgetary_impact),
+                "detailed_save_country_package_version": (
+                    item.detailed_save_country_package_version
+                ),
+                "relative_difference": item.relative_difference,
+                "note": item.note,
+            }
+            for item in comparison.comparisons
+        ],
     }

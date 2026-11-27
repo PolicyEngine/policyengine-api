@@ -11,11 +11,18 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
-from policyengine_api.data.v1_models import Household, Policy, ReportOutput, Simulation
+from policyengine_api.data.v1_models import (
+    Household,
+    Policy,
+    ReportOutput,
+    ReportOutputRun,
+    Simulation,
+)
 from policyengine_api.services.v2.households.types import LegacyHouseholdSnapshot
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.types import (
     V1ReportRecord,
+    V1ReportResult,
     V1SimulationRecord,
 )
 
@@ -126,3 +133,32 @@ def read_v1_simulations(
         )
         for row in rows
     }
+
+
+def read_v1_report_result(
+    session: Session, *, country_id: str, report_id: int
+) -> V1ReportResult | None:
+    """Return the v1 report output's stored result, or None when it doesn't exist.
+
+    The package version is its latest successful run's, when v1 recorded one.
+    """
+    row = session.execute(
+        select(ReportOutput.output, ReportOutput.latest_successful_run_id).where(
+            ReportOutput.id == report_id, ReportOutput.country_id == country_id
+        )
+    ).first()
+    if row is None:
+        return None
+    country_package_version = (
+        None
+        if row.latest_successful_run_id is None
+        else session.scalar(
+            select(ReportOutputRun.country_package_version).where(
+                ReportOutputRun.id == row.latest_successful_run_id
+            )
+        )
+    )
+    return V1ReportResult(
+        output=copy.deepcopy(row.output),
+        country_package_version=country_package_version,
+    )

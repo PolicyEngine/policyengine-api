@@ -41,6 +41,8 @@ from policyengine_api.data.v2.catalog.region_references import (
     load_region_references,
 )
 from policyengine_api.services.v2.saved_record_migration.database_connectors.reads import (  # noqa: E501  # a dotted module path cannot be wrapped
+    read_budget_summary_rows,
+    read_migrated_economy_report_runs,
     read_saved_households_holding_only_v1_households,
     read_saved_reforms_holding_only_v1_policies,
     read_saved_reports_holding_only_v1_reports,
@@ -50,6 +52,7 @@ from policyengine_api.services.v2.saved_record_migration.database_connectors.rea
     read_v1_household_snapshot,
     read_v1_policy_snapshot,
     read_v1_report,
+    read_v1_report_result,
     read_v1_simulations,
 )
 from policyengine_api.services.v2.saved_record_migration.database_connectors.updates import (  # noqa: E501  # a dotted module path cannot be wrapped
@@ -64,11 +67,15 @@ from policyengine_api.services.v2.saved_record_migration.transformations import 
     pending_saved_reform,
     pending_saved_report,
     pending_saved_simulation,
+    relative_difference,
+    v1_budgetary_impact,
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
     FailureReason,
     MigrationRun,
+    ReportComparison,
     RowOutcome,
+    SampleComparison,
     SavedRecordKind,
     SavedRecordResult,
     V1ReportKind,
@@ -79,6 +86,12 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
     SavedRecordMigrationRefusal,
     require_catalog_region_code,
     validate_v1_report,
+)
+from policyengine_api.services.v2.stored_reports.economy_results.transformations import (  # noqa: E501  # a dotted module path cannot be wrapped
+    budget_impact,
+)
+from policyengine_api.services.v2.stored_reports.economy_results.types import (
+    EconomyResultUnreadableError,
 )
 from policyengine_api.services.v2.user_dynamics.types import (
     UserDynamicCreationInput,
@@ -102,6 +115,7 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.saved_record_migration.types import (
         DetailedSaveReportDefinition,
+        MigratedReportRun,
         MigrationOptions,
         PendingSavedRecord,
         PolicyMigrationPlan,
@@ -218,6 +232,78 @@ class V2SavedRecordMigrationService:
             results=results,
             closing_check=closing_check(remaining, results),
         )
+
+    def compare_sample(
+        self,
+        *,
+        size: int,
+        country_ids: tuple[str, ...],
+        user_ids: tuple[UUID, ...] | None = None,
+    ) -> SampleComparison:
+        """Put up to ``size`` migrated reports' run results next to v1's.
+
+        Each is a migrated economy report with a successful run: v1's
+        stored budgetary impact and the run's, with their package versions.
+        It writes nothing and starts no run. ``user_ids`` keeps it to those
+        owners' saved reports.
+        """
+        with self._database.read() as session:
+            runs = read_migrated_economy_report_runs(
+                session, country_ids=country_ids, user_ids=user_ids, limit=size
+            )
+            run_results = {
+                run.report_run_id: self._run_budgetary_impact(session, run)
+                for run in runs
+            }
+        comparisons = []
+        for run in runs:
+            with self._v1_database.read() as session:
+                v1_result = read_v1_report_result(
+                    session, country_id=run.country_id, report_id=run.legacy_report_id
+                )
+            v1_value = (
+                None if v1_result is None else v1_budgetary_impact(v1_result.output)
+            )
+            run_value, run_note = run_results[run.report_run_id]
+            comparisons.append(
+                ReportComparison(
+                    country_id=run.country_id,
+                    legacy_report_id=run.legacy_report_id,
+                    report_id=run.report_id,
+                    report_run_id=run.report_run_id,
+                    v1_budgetary_impact=v1_value,
+                    v1_country_package_version=(
+                        None if v1_result is None else v1_result.country_package_version
+                    ),
+                    detailed_save_budgetary_impact=run_value,
+                    detailed_save_country_package_version=run.country_package_version,
+                    relative_difference=relative_difference(v1_value, run_value),
+                    note=(
+                        run_note
+                        if run_note is not None or v1_value is not None
+                        else "v1 stored no budgetary impact for this report"
+                    ),
+                )
+            )
+        return SampleComparison(
+            size=size, country_ids=country_ids, comparisons=tuple(comparisons)
+        )
+
+    @staticmethod
+    def _run_budgetary_impact(
+        session: Session, run: MigratedReportRun
+    ) -> tuple[float | None, str | None]:
+        """Return the run's budgetary impact, or None and why it can't be read."""
+        try:
+            return (
+                budget_impact(
+                    country_id=run.country_id,
+                    budget_summary=read_budget_summary_rows(session, run.report_run_id),
+                ).budgetary_impact,
+                None,
+            )
+        except EconomyResultUnreadableError as error:
+            return None, f"the run's budget can't be read: {error}"
 
     def _pending(
         self, options: MigrationOptions, *, limit: int | None

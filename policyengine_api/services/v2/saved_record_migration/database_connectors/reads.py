@@ -13,11 +13,18 @@ from sqlalchemy import select
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
+    BudgetSummary,
     Household,
+    Report,
+    ReportRun,
+    ReportRunStatus,
     UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
     UserSimulationAssociation,
+)
+from policyengine_api.services.v2.saved_record_migration.types import (
+    MigratedReportRun,
 )
 
 if TYPE_CHECKING:
@@ -146,4 +153,77 @@ def read_household_default_year(session: Session, household_id: UUID) -> int | N
     """Return the year a stored household calculates, or None without one."""
     return session.scalar(
         select(col(Household.default_year)).where(col(Household.id) == household_id)
+    )
+
+
+def read_migrated_economy_report_runs(
+    session: Session,
+    *,
+    country_ids: Sequence[str],
+    user_ids: Sequence[UUID] | None,
+    limit: int,
+) -> list[MigratedReportRun]:
+    """Return up to ``limit`` migrated economy reports and their newest successful runs.
+
+    A migrated saved report holds both its v1 report output and its report;
+    each pair is returned once, ordered by report ID, which is random. A
+    budget window and a household report are left out, and so is a report
+    with no successful run.
+    """
+    statement = (
+        select(
+            col(UserReportAssociation.country_id),
+            col(UserReportAssociation.legacy_report_id),
+            col(UserReportAssociation.report_id),
+            col(ReportRun.id),
+            col(ReportRun.country_package_version),
+        )
+        .join(Report, col(Report.id) == col(UserReportAssociation.report_id))
+        .join(ReportRun, col(ReportRun.report_id) == col(Report.id))
+        .where(
+            col(UserReportAssociation.legacy_report_id).is_not(None),
+            col(UserReportAssociation.country_id).in_(list(country_ids)),
+            col(Report.type) == "economy",
+            col(Report.budget_window_size).is_(None),
+            col(ReportRun.status) == ReportRunStatus.SUCCEEDED,
+            col(ReportRun.budget_window_run_id).is_(None),
+        )
+        .order_by(
+            col(UserReportAssociation.report_id),
+            col(UserReportAssociation.legacy_report_id),
+            col(ReportRun.completed_at).desc(),
+            col(ReportRun.id),
+        )
+    )
+    if user_ids is not None:
+        statement = statement.where(
+            col(UserReportAssociation.user_id).in_(list(user_ids))
+        )
+    runs: dict[tuple[int, UUID], MigratedReportRun] = {}
+    for row in session.execute(statement):
+        key = (row.legacy_report_id, row.report_id)
+        if key in runs:
+            continue
+        if len(runs) == limit:
+            break
+        runs[key] = MigratedReportRun(
+            country_id=row.country_id,
+            legacy_report_id=row.legacy_report_id,
+            report_id=row.report_id,
+            report_run_id=row.id,
+            country_package_version=row.country_package_version,
+        )
+    return list(runs.values())
+
+
+def read_budget_summary_rows(
+    session: Session, report_run_id: UUID
+) -> tuple[BudgetSummary, ...]:
+    """Return a report run's budget summary rows."""
+    return tuple(
+        session.scalars(
+            select(BudgetSummary).where(
+                col(BudgetSummary.report_run_id) == report_run_id
+            )
+        )
     )
