@@ -23,6 +23,8 @@ from policyengine_api.services.v2.saved_record_migration.transformations import 
     detailed_save_report_definition,
     kept_policy_snapshot,
     migration_document,
+    relative_difference,
+    sample_comparison_document,
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
     DetailedSaveReportKind,
@@ -30,7 +32,9 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     MigrationOptions,
     MigrationRun,
     PolicySide,
+    ReportComparison,
     RowOutcome,
+    SampleComparison,
     SavedRecordKind,
     SavedRecordResult,
     V1ReportDefinition,
@@ -556,3 +560,72 @@ def test_a_dry_run_document_says_so() -> None:
     assert document["countries"] == ["uk", "us"]
     assert document["limit"] is None
     assert document["rows"] == []
+
+
+# The sample comparison of migrated reports' results with v1's.
+
+
+@pytest.mark.parametrize(
+    ("v1_value", "detailed_save_value", "difference"),
+    [
+        (-10.0e9, -10.4e9, -0.04),
+        (2.0e9, 2.0e9, 0.0),
+        (-5.0e9, 5.0e9, 2.0),
+        (0.0, 1.0e9, None),
+        (None, 1.0e9, None),
+        (1.0e9, None, None),
+    ],
+)
+def test_the_relative_difference_is_measured_from_v1_s_value(
+    v1_value: float | None,
+    detailed_save_value: float | None,
+    difference: float | None,
+) -> None:
+    measured = relative_difference(v1_value, detailed_save_value)
+
+    if difference is None:
+        assert measured is None
+    else:
+        assert measured == pytest.approx(difference)
+
+
+def test_the_comparison_document_lists_each_report_s_two_results() -> None:
+    comparison = SampleComparison(
+        size=5,
+        country_ids=("us",),
+        comparisons=(
+            ReportComparison(
+                country_id="us",
+                legacy_report_id=900,
+                report_id=FIRST_ROW,
+                report_run_id=SECOND_ROW,
+                v1_budgetary_impact=-10.0e9,
+                v1_country_package_version="1.420.0",
+                detailed_save_budgetary_impact=-10.4e9,
+                detailed_save_country_package_version="2.2.2",
+                relative_difference=-0.04,
+            ),
+        ),
+    )
+
+    document = json.loads(json.dumps(sample_comparison_document(comparison)))
+
+    assert document == {
+        "mode": "compare_sample",
+        "sample_size": 5,
+        "countries": ["us"],
+        "reports": [
+            {
+                "country_id": "us",
+                "legacy_report_id": 900,
+                "report_id": str(FIRST_ROW),
+                "report_run_id": str(SECOND_ROW),
+                "v1_budgetary_impact": -10.0e9,
+                "v1_country_package_version": "1.420.0",
+                "detailed_save_budgetary_impact": -10.4e9,
+                "detailed_save_country_package_version": "2.2.2",
+                "relative_difference": -0.04,
+                "note": None,
+            }
+        ],
+    }

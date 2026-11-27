@@ -21,6 +21,7 @@ from sqlmodel import col
 from policyengine_api.data.v1_models import Household as V1Household
 from policyengine_api.data.v1_models import Policy as V1Policy
 from policyengine_api.data.v1_models import ReportOutput as V1ReportOutput
+from policyengine_api.data.v1_models import ReportOutputRun as V1ReportOutputRun
 from policyengine_api.data.v1_models import Simulation as V1Simulation
 from policyengine_api.data.v2.models import (
     Dynamic,
@@ -61,12 +62,15 @@ from policyengine_api.services.v2.saved_record_migration.types import (
 from policyengine_api.services.v2.saved_record_migration.validators import (
     ReportSubmissionRefusedError,
 )
+from tests.fixtures.economy_results import us_economy_result
 from tests.integration.simulation_rows import add_row
 from tests.integration.stored_report_rows import (
     CatalogRows,
+    RunSettings,
     delete_catalog,
     store_catalog,
     store_report,
+    store_report_run,
 )
 
 if TYPE_CHECKING:
@@ -193,6 +197,11 @@ def _store_v1_records(v1_sessions: sessionmaker[OrmSession]) -> None:
 
 def _delete_v1_records(v1_sessions: sessionmaker[OrmSession]) -> None:
     with v1_sessions.begin() as session:
+        session.execute(
+            delete(V1ReportOutputRun).where(
+                V1ReportOutputRun.report_output_id.in_(list(V1_REPORTS))
+            )
+        )
         session.execute(
             delete(V1ReportOutput).where(V1ReportOutput.id.in_(list(V1_REPORTS)))
         )
@@ -968,3 +977,146 @@ def test_the_limit_leaves_rows_the_closing_check_counts(
     assert [result.outcome for result in run.results] == [RowOutcome.MIGRATED]
     assert _remaining(run, SavedRecordKind.SAVED_REFORM).not_attempted == 1
     assert not run.closing_check.passed
+
+
+# The sample comparison of migrated reports' results with v1's.
+
+RUN_VERSIONS = {"country_package_version": "2.2.2", "policyengine_version": "6.20.0"}
+
+
+def _store_v1_result(
+    v1_sessions: sessionmaker[OrmSession],
+    report_id: int,
+    *,
+    budgetary_impact: float,
+    country_package_version: str,
+) -> None:
+    """Give a v1 report output a stored result from a run on a package version."""
+    run_id = str(uuid4())
+    with v1_sessions.begin() as session:
+        session.add(
+            V1ReportOutputRun(
+                id=run_id,
+                report_output_id=report_id,
+                run_sequence=1,
+                status="complete",
+                trigger_type="initial",
+                country_package_version=country_package_version,
+            )
+        )
+        report = session.get(V1ReportOutput, report_id)
+        assert report is not None
+        report.output = {"budget": {"budgetary_impact": budgetary_impact}}
+        report.status = "complete"
+        report.latest_successful_run_id = run_id
+
+
+def test_the_sample_compares_a_migrated_report_s_run_with_v1_s_result(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    catalog = stored_rows.report_catalog
+    assert catalog is not None
+    with v2_owner_sessions.begin() as session:
+        calculated = store_report(session, catalog)
+        run_ids = store_report_run(
+            session,
+            catalog,
+            calculated,
+            RunSettings(versions=RUN_VERSIONS),
+            result=us_economy_result(),
+        )
+        never_run = store_report(session, catalog)
+        failed = store_report(session, catalog)
+        store_report_run(
+            session,
+            catalog,
+            failed,
+            RunSettings(versions=RUN_VERSIONS, status="failed", error_message="x"),
+        )
+    for legacy_report_id, report_id in (
+        (ECONOMY_REPORT, calculated.report_id),
+        (MISSING_PARAMETER_REPORT, never_run.report_id),
+        (UNKNOWN_REGION_REPORT, failed.report_id),
+    ):
+        _save(
+            v2_owner_sessions,
+            UserReportAssociation,
+            user_id=stored_rows.first_user,
+            legacy_report_id=legacy_report_id,
+            report_id=report_id,
+        )
+    # A saved report holding only its detailed-save report wasn't migrated.
+    _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.second_user,
+        report_id=calculated.report_id,
+    )
+    _store_v1_result(
+        v1_sessions,
+        ECONOMY_REPORT,
+        budgetary_impact=-10.0e9,
+        country_package_version="1.420.0",
+    )
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    comparison = service.compare_sample(
+        size=5,
+        country_ids=("us",),
+        user_ids=(stored_rows.first_user, stored_rows.second_user),
+    )
+
+    expected = us_economy_result()["budget"]["budgetary_impact"]
+    (item,) = comparison.comparisons
+    assert (item.legacy_report_id, item.report_id, item.report_run_id) == (
+        ECONOMY_REPORT,
+        calculated.report_id,
+        run_ids.report_run_id,
+    )
+    assert (item.v1_budgetary_impact, item.v1_country_package_version) == (
+        -10.0e9,
+        "1.420.0",
+    )
+    assert item.detailed_save_budgetary_impact == pytest.approx(expected)
+    assert item.detailed_save_country_package_version == "2.2.2"
+    assert item.relative_difference == pytest.approx((expected + 10.0e9) / 10.0e9)
+    assert simulation_service.definitions == []
+
+
+def test_the_sample_takes_at_most_its_size(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    catalog = stored_rows.report_catalog
+    assert catalog is not None
+    for legacy_report_id in (ECONOMY_REPORT, HOUSEHOLD_REPORT):
+        with v2_owner_sessions.begin() as session:
+            report = store_report(session, catalog)
+            store_report_run(
+                session,
+                catalog,
+                report,
+                RunSettings(versions=RUN_VERSIONS),
+                result=us_economy_result(),
+            )
+        _save(
+            v2_owner_sessions,
+            UserReportAssociation,
+            user_id=stored_rows.first_user,
+            legacy_report_id=legacy_report_id,
+            report_id=report.report_id,
+        )
+    service = _service(
+        runtime_sessions,
+        v1_sessions,
+        _simulation_service(v2_owner_sessions, stored_rows),
+    )
+
+    comparison = service.compare_sample(
+        size=1, country_ids=("us",), user_ids=(stored_rows.first_user,)
+    )
+
+    (item,) = comparison.comparisons
+    # v1 stored no result for this report.
+    assert item.v1_budgetary_impact is None
+    assert item.relative_difference is None

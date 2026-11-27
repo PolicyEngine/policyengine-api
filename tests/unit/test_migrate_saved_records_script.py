@@ -19,6 +19,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     MigrationOptions,
     MigrationRun,
     RowOutcome,
+    SampleComparison,
     SavedRecordKind,
     SavedRecordResult,
 )
@@ -38,6 +39,13 @@ class FakeMigrator:
     def __init__(self, remaining: set[UUID] | None = None) -> None:
         self.remaining = remaining or set()
         self.options: list[MigrationOptions] = []
+        self.samples: list[tuple[int, tuple[str, ...]]] = []
+
+    def compare_sample(
+        self, *, size: int, country_ids: tuple[str, ...]
+    ) -> SampleComparison:
+        self.samples.append((size, country_ids))
+        return SampleComparison(size=size, country_ids=country_ids, comparisons=())
 
     def migrate(self, options: MigrationOptions) -> MigrationRun:
         self.options.append(options)
@@ -152,6 +160,39 @@ def test_rows_left_behind_make_the_command_exit_1(capsys) -> None:
     ],
 )
 def test_bad_arguments_exit_2_without_building_a_migrator(arguments) -> None:
+    factory = RecordingFactory(FakeMigrator())
+
+    with pytest.raises(SystemExit) as stopped:
+        _run(arguments, factory)
+
+    assert stopped.value.code == 2
+    assert factory.dry_runs == []
+
+
+def test_a_sample_comparison_reads_only_and_migrates_nothing(capsys) -> None:
+    factory = RecordingFactory(FakeMigrator())
+
+    exit_code = _run(["--compare-sample", "20", "--country", "us"], factory)
+
+    assert exit_code == 0
+    assert factory.dry_runs == [True]
+    assert factory.migrator.samples == [(20, ("us",))]
+    assert factory.migrator.options == []
+    document = json.loads(capsys.readouterr().out)
+    assert (document["mode"], document["sample_size"]) == ("compare_sample", 20)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--compare-sample", "0"],
+        ["--compare-sample", "5", "--dry-run"],
+        ["--compare-sample", "5", "--drop-missing-parameters"],
+        ["--compare-sample", "5", "--limit", "3"],
+        ["--compare-sample", "5", "--user-id", str(FIRST_USER)],
+    ],
+)
+def test_a_sample_comparison_takes_no_migration_flag(arguments) -> None:
     factory = RecordingFactory(FakeMigrator())
 
     with pytest.raises(SystemExit) as stopped:
