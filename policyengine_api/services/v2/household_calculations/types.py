@@ -186,15 +186,17 @@ class HouseholdCalculationFailure:
 class HouseholdCalculationRead:
     """A household calculation as household_jobs records it.
 
-    ``dynamic_id`` is the dynamic it applies, None for none, or once the
-    dynamic was deleted. ``catalog_version_id`` and the package versions
-    are those the simulation service ran it with. ``result`` is set once it
-    succeeded and ``error`` once it failed.
+    ``household_id`` and ``policy_id`` are None for a calculation of the
+    situation and parameter values a caller sent, which no stored household
+    or policy holds. ``dynamic_id`` is the dynamic it applies, None for none,
+    or once the dynamic was deleted. ``catalog_version_id`` and the package
+    versions are those the simulation service ran it with. ``result`` is set
+    once it succeeded and ``error`` once it failed.
     """
 
     calculation_id: UUID
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int

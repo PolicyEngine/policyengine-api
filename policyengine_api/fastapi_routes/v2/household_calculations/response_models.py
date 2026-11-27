@@ -92,15 +92,17 @@ class HouseholdCalculationItem(StrictHouseholdCalculationAPIModel):
     """A household calculation and its outcome.
 
     ``status`` moves from ``pending`` through ``running`` to ``succeeded``,
-    with ``result``, or ``failed``, with ``error``. ``dynamic_id`` is the
-    dynamic whose model assumptions apply, null for none or once the dynamic
-    is deleted. ``catalog_version_id``, ``country_package_version`` and
+    with ``result``, or ``failed``, with ``error``. ``household_id`` and
+    ``policy_id`` are null for a calculation of a household and parameter
+    values sent with it rather than stored. ``dynamic_id`` is the dynamic
+    whose model assumptions apply, null for none or once the dynamic is
+    deleted. ``catalog_version_id``, ``country_package_version`` and
     ``policyengine_version`` are those the calculation runs with.
     """
 
     calculation_id: UUID
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int

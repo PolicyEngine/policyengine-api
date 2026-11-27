@@ -1,0 +1,1 @@
+Household jobs can hold the household situation and parameter values a caller sent instead of naming a stored household and policy, and `GET /v2/household-calculations/{calculation_id}` answers a null `household_id` for such a job.
