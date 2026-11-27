@@ -1,0 +1,284 @@
+"""Conversions the one-time saved-record migration makes (D4 · 1).
+
+They read saved records' rows into pending records, keep a v1 policy's
+parameters that the running catalog still has, build the detailed-save
+report definition, and work out the closing check and the command's JSON
+document.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from typing import TYPE_CHECKING
+
+from policyengine_api.services.v2.saved_record_migration.types import (
+    ClosingCheck,
+    DetailedSaveReportDefinition,
+    DetailedSaveReportKind,
+    PendingSavedRecord,
+    RemainingV1References,
+    RowOutcome,
+    SavedRecordKind,
+    V1ReportKind,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Mapping, Sequence
+    from uuid import UUID
+
+    from policyengine_api.data.v2.models import (
+        UserHouseholdAssociation,
+        UserPolicy,
+        UserReportAssociation,
+        UserSimulationAssociation,
+    )
+    from policyengine_api.dynamic_parameters import LegacyPolicySplit
+    from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
+    from policyengine_api.services.v2.saved_record_migration.types import (
+        MigrationRun,
+        PolicySide,
+        SavedRecordResult,
+        V1ReportDefinition,
+    )
+
+# A saved report's window of one year is the report itself.
+_SHORTEST_BUDGET_WINDOW = 2
+# Outcomes that leave a row on its v1 reference, by the count they go to.
+_LEFT_OUTCOMES = {
+    RowOutcome.MISSING_PARAMETERS: "missing_parameters",
+    RowOutcome.EVERY_PARAMETER_MISSING: "every_parameter_missing",
+    RowOutcome.FAILED: "failed",
+    RowOutcome.NOT_MIGRATED: "not_migrated",
+}
+
+
+def pending_saved_reform(row: UserPolicy) -> PendingSavedRecord:
+    """Read a saved reform holding only its v1 policy."""
+    if row.legacy_policy_id is None:
+        msg = "a pending saved reform holds a v1 policy"
+        raise ValueError(msg)
+    return PendingSavedRecord(
+        kind=SavedRecordKind.SAVED_REFORM,
+        row_id=row.id,
+        user_id=row.user_id,
+        country_id=row.country_id,
+        legacy_id=row.legacy_policy_id,
+        name=row.name,
+        description=row.description,
+    )
+
+
+def pending_saved_report(row: UserReportAssociation) -> PendingSavedRecord:
+    """Read a saved report holding only its v1 report output."""
+    if row.legacy_report_id is None:
+        msg = "a pending saved report holds a v1 report"
+        raise ValueError(msg)
+    return PendingSavedRecord(
+        kind=SavedRecordKind.SAVED_REPORT,
+        row_id=row.id,
+        user_id=row.user_id,
+        country_id=row.country_id,
+        legacy_id=row.legacy_report_id,
+        name=row.name,
+        description=row.description,
+        budget_window_years=row.budget_window_years,
+    )
+
+
+def pending_saved_household(row: UserHouseholdAssociation) -> PendingSavedRecord:
+    """Read a saved household holding only its v1 household."""
+    if row.legacy_household_id is None:
+        msg = "a pending saved household holds a v1 household"
+        raise ValueError(msg)
+    return PendingSavedRecord(
+        kind=SavedRecordKind.SAVED_HOUSEHOLD,
+        row_id=row.id,
+        user_id=row.user_id,
+        country_id=row.country_id,
+        legacy_id=row.legacy_household_id,
+        name=row.name,
+        description=row.description,
+    )
+
+
+def pending_saved_simulation(row: UserSimulationAssociation) -> PendingSavedRecord:
+    """Read a saved simulation holding only its v1 simulation."""
+    if row.legacy_simulation_id is None:
+        msg = "a pending saved simulation holds a v1 simulation"
+        raise ValueError(msg)
+    return PendingSavedRecord(
+        kind=SavedRecordKind.SAVED_SIMULATION,
+        row_id=row.id,
+        user_id=row.user_id,
+        country_id=row.country_id,
+        legacy_id=row.legacy_simulation_id,
+        name=row.name,
+        description=row.description,
+    )
+
+
+def kept_policy_snapshot(
+    snapshot: LegacyPolicySnapshot,
+    split: LegacyPolicySplit,
+    *,
+    missing: Collection[str],
+) -> LegacyPolicySnapshot:
+    """Return the v1 policy without the parameters the running catalog lacks.
+
+    ``split`` is the snapshot's split, whose names are the parameters'
+    current ones (the UK's old labour-supply spelling rewritten), and
+    ``missing`` the names among them that the catalog lacks. The other fields
+    are the snapshot's.
+    """
+    kept = {
+        name: values
+        for name, values in {**split.policy_values, **split.dynamic_values}.items()
+        if name not in missing
+    }
+    return snapshot.model_copy(update={"policy_json": kept})
+
+
+def detailed_save_report_definition(  # noqa: PLR0913  # the v1 definition, then each part the copies give
+    definition: V1ReportDefinition,
+    *,
+    baseline: PolicySide,
+    reform: PolicySide | None,
+    region_code: str | None,
+    household_id: UUID | None,
+    budget_window_years: int | None,
+) -> DetailedSaveReportDefinition:
+    """Return the report the simulation service is asked to find or create.
+
+    A household report names its household and calculates the household's
+    own year. An economy report names its year and region, and is a budget
+    window when the saved report kept a window of two or more years.
+    """
+    if definition.kind is V1ReportKind.HOUSEHOLD:
+        return DetailedSaveReportDefinition(
+            country_id=definition.country_id,
+            kind=DetailedSaveReportKind.HOUSEHOLD,
+            baseline=baseline,
+            reform=reform,
+            year=None,
+            region_code=None,
+            budget_window_size=None,
+            household_id=household_id,
+        )
+    is_window = (
+        budget_window_years is not None
+        and budget_window_years >= _SHORTEST_BUDGET_WINDOW
+    )
+    return DetailedSaveReportDefinition(
+        country_id=definition.country_id,
+        kind=(
+            DetailedSaveReportKind.BUDGET_WINDOW
+            if is_window
+            else DetailedSaveReportKind.ECONOMY
+        ),
+        baseline=baseline,
+        reform=reform,
+        year=definition.year,
+        region_code=region_code,
+        budget_window_size=budget_window_years if is_window else None,
+        household_id=None,
+    )
+
+
+def closing_check(
+    remaining: Mapping[SavedRecordKind, Collection[UUID]],
+    results: Sequence[SavedRecordResult],
+) -> ClosingCheck:
+    """Count the rows still holding only a v1 reference by what the run did.
+
+    ``remaining`` holds, for each kind, the rows holding only a v1 reference
+    when the run ended. A row the run migrated, or in a dry run would
+    migrate, isn't counted. Any other row is counted by its outcome, and one
+    the run has no result for as not attempted. The check passes when
+    nothing failed and nothing was left unattempted.
+    """
+    outcomes = {(result.kind, result.row_id): result.outcome for result in results}
+    counted: list[RemainingV1References] = []
+    for kind in SavedRecordKind:
+        counts: Counter[str] = Counter()
+        for row_id in remaining.get(kind, ()):
+            outcome = outcomes.get((kind, row_id))
+            if outcome is RowOutcome.MIGRATED:
+                continue
+            counts["not_attempted" if outcome is None else _LEFT_OUTCOMES[outcome]] += 1
+        counted.append(
+            RemainingV1References(
+                kind=kind,
+                missing_parameters=counts["missing_parameters"],
+                every_parameter_missing=counts["every_parameter_missing"],
+                failed=counts["failed"],
+                not_attempted=counts["not_attempted"],
+                not_migrated=counts["not_migrated"],
+            )
+        )
+    return ClosingCheck(
+        remaining=tuple(counted),
+        passed=all(item.failed == 0 and item.not_attempted == 0 for item in counted),
+    )
+
+
+def _optional_text(value: object | None) -> str | None:
+    return None if value is None else str(value)
+
+
+def _result_document(result: SavedRecordResult) -> dict[str, object]:
+    return {
+        "kind": result.kind.value,
+        "row_id": str(result.row_id),
+        "country_id": result.country_id,
+        "legacy_id": result.legacy_id,
+        "outcome": result.outcome.value,
+        "detailed_save_id": _optional_text(result.detailed_save_id),
+        "saved_dynamic_id": _optional_text(result.saved_dynamic_id),
+        "missing_parameters": list(result.missing_parameters),
+        "dropped_parameters": list(result.dropped_parameters),
+        "failure_reason": (
+            None if result.failure_reason is None else result.failure_reason.value
+        ),
+        "failure_detail": result.failure_detail,
+        "notes": list(result.notes),
+    }
+
+
+def migration_document(run: MigrationRun) -> dict[str, object]:
+    """Return the run as the JSON document the command prints.
+
+    It holds the options, counts of each kind's rows by outcome, every row's
+    result (a rollback clears the detailed-save reference of the rows it
+    lists as migrated), and the closing check.
+    """
+    counts: dict[str, dict[str, int]] = {kind.value: {} for kind in SavedRecordKind}
+    for result in run.results:
+        by_outcome = counts[result.kind.value]
+        by_outcome[result.outcome.value] = by_outcome.get(result.outcome.value, 0) + 1
+    return {
+        "mode": "migrate" if run.options.apply else "dry_run",
+        "drop_missing_parameters": run.options.drop_missing_parameters,
+        "countries": list(run.options.country_ids),
+        "limit": run.options.limit,
+        "user_ids": (
+            None
+            if run.options.user_ids is None
+            else [str(user_id) for user_id in run.options.user_ids]
+        ),
+        "policyengine_version": run.policyengine_version,
+        "counts": counts,
+        "rows": [_result_document(result) for result in run.results],
+        "closing_check": {
+            "passed": run.closing_check.passed,
+            "remaining": {
+                item.kind.value: {
+                    "missing_parameters": item.missing_parameters,
+                    "every_parameter_missing": item.every_parameter_missing,
+                    "failed": item.failed,
+                    "not_attempted": item.not_attempted,
+                    "not_migrated": item.not_migrated,
+                }
+                for item in run.closing_check.remaining
+            },
+        },
+    }

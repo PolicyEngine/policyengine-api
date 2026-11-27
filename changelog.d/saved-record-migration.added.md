@@ -1,0 +1,1 @@
+Add API v1's one-time command that gives saved reforms, saved households and saved reports holding only a v1 reference their detailed-save records, splitting each v1 policy's model assumptions into a dynamic, with a dry run, a mode that drops parameters the running catalog lacks, and a closing check.

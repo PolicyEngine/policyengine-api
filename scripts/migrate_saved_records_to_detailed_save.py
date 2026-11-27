@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Give saved records that hold only a v1 reference their detailed-save records.
+
+The one-time migration (D4 · 1). Usage::
+
+    migrate_saved_records_to_detailed_save.py [--dry-run]
+        [--drop-missing-parameters] [--country us|uk ...] [--limit N]
+        [--user-id UUID ...]
+
+It reads every saved reform, saved household, saved report and saved
+simulation that holds a v1 reference and no detailed-save reference, oldest
+first, and gives each of the first three the detailed-save record that v1
+reference stands for: a saved reform its v1 policy's copy, split into a
+policy and a dynamic, with a saved dynamic of the same name when the v1
+policy sets model assumptions; a saved household its v1 household's copy; a
+saved report the report the simulation service finds or creates for the v1
+report's definition. Each row keeps its v1 reference. Saved simulations are
+only listed. Running it again picks up what is left.
+
+- ``--dry-run`` reads both databases and writes nothing; it calls no other
+  service.
+- A row whose policies set a parameter the running catalog lacks is left
+  and listed. ``--drop-missing-parameters`` (the last run, E1 · 4) migrates
+  it from the parameters that still exist and lists those it dropped; a row
+  whose every parameter is missing is still left and listed.
+- ``--country`` keeps the run to one country (both without it), ``--limit``
+  to the oldest N rows of each kind, and ``--user-id`` to those owners' rows.
+  The closing check covers the same rows.
+
+It prints one JSON document: counts of each kind's rows by outcome, every
+row's result (the detailed-save ID it now holds, or why not), and the closing
+check, which counts the rows still holding only a v1 reference by why. It
+exits 0 when the check passes (nothing failed, and nothing is left but rows
+with missing parameters and saved simulations), 1 when it doesn't, and 2 for
+bad arguments.
+
+Run it from a checkout of the commit deployed in that environment, since
+copies bind to the running .py version's catalog. It connects as the
+deployed API v1 does:
+
+- the detailed-save database as the runtime role: ``V2_RUNTIME_DATABASE_URL``
+  (or ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
+  and ``V2_SUPABASE_ENVIRONMENT``; a dry run's transactions are read only;
+- v1's database read only, as ``policyengine_schema_reader`` through the Cloud
+  SQL Auth Proxy on 127.0.0.1 (``POLICYENGINE_DB_READONLY_PASSWORD``, and
+  ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
+
+from sqlalchemy.engine import URL
+
+from policyengine_api.data.v1_sessions import unpooled_v1_sessions
+from policyengine_api.data.v2.settings import load_v2_runtime_database_settings
+from policyengine_api.services.v2.saved_record_migration.transformations import (
+    migration_document,
+)
+from policyengine_api.services.v2.saved_record_migration.types import (
+    MigrationOptions,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from contextlib import AbstractContextManager
+
+    from policyengine_api.services.v2.saved_record_migration.types import (
+        MigrationRun,
+    )
+
+COUNTRIES = ("uk", "us")
+V1_DATABASE_NAME = "policyengine"
+V1_READ_ONLY_USER = "policyengine_schema_reader"
+V1_PROXY_HOST = "127.0.0.1"
+V1_PROXY_PORT = "POLICYENGINE_DB_PROXY_PORT"
+DEFAULT_V1_PROXY_PORT = 3307
+
+
+class MissingSettingError(RuntimeError):
+    """A setting the command needs to connect is not set."""
+
+
+class SavedRecordMigrator(Protocol):
+    """The migration service operation this command calls."""
+
+    def migrate(self, options: MigrationOptions) -> MigrationRun:
+        """Migrate the rows ``options`` selects and check what is left."""
+        ...
+
+
+def v1_read_only_database_url(environ: Mapping[str, str]) -> URL:
+    """Return the URL of v1's database as its read-only role, through the proxy.
+
+    Raise MissingSettingError without ``POLICYENGINE_DB_READONLY_PASSWORD``.
+    """
+    password = environ.get("POLICYENGINE_DB_READONLY_PASSWORD", "")
+    if not password:
+        msg = "POLICYENGINE_DB_READONLY_PASSWORD is required to read v1's database"
+        raise MissingSettingError(msg)
+    return URL.create(
+        drivername="mysql+pymysql",
+        username=V1_READ_ONLY_USER,
+        password=password,
+        host=V1_PROXY_HOST,
+        port=int(environ.get(V1_PROXY_PORT, "") or DEFAULT_V1_PROXY_PORT),
+        database=V1_DATABASE_NAME,
+    )
+
+
+@contextmanager
+def _migrator_from_environment(*, dry_run: bool) -> Iterator[SavedRecordMigrator]:
+    """Build the migration service on the deployed API v1's connections."""
+    # These modules are imported only when the command runs, as they read the
+    # database settings or need the connections.
+    from policyengine_api.data.v2.database import (
+        unpooled_v2_read_only_sessions,
+        unpooled_v2_sessions,
+    )
+    from policyengine_api.services.v2.saved_record_migration.database_session import (
+        SavedRecordMigrationDatabaseSession,
+        V1RecordDatabaseSession,
+    )
+    from policyengine_api.services.v2.saved_record_migration.services import (
+        V2SavedRecordMigrationService,
+    )
+
+    v2_url = load_v2_runtime_database_settings().connection.url
+    v1_url = v1_read_only_database_url(os.environ)
+    open_v2_sessions = (
+        unpooled_v2_read_only_sessions if dry_run else unpooled_v2_sessions
+    )
+    with (
+        open_v2_sessions(v2_url) as v2_sessions,
+        unpooled_v1_sessions(v1_url) as v1_sessions,
+    ):
+        yield V2SavedRecordMigrationService(
+            SavedRecordMigrationDatabaseSession(v2_sessions),
+            V1RecordDatabaseSession(v1_sessions),
+        )
+
+
+def _positive_integer(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as error:
+        msg = f"{text!r} is not a whole number"
+        raise argparse.ArgumentTypeError(msg) from error
+    if value < 1:
+        msg = "the limit must be at least 1"
+        raise argparse.ArgumentTypeError(msg)
+    return value
+
+
+def _user_id(text: str) -> UUID:
+    try:
+        return UUID(text)
+    except ValueError as error:
+        msg = f"{text!r} is not a user ID"
+        raise argparse.ArgumentTypeError(msg) from error
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Give saved records that hold only a v1 reference their "
+            "detailed-save records, and check what is left."
+        )
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Read both databases and write nothing",
+    )
+    parser.add_argument(
+        "--drop-missing-parameters",
+        action="store_true",
+        help=(
+            "Migrate rows whose policies set parameters the running catalog "
+            "lacks, from the parameters that still exist"
+        ),
+    )
+    parser.add_argument(
+        "--country",
+        action="append",
+        choices=COUNTRIES,
+        dest="countries",
+        help="Migrate this country's rows only; repeat for both (the default)",
+    )
+    parser.add_argument(
+        "--limit",
+        type=_positive_integer,
+        help="Migrate at most this many rows of each kind, oldest first",
+    )
+    parser.add_argument(
+        "--user-id",
+        action="append",
+        type=_user_id,
+        dest="user_ids",
+        help="Migrate this user's rows only; repeat for more users",
+    )
+    return parser
+
+
+def _options(arguments: argparse.Namespace) -> MigrationOptions:
+    return MigrationOptions(
+        apply=not arguments.dry_run,
+        drop_missing_parameters=arguments.drop_missing_parameters,
+        country_ids=(
+            COUNTRIES
+            if arguments.countries is None
+            else tuple(sorted(set(arguments.countries)))
+        ),
+        limit=arguments.limit,
+        user_ids=None if arguments.user_ids is None else tuple(arguments.user_ids),
+    )
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    migrator_factory: Callable[..., AbstractContextManager[SavedRecordMigrator]] = (
+        _migrator_from_environment
+    ),
+) -> int:
+    """Run the migration and print its document; return 0 when its check passes.
+
+    Bad arguments exit 2 before anything connects. Any other failure, such
+    as missing settings or an unreachable database, raises, so Python prints
+    its traceback and exits with 1.
+    """
+    arguments = _parser().parse_args(argv)
+    options = _options(arguments)
+    with migrator_factory(dry_run=arguments.dry_run) as migrator:
+        run = migrator.migrate(options)
+    print(json.dumps(migration_document(run), indent=2))
+    return 0 if run.closing_check.passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

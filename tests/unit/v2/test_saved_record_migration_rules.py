@@ -12,6 +12,12 @@ import json
 from uuid import UUID
 
 import pytest
+
+from policyengine_api.data.v2.catalog.region_references import (
+    load_region_references,
+)
+from policyengine_api.services.v2.policies.transformations import split_legacy_policy
+from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     closing_check,
     detailed_save_report_definition,
@@ -37,12 +43,6 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
     require_catalog_region_code,
     validate_v1_report,
 )
-
-from policyengine_api.data.v2.catalog.region_references import (
-    load_region_references,
-)
-from policyengine_api.services.v2.policies.transformations import split_legacy_policy
-from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 
 US_CTC_AMOUNT = "gov.irs.credits.ctc.amount.base"
 US_INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"

@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 import pytest
+
+from policyengine_api.constants import REPO
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     closing_check,
 )
@@ -20,8 +22,6 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     SavedRecordKind,
     SavedRecordResult,
 )
-
-from policyengine_api.constants import REPO
 from scripts import migrate_saved_records_to_detailed_save as command
 
 if TYPE_CHECKING:
