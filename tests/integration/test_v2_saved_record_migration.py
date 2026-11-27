@@ -78,7 +78,8 @@ if TYPE_CHECKING:
 
     from tests.integration.conftest import ManagedV2Roles
 
-RUNNING_VERSION = "d4-1-migration-test"
+# A catalog version of its own, so it meets no other test's catalog.
+RUNNING_VERSION = "940.1.0"
 CTC_AMOUNT = "gov.irs.credits.ctc.amount.base"
 EITC_RATE = "gov.irs.credits.eitc.phase_in_rate"
 INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"
