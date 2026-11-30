@@ -221,6 +221,7 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_alembic_v2_user_dynamics.py" in lifecycle_script
     assert "test_alembic_v2_dynamic_parameter_tables.py" in lifecycle_script
     assert "test_alembic_v2_parameter_values_dynamic_id_drop.py" in lifecycle_script
+    assert "test_alembic_v2_published_reports.py" in lifecycle_script
     assert "test_alembic_v2_household_job_revisions.py" in lifecycle_script
     assert "test_alembic_v2_inline_household_jobs.py" in lifecycle_script
     assert "redis:7.2-alpine" not in workflow
@@ -602,3 +603,10 @@ def test_changelog_builds_with_the_locked_towncrier():
     assert 'UV_PYTHON: "3.12"' in versioning_job
     assert "uv run --frozen --extra dev towncrier build" in build_script
     assert "uv run --frozen --extra dev towncrier build" in changelog_target
+
+
+def test_reusable_v2_integration_check_runs_published_reports() -> None:
+    """Published reports are tested as API v1's runtime role on PostgreSQL."""
+    workflow = _workflow("v2-integration-check.yml")
+
+    assert "tests/integration/test_v2_published_reports.py" in workflow
