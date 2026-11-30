@@ -607,8 +607,13 @@ def test_associations_are_v1_anchored_without_client_refs() -> None:
             f"{reference}_id IS NOT NULL OR legacy_{reference}_id IS NOT NULL"
         )
         # No uniqueness involves the owner, so a merge at sign-in can move
-        # any association to another user unchanged.
-        assert table.unique_column_sets == {("id", "country_id")}
+        # any association to another user unchanged. A saved report's
+        # (id, report_id) is what a published report's key references.
+        assert table.unique_column_sets == (
+            {("id", "country_id"), ("id", "report_id")}
+            if reference == "report"
+            else {("id", "country_id")}
+        )
 
 
 def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
