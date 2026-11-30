@@ -44,7 +44,10 @@ Roles and what decides their privileges:
   write a budget-window run's status, error and times: each year's
   coordinator starts the window's next unstarted year when its own year
   finishes, the last year to finish marks the window succeeded, and a failed
-  year fails it.
+  year fails it. They may also delete household jobs: a simulation API deploy
+  that changes versions deletes the finished jobs of households sent in the
+  request. The database lets them delete any household job, so the deletion's
+  statement keeps it to those.
 
 Both simulation API roles update only the columns ``update_columns`` names, so
 the database refuses any change to what a run is (its simulation or report,

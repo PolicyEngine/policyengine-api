@@ -10,8 +10,9 @@ JSON object, and parameter values only on a row with a situation and no
 stored policy. It changes no other table. The downgrade refuses while a job
 without a household ID exists.
 
-The rows are written as the disposable database's owner, apart from the test
-of the simulation API's and API v1's roles.
+The rows are written as the disposable database's owner, except in the tests
+that switch to the simulation service's, the Modal worker's or API v1's
+runtime role.
 """
 
 from __future__ import annotations
