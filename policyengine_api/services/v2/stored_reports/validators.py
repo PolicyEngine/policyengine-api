@@ -34,6 +34,14 @@ class ReportRunNotFoundError(LookupError):
     """The report has no run with the ID a read names."""
 
 
+class BudgetWindowYearNotFoundError(LookupError):
+    """A read names a year outside the report's budget window."""
+
+
+class NotABudgetWindowError(ValueError):
+    """A read names a year of a report that isn't a budget window."""
+
+
 class ReportStorageError(RuntimeError):
     """The detailed-save database could not be read."""
 
