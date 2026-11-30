@@ -7,7 +7,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import delete
 from sqlmodel import col
 
-from policyengine_api.data.v2.models import PublishedReportVersion
+from policyengine_api.data.v2.models import (
+    PublishedReportImage,
+    PublishedReportVersion,
+)
 
 if TYPE_CHECKING:
     from sqlmodel import Session
@@ -16,11 +19,16 @@ if TYPE_CHECKING:
 
 
 def delete_publication(session: Session, publication: PublishedReport) -> None:
-    """Delete the published report's versions, then the published report.
+    """Delete the published report's card image and versions, then the report.
 
-    The versions' foreign key would delete them with it; deleting them
-    first leaves none behind where foreign keys aren't enforced.
+    Their foreign keys would delete them with it; deleting them first leaves
+    none behind where foreign keys aren't enforced.
     """
+    session.execute(
+        delete(PublishedReportImage).where(
+            col(PublishedReportImage.user_report_id) == publication.user_report_id
+        )
+    )
     session.execute(
         delete(PublishedReportVersion).where(
             col(PublishedReportVersion.user_report_id) == publication.user_report_id

@@ -710,11 +710,13 @@ def test_the_database_refuses_a_malformed_card_image(
         add_row(
             session,
             PublishedReportImage,
-            user_report_id=published["user_report_id"],
-            media_type="image/png",
-            sha256=hashlib.sha256(PNG_BYTES).hexdigest(),
-            data=PNG_BYTES,
-            **changes,
+            **{
+                "user_report_id": published["user_report_id"],
+                "media_type": "image/png",
+                "sha256": hashlib.sha256(PNG_BYTES).hexdigest(),
+                "data": PNG_BYTES,
+                **changes,
+            },
         )
 
     assert _card_image_count(owner_sessions, published["user_report_id"]) == 0

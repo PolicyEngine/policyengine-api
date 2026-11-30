@@ -19,4 +19,5 @@ uv run --frozen --extra dev pytest -q \
   tests/integration/test_alembic_v2_user_dynamics.py \
   tests/integration/test_alembic_v2_dynamic_parameter_tables.py \
   tests/integration/test_alembic_v2_parameter_values_dynamic_id_drop.py \
-  tests/integration/test_alembic_v2_published_reports.py
+  tests/integration/test_alembic_v2_published_reports.py \
+  tests/integration/test_alembic_v2_published_report_images.py
