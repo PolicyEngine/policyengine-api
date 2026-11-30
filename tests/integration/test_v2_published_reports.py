@@ -828,3 +828,49 @@ def test_card_image_writes_lock_the_page(
 
     assert _locks(upload_statements, "published_reports")
     assert _locks(removal_statements, "published_reports")
+
+
+def test_anyone_lists_the_page_as_a_card_without_reading_its_content(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    """The listing reads each card's fields, not the page's content or image bytes."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    service.put_publication_image(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
+    )
+    first = service.get_publication(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+    moved = service.add_publication_version(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        version_input=PublicationVersionInput(run_id=published["newer_run_id"]),
+    )
+
+    with recorded_statements(runtime_sessions) as statements:
+        listing = service.list_published_reports(country_id="us", offset=0, limit=500)
+
+    cards = [card for card in listing.items if card.id == user_report_id]
+    assert len(cards) == 1
+    (card,) = cards
+    assert card.title == "Expanded child tax credit"
+    assert card.summary == "What a larger child tax credit costs."
+    assert (card.author_ids, card.tags) == (["nikhil-woodruff"], ["us"])
+    assert card.image == PublishedImageSummary(
+        media_type="image/png", sha256=hashlib.sha256(PNG_BYTES).hexdigest()
+    )
+    assert card.report_data_last_modified == moved.versions[0].published_at
+    assert card.report_data_last_modified > first.versions[0].published_at
+    selected = " ".join(
+        statement for statement in statements if "SELECT" in statement.upper()
+    )
+    assert "published_reports.content" not in selected
+    assert "published_report_images.data" not in selected

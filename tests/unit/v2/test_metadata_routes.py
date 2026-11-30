@@ -364,6 +364,7 @@ def test_openapi_references_explicit_resource_response_schemas() -> None:
         "/v2/user-reports/{association_id}/publication/versions",
         "/v2/user-reports/{association_id}/publication/image",
         "/v2/shared-reports/{association_id}",
+        "/v2/published-reports",
         "/v2/published-reports/{user_report_id}",
         "/v2/published-reports/{user_report_id}/image",
         "/v2/me",
