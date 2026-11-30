@@ -9,6 +9,9 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
+from policyengine_api.fastapi_routes.v2.published_reports.routes import (
+    MAXIMUM_PUBLICATION_REQUEST_BYTES,
+)
 from policyengine_api.fastapi_routes.v2.user_resources_support import (
     MAXIMUM_USER_WRITE_REQUEST_BYTES,
 )
@@ -56,6 +59,7 @@ def _services() -> tuple[dict[str, RecordingService], dict[str, Any]]:
             "household",
             "simulation",
             "report",
+            "publication",
         )
     }
     factories = {
@@ -65,6 +69,7 @@ def _services() -> tuple[dict[str, RecordingService], dict[str, Any]]:
         "v2_user_household_service_factory": lambda: services["household"],
         "v2_user_simulation_service_factory": lambda: services["simulation"],
         "v2_user_report_service_factory": lambda: services["report"],
+        "v2_published_report_service_factory": lambda: services["publication"],
     }
     return services, factories
 
@@ -89,6 +94,18 @@ def _user_write_operations() -> list[tuple[str, str]]:
     return sorted(operations)
 
 
+def _request_limit(path: str) -> int:
+    """Return the route's body limit: a published report's page may be larger.
+
+    The user decided (D6 · 1, 2026-11-30) that the publication routes keep
+    their own 16 MiB limit, so a page can reach its content limits; every
+    other user write keeps the shared one.
+    """
+    if "/publication" in path:
+        return MAXIMUM_PUBLICATION_REQUEST_BYTES
+    return MAXIMUM_USER_WRITE_REQUEST_BYTES
+
+
 def _padded_body(size: int) -> bytes:
     body = json.dumps({"description": "x" * size}).encode()
     assert len(body) > size
@@ -105,7 +122,7 @@ def test_every_user_write_rejects_oversized_bodies_before_the_service(
     response = client.request(
         method,
         f"{path}?country_id=us",
-        content=_padded_body(MAXIMUM_USER_WRITE_REQUEST_BYTES),
+        content=_padded_body(_request_limit(path)),
         headers={"Content-Type": "application/json"},
     )
 
@@ -320,3 +337,19 @@ def test_single_writes_with_non_finite_json_numbers_are_rejected(token) -> None:
 
     assert response.status_code == 422
     assert not services["report"].calls
+
+
+def test_only_the_publication_routes_take_a_larger_body() -> None:
+    """Every user write but a published report's keeps the shared limit."""
+    larger = sorted(
+        (method, path)
+        for method, path in _user_write_operations()
+        if _request_limit(path) != MAXIMUM_USER_WRITE_REQUEST_BYTES
+    )
+
+    assert larger == [
+        ("PATCH", f"/v2/user-reports/{UUID_PATH_VALUE}/publication"),
+        ("POST", f"/v2/user-reports/{UUID_PATH_VALUE}/publication"),
+        ("POST", f"/v2/user-reports/{UUID_PATH_VALUE}/publication/versions"),
+    ]
+    assert MAXIMUM_PUBLICATION_REQUEST_BYTES == 16 * 1024 * 1024
