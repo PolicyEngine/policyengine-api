@@ -1832,11 +1832,14 @@ Alembic generated `uq_user_report_associations_id_report_id` after
 refuses a foreign key to columns without a unique constraint. The upgrade
 creates the constraint first, and the downgrade drops it after the tables.
 The operations are otherwise as generated. The downgrade drops both tables
-with their rows. `tests/integration/test_v2_published_reports.py` downgrades
-to the parent and upgrades again, and checks the keys and the refusals as
-API v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on
-`published_reports` and `SELECT, INSERT, DELETE` on
-`published_report_versions`.
+with their rows. `tests/unit/v2/test_alembic_v2_revisions.py` checks the
+revision file and its one correction, and
+`tests/integration/test_alembic_v2_published_reports.py`, which the Alembic
+v2 check runs, downgrades to the parent and upgrades again.
+`tests/integration/test_v2_published_reports.py`, which the cross-database
+integration check runs, checks the keys and the refusals as API v1's runtime
+role, which holds `SELECT, INSERT, UPDATE, DELETE` on `published_reports` and
+`SELECT, INSERT, DELETE` on `published_report_versions`.
 
 ### API v2 published reports' card images
 
@@ -1862,8 +1865,9 @@ research page's listing shows:
 - `created_at` and `updated_at`.
 
 The operations are exactly as generated. The downgrade drops the table with
-its rows. `tests/integration/test_alembic_v2_published_report_images.py`
-downgrades to the parent and upgrades again, and
-`tests/integration/test_v2_published_reports.py` checks the key, the checks
-and the deletions as API v1's runtime role, which holds `SELECT, INSERT,
-UPDATE, DELETE` on the table.
+its rows. `tests/integration/test_alembic_v2_published_report_images.py`,
+which the Alembic v2 check runs, downgrades to the parent and upgrades again.
+`tests/integration/test_v2_published_reports.py`, which the cross-database
+integration check runs, checks the key, the checks and the deletions as
+API v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on the
+table.
