@@ -150,8 +150,9 @@ class HouseholdCalculationSubmitted:
 class HouseholdCalculationOutput:
     """A succeeded calculation's household and its notes.
 
-    ``household`` is the stored household in the situation shape, its people
-    and groups named by their record IDs, with each requested value filled
+    ``household`` is the household, stored or sent in the request, in the
+    situation shape, its people and groups named by their record IDs or the
+    names the caller gave them, with each requested value filled
     in, in the order the household function wrote it. ``warnings`` lists the
     inputs the country model ignored. ``spm_config`` is the SPM selection the
     calculation applied and ``spm_provenance`` its receipt, both None for a
@@ -186,10 +187,11 @@ class HouseholdCalculationFailure:
 class HouseholdCalculationRead:
     """A household calculation as household_jobs records it.
 
-    ``household_id`` and ``policy_id`` are None for a calculation of the
-    situation and parameter values a caller sent, which no stored household
-    or policy holds. ``dynamic_id`` is the dynamic it applies, None for none,
-    or once the dynamic was deleted. ``catalog_version_id`` and the package
+    ``household_id`` is None for a calculation of a household sent in the
+    request, which the job holds instead. ``policy_id`` is None for current
+    law, for parameter values sent with such a household, and once the policy
+    was deleted. ``dynamic_id`` is the dynamic it applies, None for none, or
+    once the dynamic was deleted. ``catalog_version_id`` and the package
     versions are those the simulation service ran it with. ``result`` is set
     once it succeeded and ``error`` once it failed.
     """

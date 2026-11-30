@@ -100,8 +100,8 @@ class HouseholdJob(TimestampedModel, table=True):
     ``households`` row holds; a job has exactly one of the two. The policy is
     a stored one, ``policy_id``, or, only with a situation, the parameter
     values sent with it, ``policy_parameter_values`` (each parameter's values
-    by period); with neither, the job calculates current law. Both kept
-    documents are SQL NULL when absent, never JSON ``null``. ``request_data``
+    by period); with neither, the job calculates current law. This model
+    writes an absent document as SQL NULL, not JSON ``null``. ``request_data``
     holds the calculation's options, such as axes. The job records the
     catalog version and .py version it ran on, its Modal call, and its status
     and result or error. The simulation service writes the job and API v1 the

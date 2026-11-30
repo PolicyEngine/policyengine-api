@@ -1,1 +1,1 @@
-Household jobs can hold the household situation and parameter values a caller sent instead of naming a stored household and policy, and `GET /v2/household-calculations/{calculation_id}` answers a null `household_id` for such a job.
+Household jobs can hold a household and parameter values sent in the request instead of naming a stored household and policy, `GET /v2/household-calculations/{calculation_id}` answers a null `household_id` for such a job, and the simulation service's Modal worker role may delete household jobs.

@@ -56,8 +56,9 @@ class HouseholdCalculationSubmittedItem(StrictHouseholdCalculationAPIModel):
 class HouseholdCalculationOutputItem(StrictHouseholdCalculationAPIModel):
     """A succeeded calculation's household.
 
-    ``household`` is the stored household in the situation shape (people and
-    groups keyed by their record IDs) with each calculated value filled in by
+    ``household`` is the household, stored or sent in the request, in the
+    situation shape (people and groups keyed by their record IDs or the names
+    the caller gave them) with each calculated value filled in by
     period. ``warnings`` lists inputs the country model ignored. In the US,
     ``spm_config`` is the SPM selection the calculation applied and
     ``spm_provenance`` its receipt; both are null elsewhere.
@@ -92,9 +93,10 @@ class HouseholdCalculationItem(StrictHouseholdCalculationAPIModel):
     """A household calculation and its outcome.
 
     ``status`` moves from ``pending`` through ``running`` to ``succeeded``,
-    with ``result``, or ``failed``, with ``error``. ``household_id`` and
-    ``policy_id`` are null for a calculation of a household and parameter
-    values sent with it rather than stored. ``dynamic_id`` is the dynamic
+    with ``result``, or ``failed``, with ``error``. ``household_id`` is null
+    for a calculation of a household sent in the request rather than stored.
+    ``policy_id`` is null for current law, for parameter values sent with such
+    a household, and once the policy is deleted. ``dynamic_id`` is the dynamic
     whose model assumptions apply, null for none or once the dynamic is
     deleted. ``catalog_version_id``, ``country_package_version`` and
     ``policyengine_version`` are those the calculation runs with.
