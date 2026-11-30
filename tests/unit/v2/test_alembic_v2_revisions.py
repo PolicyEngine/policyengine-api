@@ -28,6 +28,8 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
+        "published_report_versions",
+        "published_reports",
         "labor_supply_decile_responses",
         "labor_supply_responses",
         "simulation_runs",
@@ -85,16 +87,20 @@ USER_DYNAMICS_REVISION = "d417fe8b1b17"
 # The dynamic parameter tables revision, on the user dynamics revision, and
 # parent of the parameter values dynamic_id drop.
 DYNAMIC_PARAMETER_TABLES_REVISION = "7f7335f0eb31"
-# The parameter values dynamic_id drop, on the dynamic parameter tables revision.
+# The parameter values dynamic_id drop, on the dynamic parameter tables revision,
+# and parent of the published reports revision.
 PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
+# The published reports revision, on the parameter values dynamic_id drop.
+PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORTS_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        PUBLISHED_REPORTS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
         DYNAMIC_PARAMETER_TABLES_REVISION,
         USER_DYNAMICS_REVISION,
@@ -1268,3 +1274,60 @@ def test_report_column_drops_revision_drops_only_the_named_columns() -> None:
         assert "op.execute(" not in body
         assert "op.bulk_insert(" not in body
         assert "op.drop_table(" not in body
+
+
+def test_published_reports_revision_is_generated_with_one_documented_correction() -> (
+    None
+):
+    """The published reports revision adds published reports and their versions.
+
+    It is generated on the parameter values dynamic_id drop, with one
+    correction to the order Alembic gave: the unique constraint on
+    ``user_report_associations (id, report_id)``, which the published
+    reports' composite foreign key references, is created before that table
+    and dropped after it. It creates only the two tables, writes no data,
+    and its downgrade drops what the upgrade creates.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
+    ]
+    assert len(children) == 1
+    assert children[0].revision == PUBLISHED_REPORTS_REVISION
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+    unique_constraint = "uq_user_report_associations_id_report_id"
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "One correction to the generated operations" in revision
+    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
+        "published_reports",
+        "published_report_versions",
+    ]
+    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
+        "published_report_versions",
+        "published_reports",
+    ]
+    # The constraint exists before the key that references it, and goes after.
+    assert upgrade.index(unique_constraint) < upgrade.index(
+        "op.create_table('published_reports'"
+    )
+    assert downgrade.index(unique_constraint) > downgrade.index(
+        "op.drop_table('published_reports')"
+    )
+    assert upgrade.count("op.create_unique_constraint(") == 1
+    assert downgrade.count("op.drop_constraint(") == 1
+    for body in (upgrade, downgrade):
+        assert "op.execute(" not in body
+        assert "op.bulk_insert(" not in body
+        assert "op.alter_column(" not in body
+    assert "op.drop_table(" not in upgrade
+    assert "op.create_table(" not in downgrade
