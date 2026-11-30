@@ -115,7 +115,8 @@ def require_default_year(default_year: int | None) -> int:
 def _plain_values_by_month_of(value: dict[str, JsonValue], year: int) -> bool:
     """Whether ``value`` gives months of ``year``, written YYYY-MM, a value each.
 
-    Each month's value is one plain value, not an object by another period.
+    Each month's value is one plain value (text, a number, true or false, or
+    null), not an object by another period or a list.
     """
     if not value:
         return False
@@ -123,7 +124,7 @@ def _plain_values_by_month_of(value: dict[str, JsonValue], year: int) -> bool:
         month = MONTH_KEY.fullmatch(key)
         if month is None or int(month["year"]) != year:
             return False
-        if isinstance(month_value, dict):
+        if isinstance(month_value, (dict, list)):
             return False
     return True
 

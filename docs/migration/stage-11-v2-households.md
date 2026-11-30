@@ -338,9 +338,11 @@ may instead give values by month of `year`, keyed `YYYY-MM` (such as
 `/calculate`'s policy: each parameter's values by period. Before anything
 is sent, API v1 checks, in order:
 
-1. that no value is given by a period other than months of `year`, that
-   `household` holds no `axes`, and that no axis names a period other than
-   `year` (422, naming the first);
+1. that each variable gives one plain value or one plain value for each
+   month of `year` it names (any other object, such as values by year, or a
+   month whose value is an object or a list, is refused), that `household`
+   holds no `axes`, and that no axis names a period other than `year` (422,
+   naming the first);
 2. that the country's `countries` row has `household_enabled` (422
    otherwise);
 3. that the running catalog version has every parameter `policy` sets, as a
