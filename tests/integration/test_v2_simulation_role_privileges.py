@@ -2,12 +2,11 @@
 
 The simulation service creates simulations, reports, their runs, budget-window
 runs, household jobs and simulation runs' cliff calculations; its Modal
-workers write their runs' and cliff calculations' status and results and
-their budget-window runs' status, and delete the finished jobs of households
-sent in the request when a deploy changes versions; API v1 reads them. Each
-role holds only its
-declared privileges (``policyengine_api/data/v2/privileges.py``), so a
-statement outside them fails here as it would in staging and production.
+workers write their runs' and cliff calculations' status and results and their
+budget-window runs' status, and delete the finished jobs of households sent in
+the request when a deploy changes versions; API v1 reads them. Each role holds
+only its declared privileges (``policyengine_api/data/v2/privileges.py``), so
+a statement outside them fails here as it would in staging and production.
 
 Every statement runs through one Session of the database's owner, which
 ``act_as`` switches to a role for the rest of its transaction. A refused

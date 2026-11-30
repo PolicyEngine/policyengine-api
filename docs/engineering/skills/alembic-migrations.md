@@ -1848,10 +1848,10 @@ given by `--rev-id`, after `HouseholdJob` gained two columns and three checks.
 It has no post-generation correction. It was first generated on
 `1c651058fac5`; when `master` gained the published reports revision
 `8c867f67f87f` on the same parent, it was generated again on `8c867f67f87f`,
-with the same operations, since the two revisions change different tables. A `/calculate` caller's calculation gets
-a `household_jobs` ID but no stored household, policy or user-household
-association (the user's decision of 2026-11-28 for D3), so a job can hold the
-household it calculates:
+with the same operations, since the two revisions change different tables. A
+`/calculate` caller's calculation gets a `household_jobs` ID but no stored
+household, policy or user-household association (the user's decision of
+2026-11-28 for D3), so a job can hold the household it calculates:
 
 - `household_id` becomes nullable;
 - `household_situation` (`json`) keeps the situation the caller sent, in
