@@ -312,6 +312,24 @@ def test_anyone_reads_the_card_image_of_a_published_report_in_its_country(
         )
 
 
+def test_anyone_reads_the_card_images_type_and_digest_alone(sessions) -> None:
+    saved = _published(sessions)
+    service = published_report_service(sessions)
+    _upload(service, saved, PNG_BYTES)
+
+    summary = service.get_published_report_image_summary(
+        country_id="us", user_report_id=saved.user_report_id
+    )
+
+    assert summary == PublishedImageSummary(
+        media_type="image/png", sha256=hashlib.sha256(PNG_BYTES).hexdigest()
+    )
+    with pytest.raises(PublishedImageNotFoundError):
+        service.get_published_report_image_summary(
+            country_id="uk", user_report_id=saved.user_report_id
+        )
+
+
 def test_a_page_without_a_card_image_has_none_to_read(sessions) -> None:
     saved = _published(sessions)
     with sessions.begin() as session:
@@ -321,6 +339,10 @@ def test_a_page_without_a_card_image_has_none_to_read(sessions) -> None:
     for user_report_id in (saved.user_report_id, unpublished.user_report_id):
         with pytest.raises(PublishedImageNotFoundError):
             service.get_published_report_image(
+                country_id="us", user_report_id=user_report_id
+            )
+        with pytest.raises(PublishedImageNotFoundError):
+            service.get_published_report_image_summary(
                 country_id="us", user_report_id=user_report_id
             )
 

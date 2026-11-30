@@ -643,3 +643,23 @@ def test_the_owner_read_names_the_card_image() -> None:
 
     assert response.status_code == 200
     assert response.json()["result"]["item"]["image"] == EXPECTED_IMAGE
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", PUBLICATION_PATH, publication_body(RUN_ID)),
+        ("PATCH", PUBLICATION_PATH, {"show_past_versions": True}),
+        ("POST", f"{PUBLICATION_PATH}/versions", {"run_id": str(RUN_ID)}),
+    ],
+)
+def test_the_answers_of_the_page_writes_name_the_card_image(
+    method: str, path: str, body: dict[str, Any]
+) -> None:
+    publications = RecordingService(replace(_publication(), image=IMAGE))
+    client, _publications, _user_types = _client(publications)
+
+    response = client.request(method, f"{path}?country_id=us", json=body)
+
+    assert response.status_code in {200, 201}
+    assert response.json()["result"]["item"]["image"] == EXPECTED_IMAGE

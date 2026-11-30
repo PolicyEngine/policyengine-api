@@ -874,3 +874,99 @@ def test_anyone_lists_the_page_as_a_card_without_reading_its_content(
     )
     assert "published_reports.content" not in selected
     assert "published_report_images.data" not in selected
+
+
+def test_image_writes_and_the_image_summary_never_read_the_stored_bytes(
+    runtime_sessions: sessionmaker[Session], published: dict[str, Any]
+) -> None:
+    """Replacing, removing and revalidating an image read only its type and digest."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    service.put_publication_image(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
+    )
+
+    with recorded_statements(runtime_sessions) as statements:
+        service.put_publication_image(
+            principal=principal,
+            country_id="us",
+            user_report_id=user_report_id,
+            image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
+        )
+        summary = service.get_published_report_image_summary(
+            country_id="us", user_report_id=user_report_id
+        )
+        service.remove_publication_image(
+            principal=principal, country_id="us", user_report_id=user_report_id
+        )
+
+    assert summary.sha256 == hashlib.sha256(PNG_BYTES).hexdigest()
+    selected = " ".join(
+        statement
+        for statement in statements
+        if statement.lstrip().upper().startswith("SELECT")
+    )
+    assert "published_report_images.data" not in selected
+
+
+def test_the_listing_orders_and_pages_the_countrys_cards(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    catalog: CatalogRows,
+    author: tuple[UserPrincipal, UUID],
+) -> None:
+    """Newest report data first, then by ID; has_more says whether more follow."""
+    principal, user_id = author
+    service = _service(runtime_sessions)
+    page_ids: list[UUID] = []
+    for _page in range(3):
+        with owner_sessions.begin() as session:
+            report = store_report(session, catalog)
+            run_id = _store_run(session, catalog, report)
+            page_id = _saved_report(
+                session, user_id=user_id, report_id=report.report_id
+            )
+        service.publish_report(
+            principal=principal,
+            country_id="us",
+            user_report_id=page_id,
+            publication_input=_publication_input(run_id),
+        )
+        page_ids.append(page_id)
+    # The second and third pages' report data changed at the same moment,
+    # after the first's.
+    changed_at = STARTED_AT + timedelta(days=30)
+    with owner_sessions.begin() as session:
+        session.execute(
+            update(PublishedReportVersion)
+            .where(col(PublishedReportVersion.user_report_id) == page_ids[0])
+            .values(created_at=changed_at - timedelta(days=1))
+        )
+        session.execute(
+            update(PublishedReportVersion)
+            .where(col(PublishedReportVersion.user_report_id).in_(page_ids[1:]))
+            .values(created_at=changed_at)
+        )
+
+    cards = [
+        card
+        for card in service.list_published_reports(
+            country_id="us", offset=0, limit=500
+        ).items
+        if card.id in page_ids
+    ]
+    first_two = service.list_published_reports(country_id="us", offset=0, limit=2)
+
+    tied_newest_first = sorted(page_ids[1:], reverse=True)
+    assert [card.id for card in cards] == [*tied_newest_first, page_ids[0]]
+    assert [card.report_data_last_modified for card in cards] == [
+        changed_at,
+        changed_at,
+        changed_at - timedelta(days=1),
+    ]
+    assert first_two.has_more
+    assert len(first_two.items) == 2

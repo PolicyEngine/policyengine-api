@@ -20,6 +20,7 @@ from policyengine_api.migration_flags import infer_route_group
 from policyengine_api.services.v2.published_reports.types import (
     PublishedImageFile,
     PublishedImageRead,
+    PublishedImageSummary,
 )
 from policyengine_api.services.v2.published_reports.validators import (
     PublicationImageNotFoundError,
@@ -237,8 +238,19 @@ def _stored_image() -> PublishedImageFile:
     return PublishedImageFile(media_type="image/png", sha256=DIGEST, data=PNG_BYTES)
 
 
+def _stored_image_service(data: bytes = PNG_BYTES) -> RecordingService:
+    """Answer the image's summary, then its bytes, as the service does."""
+
+    def answer(method: str, _arguments: dict[str, Any]) -> object:
+        if method == "get_published_report_image_summary":
+            return PublishedImageSummary(media_type="image/png", sha256=DIGEST)
+        return PublishedImageFile(media_type="image/png", sha256=DIGEST, data=data)
+
+    return RecordingService(answer)
+
+
 def test_anyone_reads_the_card_image_with_its_digest_as_its_etag() -> None:
-    publications = RecordingService(_stored_image())
+    publications = _stored_image_service()
     client, user_types = _public_client(publications)
 
     response = client.get(f"{PUBLIC_IMAGE_PATH}?country_id=us")
@@ -253,9 +265,13 @@ def test_anyone_reads_the_card_image_with_its_digest_as_its_etag() -> None:
     assert "Origin" in response.headers["vary"]
     assert publications.calls == [
         (
+            "get_published_report_image_summary",
+            {"country_id": "us", "user_report_id": USER_REPORT_ID},
+        ),
+        (
             "get_published_report_image",
             {"country_id": "us", "user_report_id": USER_REPORT_ID},
-        )
+        ),
     ]
     assert user_types.calls == []
 
@@ -266,7 +282,8 @@ def test_anyone_reads_the_card_image_with_its_digest_as_its_etag() -> None:
 def test_a_reader_holding_the_current_image_gets_not_modified(
     if_none_match: str,
 ) -> None:
-    client, _user_types = _public_client(RecordingService(_stored_image()))
+    publications = _stored_image_service()
+    client, _user_types = _public_client(publications)
 
     response = client.get(
         f"{PUBLIC_IMAGE_PATH}?country_id=us",
@@ -277,10 +294,17 @@ def test_a_reader_holding_the_current_image_gets_not_modified(
     assert response.content == b""
     assert response.headers["etag"] == f'"{DIGEST}"'
     assert response.headers["cache-control"] == "public, max-age=300"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-security-policy"] == "default-src 'none'; sandbox"
+    assert "Origin" in response.headers["vary"]
+    # The image's bytes aren't read for a reader who holds them.
+    assert [method for method, _arguments in publications.calls] == [
+        "get_published_report_image_summary"
+    ]
 
 
 def test_a_reader_holding_a_replaced_image_gets_the_new_one() -> None:
-    client, _user_types = _public_client(RecordingService(_stored_image()))
+    client, _user_types = _public_client(_stored_image_service())
 
     response = client.get(
         f"{PUBLIC_IMAGE_PATH}?country_id=us",
@@ -289,6 +313,44 @@ def test_a_reader_holding_a_replaced_image_gets_the_new_one() -> None:
 
     assert response.status_code == 200
     assert response.content == PNG_BYTES
+
+
+def test_an_image_is_sent_uncompressed_to_a_reader_accepting_gzip() -> None:
+    """PNG, JPEG and WebP are compressed already, so gzip would only cost time."""
+    larger_than_the_gzip_minimum = PNG_BYTES + b"\x00" * 4096
+    client, _user_types = _public_client(
+        _stored_image_service(larger_than_the_gzip_minimum)
+    )
+
+    response = client.get(
+        f"{PUBLIC_IMAGE_PATH}?country_id=us", headers={"Accept-Encoding": "gzip"}
+    )
+
+    assert response.status_code == 200
+    assert "content-encoding" not in response.headers
+    assert response.content == larger_than_the_gzip_minimum
+
+
+def test_other_responses_are_still_compressed_for_a_reader_accepting_gzip() -> None:
+    client, _user_types = _public_client(_stored_image_service())
+
+    response = client.get("/v2/openapi.json", headers={"Accept-Encoding": "gzip"})
+
+    assert response.status_code == 200
+    assert response.headers["content-encoding"] == "gzip"
+
+
+def test_the_size_limit_is_checked_before_the_author_check() -> None:
+    """As on the other publication routes, a body over the limit is refused first."""
+    user_types = RecordingService()
+    user_types.error = UserTypeBelowMinimumError("Only authors and admins may do this")
+    client, publications, _user_types = _client(user_types=user_types)
+
+    response = _upload(client, PNG_BYTES + b"\x00" * ONE_MEBIBYTE)
+
+    assert response.status_code == 413
+    assert user_types.calls == []
+    assert publications.calls == []
 
 
 @pytest.mark.parametrize(
@@ -361,7 +423,7 @@ def test_openapi_documents_the_image_routes() -> None:
         "415",
         "422",
     }
-    assert set(owner["delete"]["responses"]) >= {"204", "401", "403", "404"}
+    assert set(owner["delete"]["responses"]) >= {"204", "401", "403", "404", "413"}
     public = paths["/v2/published-reports/{user_report_id}/image"]["get"]
     assert "security" not in public
     assert set(public["responses"]) >= {"200", "304", "404", "422", "503"}
@@ -370,6 +432,14 @@ def test_openapi_documents_the_image_routes() -> None:
         "image/jpeg",
         "image/webp",
     }
+    for status in ("200", "304"):
+        assert set(public["responses"][status]["headers"]) == {
+            "ETag",
+            "Cache-Control",
+            "Vary",
+            "X-Content-Type-Options",
+            "Content-Security-Policy",
+        }
     assert [parameter["name"] for parameter in public["parameters"]] == [
         "user_report_id",
         "country_id",
