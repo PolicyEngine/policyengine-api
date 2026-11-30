@@ -3,9 +3,10 @@
 ``SimulationEntrypointTransport`` sends each request through httpx's HTTP
 transport and records each attempt (``simulation_request_diagnostics``). A GET
 that fails because its connection broke (``httpx.ReadError``, ``WriteError`` or
-``RemoteProtocolError``) is sent once more, on a new connection. Nothing else is
-retried: not a POST, which may have reached the service and submitted a job
-before the connection broke; not a timeout; and not an HTTP error status.
+``RemoteProtocolError``) is sent once more, on a new connection. Control-plane
+GETs also retry HTTP 429 and 503 with backoff, up to three attempts in total.
+POSTs are sent only once. A POST could already have submitted a job when the
+service became unreachable or returned an error.
 ``httpx.HTTPTransport(retries=...)`` retries only opening a connection, so it
 does not cover a connection that breaks after the request is sent.
 
@@ -34,6 +35,8 @@ import contextlib
 import datetime
 import functools
 import time
+from email.utils import parsedate_to_datetime
+from time import sleep
 from typing import TYPE_CHECKING
 
 import httpcore
@@ -59,6 +62,10 @@ if TYPE_CHECKING:
 
 RETRYABLE_GET_ERRORS = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 RETRY_TIMEOUT_SECONDS = 10.0
+RETRY_STATUS_EXTENSION = "simulation_entrypoint_retry_status"
+RETRYABLE_STATUS_CODES = (429, 503)
+STATUS_BACKOFF_SECONDS = (0.5, 2.0)
+MAX_RETRY_DELAY_SECONDS = 8.0
 # The limits httpx.Client uses when it is given none.
 DEFAULT_LIMITS = httpx.Limits(
     max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0
@@ -231,8 +238,22 @@ def _retry_timeouts(timeouts: object) -> dict[str, float]:
     return retry_timeouts
 
 
+def _status_retry_delay(response: httpx.Response, backoff: float) -> float:
+    """Use Retry-After delay-seconds or an HTTP-date when supplied."""
+    retry_after = response.headers.get("Retry-After", "").strip()
+    if retry_after.isascii() and retry_after.isdecimal():
+        return float(retry_after)
+    try:
+        retry_at = parsedate_to_datetime(retry_after)
+    except ValueError:
+        return backoff
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=datetime.UTC)
+    return max(0.0, (retry_at - datetime.datetime.now(datetime.UTC)).total_seconds())
+
+
 class SimulationEntrypointTransport(httpx.BaseTransport):
-    """Send Simulation Entrypoint requests, retrying a GET once on a new connection."""
+    """Send Simulation Entrypoint requests with bounded retries for reads."""
 
     def __init__(
         self,
@@ -247,8 +268,8 @@ class SimulationEntrypointTransport(httpx.BaseTransport):
         every connection tracked for the diagnostics. Its TLS settings are
         ``ssl_context`` (default: httpx's, which verifies certificates against
         certifi), and it opens connections through ``network_backend``
-        (default: httpcore's socket backend). Each retry gets a transport of its
-        own from ``open_transport``.
+        (default: httpcore's socket backend). A broken connection is retried
+        through a fresh transport from ``open_transport``.
         """
         if open_transport is None:
             open_transport = functools.partial(
@@ -261,22 +282,53 @@ class SimulationEntrypointTransport(httpx.BaseTransport):
 
     @override
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        retry_follows = request.method == "GET"
-        try:
-            return self._send_attempt(
-                self._transport, request, number=1, retry_follows=retry_follows
+        retry_connection = request.method == "GET"
+        retry_status = retry_connection and request.extensions.get(
+            RETRY_STATUS_EXTENSION, False
+        )
+        max_attempts = len(STATUS_BACKOFF_SECONDS) + 1
+        fresh_connection = False
+        number = 0
+        while True:
+            number += 1
+            retry_follows = retry_connection and number < max_attempts
+            transport_context = (
+                self._open_transport()
+                if fresh_connection
+                else contextlib.nullcontext(self._transport)
             )
-        except RETRYABLE_GET_ERRORS:
-            if not retry_follows:
-                raise
-        with self._open_transport() as retry_transport:
-            return self._send_attempt(
-                retry_transport,
-                request,
-                number=2,
-                retry_follows=False,
-                timeouts=_retry_timeouts(request.extensions.get("timeout")),
-            )
+            with transport_context as transport:
+                try:
+                    response = self._send_attempt(
+                        transport,
+                        request,
+                        number=number,
+                        retry_follows=retry_follows,
+                        timeouts=(
+                            _retry_timeouts(request.extensions.get("timeout"))
+                            if number > 1
+                            else None
+                        ),
+                    )
+                except RETRYABLE_GET_ERRORS:
+                    if not retry_follows:
+                        raise
+                    retry_connection = False
+                    fresh_connection = True
+                    continue
+            if (
+                not retry_status
+                or number == max_attempts
+                or response.status_code not in RETRYABLE_STATUS_CODES
+            ):
+                return response
+            delay = _status_retry_delay(response, STATUS_BACKOFF_SECONDS[number - 1])
+            if delay > MAX_RETRY_DELAY_SECONDS:
+                # Return the error if waiting as requested would exceed our budget.
+                return response
+            response.close()
+            sleep(delay)
+            fresh_connection = False
 
     @override
     def close(self) -> None:

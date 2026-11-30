@@ -1,4 +1,4 @@
-"""The economy routes answer 502 when the simulation service gives no response.
+"""The economy routes answer with retryable errors when simulation reads fail.
 
 The route, the economy service and the Simulation Entrypoint client are the
 real ones; only the simulation service is a httpx.MockTransport, opened through
@@ -13,12 +13,15 @@ import pytest
 from flask import Flask
 
 from policyengine_api import worker_spm
-from policyengine_api.libs import simulation_request_diagnostics
+from policyengine_api.libs import (
+    simulation_entrypoint_transport,
+    simulation_request_diagnostics,
+)
 from policyengine_api.libs.simulation_entrypoint import SimulationEntrypointClient
 from policyengine_api.libs.simulation_entrypoint_transport import (
     SimulationEntrypointTransport,
 )
-from policyengine_api.routes import economy_routes
+from policyengine_api.routes import economy_routes, error_routes
 from policyengine_api.runtime_cache.core import CacheNamespace
 from policyengine_api.runtime_cache.fake import InMemoryCacheBackend
 from policyengine_api.runtime_cache.reform_impacts import ReformImpactCache
@@ -62,8 +65,9 @@ class SimulationService:
     connection that breaks after the request is sent does. Any job is running.
     """
 
-    def __init__(self, *, broken_paths=(), versions=None):
+    def __init__(self, *, broken_paths=(), versions=None, status_by_path=None):
         self.broken_paths = set(broken_paths)
+        self.status_by_path = status_by_path or {}
         self.versions = versions if versions is not None else {}
         self.requests = []
 
@@ -73,6 +77,8 @@ class SimulationService:
         if path in self.broken_paths:
             msg = "[Errno 32] Broken pipe"
             raise httpx.ReadError(msg, request=request)
+        if path in self.status_by_path:
+            return httpx.Response(self.status_by_path[path], text="Upstream failure")
         if path == "/versions":
             return httpx.Response(200, json=self.versions)
         if path == "/versions/policyengine":
@@ -115,6 +121,7 @@ def economy_client(monkeypatch):
         app = Flask(__name__)
         app.config["TESTING"] = True
         app.register_blueprint(economy_routes.economy_bp)
+        app.register_blueprint(error_routes.error_bp)
         return SimpleNamespace(
             client=app.test_client(),
             economy_service=economy_service,
@@ -149,6 +156,26 @@ def test_runtime_bundle_request_that_breaks_twice_gives_502(economy_client):
     assert response.json == unreachable_body("/versions/policyengine")
     # Sent once and retried once; no job was submitted.
     assert service.requests == [("GET", "/versions/policyengine")] * 2
+
+
+@pytest.mark.parametrize(("upstream_status", "attempts"), [(429, 3), (502, 1)])
+def test_busy_versions_request_returns_friendly_503(
+    economy_client, monkeypatch, upstream_status, attempts
+):
+    monkeypatch.setattr(simulation_entrypoint_transport, "sleep", Mock())
+    path = "/versions/policyengine"
+    service = SimulationService(status_by_path={path: upstream_status})
+    client = economy_client(service, selection=None).client
+
+    response = client.get(ANNUAL_URL)
+
+    assert response.status_code == 503, response.get_json()
+    assert response.json == {
+        "status": "error",
+        "message": "Computing infrastructure is busy. Try again shortly.",
+        "result": None,
+    }
+    assert service.requests == [("GET", path)] * attempts
 
 
 @pytest.mark.parametrize("url", [ANNUAL_URL, BUDGET_WINDOW_URL])
@@ -240,4 +267,24 @@ def test_job_poll_that_breaks_twice_gives_502_and_stores_no_failure(economy_clie
     assert next_poll.status_code == 200
     assert next_poll.json["status"] == "computing"
     assert service.requests.count(("GET", job_path)) == 3
+    assert ("POST", "/simulate/economy/comparison") not in service.requests
+
+
+@pytest.mark.parametrize(("upstream_status", "attempts"), [(503, 3), (500, 1)])
+def test_busy_poll_returns_503_and_leaves_the_job_computing(
+    economy_client, monkeypatch, upstream_status, attempts
+):
+    monkeypatch.setattr(simulation_entrypoint_transport, "sleep", Mock())
+    job_path = f"/jobs/{EXECUTION_ID}"
+    service = SimulationService(
+        status_by_path={job_path: upstream_status}, versions=worker_versions_document()
+    )
+    harness = economy_client(service, selection=None)
+    store_computing_impact(harness)
+
+    response = harness.client.get(ANNUAL_URL)
+
+    assert response.status_code == 503, response.get_json()
+    assert harness.cache.get_by_execution_id(EXECUTION_ID).status == "computing"
+    assert service.requests.count(("GET", job_path)) == attempts
     assert ("POST", "/simulate/economy/comparison") not in service.requests

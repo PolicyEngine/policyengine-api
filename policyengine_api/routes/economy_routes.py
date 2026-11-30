@@ -7,6 +7,7 @@ from flask import Blueprint, Response, request
 from pydantic import ValidationError
 
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
+from policyengine_api.libs.simulation_entrypoint import SimulationEntrypointBusyError
 from policyengine_api.libs.simulation_entrypoint_transport import (
     SimulationEntrypointConnectionError,
 )
@@ -96,6 +97,12 @@ def _simulation_unreachable_response(
         retry_after_seconds=None,
         **deletion_fields,
     )
+
+
+@economy_bp.errorhandler(SimulationEntrypointBusyError)
+def _simulation_busy_response(error: SimulationEntrypointBusyError) -> Response:
+    """Return a retryable error for an overloaded simulation service."""
+    return _make_error_response(error, HTTPStatus.SERVICE_UNAVAILABLE, result=None)
 
 
 def _policy_not_found_response(error: PolicyNotFoundError) -> Response:

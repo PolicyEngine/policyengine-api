@@ -12,6 +12,11 @@ from policyengine_api.economy_years import (
     US_LAST_ECONOMY_YEAR,
     dataset_year_unavailable_message,
 )
+from policyengine_api.libs import simulation_entrypoint
+from policyengine_api.libs.gateway_auth import (
+    GATEWAY_AUTH_ENV_VARS,
+    GATEWAY_AUTH_REQUIRED_ENV,
+)
 from policyengine_api.libs.simulation_entrypoint import SimulationEntrypointClient
 from policyengine_api.routes import economy_routes
 from policyengine_api.runtime_cache.core import CacheNamespace
@@ -185,10 +190,13 @@ def _patch_spm_release(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(economy_module, "POLICYENGINE_VERSION", "5.3.1")
 
 
-def _worker_gateway() -> SimulationEntrypointClient:
-    gateway = object.__new__(SimulationEntrypointClient)
-    gateway.base_url = "https://worker.invalid"
-    return gateway
+def _worker_gateway(monkeypatch, worker) -> SimulationEntrypointClient:
+    for name in (*GATEWAY_AUTH_ENV_VARS, GATEWAY_AUTH_REQUIRED_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OLD_SIMULATION_GATEWAY_URL", "https://worker.invalid")
+    return SimulationEntrypointClient(
+        "old_gateway_direct", transport=httpx.MockTransport(worker)
+    )
 
 
 @dataclass
@@ -320,13 +328,15 @@ def test_typed_worker_error_is_terminal_and_replays_after_service_recreation(
         worker_result=worker_result,
     )
 
-    gateway = _worker_gateway()
+    versions_now = 0.0
+    monkeypatch.setattr(simulation_entrypoint, "monotonic", lambda: versions_now)
+    gateway = _worker_gateway(monkeypatch, worker)
     backend = InMemoryCacheBackend()
     namespace = CacheNamespace("test", "typed-year-worker-polling")
     stack = _install_economy_stack(monkeypatch, gateway, backend, namespace)
     app = _economy_app()
 
-    with httpx.Client(transport=httpx.MockTransport(worker)) as gateway.client:
+    with gateway.client:
         setup = _setup_options(stack.service, budget_window=budget_window)
         if budget_window:
             cache_key = stack.service._build_budget_window_cache_key(setup)
@@ -372,6 +382,7 @@ def test_typed_worker_error_is_terminal_and_replays_after_service_recreation(
             # Preserve the existing retry policy: only a newly resolved worker
             # creates a fresh canonical cache identity and permits submission.
             worker.app_name = "replacement-worker"
+            versions_now += simulation_entrypoint.VERSIONS_MAP_TTL_SECONDS
             monkeypatch.setattr(
                 stack.service,
                 "_get_policy_jsons",
@@ -410,13 +421,13 @@ def test_a_dataset_year_error_returns_400_and_replays_from_storage(
         worker_result=None,
     )
 
-    gateway = _worker_gateway()
+    gateway = _worker_gateway(monkeypatch, worker)
     backend = InMemoryCacheBackend()
     namespace = CacheNamespace("test", "dataset-year-worker-polling")
     stack = _install_economy_stack(monkeypatch, gateway, backend, namespace)
     app = _economy_app()
 
-    with httpx.Client(transport=httpx.MockTransport(worker)) as gateway.client:
+    with gateway.client:
         setup = _setup_options(stack.service, budget_window=budget_window)
         if budget_window:
             cache_key = stack.service._build_budget_window_cache_key(setup)
@@ -474,7 +485,7 @@ def test_an_uncertifiable_stored_result_becomes_terminal_instead_of_repeating(
     _patch_spm_release(monkeypatch)
     job_id = "uncertifiable-stored-result"
 
-    gateway = _worker_gateway()
+    gateway = _worker_gateway(monkeypatch, _versions_only_worker)
     backend = InMemoryCacheBackend()
     namespace = CacheNamespace("test", "uncertifiable-stored-result")
     stack = _install_economy_stack(monkeypatch, gateway, backend, namespace)
@@ -482,8 +493,7 @@ def test_an_uncertifiable_stored_result_becomes_terminal_instead_of_repeating(
 
     # A stored payload whose reform receipt covers the wrong year: a success
     # this build cannot certify, exactly as a worker defect would leave it.
-    transport = httpx.MockTransport(_versions_only_worker)
-    with httpx.Client(transport=transport) as gateway.client:
+    with gateway.client:
         setup = _setup_options(stack.service, budget_window=budget_window)
         if budget_window:
             cache_key = stack.service._build_budget_window_cache_key(setup)
