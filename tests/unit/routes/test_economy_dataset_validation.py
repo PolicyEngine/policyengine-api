@@ -172,7 +172,7 @@ def test_economy_route_relays_submission_time_for_workers_without_stages(
 
 
 @patch("policyengine_api.routes.economy_routes.economy_service.get_economic_impact")
-def test_economy_route_relays_runtime_estimates_while_computing(
+def test_economy_route_relays_expected_and_elapsed_times_while_computing(
     mock_get_economic_impact,
 ):
     mock_result = Mock()

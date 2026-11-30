@@ -1162,7 +1162,7 @@ class TestSimulationAPIModal:
             assert execution.run_progress is None
 
         @pytest.mark.usefixtures("mock_modal_logger")
-        def test__given_running_job_with_runtime_estimates__then_reads_them(
+        def test__given_running_job_with_expected_and_elapsed_times__then_reads_them(
             self,
             mock_httpx_client,
         ):
