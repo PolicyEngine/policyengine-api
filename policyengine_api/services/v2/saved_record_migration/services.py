@@ -234,8 +234,8 @@ class V2SavedRecordMigrationService:
         run doesn't need one. Copies bind to the catalog of
         ``running_policyengine_version``, the running .py version's.
         """
-        self._database = database
-        self._v1_database = v1_database
+        self._database_session = database
+        self._v1_database_session = v1_database
         self._report_submitter = report_submitter
         self._running_policyengine_version = running_policyengine_version
         self._region_references = region_references
@@ -274,7 +274,7 @@ class V2SavedRecordMigrationService:
         It writes nothing and starts no run. ``user_ids`` keeps it to those
         owners' saved reports.
         """
-        with self._database.read() as session:
+        with self._database_session.read() as session:
             runs = read_migrated_economy_report_runs(
                 session, country_ids=country_ids, user_ids=user_ids, limit=size
             )
@@ -284,7 +284,7 @@ class V2SavedRecordMigrationService:
             }
         comparisons = []
         for run in runs:
-            with self._v1_database.read() as session:
+            with self._v1_database_session.read() as session:
                 v1_result = read_v1_report_result(
                     session, country_id=run.country_id, report_id=run.legacy_report_id
                 )
@@ -343,7 +343,7 @@ class V2SavedRecordMigrationService:
         countries = options.country_ids
         users = options.user_ids
         pending: list[PendingSavedRecord] = []
-        with self._database.read() as session:
+        with self._database_session.read() as session:
             if SavedRecordKind.SAVED_REFORM in options.kinds:
                 pending.extend(
                     pending_saved_reform(row)
@@ -393,7 +393,11 @@ class V2SavedRecordMigrationService:
 
     def _session(self, options: MigrationOptions) -> AbstractContextManager[Session]:
         """Open a transaction that commits for a run, or a read for a dry run."""
-        return self._database.transaction() if options.apply else self._database.read()
+        return (
+            self._database_session.transaction()
+            if options.apply
+            else self._database_session.read()
+        )
 
     # Saved reforms.
 
@@ -467,7 +471,7 @@ class V2SavedRecordMigrationService:
     # Policies.
 
     def _v1_policy(self, country_id: str, policy_id: int) -> LegacyPolicySnapshot:
-        with self._v1_database.read() as session:
+        with self._v1_database_session.read() as session:
             try:
                 snapshot = read_v1_policy_snapshot(
                     session, country_id=country_id, policy_id=policy_id
@@ -485,7 +489,7 @@ class V2SavedRecordMigrationService:
     def _v1_household(
         self, country_id: str, household_id: int
     ) -> LegacyHouseholdSnapshot:
-        with self._v1_database.read() as session:
+        with self._v1_database_session.read() as session:
             try:
                 snapshot = read_v1_household_snapshot(
                     session, country_id=country_id, household_id=household_id
@@ -533,7 +537,7 @@ class V2SavedRecordMigrationService:
         LegacyHouseholdSnapshot | None,
     ]:
         """Read the API v1 report's definition, its policies and its household."""
-        with self._v1_database.read() as session:
+        with self._v1_database_session.read() as session:
             report = read_v1_report(
                 session, country_id=record.country_id, report_id=record.legacy_id
             )
@@ -591,7 +595,7 @@ class V2SavedRecordMigrationService:
         return self._references_by_country[country_id]
 
     def _point_saved_report(self, record: PendingSavedRecord, report_id: UUID) -> None:
-        with self._database.transaction() as session:
+        with self._database_session.transaction() as session:
             if not set_saved_report_report(
                 session,
                 row_id=record.row_id,

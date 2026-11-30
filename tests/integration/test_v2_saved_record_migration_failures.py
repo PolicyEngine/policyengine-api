@@ -35,6 +35,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     PolicySide,
     RowOutcome,
 )
+from tests.fixtures.database_sessions import v2_read_only_role_sessions
 from tests.integration.saved_record_migration_support import (
     BASELINE_MISSING_REPORT,
     CTC_REFORM,
@@ -54,7 +55,6 @@ from tests.integration.saved_record_migration_support import (
     migration_service,
     policy_mapping,
     policy_values,
-    read_only_sessions,
     result_of,
     runtime_role_sessions,
     save_row,
@@ -88,6 +88,17 @@ def stored_rows(
     v2_owner_sessions: sessionmaker[Session],
 ) -> Iterator[ApiV2Rows]:
     yield from stored_rows_in(v1_sessions, v2_owner_sessions)
+
+
+@pytest.fixture
+def read_only_runtime_sessions(
+    disposable_v2_database_url: str, managed_v2_roles: ManagedV2Roles
+) -> Iterator[sessionmaker[Session]]:
+    """Yield the runtime role's sessions, every transaction READ ONLY."""
+    with v2_read_only_role_sessions(
+        disposable_v2_database_url, managed_v2_roles.runtime
+    ) as sessions:
+        yield sessions
 
 
 # Review round 1.
@@ -451,7 +462,11 @@ def test_an_unexpected_report_error_is_met_once_for_all_its_saved_reports(
 
 
 def test_a_read_only_dry_run_of_the_second_mode_predicts_the_real_run(
-    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+    runtime_sessions,
+    v1_sessions,
+    v2_owner_sessions,
+    stored_rows,
+    read_only_runtime_sessions,
 ) -> None:
     for legacy_report_id, budget_window_years in (
         (HOUSEHOLD_REPORT, None),
@@ -475,7 +490,7 @@ def test_a_read_only_dry_run_of_the_second_mode_predicts_the_real_run(
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
     read_only_service = migration_service(
-        read_only_sessions(runtime_sessions), v1_sessions, simulation_service
+        read_only_runtime_sessions, v1_sessions, simulation_service
     )
 
     dry_run = migrate(

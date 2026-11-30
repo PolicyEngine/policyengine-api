@@ -137,6 +137,27 @@ def v2_role_sessions(database_url: str, role: str) -> Iterator[sessionmaker[Sess
 
 
 @contextmanager
+def v2_read_only_role_sessions(
+    database_url: str, role: str
+) -> Iterator[sessionmaker[Session]]:
+    """Yield ``v2_role_sessions``' factories with every transaction READ ONLY.
+
+    PostgreSQL refuses any write in them, as it does in the sessions a
+    command opens with ``unpooled_v2_read_only_sessions``.
+    """
+    engine = create_engine(
+        database_url,
+        poolclass=NullPool,
+        connect_args={"options": f"-c role={_plain_role_name(role)}"},
+        execution_options={"postgresql_readonly": True},
+    )
+    try:
+        yield build_v2_session_factory(engine)
+    finally:
+        engine.dispose()
+
+
+@contextmanager
 def v1_sessions(database_url: str) -> Iterator[sessionmaker[OrmSession]]:
     """Yield API v1's Session factories for the disposable MySQL database."""
     engine = create_engine(database_url, poolclass=NullPool)

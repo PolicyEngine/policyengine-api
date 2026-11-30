@@ -23,7 +23,6 @@ from policyengine_api.data.v1_models import Policy as V1Policy
 from policyengine_api.data.v1_models import ReportOutput as V1ReportOutput
 from policyengine_api.data.v1_models import ReportOutputRun as V1ReportOutputRun
 from policyengine_api.data.v1_models import Simulation as V1Simulation
-from policyengine_api.data.v2.database import build_v2_session_factory
 from policyengine_api.data.v2.models import (
     Dynamic,
     DynamicParameter,
@@ -437,16 +436,6 @@ def migration_service(
         report_submitter=simulation_service,
         running_policyengine_version=RUNNING_VERSION,
     )
-
-
-def read_only_sessions(sessions: sessionmaker[Session]) -> sessionmaker[Session]:
-    """Return the same role's sessions with every transaction READ ONLY.
-
-    The command opens a dry run's sessions this way, so PostgreSQL refuses
-    any write it tried.
-    """
-    engine = sessions.kw["bind"]
-    return build_v2_session_factory(engine.execution_options(postgresql_readonly=True))
 
 
 def simulation_service_for(
