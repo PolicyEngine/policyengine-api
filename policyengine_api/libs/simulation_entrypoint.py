@@ -111,8 +111,10 @@ class SimulationRunProgress(BaseModel):
     """Stage fields, expected and elapsed times of a running Simulation Entrypoint job.
 
     The entrypoint adds these optional fields to ``GET /jobs/{job_id}`` for
-    jobs on workers that report stages (policyengine-sim-api#781). The API
-    relays them while an economy run is computing. ``stage`` stays a string:
+    jobs on workers that report stages: the stage fields since
+    policyengine-sim-api#781, the expected and elapsed times since the gateway
+    stores a progress plan per job. The API relays them while an economy run
+    is computing. ``stage`` stays a string:
     later entrypoint versions may add stages, and clients must accept them.
 
     The elapsed times (``ELAPSED_TIME_FIELD_NAMES``) come on every running
