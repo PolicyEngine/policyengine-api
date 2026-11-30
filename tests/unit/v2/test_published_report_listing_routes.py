@@ -177,3 +177,20 @@ def test_openapi_documents_the_listing_without_security() -> None:
     assert {
         parameter["name"]: parameter["required"] for parameter in listing["parameters"]
     } == {"country_id": True, "offset": False, "limit": False}
+
+
+def test_a_country_with_no_published_reports_lists_none() -> None:
+    publications = RecordingService(
+        PublishedReportPage(items=(), offset=0, limit=100, has_more=False)
+    )
+    client, _user_types = _public_client(publications)
+
+    response = client.get(f"{LISTING_PATH}?country_id=uk")
+
+    assert response.status_code == 200
+    assert response.json()["result"] == {
+        "items": [],
+        "offset": 0,
+        "limit": 100,
+        "has_more": False,
+    }

@@ -663,3 +663,13 @@ def test_the_answers_of_the_page_writes_name_the_card_image(
 
     assert response.status_code in {200, 201}
     assert response.json()["result"]["item"]["image"] == EXPECTED_IMAGE
+
+
+def test_the_public_read_of_a_page_without_a_card_image_gives_null() -> None:
+    publications = RecordingService(replace(_published_report(), image=None))
+    client, _user_types = _public_client(publications)
+
+    response = client.get(f"{PUBLIC_PATH}?country_id=us")
+
+    assert response.status_code == 200
+    assert response.json()["result"]["item"]["image"] is None
