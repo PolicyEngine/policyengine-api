@@ -28,6 +28,7 @@ from pydantic import (
 
 from policyengine_api.data.v2.models.published_reports import (
     MAXIMUM_PUBLISHED_SUMMARY_LENGTH,
+    PublishedImageMediaType,
 )
 from policyengine_api.query_parameters import ResourceId
 
@@ -266,6 +267,14 @@ class PublishedImageUpload:
 
 
 @dataclass(frozen=True)
+class PublishedImageSummaryRow:
+    """A card image's type and SHA-256 as the database holds them, without its bytes."""
+
+    media_type: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class PublishedImageSummary:
     """A published report's card image as its reads name it: its type and SHA-256.
 
@@ -273,7 +282,7 @@ class PublishedImageSummary:
     the image's ETag.
     """
 
-    media_type: str
+    media_type: PublishedImageMediaType
     sha256: str
 
 
@@ -285,7 +294,7 @@ class PublishedImageRead:
     stored, which is also when its page last changed.
     """
 
-    media_type: str
+    media_type: PublishedImageMediaType
     sha256: str
     size_bytes: int
     updated_at: datetime
@@ -295,7 +304,7 @@ class PublishedImageRead:
 class PublishedImageFile:
     """A published report's card image as anyone reads it, with its bytes."""
 
-    media_type: str
+    media_type: PublishedImageMediaType
     sha256: str
     data: bytes
 

@@ -8,11 +8,12 @@ its first bytes, which must agree with the media type its upload declares.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from policyengine_api.data.v2.models import ReportRunStatus
 from policyengine_api.data.v2.models.published_reports import (
     MAXIMUM_PUBLISHED_IMAGE_BYTES,
+    PublishedImageMediaType,
 )
 from policyengine_api.services.v2.associations.validators import (
     AssociationConflictError,
@@ -26,14 +27,17 @@ if TYPE_CHECKING:
 
     from policyengine_api.data.v2.models import (
         PublishedReport,
-        PublishedReportImage,
         Report,
         UserReportAssociation,
     )
     from policyengine_api.services.v2.published_reports.types import (
         PublicationVersionRead,
+        PublishedImageSummaryRow,
         PublishedImageUpload,
     )
+
+# A card image as a read returns it: its type and SHA-256, or with its bytes.
+ImageT = TypeVar("ImageT")
 
 # The first bytes of each card image type: a PNG's eight-byte signature, a
 # JPEG's start-of-image marker and the first byte of its next marker, and a
@@ -233,7 +237,7 @@ def require_readable_version(
     raise PublishedVersionNotFoundError(msg)
 
 
-def image_media_type(data: bytes) -> str | None:
+def image_media_type(data: bytes) -> PublishedImageMediaType | None:
     """Return the card image type ``data``'s first bytes show, or None.
 
     PNG, JPEG and WebP are the only types; anything else, SVG among them,
@@ -255,7 +259,7 @@ def declared_media_type(content_type: str | None) -> str | None:
     return content_type.split(";", 1)[0].strip().lower() or None
 
 
-def require_card_image(image: PublishedImageUpload) -> str:
+def require_card_image(image: PublishedImageUpload) -> PublishedImageMediaType:
     """Return an uploaded card image's media type, as its first bytes show it.
 
     Raise PublishedImageTooLargeError above 1 MiB, and
@@ -276,9 +280,9 @@ def require_card_image(image: PublishedImageUpload) -> str:
 
 
 def require_publication_image(
-    image: PublishedReportImage | None, *, user_report_id: UUID
-) -> PublishedReportImage:
-    """Return the published report's card image, or raise not found."""
+    image: PublishedImageSummaryRow | None, *, user_report_id: UUID
+) -> PublishedImageSummaryRow:
+    """Return the published report's card image, or raise not found for its owner."""
     if image is None:
         msg = f"Published report {user_report_id} has no card image"
         raise PublicationImageNotFoundError(msg)
@@ -286,8 +290,8 @@ def require_publication_image(
 
 
 def require_published_image(
-    image: PublishedReportImage | None, *, user_report_id: UUID, country_id: str
-) -> PublishedReportImage:
+    image: ImageT | None, *, user_report_id: UUID, country_id: str
+) -> ImageT:
     """Return a published report's card image, or raise not found for anyone."""
     if image is None:
         msg = f"No published report {user_report_id} in {country_id} has a card image"

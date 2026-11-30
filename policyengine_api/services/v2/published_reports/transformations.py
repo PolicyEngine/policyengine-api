@@ -9,6 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from policyengine_api.data.v2.models.published_reports import (
+    PublishedImageMediaType,
+)
 from policyengine_api.services.v2.published_reports.types import (
     ContentBlock,
     MarkdownBlock,
@@ -18,6 +21,7 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedImageFile,
     PublishedImageRead,
     PublishedImageSummary,
+    PublishedImageSummaryRow,
     PublishedReportCardRead,
     PublishedReportPage,
     PublishedReportRead,
@@ -50,6 +54,10 @@ if TYPE_CHECKING:
 
 # Stored content is written from checked blocks; reading it back types it.
 _STORED_CONTENT = TypeAdapter(list[ContentBlock])
+# The database checks a stored card image's type; reading it back types it.
+_STORED_MEDIA_TYPE: TypeAdapter[PublishedImageMediaType] = TypeAdapter(
+    PublishedImageMediaType
+)
 
 
 def stored_content(stored: list[dict[str, Any]]) -> list[MarkdownBlock | OutputBlock]:
@@ -148,30 +156,43 @@ def image_digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def published_image_summary(
-    stored: tuple[str, str] | None,
-) -> PublishedImageSummary | None:
+def _stored_media_type(media_type: str) -> PublishedImageMediaType:
+    """Return a stored card image type, which the database holds to the three."""
+    return _STORED_MEDIA_TYPE.validate_python(media_type)
+
+
+def published_image_summary(stored: PublishedImageSummaryRow) -> PublishedImageSummary:
     """Return a card image's stored type and SHA-256 as the reads name it."""
-    if stored is None:
-        return None
-    media_type, sha256 = stored
-    return PublishedImageSummary(media_type=media_type, sha256=sha256)
+    return PublishedImageSummary(
+        media_type=_stored_media_type(stored.media_type), sha256=stored.sha256
+    )
 
 
-def published_image_read(image: PublishedReportImage) -> PublishedImageRead:
-    """Return a stored card image as its author's upload is answered."""
+def page_image_summary(
+    stored: PublishedImageSummaryRow | None,
+) -> PublishedImageSummary | None:
+    """Return a page's card image as the reads name it, or None without one."""
+    return None if stored is None else published_image_summary(stored)
+
+
+def published_image_read(
+    image: PublishedImageFile, *, updated_at: datetime
+) -> PublishedImageRead:
+    """Return the card image an author stored as their upload is answered."""
     return PublishedImageRead(
         media_type=image.media_type,
         sha256=image.sha256,
         size_bytes=len(image.data),
-        updated_at=_aware(image.updated_at),
+        updated_at=updated_at,
     )
 
 
 def published_image_file(image: PublishedReportImage) -> PublishedImageFile:
     """Return a stored card image as anyone reads it."""
     return PublishedImageFile(
-        media_type=image.media_type, sha256=image.sha256, data=image.data
+        media_type=_stored_media_type(image.media_type),
+        sha256=image.sha256,
+        data=image.data,
     )
 
 
@@ -241,10 +262,12 @@ def published_report_page(
                 author_ids=row.author_ids,
                 tags=row.tags,
                 report_data_last_modified=_aware(row.report_data_last_modified),
-                image=published_image_summary(
+                image=page_image_summary(
                     None
                     if row.image_media_type is None or row.image_sha256 is None
-                    else (row.image_media_type, row.image_sha256)
+                    else PublishedImageSummaryRow(
+                        media_type=row.image_media_type, sha256=row.image_sha256
+                    )
                 ),
             )
             for row in rows[:limit]

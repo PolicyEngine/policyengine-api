@@ -9,7 +9,7 @@ shows. API v1 writes all three tables; nothing else reads them.
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -27,7 +27,10 @@ MAXIMUM_PUBLISHED_SUMMARY_LENGTH = 300
 # The largest card image a page may have, in bytes: 1 MiB.
 MAXIMUM_PUBLISHED_IMAGE_BYTES = 1024 * 1024
 # The card image's media types. SVG is never one: it can carry scripts.
-PUBLISHED_IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/webp")
+PublishedImageMediaType = Literal["image/png", "image/jpeg", "image/webp"]
+PUBLISHED_IMAGE_MEDIA_TYPES: tuple[PublishedImageMediaType, ...] = get_args(
+    PublishedImageMediaType
+)
 
 
 def _jsonb_type() -> sa.types.TypeEngine[Any]:
@@ -137,7 +140,7 @@ class PublishedReportImage(SQLModel, table=True):
     page deletes it. ``data`` is the image's bytes, at most 1 MiB;
     ``media_type`` is ``image/png``, ``image/jpeg`` or ``image/webp``; and
     ``sha256`` is the SHA-256 of ``data`` in lower-case hexadecimal, which
-    names that image's bytes in the image's URL and caching headers.
+    the image's reads name and its response gives as its ETag.
     """
 
     __tablename__ = "published_report_images"

@@ -13,6 +13,8 @@ from policyengine_api.data.v2.models import (
 )
 
 if TYPE_CHECKING:
+    from uuid import UUID
+
     from sqlmodel import Session
 
     from policyengine_api.data.v2.models import PublishedReport
@@ -38,7 +40,10 @@ def delete_publication(session: Session, publication: PublishedReport) -> None:
     session.flush()
 
 
-def delete_publication_image(session: Session, image: PublishedReportImage) -> None:
-    """Delete the published report's card image."""
-    session.delete(image)
-    session.flush()
+def delete_publication_image(session: Session, *, user_report_id: UUID) -> None:
+    """Delete the published report's card image by its key, without reading it."""
+    session.execute(
+        delete(PublishedReportImage).where(
+            col(PublishedReportImage.user_report_id) == user_report_id
+        )
+    )

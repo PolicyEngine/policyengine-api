@@ -684,9 +684,12 @@ report the saved report names. Every route takes `country_id`.
   owner's account deletes it. The owner's read and the public read give
   `image`: its `media_type` and `sha256`, or null. The image read's ETag is
   the SHA-256, `Cache-Control` is `public, max-age=300`, a matching
-  `If-None-Match` gets 304, and `X-Content-Type-Options: nosniff` and
+  `If-None-Match` gets 304 without the image's bytes being read, and
+  `X-Content-Type-Options: nosniff` and
   `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
-  from treating it as anything but an image.
+  from treating it as anything but an image. Images are sent without gzip,
+  since PNG, JPEG and WebP are compressed already; replacing or removing an
+  image doesn't read the stored bytes either.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
   row, and a page's edit, move and withdrawal, and its card image's upload
   and removal, lock the page's, so each waits for another write of the same

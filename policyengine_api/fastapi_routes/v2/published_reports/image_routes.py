@@ -13,7 +13,6 @@ anything but an image or running anything in it.
 # No postponed annotations: FastAPI resolves each route's dependency
 # annotations at runtime, and the author check is a dependency local to the
 # router builder.
-from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -26,14 +25,7 @@ from policyengine_api.data.v2.models.published_reports import (
     PUBLISHED_IMAGE_MEDIA_TYPES,
 )
 from policyengine_api.data.v2.settings import V2ConfigurationError
-from policyengine_api.fastapi_routes.dependencies import (
-    NativeRouteDependencies,
-    V2PublishedReportResourceService,
-    V2UserTypeResourceService,
-    _default_v2_published_report_service_factory,
-    _default_v2_user_type_service_factory,
-)
-from policyengine_api.fastapi_routes.query_parameters import query_dependency
+from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorMapping,
     V2ErrorResponse,
@@ -47,6 +39,11 @@ from policyengine_api.fastapi_routes.v2.published_reports.response_models import
     PublicationImageDetailResult,
     PublicationImageItem,
 )
+from policyengine_api.fastapi_routes.v2.published_reports.service_support import (
+    CountryQueryDependency,
+    published_report_service_factory,
+    user_type_service_factory,
+)
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
     simulation_resource_operation,
 )
@@ -58,7 +55,6 @@ from policyengine_api.fastapi_routes.v2.user_resources_support import (
 from policyengine_api.fastapi_routes.v2.user_type_support import (
     minimum_user_type_dependency,
 )
-from policyengine_api.query_parameters import CountryQuery
 from policyengine_api.services.v2.identity.types import AccountPrincipal
 from policyengine_api.services.v2.published_reports.types import (
     PublishedImageUpload,
@@ -88,6 +84,10 @@ _IMAGE_CONTENT: dict[str, Any] = {
 }
 _OWNER_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     401: USER_RESOURCE_ERROR_RESPONSES[401],
+    413: {
+        "model": V2ErrorResponse,
+        "description": "The request body is larger than 1 MiB.",
+    },
     403: {
         "model": V2ErrorResponse,
         "description": (
@@ -131,7 +131,7 @@ _REMOVAL_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         ),
     },
 }
-_CACHE_HEADERS: dict[str, Any] = {
+_IMAGE_RESPONSE_HEADERS: dict[str, Any] = {
     "ETag": {
         "description": "The image's SHA-256 in lower-case hexadecimal, quoted.",
         "schema": {"type": "string"},
@@ -140,18 +140,36 @@ _CACHE_HEADERS: dict[str, Any] = {
         "description": "public, max-age=300.",
         "schema": {"type": "string"},
     },
+    "Vary": {
+        "description": (
+            "Origin, Accept-Encoding: caches keep responses apart by origin "
+            "and by the encoding a reader accepts."
+        ),
+        "schema": {"type": "string"},
+    },
+    "X-Content-Type-Options": {
+        "description": "nosniff: a browser never takes the image for another type.",
+        "schema": {"type": "string"},
+    },
+    "Content-Security-Policy": {
+        "description": (
+            "default-src 'none'; sandbox: an image opened directly loads and "
+            "runs nothing."
+        ),
+        "schema": {"type": "string"},
+    },
 }
 _PUBLIC_IMAGE_RESPONSES: dict[int | str, dict[str, Any]] = {
     200: {
         "content": _IMAGE_CONTENT,
         "description": "The card image, as its author uploaded it.",
-        "headers": _CACHE_HEADERS,
+        "headers": _IMAGE_RESPONSE_HEADERS,
     },
     304: {
         "description": (
             "Not modified: If-None-Match names the current ETag. No body is sent."
         ),
-        "headers": _CACHE_HEADERS,
+        "headers": _IMAGE_RESPONSE_HEADERS,
     },
     404: {
         "model": V2ErrorResponse,
@@ -182,10 +200,6 @@ _PUBLIC_IMAGE_ERROR_MAPPINGS = (
     ),
 )
 
-CountryQueryDependency = Annotated[
-    CountryQuery, Depends(query_dependency(CountryQuery))
-]
-
 
 async def uploaded_image(request: Request) -> PublishedImageUpload:
     """Return the request's raw body and declared Content-Type as an upload."""
@@ -193,22 +207,6 @@ async def uploaded_image(request: Request) -> PublishedImageUpload:
         declared_media_type=request.headers.get("content-type"),
         data=await request.body(),
     )
-
-
-def _service_factory(
-    dependencies: NativeRouteDependencies,
-) -> Callable[[], V2PublishedReportResourceService]:
-    if dependencies.v2_published_report_service_factory is not None:
-        return dependencies.v2_published_report_service_factory
-    return _default_v2_published_report_service_factory
-
-
-def _user_type_service_factory(
-    dependencies: NativeRouteDependencies,
-) -> Callable[[], V2UserTypeResourceService]:
-    if dependencies.v2_user_type_service_factory is not None:
-        return dependencies.v2_user_type_service_factory
-    return _default_v2_user_type_service_factory
 
 
 def build_v2_publication_image_router(
@@ -221,7 +219,7 @@ def build_v2_publication_image_router(
     """
     require_user = dependencies.require_user
     require_author = minimum_user_type_dependency(
-        require_user, _user_type_service_factory(dependencies), UserType.AUTHOR
+        require_user, user_type_service_factory(dependencies), UserType.AUTHOR
     )
     router = APIRouter(
         prefix="/v2",
@@ -232,7 +230,7 @@ def build_v2_publication_image_router(
             Depends(require_author),
         ],
     )
-    service_factory = _service_factory(dependencies)
+    service_factory = published_report_service_factory(dependencies)
     path = "/user-reports/{association_id}/publication/image"
 
     @router.put(
@@ -318,7 +316,7 @@ def build_v2_published_report_image_router(
 ) -> APIRouter:
     """Build the credential-free read of a published report's card image."""
     router = APIRouter(prefix="/v2")
-    service_factory = _service_factory(dependencies)
+    service_factory = published_report_service_factory(dependencies)
 
     @router.get(
         "/published-reports/{user_report_id}/image",
@@ -341,14 +339,24 @@ def build_v2_published_report_image_router(
         request: Request,
     ) -> Response:
         def read() -> Response:
-            image = service_factory().get_published_report_image(
+            service = service_factory()
+            held = service.get_published_report_image_summary(
                 country_id=query.country_id, user_report_id=user_report_id
             )
-            headers = _image_headers(image.sha256)
-            if names_entity_tag(request.headers.get("if-none-match"), headers["ETag"]):
-                return Response(status_code=304, headers=headers)
+            held_headers = _image_headers(held.sha256)
+            if names_entity_tag(
+                request.headers.get("if-none-match"), held_headers["ETag"]
+            ):
+                return Response(status_code=304, headers=held_headers)
+            # The bytes are read only now; an image replaced since the summary
+            # is answered with its own headers.
+            image = service.get_published_report_image(
+                country_id=query.country_id, user_report_id=user_report_id
+            )
             return Response(
-                content=image.data, media_type=image.media_type, headers=headers
+                content=image.data,
+                media_type=image.media_type,
+                headers=_image_headers(image.sha256),
             )
 
         return simulation_resource_operation(

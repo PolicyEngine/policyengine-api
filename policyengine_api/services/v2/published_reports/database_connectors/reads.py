@@ -17,6 +17,7 @@ from policyengine_api.data.v2.models import (
     UserReportAssociation,
 )
 from policyengine_api.services.v2.published_reports.types import (
+    PublishedImageSummaryRow,
     PublishedReportCardRow,
 )
 
@@ -39,8 +40,8 @@ def lock_publication_row(
 ) -> PublishedReport | None:
     """Return the saved report's published report, locked until the transaction ends.
 
-    An edit, a move and a withdrawal each lock it, so none of them changes a
-    page another has just withdrawn.
+    An edit, a move, a withdrawal and a card image's upload and removal each
+    lock it, so none of them changes a page another has just withdrawn.
     """
     return session.scalar(
         select(PublishedReport)
@@ -146,16 +147,9 @@ def read_budget_window_run_status(
     )
 
 
-def read_publication_image_row(
-    session: Session, *, user_report_id: UUID
-) -> PublishedReportImage | None:
-    """Return the published report's card image, or None."""
-    return session.get(PublishedReportImage, user_report_id)
-
-
 def read_publication_image_summary(
     session: Session, *, user_report_id: UUID
-) -> tuple[str, str] | None:
+) -> PublishedImageSummaryRow | None:
     """Return the published report's card image type and SHA-256, or None.
 
     The image's bytes aren't read.
@@ -165,7 +159,34 @@ def read_publication_image_summary(
             col(PublishedReportImage.media_type), col(PublishedReportImage.sha256)
         ).where(col(PublishedReportImage.user_report_id) == user_report_id)
     ).one_or_none()
-    return None if row is None else (row[0], row[1])
+    return None if row is None else PublishedImageSummaryRow(row[0], row[1])
+
+
+def read_published_image_summary(
+    session: Session, *, country_id: str, user_report_id: UUID
+) -> PublishedImageSummaryRow | None:
+    """Return a published report of the country's card image type and SHA-256.
+
+    None when there is no such published report, or it has no card image.
+    The image's bytes aren't read.
+    """
+    row = session.execute(
+        select(col(PublishedReportImage.media_type), col(PublishedReportImage.sha256))
+        .join(
+            PublishedReport,
+            col(PublishedReport.user_report_id)
+            == col(PublishedReportImage.user_report_id),
+        )
+        .join(
+            UserReportAssociation,
+            col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
+        )
+        .where(
+            col(PublishedReportImage.user_report_id) == user_report_id,
+            col(UserReportAssociation.country_id) == country_id,
+        )
+    ).one_or_none()
+    return None if row is None else PublishedImageSummaryRow(row[0], row[1])
 
 
 def read_published_image_row(

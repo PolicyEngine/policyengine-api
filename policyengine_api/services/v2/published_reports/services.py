@@ -7,14 +7,17 @@ user type; this service requires that the principal owns the saved report,
 in the country, and never provisions a signed-out browser's user. The owner
 edits the page's fields, moves it to another succeeded run of the report as
 a new version, reads it with every version, and withdraws it, which deletes
-it with its versions. A saved report is published at most once, and a page
-shows each run at most once.
+it with its versions and card image. A saved report is published at most
+once, and a page shows each run at most once.
 
 The owner, when author or admin (the route checks the type), uploads the
 page's card image, a PNG, JPEG or WebP of at most 1 MiB, replaces it by
-uploading again, and removes it; each sets the page's last change. The
-owner's and anyone's reads of a page name its card image's type and SHA-256,
-and anyone reads the image itself.
+uploading again, and removes it; each sets the page's last change, and
+withdrawing the page deletes it. The owner's and anyone's reads of a page
+name its card image's type and SHA-256, and anyone reads the image itself,
+or its type and SHA-256 alone, as a reader who may hold it already needs.
+Anyone also lists a country's published reports as the research page's
+cards.
 
 Anyone reads a published report by its saved report's ID, with no
 credential: the page, the saved report's presentation as a shared report
@@ -54,6 +57,7 @@ from policyengine_api.services.v2.published_reports.database_connectors.updates 
 )
 from policyengine_api.services.v2.published_reports.transformations import (
     image_digest,
+    page_image_summary,
     publication_read,
     publication_update_values,
     publication_values,
@@ -192,7 +196,7 @@ def _versions(session: Session, user_report_id: UUID) -> list[PublicationVersion
 
 def _image(session: Session, user_report_id: UUID) -> PublishedImageSummary | None:
     """Return the published report's card image type and SHA-256, or None."""
-    return published_image_summary(
+    return page_image_summary(
         publication_reads.read_publication_image_summary(
             session, user_report_id=user_report_id
         )
@@ -457,7 +461,7 @@ class V2PublishedReportService:
         country_id: str,
         user_report_id: UUID,
     ) -> None:
-        """Delete the principal's published report with its versions.
+        """Delete the principal's published report with its versions and card image.
 
         Raise UserReportNotFoundError when the principal has no such saved
         report in the country, and PublicationNotFoundError when it isn't
@@ -503,22 +507,27 @@ class V2PublishedReportService:
                 data=image.data,
             )
             stored_at = utc_now()
-            stored = publication_reads.read_publication_image_row(
-                session, user_report_id=user_report_id
-            )
-            if stored is None:
-                stored = create_publication_image(
+            if (
+                publication_reads.read_publication_image_summary(
+                    session, user_report_id=user_report_id
+                )
+                is None
+            ):
+                create_publication_image(
                     session,
                     user_report_id=user_report_id,
                     image=checked,
                     stored_at=stored_at,
                 )
             else:
-                stored = update_publication_image(
-                    session, stored, image=checked, updated_at=stored_at
+                update_publication_image(
+                    session,
+                    user_report_id=user_report_id,
+                    image=checked,
+                    updated_at=stored_at,
                 )
             update_publication(session, publication, values={}, updated_at=stored_at)
-            return published_image_read(stored)
+            return published_image_read(checked, updated_at=stored_at)
 
     def remove_publication_image(
         self,
@@ -542,15 +551,13 @@ class V2PublishedReportService:
                 user_report_id=user_report_id,
                 lock=True,
             )
-            delete_publication_image(
-                session,
-                require_publication_image(
-                    publication_reads.read_publication_image_row(
-                        session, user_report_id=user_report_id
-                    ),
-                    user_report_id=user_report_id,
+            require_publication_image(
+                publication_reads.read_publication_image_summary(
+                    session, user_report_id=user_report_id
                 ),
+                user_report_id=user_report_id,
             )
+            delete_publication_image(session, user_report_id=user_report_id)
             update_publication(session, publication, values={}, updated_at=utc_now())
 
     def list_published_reports(
@@ -570,6 +577,26 @@ class V2PublishedReportService:
         return published_report_page(
             rows, country_id=country_id, offset=offset, limit=limit
         )
+
+    def get_published_report_image_summary(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageSummary:
+        """Return a published report's card image type and SHA-256, for anyone.
+
+        The image's bytes aren't read, so a reader who holds the image can be
+        told so cheaply. Raise PublishedImageNotFoundError when the country
+        has no such published report, or it has no card image, and
+        PublishedReportStorageError when the database can't be read.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            stored = require_published_image(
+                publication_reads.read_published_image_summary(
+                    session, country_id=country_id, user_report_id=user_report_id
+                ),
+                user_report_id=user_report_id,
+                country_id=country_id,
+            )
+        return published_image_summary(stored)
 
     def get_published_report_image(
         self, *, country_id: str, user_report_id: UUID

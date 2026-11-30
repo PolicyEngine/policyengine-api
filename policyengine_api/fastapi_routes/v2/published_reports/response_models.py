@@ -8,6 +8,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from policyengine_api.data.v2.models.published_reports import (
+    PublishedImageMediaType,
+)
 from policyengine_api.fastapi_routes.v2.reports.response_models import (
     BudgetWindowReportItem,
     HouseholdReportItem,
@@ -78,7 +81,7 @@ class PublishedImageItem(StrictPublishedReportAPIModel):
     the ETag of ``GET /v2/published-reports/{id}/image``.
     """
 
-    media_type: Literal["image/png", "image/jpeg", "image/webp"]
+    media_type: PublishedImageMediaType
     sha256: str
 
 

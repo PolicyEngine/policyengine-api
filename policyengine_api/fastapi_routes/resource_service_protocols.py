@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         PublicationVersionInput,
         PublishedImageFile,
         PublishedImageRead,
+        PublishedImageSummary,
         PublishedImageUpload,
         PublishedReportPage,
         PublishedReportRead,
@@ -431,6 +432,12 @@ class V2PublishedReportResourceService(Protocol):
         self, *, country_id: str, offset: int, limit: int
     ) -> PublishedReportPage:
         """Return a page of the country's published reports as listing cards."""
+        ...
+
+    def get_published_report_image_summary(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageSummary:
+        """Return a published report's card image type and SHA-256, for anyone."""
         ...
 
     def get_published_report_image(

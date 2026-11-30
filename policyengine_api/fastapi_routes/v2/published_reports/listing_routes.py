@@ -8,18 +8,13 @@ and its card image's type and SHA-256, newest report data first.
 
 # No postponed annotations: FastAPI resolves each route's dependency
 # annotations at runtime.
-from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends
 from starlette.responses import JSONResponse
 
 from policyengine_api.data.v2.settings import V2ConfigurationError
-from policyengine_api.fastapi_routes.dependencies import (
-    NativeRouteDependencies,
-    V2PublishedReportResourceService,
-    _default_v2_published_report_service_factory,
-)
+from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorMapping,
@@ -28,6 +23,9 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
 from policyengine_api.fastapi_routes.v2.published_reports.response_models import (
     PublishedReportPageResponse,
     PublishedReportPageResult,
+)
+from policyengine_api.fastapi_routes.v2.published_reports.service_support import (
+    published_report_service_factory,
 )
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
     simulation_resource_operation,
@@ -65,20 +63,12 @@ PublishedReportCollectionQueryDependency = Annotated[
 ]
 
 
-def _service_factory(
-    dependencies: NativeRouteDependencies,
-) -> Callable[[], V2PublishedReportResourceService]:
-    if dependencies.v2_published_report_service_factory is not None:
-        return dependencies.v2_published_report_service_factory
-    return _default_v2_published_report_service_factory
-
-
 def build_v2_published_report_listing_router(
     dependencies: NativeRouteDependencies,
 ) -> APIRouter:
     """Build the credential-free listing of published reports."""
     router = APIRouter(prefix="/v2", responses=_LISTING_ERROR_RESPONSES)
-    service_factory = _service_factory(dependencies)
+    service_factory = published_report_service_factory(dependencies)
 
     @router.get(
         "/published-reports",
