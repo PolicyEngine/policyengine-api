@@ -8,6 +8,7 @@ credential, by its saved report's ID.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -16,6 +17,9 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from policyengine_api.data.v2.models import UserType
+from policyengine_api.fastapi_routes.v2.user_resources_support import (
+    MAXIMUM_USER_WRITE_REQUEST_BYTES,
+)
 from policyengine_api.migration_flags import infer_route_group
 from policyengine_api.services.v2.published_reports.types import (
     MarkdownBlock,
@@ -367,6 +371,23 @@ def test_a_page_of_the_largest_allowed_size_is_accepted(character: str) -> None:
 
     assert response.status_code == 201
     assert len(publications.calls[0][1]["publication_input"].content) == 100
+
+
+def test_an_edit_larger_than_the_shared_user_write_limit_is_accepted() -> None:
+    """The edit takes its own 16 MiB limit, not the 256 KiB other writes have."""
+    client, publications, _user_types = _client()
+    content = [{"type": "markdown", "markdown": "m" * 20_000}] * 20
+    body = json.dumps({"content": content}).encode()
+    assert len(body) > MAXIMUM_USER_WRITE_REQUEST_BYTES
+
+    response = client.patch(
+        f"{PUBLICATION_PATH}?country_id=us",
+        content=body,
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert response.status_code == 200
+    assert len(publications.calls[0][1]["publication_input"].content) == 20
 
 
 def test_a_body_over_sixteen_mebibytes_is_refused() -> None:

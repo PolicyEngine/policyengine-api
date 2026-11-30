@@ -36,6 +36,7 @@ def test_the_previous_revision_has_no_published_report_tables(
     managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> None:
+    command.upgrade(alembic_v2_config(), "head")
     try:
         command.downgrade(alembic_v2_config(), PREVIOUS_REVISION)
         with v2_owner_sessions() as session:
@@ -50,10 +51,11 @@ def test_the_previous_revision_has_no_published_report_tables(
     finally:
         # The upgrade creates the tables afresh, without the roles' grants.
         command.upgrade(alembic_v2_config(), "head")
-        grant_declared_v2_privileges(
+        regranted = grant_declared_v2_privileges(
             disposable_v2_database_url,
             declared_privileges(managed_v2_roles.deployment_environment),
         )
+    assert regranted.can_apply, (regranted.missing_roles, regranted.missing_tables)
     with v2_owner_sessions() as session:
         inspector = schema_inspector(session)
         upgraded_tables = set(inspector.get_table_names())
