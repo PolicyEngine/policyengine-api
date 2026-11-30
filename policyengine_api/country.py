@@ -389,7 +389,7 @@ class PolicyEngineCountry:
                     "economy": parameter.metadata.get("economy", True),
                     "household": parameter.metadata.get("household", True),
                 }
-            elif isinstance(parameters, ParameterNode):
+            elif isinstance(parameter, ParameterNode):
                 parameter_data[parameter.name] = {
                     "type": "parameterNode",
                     "parameter": parameter.name,

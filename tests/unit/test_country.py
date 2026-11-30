@@ -15,6 +15,7 @@ from policyengine.countries.uk.regions import (
 )
 from policyengine_core.enums import EnumArray
 from policyengine_core.model_api import Enum
+from policyengine_core.parameters import ParameterNode
 
 from policyengine_api.country import (
     COUNTRIES,
@@ -263,6 +264,20 @@ class TestAxisResults:
             "Unable to calculate employment_income for you in 2025; "
             "returned 5 null axis values: calculation failed",
         )
+
+
+def test_build_parameters_skips_unexpected_descendant_types(monkeypatch):
+    parameters = ParameterNode(data={})
+    node = ParameterNode("gov.example", data={})
+    unexpected = SimpleNamespace(name="gov.unexpected", description=None, metadata={})
+    monkeypatch.setattr(parameters, "get_descendants", lambda: iter((node, unexpected)))
+    country = PolicyEngineCountry.__new__(PolicyEngineCountry)
+    country.tax_benefit_system = SimpleNamespace(parameters=parameters)
+
+    result = country.build_parameters()
+
+    assert result[node.name]["type"] == "parameterNode"
+    assert unexpected.name not in result
 
 
 UK_DATASET_DATA_YEAR = 2024
