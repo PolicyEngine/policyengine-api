@@ -87,13 +87,30 @@ class SimulationRunSegments(BaseModel):
     total: int = Field(ge=1)
 
 
+RUNTIME_ESTIMATE_FIELD_NAMES = (
+    "expected_duration_seconds",
+    "expected_duration_p90_seconds",
+    "stage_expected_seconds",
+    "elapsed_seconds",
+    "stage_elapsed_seconds",
+    "estimate_sample_count",
+)
+
+
 class SimulationRunProgress(BaseModel):
-    """Stage fields of a running Simulation Entrypoint job.
+    """Stage fields and runtime estimates of a running Simulation Entrypoint job.
 
     The entrypoint adds these optional fields to ``GET /jobs/{job_id}`` for
     jobs on workers that report stages (policyengine-sim-api#781). The API
     relays them while an economy run is computing. ``stage`` stays a string:
     later entrypoint versions may add stages, and clients must accept them.
+
+    The runtime estimates (``RUNTIME_ESTIMATE_FIELD_NAMES``) come from the
+    job's progress plan and the gateway's clock: the elapsed times on every
+    running poll with stage reporting, the expected durations and sample count
+    only when the plan was measured from production runs. Durations must be
+    finite, since the route writes the body with ``json.dumps``, which would
+    write an infinite value as ``Infinity``, and browsers can't read that.
     """
 
     model_config = ConfigDict(extra="ignore", frozen=True)
@@ -105,14 +122,47 @@ class SimulationRunProgress(BaseModel):
     started_at: AwareDatetime | None = None
     stage_started_at: AwareDatetime | None = None
     segments: SimulationRunSegments | None = None
+    expected_duration_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    expected_duration_p90_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    stage_expected_seconds: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    stage_elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    estimate_sample_count: int | None = Field(default=None, ge=1)
 
     @classmethod
     def from_status(cls, data: dict) -> "SimulationRunProgress | None":
-        """Read the stage fields; never fail a poll because of them."""
+        """Read the stage fields and runtime estimates; never fail a poll.
+
+        The stage fields are read together: if one is invalid, all of them
+        are left out. Each runtime estimate is read on its own, so an invalid
+        one is left out alone, and never takes the stage fields or the other
+        estimates with it.
+        """
+        stage_fields = {
+            field_name: value
+            for field_name, value in data.items()
+            if field_name not in RUNTIME_ESTIMATE_FIELD_NAMES
+        }
         try:
-            run_progress = cls.model_validate(data)
+            run_progress = cls.model_validate(stage_fields)
         except ValidationError:
-            return None
+            run_progress = cls()
+        valid_estimates: dict[str, float | int] = {}
+        for field_name in RUNTIME_ESTIMATE_FIELD_NAMES:
+            if data.get(field_name) is None:
+                continue
+            try:
+                estimate = cls.model_validate({field_name: data[field_name]})
+            except ValidationError:
+                continue
+            valid_estimates[field_name] = getattr(estimate, field_name)
+        run_progress = run_progress.model_copy(update=valid_estimates)
         return run_progress if run_progress.to_dict() else None
 
     def to_dict(self) -> dict:

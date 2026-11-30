@@ -1,0 +1,1 @@
+Annual economy responses also relay the simulation entrypoint's optional runtime estimates while a run is computing: `expected_duration_seconds`, `expected_duration_p90_seconds`, `stage_expected_seconds`, `elapsed_seconds`, `stage_elapsed_seconds` and `estimate_sample_count`. An invalid one is left out on its own, without dropping the stage fields or the other estimates.
