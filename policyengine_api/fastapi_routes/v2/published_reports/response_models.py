@@ -24,6 +24,7 @@ from policyengine_api.query_parameters import CountryId
 if TYPE_CHECKING:
     from policyengine_api.services.v2.published_reports.types import (
         PublicationRead,
+        PublishedImageRead,
         PublishedReportRead,
     )
 
@@ -69,13 +70,41 @@ class PublicationVersionItem(StrictPublishedReportAPIModel):
     published_at: datetime
 
 
+class PublishedImageItem(StrictPublishedReportAPIModel):
+    """A published report's card image: its media type and SHA-256.
+
+    ``sha256`` is the SHA-256 of the image's bytes in lower-case hexadecimal,
+    the ETag of ``GET /v2/published-reports/{id}/image``.
+    """
+
+    media_type: Literal["image/png", "image/jpeg", "image/webp"]
+    sha256: str
+
+
+class PublicationImageItem(PublishedImageItem):
+    """A card image as its author stored it: its type, SHA-256, size and time.
+
+    ``updated_at`` is when it was stored, which is also when its page last
+    changed.
+    """
+
+    size_bytes: int
+    updated_at: datetime
+
+    @classmethod
+    def from_read(cls, read: PublishedImageRead) -> PublicationImageItem:
+        """Build the item from the service's read."""
+        return cls.model_validate(read)
+
+
 class PublicationItem(StrictPublishedReportAPIModel):
     """A published report as its owner reads it, with every version, newest first.
 
     ``user_report_id`` is the saved report's ID, the published report's
     public link. The newest version is the one the page shows.
     ``published_at`` is when it was first published, and ``updated_at`` when
-    any of it last changed.
+    any of it last changed, its card image included. ``image`` names the
+    card image, or is null when the page has none.
     """
 
     user_report_id: UUID
@@ -88,6 +117,7 @@ class PublicationItem(StrictPublishedReportAPIModel):
     versions: list[PublicationVersionItem]
     published_at: datetime
     updated_at: datetime
+    image: PublishedImageItem | None
 
     @classmethod
     def from_read(cls, read: PublicationRead) -> PublicationItem:
@@ -113,7 +143,8 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
     with that version's run, as ``GET /v2/reports/{id}?run_id=`` answers it,
     labelled with the title. ``versions`` lists the versions a reader may
     open, newest first: every version while ``show_past_versions``, else
-    only the newest.
+    only the newest. ``image`` names the page's card image, or is null when
+    it has none.
     """
 
     id: UUID
@@ -133,6 +164,7 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
         ReportItem | HouseholdReportItem | BudgetWindowReportItem,
         Field(discriminator="kind"),
     ]
+    image: PublishedImageItem | None
 
     @classmethod
     def from_read(cls, read: PublishedReportRead) -> PublishedReportItem:
@@ -158,6 +190,11 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
                 "published_at": read.published_at,
                 "updated_at": read.updated_at,
                 "report": report_item(read.report),
+                "image": (
+                    None
+                    if read.image is None
+                    else PublishedImageItem.model_validate(read.image)
+                ),
             }
         )
 
@@ -179,6 +216,12 @@ class PublicationDetailResult(StrictPublishedReportAPIModel):
     item: PublicationItem
 
 
+class PublicationImageDetailResult(StrictPublishedReportAPIModel):
+    """Result holding the stored card image in ``item``."""
+
+    item: PublicationImageItem
+
+
 class PublishedReportDetailResult(StrictPublishedReportAPIModel):
     """Result holding a published report in ``item``."""
 
@@ -195,3 +238,9 @@ class PublishedReportDetailResponse(
     PublishedReportSuccessResponse[PublishedReportDetailResult]
 ):
     """Success response holding a published report."""
+
+
+class PublicationImageDetailResponse(
+    PublishedReportSuccessResponse[PublicationImageDetailResult]
+):
+    """Success response holding the stored card image."""

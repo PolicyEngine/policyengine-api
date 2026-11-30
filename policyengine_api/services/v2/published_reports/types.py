@@ -254,11 +254,59 @@ class PublicationVersionRead:
 
 
 @dataclass(frozen=True)
+class PublishedImageUpload:
+    """A card image as its author sends it: the declared media type and the bytes.
+
+    ``declared_media_type`` is the request's ``Content-Type``, None when it
+    sent none; the bytes decide the image's type, and it must agree.
+    """
+
+    declared_media_type: str | None
+    data: bytes
+
+
+@dataclass(frozen=True)
+class PublishedImageSummary:
+    """A published report's card image as its reads name it: its type and SHA-256.
+
+    ``sha256`` is the SHA-256 of the image's bytes in lower-case hexadecimal,
+    the image's ETag.
+    """
+
+    media_type: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class PublishedImageRead:
+    """A published report's card image as its author stored it.
+
+    ``size_bytes`` is the image's size, and ``updated_at`` when it was
+    stored, which is also when its page last changed.
+    """
+
+    media_type: str
+    sha256: str
+    size_bytes: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class PublishedImageFile:
+    """A published report's card image as anyone reads it, with its bytes."""
+
+    media_type: str
+    sha256: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class PublicationRead:
     """A published report as its owner reads it, with every version, newest first.
 
     ``published_at`` is when it was first published, and ``updated_at`` when
-    any of it last changed.
+    any of it last changed, its card image included. ``image`` names the
+    card image, or is None when the page has none.
     """
 
     user_report_id: UUID
@@ -271,6 +319,7 @@ class PublicationRead:
     versions: tuple[PublicationVersionRead, ...]
     published_at: datetime
     updated_at: datetime
+    image: PublishedImageSummary | None
 
 
 @dataclass(frozen=True)
@@ -305,6 +354,7 @@ class PublishedReportRead:
     the report with that version's run, labelled with the title.
     ``versions`` lists the versions a reader may open, newest first: every
     version while the author shows past versions, else only the newest.
+    ``image`` names the page's card image, or is None when it has none.
     """
 
     id: UUID
@@ -321,6 +371,7 @@ class PublishedReportRead:
     published_at: datetime
     updated_at: datetime
     report: StoredReportRead
+    image: PublishedImageSummary | None
 
 
 class PublishedReportReader(Protocol):

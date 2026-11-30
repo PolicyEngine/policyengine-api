@@ -622,6 +622,9 @@ report the saved report names. Every route takes `country_id`.
 | `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
 | `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its versions. 204. |
 | `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `version_id` to read an earlier version. |
+| `PUT /v2/user-reports/{id}/publication/image` | The owner, author or admin | Uploads the page's card image as the raw body (D6 · 2), replacing any. 200. |
+| `DELETE /v2/user-reports/{id}/publication/image` | The owner, author or admin | Removes the card image. 204, or 404 when there is none. |
+| `GET /v2/published-reports/{id}/image` | Anyone, no credential | The card image. |
 
 - **Runs:** a version names one run: a report run of an economy or household
   report, or a budget-window run of a budget window. It must have succeeded
@@ -660,9 +663,22 @@ report the saved report names. Every route takes `country_id`.
   page's title),
   is refused (409) until the page is withdrawn. A run a page has shown can't
   be deleted.
+- **Card images** (`published_report_images`, D6 · 2): a page has at most
+  one, which the research page's listing card shows. It is a PNG, JPEG or
+  WebP of at most 1 MiB (413 above), recognised by its first bytes, which
+  the request's `Content-Type` must name (415 otherwise); never SVG, which
+  can carry scripts. Uploading or removing it sets the page's `updated_at`,
+  and withdrawing the page, deleting its saved report or deleting the
+  owner's account deletes it. The owner's read and the public read give
+  `image`: its `media_type` and `sha256`, or null. The image read's ETag is
+  the SHA-256, `Cache-Control` is `public, max-age=300`, a matching
+  `If-None-Match` gets 304, and `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
+  from treating it as anything but an image.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
-  row, and a page's edit, move and withdrawal lock the page's, so each waits
-  for another write of the same row to finish.
+  row, and a page's edit, move and withdrawal, and its card image's upload
+  and removal, lock the page's, so each waits for another write of the same
+  row to finish.
 - **Not yet in the export:** `GET /v2/me/export` and admins' saved-items read
   don't include published pages.
 

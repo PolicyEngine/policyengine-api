@@ -10,6 +10,7 @@ from sqlmodel import Session, col
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
     PublishedReport,
+    PublishedReportImage,
     PublishedReportVersion,
     Report,
     ReportRun,
@@ -138,5 +139,49 @@ def read_budget_window_run_status(
         select(col(BudgetWindowRun.status)).where(
             col(BudgetWindowRun.id) == run_id,
             col(BudgetWindowRun.report_id) == report_id,
+        )
+    )
+
+
+def read_publication_image_row(
+    session: Session, *, user_report_id: UUID
+) -> PublishedReportImage | None:
+    """Return the published report's card image, or None."""
+    return session.get(PublishedReportImage, user_report_id)
+
+
+def read_publication_image_summary(
+    session: Session, *, user_report_id: UUID
+) -> tuple[str, str] | None:
+    """Return the published report's card image type and SHA-256, or None.
+
+    The image's bytes aren't read.
+    """
+    row = session.execute(
+        select(
+            col(PublishedReportImage.media_type), col(PublishedReportImage.sha256)
+        ).where(col(PublishedReportImage.user_report_id) == user_report_id)
+    ).one_or_none()
+    return None if row is None else (row[0], row[1])
+
+
+def read_published_image_row(
+    session: Session, *, country_id: str, user_report_id: UUID
+) -> PublishedReportImage | None:
+    """Return the card image of a published report of the country, or None."""
+    return session.scalar(
+        select(PublishedReportImage)
+        .join(
+            PublishedReport,
+            col(PublishedReport.user_report_id)
+            == col(PublishedReportImage.user_report_id),
+        )
+        .join(
+            UserReportAssociation,
+            col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
+        )
+        .where(
+            col(PublishedReportImage.user_report_id) == user_report_id,
+            col(UserReportAssociation.country_id) == country_id,
         )
     )

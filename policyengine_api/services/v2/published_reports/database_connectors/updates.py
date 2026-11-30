@@ -9,7 +9,10 @@ if TYPE_CHECKING:
 
     from sqlmodel import Session
 
-    from policyengine_api.data.v2.models import PublishedReport
+    from policyengine_api.data.v2.models import PublishedReport, PublishedReportImage
+    from policyengine_api.services.v2.published_reports.types import (
+        PublishedImageFile,
+    )
 
 
 def update_publication(
@@ -26,3 +29,20 @@ def update_publication(
     session.add(publication)
     session.flush()
     return publication
+
+
+def update_publication_image(
+    session: Session,
+    stored: PublishedReportImage,
+    *,
+    image: PublishedImageFile,
+    updated_at: datetime,
+) -> PublishedReportImage:
+    """Replace the published report's card image with ``image``, at ``updated_at``."""
+    stored.media_type = image.media_type
+    stored.sha256 = image.sha256
+    stored.data = image.data
+    stored.updated_at = updated_at
+    session.add(stored)
+    session.flush()
+    return stored

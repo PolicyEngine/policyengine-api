@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from policyengine_api.data.v2.models import PublishedReport, PublishedReportVersion
+from policyengine_api.data.v2.models import (
+    PublishedReport,
+    PublishedReportImage,
+    PublishedReportVersion,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -12,7 +16,10 @@ if TYPE_CHECKING:
 
     from sqlmodel import Session
 
-    from policyengine_api.services.v2.published_reports.types import PublishedRun
+    from policyengine_api.services.v2.published_reports.types import (
+        PublishedImageFile,
+        PublishedRun,
+    )
 
 
 def create_publication(
@@ -53,3 +60,24 @@ def create_publication_version(
     session.add(version)
     session.flush()
     return version
+
+
+def create_publication_image(
+    session: Session,
+    *,
+    user_report_id: UUID,
+    image: PublishedImageFile,
+    stored_at: datetime,
+) -> PublishedReportImage:
+    """Insert the published report's card image, stored at ``stored_at``."""
+    stored = PublishedReportImage(
+        user_report_id=user_report_id,
+        media_type=image.media_type,
+        sha256=image.sha256,
+        data=image.data,
+        created_at=stored_at,
+        updated_at=stored_at,
+    )
+    session.add(stored)
+    session.flush()
+    return stored

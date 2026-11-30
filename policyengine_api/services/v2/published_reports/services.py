@@ -10,6 +10,12 @@ a new version, reads it with every version, and withdraws it, which deletes
 it with its versions. A saved report is published at most once, and a page
 shows each run at most once.
 
+The owner, when author or admin (the route checks the type), uploads the
+page's card image, a PNG, JPEG or WebP of at most 1 MiB, replaces it by
+uploading again, and removes it; each sets the page's last change. The
+owner's and anyone's reads of a page name its card image's type and SHA-256,
+and anyone reads the image itself.
+
 Anyone reads a published report by its saved report's ID, with no
 credential: the page, the saved report's presentation as a shared report
 shows it, and the report with the run of its newest version, or of the
@@ -35,32 +41,45 @@ from policyengine_api.services.v2.published_reports.database_connectors import (
 )
 from policyengine_api.services.v2.published_reports.database_connectors.creates import (
     create_publication,
+    create_publication_image,
     create_publication_version,
 )
 from policyengine_api.services.v2.published_reports.database_connectors.deletes import (
     delete_publication,
+    delete_publication_image,
 )
 from policyengine_api.services.v2.published_reports.database_connectors.updates import (
     update_publication,
+    update_publication_image,
 )
 from policyengine_api.services.v2.published_reports.transformations import (
+    image_digest,
     publication_read,
     publication_update_values,
     publication_values,
     publication_version_read,
+    published_image_file,
+    published_image_read,
+    published_image_summary,
     published_report_read,
     published_run,
     published_saved_report_read,
 )
-from policyengine_api.services.v2.published_reports.types import ShownVersions
+from policyengine_api.services.v2.published_reports.types import (
+    PublishedImageFile,
+    ShownVersions,
+)
 from policyengine_api.services.v2.published_reports.validators import (
     PublicationNotFoundError,
     PublishedReportNotFoundError,
     PublishedReportStorageError,
     readable_versions,
+    require_card_image,
     require_new_run,
     require_publication,
+    require_publication_image,
     require_publishable,
+    require_published_image,
     require_published_report,
     require_readable_version,
     require_report_row,
@@ -99,6 +118,9 @@ if TYPE_CHECKING:
         PublicationUpdateInput,
         PublicationVersionInput,
         PublicationVersionRead,
+        PublishedImageRead,
+        PublishedImageSummary,
+        PublishedImageUpload,
         PublishedReportRead,
         PublishedReportReader,
         PublishedRun,
@@ -166,6 +188,15 @@ def _versions(session: Session, user_report_id: UUID) -> list[PublicationVersion
     ]
 
 
+def _image(session: Session, user_report_id: UUID) -> PublishedImageSummary | None:
+    """Return the published report's card image type and SHA-256, or None."""
+    return published_image_summary(
+        publication_reads.read_publication_image_summary(
+            session, user_report_id=user_report_id
+        )
+    )
+
+
 def _succeeded_run(session: Session, *, report_id: UUID, run_id: UUID) -> PublishedRun:
     """Return the report's succeeded run ``run_id``, as a version names it.
 
@@ -227,6 +258,7 @@ class V2PublishedReportService:
                     f"Saved report {publication.user_report_id} is not published"
                 ),
             ),
+            image=_image(session, publication.user_report_id),
         )
 
     def _owned_publication(
@@ -312,6 +344,7 @@ class V2PublishedReportService:
                 publication,
                 country_id=country_id,
                 versions=_versions(session, user_report_id),
+                image=_image(session, user_report_id),
             )
 
     def get_publication(
@@ -438,6 +471,106 @@ class V2PublishedReportService:
             )
             delete_publication(session, publication)
 
+    def put_publication_image(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        image: PublishedImageUpload,
+    ) -> PublishedImageRead:
+        """Store the card image of the principal's published report, replacing any.
+
+        Raise UserReportNotFoundError when the principal has no such saved
+        report in the country, PublicationNotFoundError when it isn't
+        published, PublishedImageTooLargeError above 1 MiB, and
+        UnsupportedPublishedImageError unless the image is a PNG, JPEG or
+        WebP image of the type its upload declares.
+        """
+        with self._database_session.transaction() as session:
+            _association, publication = self._owned_publication(
+                session,
+                principal,
+                country_id=country_id,
+                user_report_id=user_report_id,
+                lock=True,
+            )
+            checked = PublishedImageFile(
+                media_type=require_card_image(image),
+                sha256=image_digest(image.data),
+                data=image.data,
+            )
+            stored_at = utc_now()
+            stored = publication_reads.read_publication_image_row(
+                session, user_report_id=user_report_id
+            )
+            if stored is None:
+                stored = create_publication_image(
+                    session,
+                    user_report_id=user_report_id,
+                    image=checked,
+                    stored_at=stored_at,
+                )
+            else:
+                stored = update_publication_image(
+                    session, stored, image=checked, updated_at=stored_at
+                )
+            update_publication(session, publication, values={}, updated_at=stored_at)
+            return published_image_read(stored)
+
+    def remove_publication_image(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+    ) -> None:
+        """Delete the card image of the principal's published report.
+
+        Raise UserReportNotFoundError when the principal has no such saved
+        report in the country, PublicationNotFoundError when it isn't
+        published, and PublicationImageNotFoundError when it has no card
+        image.
+        """
+        with self._database_session.transaction() as session:
+            _association, publication = self._owned_publication(
+                session,
+                principal,
+                country_id=country_id,
+                user_report_id=user_report_id,
+                lock=True,
+            )
+            delete_publication_image(
+                session,
+                require_publication_image(
+                    publication_reads.read_publication_image_row(
+                        session, user_report_id=user_report_id
+                    ),
+                    user_report_id=user_report_id,
+                ),
+            )
+            update_publication(session, publication, values={}, updated_at=utc_now())
+
+    def get_published_report_image(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageFile:
+        """Return a published report's card image as anyone reads it.
+
+        Raise PublishedImageNotFoundError when the country has no such
+        published report, or it has no card image, and
+        PublishedReportStorageError when the database can't be read.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            return published_image_file(
+                require_published_image(
+                    publication_reads.read_published_image_row(
+                        session, country_id=country_id, user_report_id=user_report_id
+                    ),
+                    user_report_id=user_report_id,
+                    country_id=country_id,
+                )
+            )
+
     def get_published_report(
         self,
         *,
@@ -471,6 +604,7 @@ class V2PublishedReportService:
                         f"No published report {user_report_id} in {country_id}"
                     ),
                 ),
+                image=_image(session, user_report_id),
             )
             baseline_user_policy_id = association.baseline_user_policy_id
             saved_report = published_saved_report_read(

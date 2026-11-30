@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,9 @@ from policyengine_api.services.v2.published_reports.types import (
     OutputBlock,
     PublicationRead,
     PublicationVersionRead,
+    PublishedImageFile,
+    PublishedImageRead,
+    PublishedImageSummary,
     PublishedReportRead,
     PublishedRun,
     PublishedSavedReportRead,
@@ -25,6 +29,7 @@ if TYPE_CHECKING:
 
     from policyengine_api.data.v2.models import (
         PublishedReport,
+        PublishedReportImage,
         PublishedReportVersion,
         ReportRun,
     )
@@ -117,8 +122,9 @@ def publication_read(
     *,
     country_id: str,
     versions: Sequence[PublicationVersionRead],
+    image: PublishedImageSummary | None,
 ) -> PublicationRead:
-    """Return the published report as its owner reads it."""
+    """Return the published report as its owner reads it, naming its card image."""
     return PublicationRead(
         user_report_id=publication.user_report_id,
         country_id=country_id,
@@ -130,6 +136,39 @@ def publication_read(
         versions=tuple(versions),
         published_at=_aware(publication.created_at),
         updated_at=_aware(publication.updated_at),
+        image=image,
+    )
+
+
+def image_digest(data: bytes) -> str:
+    """Return the SHA-256 of an image's bytes in lower-case hexadecimal."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def published_image_summary(
+    stored: tuple[str, str] | None,
+) -> PublishedImageSummary | None:
+    """Return a card image's stored type and SHA-256 as the reads name it."""
+    if stored is None:
+        return None
+    media_type, sha256 = stored
+    return PublishedImageSummary(media_type=media_type, sha256=sha256)
+
+
+def published_image_read(image: PublishedReportImage) -> PublishedImageRead:
+    """Return a stored card image as its author's upload is answered."""
+    return PublishedImageRead(
+        media_type=image.media_type,
+        sha256=image.sha256,
+        size_bytes=len(image.data),
+        updated_at=_aware(image.updated_at),
+    )
+
+
+def published_image_file(image: PublishedReportImage) -> PublishedImageFile:
+    """Return a stored card image as anyone reads it."""
+    return PublishedImageFile(
+        media_type=image.media_type, sha256=image.sha256, data=image.data
     )
 
 
@@ -174,4 +213,5 @@ def published_report_read(
         published_at=page.published_at,
         updated_at=page.updated_at,
         report=replace(report, label=title, description=None),
+        image=page.image,
     )

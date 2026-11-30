@@ -36,3 +36,9 @@ def delete_publication(session: Session, publication: PublishedReport) -> None:
     )
     session.delete(publication)
     session.flush()
+
+
+def delete_publication_image(session: Session, image: PublishedReportImage) -> None:
+    """Delete the published report's card image."""
+    session.delete(image)
+    session.flush()

@@ -1,0 +1,1 @@
+Authors and admins can upload and remove a published report's card image (`PUT` and `DELETE /v2/user-reports/{id}/publication/image`; PNG, JPEG or WebP, at most 1 MiB); anyone reads it at `GET /v2/published-reports/{id}/image`, and a published report's reads name its image's type and SHA-256.

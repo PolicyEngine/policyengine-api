@@ -49,6 +49,9 @@ if TYPE_CHECKING:
         PublicationRead,
         PublicationUpdateInput,
         PublicationVersionInput,
+        PublishedImageFile,
+        PublishedImageRead,
+        PublishedImageUpload,
         PublishedReportRead,
     )
     from policyengine_api.services.v2.simulation_service.types import (
@@ -404,6 +407,29 @@ class V2PublishedReportResourceService(Protocol):
         self, *, country_id: str, user_report_id: UUID, version_id: UUID | None
     ) -> PublishedReportRead:
         """Return a published report as anyone reads it, with no credential."""
+        ...
+
+    def put_publication_image(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        image: PublishedImageUpload,
+    ) -> PublishedImageRead:
+        """Store the card image of the principal's published report, replacing any."""
+        ...
+
+    def remove_publication_image(
+        self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
+    ) -> None:
+        """Delete the card image of the principal's published report."""
+        ...
+
+    def get_published_report_image(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageFile:
+        """Return a published report's card image as anyone reads it."""
         ...
 
 
