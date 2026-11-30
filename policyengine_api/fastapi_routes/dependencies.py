@@ -66,6 +66,7 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
     )
+    from policyengine_api.services.v2.policies.services import V2PolicyService
     from policyengine_api.services.v2.simulation_service.types import (
         SimulationServiceClient,
     )
@@ -168,7 +169,8 @@ def _default_v2_country_service_factory() -> V2CountryResourceService:
     return V2CountryService(CountryDatabaseSession(get_v2_session_factory()))
 
 
-def _default_v2_policy_service_factory() -> V2PolicyResourceService:
+def _default_v2_policy_service() -> V2PolicyService:
+    """Build the policy service on the v2 database, for the running .py version."""
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
     )
@@ -181,6 +183,10 @@ def _default_v2_policy_service_factory() -> V2PolicyResourceService:
         PolicyDatabaseSession(get_v2_session_factory()),
         running_policyengine_version=_running_policyengine_version(),
     )
+
+
+def _default_v2_policy_service_factory() -> V2PolicyResourceService:
+    return _default_v2_policy_service()
 
 
 def _default_v2_dynamic_service_factory() -> V2DynamicResourceService:
@@ -227,10 +233,6 @@ def _default_v2_household_calculation_service_factory() -> (
     from policyengine_api.services.v2.household_calculations.services import (
         V2HouseholdCalculationService,
     )
-    from policyengine_api.services.v2.policies.database_session import (
-        PolicyDatabaseSession,
-    )
-    from policyengine_api.services.v2.policies.services import V2PolicyService
 
     return V2HouseholdCalculationService(
         sources=HouseholdCalculationSources(
@@ -239,10 +241,7 @@ def _default_v2_household_calculation_service_factory() -> (
             # The policy service itself, not the policy routes' protocol: a
             # calculation also checks parameter values given in the request
             # against the running catalog, which no policy route does.
-            policies=V2PolicyService(
-                PolicyDatabaseSession(get_v2_session_factory()),
-                running_policyengine_version=_running_policyengine_version(),
-            ),
+            policies=_default_v2_policy_service(),
             dynamics=_default_v2_dynamic_service_factory(),
         ),
         database_session=HouseholdCalculationDatabaseSession(get_v2_session_factory()),

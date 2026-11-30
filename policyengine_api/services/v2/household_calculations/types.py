@@ -85,7 +85,7 @@ def _omit_spm_default(schema: dict[str, Any]) -> None:
     schema.pop("default", None)
 
 
-class HouseholdCalculationOptions(StrictCalculationModel):
+class HouseholdCalculationInputOptions(StrictCalculationModel):
     """The options a calculation of either household form takes.
 
     ``axes`` vary inputs across points: the axes of one group vary together,
@@ -131,13 +131,13 @@ class HouseholdCalculationOptions(StrictCalculationModel):
         return value
 
 
-class HouseholdCalculationInput(HouseholdCalculationOptions):
+class HouseholdCalculationInput(HouseholdCalculationInputOptions):
     """A stored household to calculate under a stored policy, or current law.
 
     ``dynamic_id`` names a stored dynamic, whose model assumptions apply
     too; none means no assumptions beyond the model's defaults. The
     calculation's year is the household's default year, the year its
-    values name. The options are ``HouseholdCalculationOptions``.
+    values name. The options are ``HouseholdCalculationInputOptions``.
     """
 
     country_id: CountryId
@@ -146,7 +146,7 @@ class HouseholdCalculationInput(HouseholdCalculationOptions):
     dynamic_id: UUID | None = None
 
 
-class InlineHouseholdCalculationInput(HouseholdCalculationOptions):
+class InlineHouseholdCalculationInput(HouseholdCalculationInputOptions):
     """A household given in the request, to calculate under the values given with it.
 
     ``household`` is the situation ``/calculate`` takes, without axes: its
@@ -157,7 +157,7 @@ class InlineHouseholdCalculationInput(HouseholdCalculationOptions):
     without one and of the variables ``add_missing_variables`` adds.
     ``policy`` gives each parameter's values by period, as ``/calculate``'s
     policy does; without it the household is calculated under current law.
-    The options are ``HouseholdCalculationOptions``, as for a stored
+    The options are ``HouseholdCalculationInputOptions``, as for a stored
     household. Neither the household nor the policy is stored.
     """
 

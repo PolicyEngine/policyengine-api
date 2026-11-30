@@ -45,8 +45,9 @@ class HouseholdCalculationYearError(ValueError):
 class HouseholdCalculationInputError(ValueError):
     """A household given in the request breaks a rule of the inline form.
 
-    It gives a value by period, holds its axes inside the household, or has
-    an axis in a period other than the calculation's year.
+    It gives a variable something other than one plain value or plain
+    values by month of the calculation's year, holds its axes inside the
+    household, or has an axis in a period other than that year.
     """
 
 
@@ -111,13 +112,18 @@ def require_default_year(default_year: int | None) -> int:
     return default_year
 
 
-def _keyed_by_months_of(value: dict[str, JsonValue], year: int) -> bool:
-    """Whether every key of ``value`` is a month of ``year``, written YYYY-MM."""
+def _plain_values_by_month_of(value: dict[str, JsonValue], year: int) -> bool:
+    """Whether ``value`` gives months of ``year``, written YYYY-MM, a value each.
+
+    Each month's value is one plain value, not an object by another period.
+    """
     if not value:
         return False
-    for key in value:
+    for key, month_value in value.items():
         month = MONTH_KEY.fullmatch(key)
         if month is None or int(month["year"]) != year:
+            return False
+        if isinstance(month_value, dict):
             return False
     return True
 
@@ -128,14 +134,14 @@ def require_inline_household_values(
     """Raise HouseholdCalculationInputError for a value the inline form doesn't take.
 
     The household is a ``/calculate`` situation without axes. Each variable
-    has one plain value, which is ``year``'s value, or values by month of
-    ``year``, keyed ``YYYY-MM``, which are sent on unchanged. Its axes
-    belong in the request's own ``axes`` field. A value given by any other
-    period (an object keyed otherwise, or by no period) is refused, naming
-    the first such value as ``household.<plural>.<record>.<variable>``. A
-    collection or record that is not an object, and any other value, are
-    left to the simulation service's household contract, which refuses what
-    it cannot read.
+    has one plain value, which is ``year``'s value, or one plain value for
+    each month of ``year`` it names, keyed ``YYYY-MM``, which are sent on
+    unchanged. Its axes belong in the request's own ``axes`` field. Any
+    other object (keyed by another period, by no period, or by months whose
+    values are objects) is refused, naming the first such variable as
+    ``household.<plural>.<record>.<variable>``. A collection or record that
+    is not an object, and any other value, are left to the simulation
+    service's household contract, which refuses what it cannot read.
     """
     if SITUATION_AXES_KEY in household:
         msg = (
@@ -151,13 +157,14 @@ def require_inline_household_values(
             for variable_name, value in record.items():
                 if variable_name == MEMBERS_KEY or not isinstance(value, dict):
                     continue
-                if _keyed_by_months_of(value, year):
+                if _plain_values_by_month_of(value, year):
                     continue
                 location = f"household.{plural}.{record_name}.{variable_name}"
                 msg = (
-                    f"{location} is given by period. An inline household gives "
-                    "each variable one plain value for the request's year, "
-                    f"{year}, or values by month of that year, keyed like "
+                    f"{location} is neither one plain value nor values by month "
+                    f"of {year}. An inline household gives each variable one "
+                    f"plain value for the request's year, {year}, or one plain "
+                    "value for each month of that year it names, keyed like "
                     f"{year}-01."
                 )
                 raise HouseholdCalculationInputError(msg)
