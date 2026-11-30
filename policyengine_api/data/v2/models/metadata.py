@@ -2,11 +2,13 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlmodel import Field, Relationship
+from sqlmodel.sql.sqltypes import AutoString
+from typing_extensions import TypedDict
 
 from policyengine_api.data.v2.models.base import (
     IdentifiedModel,
@@ -36,6 +38,28 @@ class RegionType(StrEnum):
     PLACE = "place"
 
 
+class CatalogEntity(TypedDict):
+    """One entity of a catalog version's ``entities`` column.
+
+    ``is_person`` marks the person entity; each version has exactly one.
+    """
+
+    key: str
+    plural: str
+    is_person: bool
+
+
+class CatalogEnumValue(TypedDict):
+    """One value of a variable's ``enum_values`` column.
+
+    ``value`` is the stored name and ``label`` the label the country package
+    declares, kept as declared (usually a string).
+    """
+
+    value: str
+    label: str | int | float | bool | None
+
+
 class TaxBenefitModel(TimestampedModel, table=True):
     """A country's tax-benefit model, unique by name.
 
@@ -56,15 +80,24 @@ class TaxBenefitModel(TimestampedModel, table=True):
         back_populates="tax_benefit_model"
     )
     policies: list["Policy"] = Relationship(back_populates="tax_benefit_model")
+    dynamics: list["Dynamic"] = Relationship(back_populates="tax_benefit_model")
     reports: list["Report"] = Relationship(back_populates="tax_benefit_model")
 
 
 class TaxBenefitModelVersion(IdentifiedModel, table=True):
     """One published catalog version of a model, unique per model and version.
 
-    Owns its variables, parameters and parameter nodes, which are deleted with it,
-    and records the country's current-law policy id and the years its metadata
-    covers.
+    Owns its variables, parameters, dynamic parameters and parameter nodes,
+    which are deleted with it, and records the country's current-law policy id
+    and the years its metadata covers. ``catalog_last_published_at`` records
+    when catalog publication last published the version, which decides the
+    versions catalog pruning keeps.
+    ``catalog_values_pruned_at`` records when catalog publication pruned the
+    version: it deleted the version's current-law values of policy and dynamic
+    parameters, parameter tree rows and parameter search file, which
+    publishing the version again restores from the installed packages,
+    clearing the marker.
+    ``spm_availability`` records whether the version offers SPM settings.
     """
 
     __tablename__ = "tax_benefit_model_versions"
@@ -85,6 +118,27 @@ class TaxBenefitModelVersion(IdentifiedModel, table=True):
     description: str | None = None
     current_law_id: int
     metadata_time_periods: list[int] = Field(sa_type=sa.JSON)
+    # Catalog format 2 fields. Versions published before format 2 keep them
+    # null.
+    catalog_format: int | None = None
+    entities: list[CatalogEntity] | None = Field(default=None, sa_type=sa.JSON)
+    basic_inputs: list[str] | None = Field(default=None, sa_type=sa.JSON)
+    # Set by every catalog publication of the version, in its transaction; null
+    # for a version no publication has published since the column was added.
+    catalog_last_published_at: datetime | None = Field(
+        default=None, sa_type=sa.DateTime(timezone=True)
+    )
+    # Null while the version's current-law values, tree and search file are
+    # stored; set in the same transaction that prunes them.
+    catalog_values_pruned_at: datetime | None = Field(
+        default=None, sa_type=sa.DateTime(timezone=True)
+    )
+    # Whether this version offers SPM settings, with their schema and the
+    # certified defaults, as the simulation service reports its bundle's SPM
+    # support: {available, settings_schema, defaults}. Catalog publication
+    # records it once, after publishing the version, so a version has none
+    # until then.
+    spm_availability: dict[str, Any] | None = Field(default=None, sa_type=sa.JSON)
 
     model: TaxBenefitModel = Relationship(back_populates="versions")
     variables: list["Variable"] = Relationship(
@@ -92,6 +146,10 @@ class TaxBenefitModelVersion(IdentifiedModel, table=True):
         cascade_delete=True,
     )
     parameters: list["Parameter"] = Relationship(
+        back_populates="tax_benefit_model_version",
+        cascade_delete=True,
+    )
+    dynamic_parameters: list["DynamicParameter"] = Relationship(
         back_populates="tax_benefit_model_version",
         cascade_delete=True,
     )
@@ -105,14 +163,16 @@ class TaxBenefitModelVersion(IdentifiedModel, table=True):
     datasets: list["Dataset"] = Relationship(back_populates="tax_benefit_model_version")
     regions: list["Region"] = Relationship(back_populates="tax_benefit_model_version")
     policies: list["Policy"] = Relationship(back_populates="tax_benefit_model_version")
+    dynamics: list["Dynamic"] = Relationship(back_populates="tax_benefit_model_version")
 
 
 class Region(TimestampedModel, table=True):
     """A region in one model version, unique by code within that version.
 
     Its default dataset must belong to the same version. Filtered regions
-    (``requires_filter``) also name the variable and value that select their
-    households.
+    (``requires_filter``) also name how they select their households: a
+    ``row_filter`` keeps the households whose ``filter_field`` column matches
+    ``filter_value``.
     """
 
     __tablename__ = "regions"
@@ -219,10 +279,6 @@ class Dataset(TimestampedModel, table=True):
         back_populates="dataset",
         sa_relationship_kwargs={"foreign_keys": "Simulation.dataset_id"},
     )
-    output_simulations: list["Simulation"] = Relationship(
-        back_populates="output_dataset",
-        sa_relationship_kwargs={"foreign_keys": "Simulation.output_dataset_id"},
-    )
     reports: list["Report"] = Relationship(back_populates="dataset")
 
 
@@ -276,6 +332,19 @@ class Variable(IdentifiedModel, table=True):
     default_value: Any = Field(default=None, sa_type=sa.JSON)
     adds: list[str] | None = Field(default=None, sa_type=sa.JSON)
     subtracts: list[str] | None = Field(default=None, sa_type=sa.JSON)
+    # Catalog format 2 fields; null in versions published before it. A
+    # parameter path names the parameter whose dated value lists the variables
+    # this one adds or subtracts.
+    is_input_variable: bool | None = None
+    hidden_input: bool | None = None
+    module_name: str | None = Field(default=None, max_length=512)
+    adds_parameter_path: str | None = Field(default=None, max_length=512)
+    subtracts_parameter_path: str | None = Field(default=None, max_length=512)
+    enum_values: list[CatalogEnumValue] | None = Field(default=None, sa_type=sa.JSON)
+    # The unit (for example ``currency-USD``) and the period a value covers
+    # (``year``, ``month`` or ``eternity``), as the country package declares.
+    unit: str | None = Field(default=None, max_length=128)
+    definition_period: str | None = Field(default=None, max_length=32)
     tax_benefit_model_version_id: UUID = Field(
         foreign_key="tax_benefit_model_versions.id",
         ondelete="CASCADE",
@@ -290,7 +359,8 @@ class Variable(IdentifiedModel, table=True):
 class ParameterNode(IdentifiedModel, table=True):
     """A non-leaf node of a version's parameter tree, which groups parameters.
 
-    Unique by name within the version, and has no values of its own.
+    Unique by name within the version, and has no values of its own. Policy
+    parameters and dynamic parameters share the nodes: ``gov`` is above both.
     """
 
     __tablename__ = "parameter_nodes"
@@ -317,9 +387,10 @@ class ParameterNode(IdentifiedModel, table=True):
 
 
 class Parameter(IdentifiedModel, table=True):
-    """A leaf parameter of a model version, unique by name within it.
+    """A leaf policy parameter of a model version, unique by name within it.
 
-    Its values include current law and the values each policy or dynamic sets.
+    Its values are current law and the values each policy sets. The version's
+    model assumptions are ``DynamicParameter`` rows instead.
     """
 
     __tablename__ = "parameters"
@@ -336,6 +407,9 @@ class Parameter(IdentifiedModel, table=True):
     description: str | None = None
     data_type: str | None = Field(default=None, max_length=128)
     unit: str | None = Field(default=None, max_length=128)
+    # Catalog format 2 fields; null in versions published before it.
+    economy: bool | None = None
+    household: bool | None = None
     tax_benefit_model_version_id: UUID = Field(
         foreign_key="tax_benefit_model_versions.id",
         ondelete="CASCADE",
@@ -354,16 +428,15 @@ class Parameter(IdentifiedModel, table=True):
 class ParameterValue(IdentifiedModel, table=True):
     """A parameter's value from ``start_date`` until ``end_date``, or indefinitely.
 
-    A value owned by a policy or dynamic is deleted with its owner. A value with
-    neither is current law, and a parameter has at most one per start date.
+    A value owned by a policy is deleted with it, and a policy sets at most one
+    per parameter and start date. A value with no policy is current law, and a
+    parameter has at most one per start date. A dynamic's values are
+    ``DynamicParameterValue`` rows: revision 7f7335f0eb31 moved them there, and
+    revision 1c651058fac5 dropped ``dynamic_id`` with its check and index.
     """
 
     __tablename__ = "parameter_values"
     __table_args__ = (
-        sa.CheckConstraint(
-            "policy_id IS NULL OR dynamic_id IS NULL",
-            name="ck_parameter_values_single_owner",
-        ),
         sa.CheckConstraint(
             "end_date IS NULL OR end_date >= start_date",
             name="ck_parameter_values_effective_period",
@@ -381,15 +454,17 @@ class ParameterValue(IdentifiedModel, table=True):
             "end_date",
         ),
         # SQLModel does not expose dialect-specific partial unique indexes.
-        # Canonical values have neither an owning policy nor dynamic, while
-        # those owners may each store their own value for the same period.
+        # Current-law values have no owning policy, while each policy may
+        # store its own value for the same period. Alembic compares an
+        # index's condition by its name only, so the index took a new name
+        # when its condition stopped naming dynamic_id (revision 1c651058fac5).
         sa.Index(
-            "uq_parameter_values_canonical_parameter_start_date",
+            "uq_parameter_values_current_law_parameter_start_date",
             "parameter_id",
             "start_date",
             unique=True,
-            postgresql_where=sa.text("policy_id IS NULL AND dynamic_id IS NULL"),
-            sqlite_where=sa.text("policy_id IS NULL AND dynamic_id IS NULL"),
+            postgresql_where=sa.text("policy_id IS NULL"),
+            sqlite_where=sa.text("policy_id IS NULL"),
         ),
     )
 
@@ -410,12 +485,215 @@ class ParameterValue(IdentifiedModel, table=True):
         foreign_key="policies.id",
         ondelete="CASCADE",
     )
+
+    parameter: Parameter = Relationship(back_populates="values")
+    policy: Optional["Policy"] = Relationship(back_populates="parameter_values")
+
+
+# The value and date column types of ``DynamicParameterValue``, as
+# ``ParameterValue`` declares them. SQLModel's Field annotates sa_type as a type
+# class, but these are instances of one.
+_VALUE_JSON_TYPE: Any = sa.JSON().with_variant(
+    sa.dialects.postgresql.JSONB(), "postgresql"
+)
+_TIMESTAMP_WITH_TIME_ZONE: Any = sa.DateTime(timezone=True)
+
+
+class DynamicParameter(IdentifiedModel, table=True):
+    """A model assumption of a model version, unique by name within it.
+
+    Every parameter a dynamic may set (``policyengine_api.dynamic_parameters``:
+    ``gov.simulation.``, US ``simulation.`` and UK ``gov.dynamic.``), with a
+    policy parameter's columns and catalog ID
+    (``catalog_identifier("parameter", version, name)``). Its values are its
+    current law and the values each dynamic sets.
+    """
+
+    __tablename__ = "dynamic_parameters"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "tax_benefit_model_version_id",
+            "name",
+            name="uq_dynamic_parameters_model_version_name",
+        ),
+    )
+
+    name: str = Field(max_length=512)
+    label: str | None = Field(default=None, max_length=512)
+    description: str | None = None
+    data_type: str | None = Field(default=None, max_length=128)
+    unit: str | None = Field(default=None, max_length=128)
+    # Catalog format 2 fields; null in versions published before it.
+    economy: bool | None = None
+    household: bool | None = None
+    tax_benefit_model_version_id: UUID = Field(
+        foreign_key="tax_benefit_model_versions.id",
+        ondelete="CASCADE",
+        index=True,
+    )
+
+    tax_benefit_model_version: TaxBenefitModelVersion = Relationship(
+        back_populates="dynamic_parameters"
+    )
+    values: list["DynamicParameterValue"] = Relationship(
+        back_populates="dynamic_parameter",
+        cascade_delete=True,
+    )
+
+
+class DynamicParameterValue(IdentifiedModel, table=True):
+    """A dynamic parameter's value from ``start_date`` until ``end_date``, or on.
+
+    A value with a dynamic is one of the values that dynamic sets, deleted with
+    it, and a dynamic sets at most one per parameter and start date. A value
+    without one is current law, and a parameter has at most one per start date.
+    No policy owns one.
+    """
+
+    __tablename__ = "dynamic_parameter_values"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "end_date IS NULL OR end_date >= start_date",
+            name="ck_dynamic_parameter_values_effective_period",
+        ),
+        sa.Index(
+            "uq_dynamic_parameter_values_dynamic_parameter_start_date",
+            "dynamic_id",
+            "dynamic_parameter_id",
+            "start_date",
+            unique=True,
+            postgresql_where=sa.text("dynamic_id IS NOT NULL"),
+            sqlite_where=sa.text("dynamic_id IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_dynamic_parameter_values_parameter_period",
+            "dynamic_parameter_id",
+            "start_date",
+            "end_date",
+        ),
+        sa.Index(
+            "uq_dynamic_parameter_values_current_law_parameter_start_date",
+            "dynamic_parameter_id",
+            "start_date",
+            unique=True,
+            postgresql_where=sa.text("dynamic_id IS NULL"),
+            sqlite_where=sa.text("dynamic_id IS NULL"),
+        ),
+    )
+
+    dynamic_parameter_id: UUID = Field(
+        foreign_key="dynamic_parameters.id",
+        ondelete="CASCADE",
+    )
+    value_json: Any = Field(sa_type=_VALUE_JSON_TYPE)
+    start_date: datetime = Field(sa_type=_TIMESTAMP_WITH_TIME_ZONE)
+    end_date: datetime | None = Field(default=None, sa_type=_TIMESTAMP_WITH_TIME_ZONE)
     dynamic_id: UUID | None = Field(
         default=None,
         foreign_key="dynamics.id",
         ondelete="CASCADE",
     )
 
-    parameter: Parameter = Relationship(back_populates="values")
-    policy: Optional["Policy"] = Relationship(back_populates="parameter_values")
+    dynamic_parameter: DynamicParameter = Relationship(back_populates="values")
     dynamic: Optional["Dynamic"] = Relationship(back_populates="parameter_values")
+
+
+class ParameterTreeChild(IdentifiedModel, table=True):
+    """One direct child in a catalog version's parameter tree.
+
+    Catalog publication writes a version's rows from the installed packages'
+    catalog: for each version it publishes, and for the installed version when
+    it is stored with catalog format 2 but without a tree. Other versions have
+    no rows. Every policy parameter of the version, and every node above one,
+    is one row under its parent's path ("" for top-level paths), so listing
+    one level reads one index; model assumptions (``DynamicParameter``) and
+    the folders that hold only them have no rows. ``position`` orders all
+    children of a parent; ``reform_position`` orders only those a reform can
+    change and is null for the others. Node rows
+    count their direct children; parameter rows reference their parameter and
+    copy its flags.
+    """
+
+    __tablename__ = "parameter_tree_children"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "tax_benefit_model_version_id",
+            "path",
+            name="uq_parameter_tree_children_model_version_path",
+        ),
+        sa.Index(
+            "ix_parameter_tree_children_listing",
+            "tax_benefit_model_version_id",
+            "parent_path",
+            "position",
+            unique=True,
+        ),
+        sa.Index(
+            "ix_parameter_tree_children_reform_listing",
+            "tax_benefit_model_version_id",
+            "parent_path",
+            "reform_position",
+            unique=True,
+        ),
+        sa.CheckConstraint(
+            "child_type IN ('node', 'parameter')",
+            name="ck_parameter_tree_children_child_type",
+        ),
+        sa.CheckConstraint(
+            "(child_type = 'parameter') = (parameter_id IS NOT NULL)",
+            name="ck_parameter_tree_children_parameter_reference",
+        ),
+    )
+
+    tax_benefit_model_version_id: UUID = Field(
+        foreign_key="tax_benefit_model_versions.id",
+        ondelete="CASCADE",
+    )
+    parent_path: str = Field(max_length=512)
+    path: str = Field(max_length=512)
+    position: int
+    label: str = Field(max_length=512)
+    # The column stays a plain string, kept to these two values by
+    # ck_parameter_tree_children_child_type.
+    child_type: Literal["node", "parameter"] = Field(sa_type=AutoString(length=16))
+    child_count: int | None = None
+    reform_position: int | None = None
+    reform_child_count: int | None = None
+    parameter_id: UUID | None = Field(
+        default=None,
+        foreign_key="parameters.id",
+        ondelete="CASCADE",
+        index=True,
+    )
+    economy: bool | None = None
+    household: bool | None = None
+
+
+class ParameterSearchFile(IdentifiedModel, table=True):
+    """One catalog version's parameter search file, as gzip-compressed JSON.
+
+    Built from the installed packages' catalog when catalog publication
+    publishes the version (``parameter_search_file`` describes the content).
+    A version has at most one file per file format, so a later format adds a
+    row rather than changing a stored one. ``content_sha256`` is the SHA-256 of
+    the uncompressed JSON, which the route serves as the file's ETag.
+    """
+
+    __tablename__ = "parameter_search_files"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "tax_benefit_model_version_id",
+            "file_format",
+            name="uq_parameter_search_files_model_version_format",
+        ),
+    )
+
+    tax_benefit_model_version_id: UUID = Field(
+        foreign_key="tax_benefit_model_versions.id",
+        ondelete="CASCADE",
+    )
+    file_format: int
+    compressed_content: bytes = Field(sa_type=sa.LargeBinary)
+    content_sha256: str = Field(max_length=64)
+    uncompressed_size: int
+    compressed_size: int

@@ -1,32 +1,33 @@
 """Report definition, rerun, idempotency, worker, and selector tests."""
 
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, create_engine, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+from sqlmodel import Session, select
 
 from policyengine_api.data.v2.models import (
-    V2_METADATA,
     AggregateOutput,
     AggregateType,
     Dataset,
     Report,
     ReportRun,
     ReportRunStatus,
-    ReportRunTrigger,
     Simulation,
     SimulationType,
     TaxBenefitModel,
     TaxBenefitModelVersion,
 )
 from policyengine_api.data.v2.report_runs import (
+    ReportRunInputs,
     ReportRunPackageVersions,
+    ReportRunSimulationRuns,
     ReportRunStateError,
     ReportTypeImmutableError,
     begin_report_run,
@@ -36,31 +37,36 @@ from policyengine_api.data.v2.report_runs import (
     select_current_report_run,
     set_report_type,
 )
+from tests.fixtures.database_sessions import (
+    sqlite_v2_file_sessions,
+    sqlite_v2_sessions,
+)
+from tests.unit.v2.v2_schema_reading import model_columns
 
 DEPLOYED_COUNTRY_VERSIONS = {"us": "1.2.3"}
 DEPLOYED_POLICYENGINE_VERSION = "4.5.6"
 NOW = datetime(2026, 8, 14, 12, 0, tzinfo=UTC)
+# The simulation runs each report run compares. SQLite doesn't enforce foreign
+# keys, so these tests store no simulation run rows for them.
+SIMULATION_RUNS = ReportRunSimulationRuns(
+    baseline_simulation_run_id=UUID(int=101), reform_simulation_run_id=UUID(int=102)
+)
 
 
 @pytest.fixture
-def engine():
-    test_engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    V2_METADATA.create_all(test_engine)
-    yield test_engine
-    test_engine.dispose()
+def sessions() -> Iterator[sessionmaker[Session]]:
+    with sqlite_v2_sessions() as session_factory:
+        yield session_factory
 
 
 def _create_report(session: Session, *, report_type: str | None = None) -> Report:
     model = TaxBenefitModel(name=f"model-{uuid4()}")
+    session.add(model)
+    session.flush()
     report = Report(
-        label="Distributional report",
         country="us",
         type=report_type,
-        tax_benefit_model=model,
+        tax_benefit_model_id=model.id,
         inputs={"reform": {"gov.example": 1}},
     )
     session.add(report)
@@ -79,30 +85,52 @@ def _create_run(
     return create_report_run(
         session,
         report_id=report.id,
-        versions=ReportRunPackageVersions(
-            country_package_version=country_version,
-            policyengine_version=policyengine_version,
+        inputs=ReportRunInputs(
+            versions=ReportRunPackageVersions(
+                country_package_version=country_version,
+                policyengine_version=policyengine_version,
+            ),
+            simulation_runs=SIMULATION_RUNS,
         ),
-        trigger=ReportRunTrigger.MANUAL,
         idempotency_key=key if key is not None else uuid4(),
     )
 
 
+def _create_forced_run(session: Session, report: Report) -> ReportRun:
+    """Store a forced re-run on the deployed versions: an extra run nothing joins.
+
+    Only a forced re-run may run beside another run on the same versions that
+    hasn't failed; ``create_report_run`` creates unforced runs only.
+    """
+    run = ReportRun(
+        report_id=report.id,
+        baseline_simulation_run_id=SIMULATION_RUNS.baseline_simulation_run_id,
+        reform_simulation_run_id=SIMULATION_RUNS.reform_simulation_run_id,
+        country_package_version="1.2.3",
+        policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
+        idempotency_key=uuid4(),
+        forced=True,
+    )
+    session.add(run)
+    session.flush()
+    return run
+
+
 def test_untyped_and_typed_report_definitions_store_no_execution_versions(
-    engine,
+    sessions,
 ) -> None:
-    with Session(engine) as session:
+    with sessions(expire_on_commit=True) as session:
         untyped = _create_report(session)
         typed = _create_report(session, report_type="marginal_tax_rate")
 
         assert untyped.type is None
         assert typed.type == "marginal_tax_rate"
-        assert "country_package_version" not in Report.__table__.c
-        assert "policyengine_version" not in Report.__table__.c
+        assert "country_package_version" not in model_columns(Report)
+        assert "policyengine_version" not in model_columns(Report)
 
 
-def test_report_type_can_change_before_first_run_but_not_after(engine) -> None:
-    with Session(engine) as session:
+def test_report_type_can_change_before_first_run_but_not_after(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         set_report_type(
             session,
@@ -125,10 +153,18 @@ def test_report_type_can_change_before_first_run_but_not_after(engine) -> None:
             )
 
 
-def test_new_manual_keys_create_distinct_same_version_runs(engine) -> None:
-    with Session(engine) as session:
+def test_new_keys_create_a_same_version_run_once_the_last_one_failed(
+    sessions,
+) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         first = _create_run(session, report)
+        # A report has one unfailed, unforced run per version set.
+        with pytest.raises(IntegrityError):
+            _create_run(session, report)
+        fail_report_run(
+            session, report_run_id=first.id, error_message="failed", completed_at=NOW
+        )
         second = _create_run(session, report)
 
         assert first.id != second.id
@@ -137,24 +173,8 @@ def test_new_manual_keys_create_distinct_same_version_runs(engine) -> None:
         assert len(session.exec(select(ReportRun)).all()) == 2
 
 
-def test_manual_rerun_requires_an_idempotency_key(engine) -> None:
-    with Session(engine) as session:
-        report = _create_report(session)
-
-        with pytest.raises(ValueError, match="require an idempotency key"):
-            create_report_run(
-                session,
-                report_id=report.id,
-                versions=ReportRunPackageVersions(
-                    country_package_version="1.2.3",
-                    policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
-                ),
-                trigger=ReportRunTrigger.MANUAL,
-            )
-
-
-def test_idempotency_key_round_trips_as_a_python_uuid(engine) -> None:
-    with Session(engine) as session:
+def test_idempotency_key_round_trips_as_a_python_uuid(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         request_key = uuid4()
         run = _create_run(session, report, key=request_key)
@@ -165,8 +185,8 @@ def test_idempotency_key_round_trips_as_a_python_uuid(engine) -> None:
         assert isinstance(run.idempotency_key, UUID)
 
 
-def test_transport_retry_returns_the_existing_report_scoped_run(engine) -> None:
-    with Session(engine) as session:
+def test_transport_retry_returns_the_existing_report_scoped_run(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         request_key = uuid4()
         first = _create_run(session, report, key=request_key)
@@ -176,25 +196,19 @@ def test_transport_retry_returns_the_existing_report_scoped_run(engine) -> None:
         assert len(session.exec(select(ReportRun)).all()) == 1
 
 
-def test_concurrent_idempotent_requests_resolve_to_one_run(tmp_path: Path) -> None:
-    sqlite_path = tmp_path / "report-rerun-concurrency.db"
-    test_engine = create_engine(
-        f"sqlite:///{sqlite_path}",
-        connect_args={"check_same_thread": False, "timeout": 10},
-    )
+@pytest.fixture
+def file_sessions(tmp_path: Path) -> Iterator[sessionmaker[Session]]:
+    # Each transaction begins with BEGIN IMMEDIATE, which gives this explicit
+    # SQLite-only test fixture the same serialization point that SELECT FOR
+    # UPDATE provides in Postgres.
+    with sqlite_v2_file_sessions(tmp_path / "report-rerun-concurrency.db") as sessions:
+        yield sessions
 
-    # BEGIN IMMEDIATE gives this explicit SQLite-only test fixture the same
-    # serialization point that SELECT FOR UPDATE provides in Postgres.
-    @sa.event.listens_for(test_engine, "connect")
-    def _set_sqlite_transaction_mode(dbapi_connection, _record) -> None:
-        dbapi_connection.isolation_level = None
 
-    @sa.event.listens_for(test_engine, "begin")
-    def _begin_immediate(connection) -> None:
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
-
-    V2_METADATA.create_all(test_engine)
-    with Session(test_engine) as session:
+def test_concurrent_idempotent_requests_resolve_to_one_run(
+    file_sessions: sessionmaker[Session],
+) -> None:
+    with file_sessions(expire_on_commit=True) as session:
         report_id = _create_report(session).id
         session.commit()
 
@@ -202,16 +216,18 @@ def test_concurrent_idempotent_requests_resolve_to_one_run(tmp_path: Path) -> No
     request_key = uuid4()
 
     def request_rerun() -> UUID:
-        with Session(test_engine) as session:
+        with file_sessions(expire_on_commit=True) as session:
             barrier.wait()
             run = create_report_run(
                 session,
                 report_id=report_id,
-                versions=ReportRunPackageVersions(
-                    country_package_version="1.2.3",
-                    policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
+                inputs=ReportRunInputs(
+                    versions=ReportRunPackageVersions(
+                        country_package_version="1.2.3",
+                        policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
+                    ),
+                    simulation_runs=SIMULATION_RUNS,
                 ),
-                trigger=ReportRunTrigger.MANUAL,
                 idempotency_key=request_key,
             )
             run_id = run.id
@@ -221,16 +237,15 @@ def test_concurrent_idempotent_requests_resolve_to_one_run(tmp_path: Path) -> No
     with ThreadPoolExecutor(max_workers=2) as executor:
         run_ids = set(executor.map(lambda _: request_rerun(), range(2)))
 
-    with Session(test_engine) as session:
+    with file_sessions(expire_on_commit=True) as session:
         assert len(run_ids) == 1
         assert len(session.exec(select(ReportRun)).all()) == 1
-    test_engine.dispose()
 
 
 def test_worker_retry_resumes_the_same_run_and_terminal_runs_stay_terminal(
-    engine,
+    sessions,
 ) -> None:
-    with Session(engine) as session:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         run = _create_run(session, report)
         started = begin_report_run(session, report_run_id=run.id, started_at=NOW)
@@ -246,31 +261,34 @@ def test_worker_retry_resumes_the_same_run_and_terminal_runs_stay_terminal(
             begin_report_run(session, report_run_id=run.id)
 
 
-def test_outputs_from_repeated_runs_are_preserved(engine) -> None:
-    with Session(engine) as session:
+def test_outputs_from_repeated_runs_are_preserved(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
-        model = report.tax_benefit_model
         version = TaxBenefitModelVersion(
-            model=model,
+            model_id=report.tax_benefit_model_id,
             version="1.2.3",
             current_law_id=1,
             metadata_time_periods=[2026],
         )
+        session.add(version)
+        session.flush()
         dataset = Dataset(
             name="dataset",
             storage_path="datasets/test.h5",
             year=2026,
-            tax_benefit_model_version=version,
+            tax_benefit_model_version_id=version.id,
         )
+        session.add(dataset)
+        session.flush()
         simulation = Simulation(
             simulation_type=SimulationType.ECONOMY,
-            dataset=dataset,
-            tax_benefit_model_version=version,
+            dataset_id=dataset.id,
+            tax_benefit_model_version_id=version.id,
         )
         session.add(simulation)
         session.flush()
         first = _create_run(session, report)
-        second = _create_run(session, report)
+        second = _create_forced_run(session, report)
         session.add_all(
             [
                 AggregateOutput(
@@ -298,21 +316,25 @@ def test_outputs_from_repeated_runs_are_preserved(engine) -> None:
         assert outputs[0].report_run_id != outputs[1].report_run_id
 
 
-def test_selector_uses_versions_success_completion_time_and_stable_id(engine) -> None:
-    with Session(engine) as session:
+def test_selector_uses_versions_success_completion_time_and_stable_id(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
+        # Runs 1 and 4 share run 2's versions, so each is a forced re-run.
         candidates = [
             ReportRun(
                 id=UUID(int=1),
                 report=report,
+                baseline_simulation_run_id=UUID(int=101),
                 country_package_version="1.2.3",
                 policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
                 status=ReportRunStatus.SUCCEEDED,
                 completed_at=NOW,
+                forced=True,
             ),
             ReportRun(
                 id=UUID(int=2),
                 report=report,
+                baseline_simulation_run_id=UUID(int=101),
                 country_package_version="1.2.3",
                 policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
                 status=ReportRunStatus.SUCCEEDED,
@@ -321,6 +343,7 @@ def test_selector_uses_versions_success_completion_time_and_stable_id(engine) ->
             ReportRun(
                 id=UUID(int=3),
                 report=report,
+                baseline_simulation_run_id=UUID(int=101),
                 country_package_version="9.9.9",
                 policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
                 status=ReportRunStatus.SUCCEEDED,
@@ -329,9 +352,11 @@ def test_selector_uses_versions_success_completion_time_and_stable_id(engine) ->
             ReportRun(
                 id=UUID(int=4),
                 report=report,
+                baseline_simulation_run_id=UUID(int=101),
                 country_package_version="1.2.3",
                 policyengine_version=DEPLOYED_POLICYENGINE_VERSION,
                 status=ReportRunStatus.RUNNING,
+                forced=True,
             ),
         ]
         session.add_all(candidates)
@@ -348,13 +373,13 @@ def test_selector_uses_versions_success_completion_time_and_stable_id(engine) ->
         assert current.id == UUID(int=2)
 
 
-def test_pending_and_failed_reruns_do_not_displace_success(engine) -> None:
-    with Session(engine) as session:
+def test_pending_and_failed_reruns_do_not_displace_success(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         successful = _create_run(session, report)
         complete_report_run(session, report_run_id=successful.id, completed_at=NOW)
-        pending = _create_run(session, report)
-        failed = _create_run(session, report)
+        pending = _create_forced_run(session, report)
+        failed = _create_forced_run(session, report)
         fail_report_run(
             session,
             report_run_id=failed.id,
@@ -374,12 +399,12 @@ def test_pending_and_failed_reruns_do_not_displace_success(engine) -> None:
         assert current.id == successful.id
 
 
-def test_new_successful_rerun_becomes_current_without_cache_state(engine) -> None:
-    with Session(engine) as session:
+def test_new_successful_rerun_becomes_current_without_cache_state(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         first = _create_run(session, report)
         complete_report_run(session, report_run_id=first.id, completed_at=NOW)
-        rerun = _create_run(session, report)
+        rerun = _create_forced_run(session, report)
         complete_report_run(
             session,
             report_run_id=rerun.id,
@@ -400,8 +425,8 @@ def test_new_successful_rerun_becomes_current_without_cache_state(engine) -> Non
         assert len(session.exec(select(ReportRun)).all()) == 2
 
 
-def test_selector_returns_none_without_a_matching_success(engine) -> None:
-    with Session(engine) as session:
+def test_selector_returns_none_without_a_matching_success(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         mismatched = _create_run(
             session,

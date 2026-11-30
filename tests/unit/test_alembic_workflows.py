@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
+# The arguments the migration script passes to uv for each database command.
+LOCKED_MIGRATION_COMMAND = "run --frozen python scripts/v1_database_migration.py"
 
 
 STACKED_PR_CONDITION = (
@@ -86,7 +88,9 @@ def test_pr_always_runs_reusable_alembic_and_v2_integration_checks():
     assert "CODECOV_TOKEN" not in alembic_job
     assert "v2-integration-check:" in workflow
     assert "uses: ./.github/workflows/v2-integration-check.yml" in integration_job
-    assert "CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}" in integration_job
+    # The integration tests' coverage is uploaded by a job of pr.yml, so the
+    # reusable workflow gets no Codecov token.
+    assert "CODECOV_TOKEN" not in integration_job
     assert "needs:" not in alembic_job
     assert "needs:" not in integration_job
     # The only condition allowed is the stacked-PR one: these checks run on
@@ -111,7 +115,9 @@ def test_push_requires_schema_and_v2_integration_checks_before_versioning():
     assert "uses: ./.github/workflows/alembic-v2-check.yml" in workflow
     assert "v2-integration-check:" in workflow
     assert "uses: ./.github/workflows/v2-integration-check.yml" in workflow
-    assert "CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}" in workflow
+    # A Codecov upload is no release's prerequisite: a job nothing waits for
+    # uploads the integration tests' coverage (tests/unit/test_codecov_coverage.py).
+    assert "CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}" not in workflow
     for required_job in (
         "lint",
         "alembic-v1-check",
@@ -147,15 +153,23 @@ def test_versioning_refreshes_the_lock_after_bumping_the_project_version():
     assert changelog_target.index("uv lock") < changelog_target.index("towncrier build")
 
 
-def test_release_migration_uses_the_installed_python_environment():
+def test_release_migration_runs_in_the_locked_python_environment():
     workflow = _workflow("migrate-v1-cloud-sql.yml")
     orchestration_script = (
         REPO / ".github" / "scripts" / "migrate_v1_cloud_sql.sh"
     ).read_text(encoding="utf-8")
+    python_commands = re.findall(
+        r"^.*\bpython scripts/.*$", orchestration_script, flags=re.MULTILINE
+    )
 
+    assert "run: uv sync --frozen" in workflow
+    assert "pip install" not in workflow
     assert "bash .github/scripts/migrate_v1_cloud_sql.sh" in workflow
-    assert "python scripts/v1_database_migration.py" in orchestration_script
-    assert "uv run" not in orchestration_script
+    assert len(python_commands) == 3
+    assert all(
+        "uv run --frozen python scripts/v1_database_migration.py" in python_command
+        for python_command in python_commands
+    ), python_commands
 
 
 def test_reusable_alembic_check_uses_only_disposable_mysql():
@@ -170,12 +184,13 @@ def test_reusable_alembic_check_uses_only_disposable_mysql():
     assert "POLICYENGINE_DB_MIGRATION_PASSWORD" not in workflow
 
 
-def test_reusable_alembic_check_uses_the_installed_python_environment():
+def test_reusable_alembic_check_uses_the_locked_python_environment():
     workflow = _workflow("alembic-v1-check.yml")
 
-    assert "python -m pytest" in workflow
-    assert "python -m alembic" in workflow
-    assert "uv run" not in workflow
+    assert "run: make install" in workflow
+    assert "uv run --frozen --extra dev python -m pytest" in workflow
+    assert workflow.count("uv run --frozen --extra dev python -m alembic") == 2
+    assert "pip install" not in workflow
 
 
 def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
@@ -191,7 +206,21 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "alembic-v2.ini" in workflow
     assert "bash .github/scripts/test_alembic_v2_lifecycle.sh" in workflow
     assert "test_alembic_v2.py" in lifecycle_script
+    assert "test_alembic_v2_revisions.py" in lifecycle_script
+    assert "test_alembic_v2_dynamic_revisions.py" in lifecycle_script
     assert "test_alembic_v2_lifecycle.py" in lifecycle_script
+    assert "test_alembic_v2_catalog_tables.py" in lifecycle_script
+    assert "test_alembic_v2_simulation_runs.py" in lifecycle_script
+    assert "test_alembic_v2_saved_item_keys.py" in lifecycle_script
+    assert "test_alembic_v2_user_types.py" in lifecycle_script
+    assert "test_alembic_v2_withheld_area_codes.py" in lifecycle_script
+    assert "test_alembic_v2_shared_report_keys.py" in lifecycle_script
+    assert "test_alembic_v2_cliff_impacts.py" in lifecycle_script
+    assert "test_alembic_v2_dynamics.py" in lifecycle_script
+    assert "test_alembic_v2_report_column_drops.py" in lifecycle_script
+    assert "test_alembic_v2_user_dynamics.py" in lifecycle_script
+    assert "test_alembic_v2_dynamic_parameter_tables.py" in lifecycle_script
+    assert "test_alembic_v2_parameter_values_dynamic_id_drop.py" in lifecycle_script
     assert "redis:7.2-alpine" not in workflow
     assert "RUNTIME_CACHE_TEST_URL" not in workflow
     assert "test_v2_catalog_installed.py" not in workflow
@@ -201,6 +230,61 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_runtime_cache_redis.py" not in workflow
     assert "coverage run" not in workflow
     assert "codecov/codecov-action" not in workflow
+
+
+def test_reusable_v2_integration_check_runs_shared_report_rows_as_managed_roles():
+    """The shared-report tests run after the managed roles get their privileges."""
+    workflow = _workflow("v2-integration-check.yml")
+
+    assert workflow.index("reconcile_v2_privileges.py apply") < workflow.index(
+        "test_v2_shared_report_rows.py"
+    )
+
+
+def test_reusable_v2_integration_check_runs_the_users_report_run_tests():
+    """Reading a report by run and users' run records run as the runtime role."""
+    workflow = _workflow("v2-integration-check.yml")
+
+    privileges_applied = workflow.index("reconcile_v2_privileges.py apply")
+    for module in (
+        "test_v2_report_reads_by_run.py",
+        "test_v2_user_report_runs.py",
+        "test_v2_user_report_run_requesters.py",
+        "test_v2_user_budget_window_runs.py",
+        "test_v2_forced_report_reruns.py",
+        "test_v2_user_report_views.py",
+    ):
+        assert privileges_applied < workflow.index(module), module
+
+
+def test_reusable_v2_integration_check_runs_the_dynamic_persistence_tests():
+    """The dynamic persistence tests run after the managed roles get their privileges.
+
+    The dynamics revision's migration tests downgrade and upgrade the schema,
+    which would drop tables the job granted privileges on, so they run in the
+    lifecycle job instead.
+    """
+    workflow = _workflow("v2-integration-check.yml")
+
+    privileges_applied = workflow.index("reconcile_v2_privileges.py apply")
+    assert privileges_applied < workflow.index("test_v2_dynamic_persistence.py")
+    assert "test_alembic_v2_dynamics.py" not in workflow
+
+
+def test_reusable_v2_integration_check_runs_the_persistent_migration_target_tests() -> (
+    None
+):
+    """The persistent target checks run after the managed roles get their privileges.
+
+    They act as temporary roles through ``v2_sessions_as_role``, as the other
+    tests in their step act as roles.
+    """
+    workflow = _workflow("v2-integration-check.yml")
+
+    privileges_applied = workflow.index("reconcile_v2_privileges.py apply")
+    assert privileges_applied < workflow.index(
+        "tests/integration/test_v2_migration_target_persistent.py"
+    )
 
 
 def test_reusable_v2_integration_check_uses_disposable_databases_and_coverage():
@@ -217,30 +301,48 @@ def test_reusable_v2_integration_check_uses_disposable_databases_and_coverage():
     assert "alembic -c alembic-v1.ini upgrade head" in workflow
     assert "alembic -c alembic-v2.ini upgrade head" in workflow
     assert "test_alembic_v2_lifecycle.sh" not in workflow
-    assert "test_v2_catalog_installed.py" in workflow
-    assert "RUN_V2_CATALOG_COMPATIBILITY" in workflow
+    assert "test_v2_catalog_installed_folders.py" in workflow
     assert "test_v2_catalog_publication.py" in workflow
+    assert "test_v2_catalog_publication_time_periods.py" in workflow
+    assert "test_v2_catalog_publication_pruning.py" in workflow
+    assert "test_v2_catalog_spm_availability.py" in workflow
     assert "test_v2_metadata_routes.py" in workflow
+    assert "test_v2_country_routes.py" in workflow
+    assert "test_v2_report_reads.py" in workflow
+    assert "test_v2_report_creation.py" in workflow
+    assert "test_v2_budget_window_report_reads.py" in workflow
+    assert "test_v2_budget_window_report_creation.py" in workflow
+    assert "test_v2_report_runs.py" in workflow
+    assert "test_v2_saved_detailed_save_records.py" in workflow
+    assert "test_v2_saved_budget_window_reports.py" in workflow
     assert "test_v2_policy_persistence.py" in workflow
     assert "test_v1_policy_dual_write.py" in workflow
     assert "test_mysql_policy_dual_write.py" in workflow
     assert "test_v2_user_policy_mirroring.py" in workflow
     assert "test_v1_user_policy_dual_write.py" in workflow
     assert "test_v2_user_identity_persistence.py" in workflow
+    assert "test_v2_user_type_persistence.py" in workflow
     assert "test_v2_stage12_comparison_persistence.py" in workflow
     assert "test_v2_privilege_reconciliation.py" in workflow
+    assert "test_v2_simulation_role_privileges.py" in workflow
     assert "test_v2_household_persistence.py" in workflow
     assert "test_v1_household_dual_write.py" in workflow
     assert "test_mysql_household_spm_dual_write.py" in workflow
-    assert "test_v2_catalog_publication_qualification.py" in workflow
-    assert "RUN_V2_CATALOG_PUBLICATION_QUALIFICATION" in workflow
+    assert "test_v2_household_calculation_reads.py" in workflow
+    assert "test_v2_household_reports.py" in workflow
+    assert "test_mysql_update_row_counts.py" in workflow
     assert "test_runtime_cache_redis.py" in workflow
-    assert "uv sync --frozen" in workflow
+    # The steps run coverage and pytest, which only the dev extra declares;
+    # the default environment no longer brings coverage in.
+    assert "uv sync --frozen --extra dev" in workflow
     assert workflow.count("coverage run --branch") == 1
     assert workflow.count("coverage run -a --branch") == 7
     assert "coverage xml -i -o coverage-v2.xml" in workflow
-    assert "codecov/codecov-action@v5" in workflow
-    assert "files: coverage-v2.xml" in workflow
+    # The report goes to the calling workflow as an artifact, and a job there
+    # uploads it to Codecov.
+    assert "codecov/codecov-action" not in workflow
+    assert "name: integration-coverage" in workflow
+    assert "path: coverage-v2.xml" in workflow
 
 
 def test_v2_integration_check_grants_and_verifies_privileges_before_tests():
@@ -257,7 +359,7 @@ def test_v2_integration_check_grants_and_verifies_privileges_before_tests():
     assert schema_upgrade < grant < verify < first_test
 
 
-def test_release_migration_fails_closed_before_tests_and_cloud_run_deploy():
+def test_release_migration_fails_closed_before_cloud_run_deploy():
     workflow = _workflow("push.yml")
     orchestration_script = (
         REPO / ".github" / "scripts" / "migrate_v1_cloud_sql.sh"
@@ -273,14 +375,12 @@ def test_release_migration_fails_closed_before_tests_and_cloud_run_deploy():
 
     cloud_run_job = workflow[workflow.index("  deploy-cloud-run-staging:") :]
     cloud_run_job = re.split(r"\n(?=  \S)", cloud_run_job, maxsplit=1)[0]
-    assert "migrate-v1-staging-cloud-sql" in cloud_run_job
-    assert "bash .github/scripts/run_release_tests.sh" in cloud_run_job
-    assert cloud_run_job.index(
-        "bash .github/scripts/run_release_tests.sh"
-    ) < cloud_run_job.index('uses: "google-github-actions/auth@v2"')
-    assert cloud_run_job.index(
-        "bash .github/scripts/run_release_tests.sh"
-    ) < cloud_run_job.index("Build and push Cloud Run image")
+    # The staging deploy needs the schema upgrade and the release tests, which
+    # run in their own job beside it
+    # (tests/unit/test_cloud_run_push_workflow.py).
+    assert "- migrate-v1-staging-cloud-sql" in cloud_run_job
+    assert "- release-tests" in cloud_run_job
+    assert "bash .github/scripts/run_release_tests.sh" not in cloud_run_job
 
 
 def test_cloud_sql_workflow_uses_oidc_and_separate_database_credentials():
@@ -351,24 +451,29 @@ def _write_fake_migration_commands(tmp_path: Path) -> tuple[Path, Path]:
     )
     gcloud_path.chmod(0o755)
 
-    python_path = bin_path / "python"
-    python_path.write_text(
+    # The script runs every Python command through uv run --frozen. The fake
+    # uv fails unless it receives the fetched passwords and none of the
+    # job-level database URLs the script unsets.
+    uv_path = bin_path / "uv"
+    uv_path.write_text(
         "#!/usr/bin/env bash\n"
-        ': "${POLICYENGINE_DB_READONLY_PASSWORD:?}"\n'
-        ': "${POLICYENGINE_DB_MIGRATION_PASSWORD:?}"\n'
-        'printf "%s\\n" "$*" >> "${PYTHON_CALLS}"\n'
+        '[[ "${POLICYENGINE_DB_READONLY_PASSWORD:-}" == reader-p@ss ]] || exit 91\n'
+        '[[ "${POLICYENGINE_DB_MIGRATION_PASSWORD:-}" == migrator-p@ss ]] || exit 92\n'
+        '[[ -z "${STAGE7_EXISTING_DATABASE_URL+set}" ]] || exit 93\n'
+        '[[ -z "${ALEMBIC_DATABASE_URL+set}" ]] || exit 94\n'
+        'printf "%s\\n" "$*" >> "${UV_CALLS}"\n'
         'if [[ "$*" == *"--mode state"* ]]; then\n'
         '  printf "%s\\n" "${DATABASE_STATE}"\n'
         "fi\n",
         encoding="utf-8",
     )
-    python_path.chmod(0o755)
+    uv_path.chmod(0o755)
     return bin_path, gcloud_path
 
 
 def _run_migration_orchestrator(tmp_path: Path, database_state: str):
     bin_path, _ = _write_fake_migration_commands(tmp_path)
-    python_calls = tmp_path / "python-calls"
+    uv_calls = tmp_path / "uv-calls"
     gcloud_calls = tmp_path / "gcloud-calls"
     result = subprocess.run(
         ["bash", ".github/scripts/migrate_v1_cloud_sql.sh"],
@@ -377,7 +482,10 @@ def _run_migration_orchestrator(tmp_path: Path, database_state: str):
             **os.environ,
             "DATABASE_STATE": database_state,
             "GCLOUD_CALLS": str(gcloud_calls),
-            "PYTHON_CALLS": str(python_calls),
+            "UV_CALLS": str(uv_calls),
+            # A job-level URL must never reach the migration commands.
+            "STAGE7_EXISTING_DATABASE_URL": "mysql+pymysql://job:url@db/state",
+            "ALEMBIC_DATABASE_URL": "mysql+pymysql://job:url@db/upgrade",
             "POLICYENGINE_DB_INSTANCE_CONNECTION_NAME": "project:region:instance",
             "PRODUCTION_POLICYENGINE_DB_INSTANCE_CONNECTION_NAME": (
                 "project:region:instance"
@@ -401,37 +509,35 @@ def _run_migration_orchestrator(tmp_path: Path, database_state: str):
         text=True,
         check=False,
     )
-    return result, python_calls, gcloud_calls
+    return result, uv_calls, gcloud_calls
 
 
 def test_migration_orchestrator_keeps_credentials_local_and_upgrades_pending_schema(
     tmp_path,
 ):
-    result, python_calls, gcloud_calls = _run_migration_orchestrator(
-        tmp_path, "pending"
-    )
+    result, uv_calls, gcloud_calls = _run_migration_orchestrator(tmp_path, "pending")
 
     assert result.returncode == 0, result.stderr
     assert "::add-mask::reader-p@ss" in result.stdout
     assert "::add-mask::migrator-p@ss" in result.stdout
     assert "STAGE7_EXISTING_DATABASE_URL" not in result.stdout
     assert "ALEMBIC_DATABASE_URL" not in result.stdout
-    calls = python_calls.read_text(encoding="utf-8").splitlines()
+    calls = uv_calls.read_text(encoding="utf-8").splitlines()
     assert calls == [
-        "scripts/v1_database_migration.py --mode state",
-        "scripts/v1_database_migration.py --mode upgrade --backup-id backup-123",
-        "scripts/v1_database_migration.py --mode verify-head",
+        f"{LOCKED_MIGRATION_COMMAND} --mode state",
+        f"{LOCKED_MIGRATION_COMMAND} --mode upgrade --backup-id backup-123",
+        f"{LOCKED_MIGRATION_COMMAND} --mode verify-head",
     ]
     assert "sql backups create" in gcloud_calls.read_text(encoding="utf-8")
 
 
 def test_migration_orchestrator_skips_backup_and_upgrade_at_head(tmp_path):
-    result, python_calls, gcloud_calls = _run_migration_orchestrator(tmp_path, "head")
+    result, uv_calls, gcloud_calls = _run_migration_orchestrator(tmp_path, "head")
 
     assert result.returncode == 0, result.stderr
-    assert python_calls.read_text(encoding="utf-8").splitlines() == [
-        "scripts/v1_database_migration.py --mode state",
-        "scripts/v1_database_migration.py --mode verify-head",
+    assert uv_calls.read_text(encoding="utf-8").splitlines() == [
+        f"{LOCKED_MIGRATION_COMMAND} --mode state",
+        f"{LOCKED_MIGRATION_COMMAND} --mode verify-head",
     ]
     assert "sql backups create" not in gcloud_calls.read_text(encoding="utf-8")
 
@@ -441,14 +547,14 @@ def test_migration_orchestrator_refuses_unsafe_database_states(
     tmp_path,
     database_state,
 ):
-    result, python_calls, gcloud_calls = _run_migration_orchestrator(
+    result, uv_calls, gcloud_calls = _run_migration_orchestrator(
         tmp_path, database_state
     )
 
     assert result.returncode != 0
     assert "automatic baseline stamping is disabled" in result.stderr
-    assert python_calls.read_text(encoding="utf-8").splitlines() == [
-        "scripts/v1_database_migration.py --mode state"
+    assert uv_calls.read_text(encoding="utf-8").splitlines() == [
+        f"{LOCKED_MIGRATION_COMMAND} --mode state"
     ]
     assert "sql backups create" not in gcloud_calls.read_text(encoding="utf-8")
 
@@ -478,3 +584,19 @@ def test_v1_and_future_v2_alembic_domains_are_explicitly_separate():
     assert "migrations/v1" in text
     assert "Supabase/Postgres" in text
     assert "separate revision chain" in text
+
+
+def test_changelog_builds_with_the_locked_towncrier():
+    workflow = _workflow("push.yml")
+    versioning_job = workflow[workflow.index("  versioning:") :]
+    versioning_job = versioning_job[: versioning_job.index("\n  publish-git-tag:")]
+    makefile = (REPO / "Makefile").read_text(encoding="utf-8")
+    changelog_target = makefile[makefile.index("changelog:") :]
+    build_script = (REPO / ".github/scripts/build_changelog.sh").read_text(
+        encoding="utf-8"
+    )
+
+    assert "pip install" not in versioning_job
+    assert 'UV_PYTHON: "3.12"' in versioning_job
+    assert "uv run --frozen --extra dev towncrier build" in build_script
+    assert "uv run --frozen --extra dev towncrier build" in changelog_target

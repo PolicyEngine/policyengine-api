@@ -1,10 +1,10 @@
 {
   "metadata": {
     "db_entity_count": 6,
-    "request_count": 88,
+    "request_count": 118,
     "route_group_count": 9,
     "sim_flow_count": 3,
-    "workflow_count": 16
+    "workflow_count": 20
   },
   "route_groups": [
     {
@@ -14,7 +14,8 @@
         "health",
         "simulation-gateway-check",
         "liveness-check",
-        "readiness-check"
+        "readiness-check",
+        "deployment"
       ],
       "sim_flow": null
     },
@@ -31,8 +32,12 @@
       "name": "metadata",
       "path_segments": [
         "metadata",
+        "countries",
         "datasets",
+        "dynamic-parameter-values",
+        "dynamic-parameters",
         "economy-options",
+        "model-catalog",
         "parameter-values",
         "parameters",
         "regions",
@@ -48,8 +53,10 @@
       "path_segments": [
         "policy",
         "policies",
+        "dynamics",
         "user-policy",
-        "user-policies"
+        "user-policies",
+        "user-dynamics"
       ],
       "sim_flow": null
     },
@@ -59,6 +66,7 @@
       "path_segments": [
         "household",
         "households",
+        "household-calculations",
         "user-household",
         "user-households",
         "calculate",
@@ -89,6 +97,7 @@
       "name": "report",
       "path_segments": [
         "report",
+        "reports",
         "user-reports",
         "shared-reports"
       ],
@@ -99,7 +108,8 @@
       "name": "user_profile",
       "path_segments": [
         "user-profile",
-        "me"
+        "me",
+        "admin"
       ],
       "sim_flow": null
     }
@@ -134,16 +144,6 @@
             "message",
             "result"
           ]
-        },
-        {
-          "expected_status": 200,
-          "headers": [],
-          "method": "GET",
-          "path": "/us/policies",
-          "route_group": "policy",
-          "stable_response_fields": [
-            "result"
-          ]
         }
       ]
     },
@@ -166,7 +166,8 @@
             "result.item.tax_benefit_model_id",
             "result.item.parameter_values",
             "result.item.created_at",
-            "result.item.updated_at"
+            "result.item.updated_at",
+            "result.item.missing_parameters"
           ]
         },
         {
@@ -183,7 +184,8 @@
             "result.item.tax_benefit_model_id",
             "result.item.parameter_values",
             "result.item.created_at",
-            "result.item.updated_at"
+            "result.item.updated_at",
+            "result.item.missing_parameters"
           ]
         },
         {
@@ -204,48 +206,44 @@
       ]
     },
     {
-      "current_contract": "api_v1_compatible",
-      "future_owner_pr": "PR 10: Policy Migration",
-      "name": "saved_policy_v1_compatibility",
+      "current_contract": "typed_v2_resources",
+      "future_owner_pr": "Dynamics stored like policies",
+      "name": "dynamic_resources_v2",
       "requests": [
         {
           "expected_status": 201,
           "headers": [],
           "method": "POST",
-          "path": "/us/user-policy",
+          "path": "/v2/dynamics?country_id=us",
           "route_group": "policy",
           "stable_response_fields": [
             "status",
             "message",
-            "result.id",
-            "result.reform_id",
-            "result.reform_label",
-            "result.baseline_id",
-            "result.user_id"
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.tax_benefit_model_id",
+            "result.item.parameter_values",
+            "result.item.created_at",
+            "result.item.updated_at",
+            "result.item.missing_parameters"
           ]
         },
         {
           "expected_status": 200,
           "headers": [],
           "method": "GET",
-          "path": "/us/user-policy/{user_id}",
+          "path": "/v2/dynamics/{dynamic_id}?country_id=us",
           "route_group": "policy",
           "stable_response_fields": [
             "status",
             "message",
-            "result"
-          ]
-        },
-        {
-          "expected_status": 200,
-          "headers": [],
-          "method": "PUT",
-          "path": "/us/user-policy",
-          "route_group": "policy",
-          "stable_response_fields": [
-            "status",
-            "message",
-            "result.id"
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.tax_benefit_model_id",
+            "result.item.parameter_values",
+            "result.item.created_at",
+            "result.item.updated_at",
+            "result.item.missing_parameters"
           ]
         }
       ]
@@ -450,6 +448,187 @@
       ]
     },
     {
+      "current_contract": "typed_v2_resources",
+      "future_owner_pr": "Users' saved dynamics",
+      "name": "user_dynamic_associations_v2",
+      "requests": [
+        {
+          "expected_status": 201,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "POST",
+          "path": "/v2/user-dynamics?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.user_id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "GET",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.user_id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "GET",
+          "path": "/v2/user-dynamics?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items",
+            "result.offset",
+            "result.limit",
+            "result.has_more"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "PATCH",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 204,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "DELETE",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": []
+        },
+        {
+          "expected_status": 201,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "POST",
+          "path": "/v2/user-dynamics?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.user_id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "GET",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.user_id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "GET",
+          "path": "/v2/user-dynamics?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items",
+            "result.offset",
+            "result.limit",
+            "result.has_more"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "PATCH",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.dynamic_id",
+            "result.item.name",
+            "result.item.description",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 204,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "DELETE",
+          "path": "/v2/user-dynamics/{association_id}?country_id=us",
+          "route_group": "policy",
+          "stable_response_fields": []
+        }
+      ]
+    },
+    {
       "current_contract": "api_v1_compatible",
       "future_owner_pr": "PR 11: Household Migration",
       "name": "household_save_read",
@@ -517,6 +696,57 @@
             "result.item.household_data",
             "result.item.created_at",
             "result.item.updated_at"
+          ]
+        }
+      ]
+    },
+    {
+      "current_contract": "typed_v2_resources",
+      "future_owner_pr": "Stored-household calculations through the simulation service",
+      "name": "household_calculations_v2",
+      "requests": [
+        {
+          "expected_status": 202,
+          "headers": [],
+          "method": "POST",
+          "path": "/v2/household-calculations",
+          "route_group": "household",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.calculation_id",
+            "result.item.status",
+            "result.item.country_id",
+            "result.item.household_id",
+            "result.item.policy_id",
+            "result.item.dynamic_id",
+            "result.item.year"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/household-calculations/{calculation_id}",
+          "route_group": "household",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.calculation_id",
+            "result.item.country_id",
+            "result.item.household_id",
+            "result.item.policy_id",
+            "result.item.dynamic_id",
+            "result.item.year",
+            "result.item.catalog_version_id",
+            "result.item.country_package_version",
+            "result.item.policyengine_version",
+            "result.item.status",
+            "result.item.created_at",
+            "result.item.started_at",
+            "result.item.completed_at",
+            "result.item.result",
+            "result.item.error"
           ]
         }
       ]
@@ -786,6 +1016,7 @@
             "status",
             "message",
             "result.item.id",
+            "result.item.simulation_id",
             "result.item.legacy_simulation_id",
             "result.item.name",
             "result.item.description",
@@ -875,6 +1106,7 @@
             "status",
             "message",
             "result.item.id",
+            "result.item.simulation_id",
             "result.item.legacy_simulation_id",
             "result.item.name",
             "result.item.description",
@@ -985,6 +1217,7 @@
             "status",
             "message",
             "result.item.id",
+            "result.item.report_id",
             "result.item.legacy_report_id",
             "result.item.name",
             "result.item.description",
@@ -1095,6 +1328,7 @@
             "status",
             "message",
             "result.item.id",
+            "result.item.report_id",
             "result.item.legacy_report_id",
             "result.item.name",
             "result.item.description",
@@ -1129,6 +1363,7 @@
             "message",
             "result.item.id",
             "result.item.country_id",
+            "result.item.report_id",
             "result.item.legacy_report_id",
             "result.item.name",
             "result.item.source_note",
@@ -1165,7 +1400,8 @@
             "result.item.first_name",
             "result.item.last_name",
             "result.item.email",
-            "result.item.created_at"
+            "result.item.created_at",
+            "result.latest_type_change"
           ]
         },
         {
@@ -1185,7 +1421,8 @@
             "result.item.first_name",
             "result.item.last_name",
             "result.item.email",
-            "result.item.created_at"
+            "result.item.created_at",
+            "result.latest_type_change"
           ]
         },
         {
@@ -1218,6 +1455,7 @@
             "message",
             "result.user",
             "result.policies",
+            "result.dynamics",
             "result.households",
             "result.simulations",
             "result.reports"
@@ -1236,6 +1474,7 @@
             "message",
             "result.user",
             "result.policies",
+            "result.dynamics",
             "result.households",
             "result.simulations",
             "result.reports"
@@ -1258,6 +1497,32 @@
             "result.item.primary_country",
             "result.outcome"
           ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "POST",
+          "path": "/v2/me/invitations/accept?country_id=us",
+          "route_group": "user_profile",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.user_type",
+            "result.item.previous_user_type",
+            "result.item.type_changed"
+          ]
+        },
+        {
+          "expected_status": 204,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "POST",
+          "path": "/v2/me/type-changes/{type_change_id}/dismiss?country_id=us",
+          "route_group": "user_profile",
+          "stable_response_fields": []
         },
         {
           "expected_status": 204,
@@ -1329,6 +1594,139 @@
             "result.current_law_id",
             "result.economy_options.region",
             "result.economy_options.time_period"
+          ]
+        }
+      ]
+    },
+    {
+      "current_contract": "typed_v2_resources",
+      "future_owner_pr": "Countries table and one country list in code",
+      "name": "country_selection_v2",
+      "requests": [
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/countries",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items"
+          ]
+        }
+      ]
+    },
+    {
+      "current_contract": "typed_v2_resources",
+      "future_owner_pr": "C1 \u00b7 8: v2 simulations and economy reports; C1 \u00b7 16: household reports",
+      "name": "detailed_save_reports_v2",
+      "requests": [
+        {
+          "expected_status": 201,
+          "headers": [],
+          "method": "POST",
+          "path": "/v2/reports?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.country_id",
+            "result.item.kind",
+            "result.item.status",
+            "result.item.run",
+            "result.item.current_versions",
+            "result.item.result"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/reports?country_id=us&report_id={report_id}",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/reports/{report_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.kind",
+            "result.item.status",
+            "result.item.run",
+            "result.item.current_versions",
+            "result.item.result"
+          ]
+        },
+        {
+          "expected_status": 201,
+          "headers": [],
+          "method": "POST",
+          "path": "/v2/reports/{report_id}/runs?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.status",
+            "result.item.run",
+            "result.item.current_versions"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/reports/{report_id}/runs?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.report_id",
+            "result.kind",
+            "result.items",
+            "result.current_versions"
+          ]
+        },
+        {
+          "expected_status": 201,
+          "headers": [],
+          "method": "POST",
+          "path": "/v2/simulations?country_id=us",
+          "route_group": "simulation",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.kind",
+            "result.item.status",
+            "result.item.run"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/simulations/{simulation_id}?country_id=us",
+          "route_group": "simulation",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.status",
+            "result.item.run",
+            "result.item.current_versions"
           ]
         }
       ]
@@ -1423,6 +1821,54 @@
           "headers": [],
           "method": "GET",
           "path": "/v2/parameter-values?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.items",
+            "result.offset",
+            "result.limit",
+            "result.has_more"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/dynamic-parameters?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.items",
+            "result.offset",
+            "result.limit",
+            "result.has_more"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/dynamic-parameters/children?country_id=us&parent_path=simulation&settable=true",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.items",
+            "result.offset",
+            "result.limit",
+            "result.has_more"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/dynamic-parameter-values?country_id=us",
           "route_group": "metadata",
           "stable_response_fields": [
             "status",
@@ -1535,6 +1981,32 @@
           "expected_status": 200,
           "headers": [],
           "method": "GET",
+          "path": "/v2/dynamic-parameters/{parameter_id}?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.item"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/dynamic-parameter-values/{value_id}?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.item"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
           "path": "/v2/datasets/{dataset_id}?country_id=us",
           "route_group": "metadata",
           "stable_response_fields": [
@@ -1574,6 +2046,21 @@
           "expected_status": 200,
           "headers": [],
           "method": "GET",
+          "path": "/v2/parameters/search-file?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "format",
+            "country_id",
+            "policyengine_version",
+            "parameters",
+            "other_parameters",
+            "nodes"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
           "path": "/v2/tax-benefit-models/by-country/us",
           "route_group": "metadata",
           "stable_response_fields": [
@@ -1598,6 +2085,71 @@
             "result.region",
             "result.time_period",
             "result.datasets"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/model-catalog?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.catalog_format",
+            "result.entities",
+            "result.basic_inputs",
+            "result.regions",
+            "result.datasets",
+            "result.economy_options",
+            "result.spm"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/model-catalog/variables?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.catalog_format",
+            "result.variables",
+            "result.part_parameter_values"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/model-catalog/parameters?country_id=us&name=gov.irs.income.bracket.rates.1",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.catalog_format",
+            "result.parameters",
+            "result.node_labels",
+            "result.missing_names"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/model-catalog/dynamic-parameters?country_id=us",
+          "route_group": "metadata",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.policyengine_version",
+            "result.catalog_format",
+            "result.parameters",
+            "result.node_labels"
           ]
         }
       ]

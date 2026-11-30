@@ -7,671 +7,90 @@ from functools import lru_cache
 from importlib import metadata as importlib_metadata
 from typing import TYPE_CHECKING, Annotated, Protocol
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
 
-from policyengine_api.fastapi_routes.v2.user_auth import authenticate_account_request
-from policyengine_api.libs.user_auth import UNAUTHENTICATED_USER_HEADER
+from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.fastapi_routes.metadata_protocols import (
+    MetadataReader,
+    V2MetadataResourceReader,
+)
+from policyengine_api.fastapi_routes.resource_service_protocols import (
+    V2AccountResourceService,
+    V2CountryResourceService,
+    V2DynamicResourceService,
+    V2HouseholdCalculationResourceService,
+    V2HouseholdResourceService,
+    V2PolicyResourceService,
+    V2StoredReportResourceService,
+    V2StoredSimulationResourceService,
+    V2UserDynamicResourceService,
+    V2UserHouseholdResourceService,
+    V2UserInvitationResourceService,
+    V2UserPolicyResourceService,
+    V2UserReportResourceService,
+    V2UserSimulationResourceService,
+    V2UserTypeResourceService,
+)
+from policyengine_api.fastapi_routes.v2.metadata.response_cache_support import (
+    MetadataResponseCache,
+)
+from policyengine_api.fastapi_routes.v2.user_auth_support import (
+    authenticate_account_request,
+    forwarded_user_credential,
+)
+from policyengine_api.libs.server_credentials import CallerKind
+from policyengine_api.libs.user_auth import (
+    FORWARDED_USER_AUTHORIZATION_HEADER,
+    UNAUTHENTICATED_USER_HEADER,
+    load_user_auth_settings,
+)
 from policyengine_api.readiness import is_ready
+from policyengine_api.request_caller import current_request_caller
+from policyengine_api.services.v2.household_calculations.types import (
+    HouseholdCalculationSources,
+)
+from policyengine_api.services.v2.metadata.process_state import (
+    SelectedCatalogStore,
+)
+from policyengine_api.services.v2.simulation_service.types import PackageVersions
+from policyengine_api.services.v2.user_types.types import UserProfileSource
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from uuid import UUID
 
-    from policyengine_api.json_types import JSONObject
     from policyengine_api.services.v2.associations.types import (
         LegacyReferenceChecker,
     )
-    from policyengine_api.services.v2.households.types import (
-        HouseholdRead,
-        NativeHouseholdCreation,
-        NativeHouseholdCreationInput,
-    )
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
-        UserPrincipal,
     )
-    from policyengine_api.services.v2.metadata.types import (
-        MetadataCanonicalParameterValue,
-        MetadataDataset,
-        MetadataDetailResult,
-        MetadataEconomyOptionsResult,
-        MetadataModel,
-        MetadataModelSelectionResult,
-        MetadataModelVersionDetail,
-        MetadataPageResult,
-        MetadataParameterChild,
-        MetadataParameterSummary,
-        MetadataRegion,
-        MetadataVariable,
-        ParameterValueFilter,
+    from policyengine_api.services.v2.simulation_service.types import (
+        SimulationServiceClient,
     )
-    from policyengine_api.services.v2.policies.types import (
-        NativePolicyCreation,
-        NativePolicyCreationInput,
-        PolicyPage,
-        PolicyRead,
-    )
-    from policyengine_api.services.v2.user_accounts.types import (
-        AccountDeletion,
-        AccountExport,
-        AccountRead,
-        AccountUpdateInput,
-        AccountUpgrade,
-    )
-    from policyengine_api.services.v2.user_households.types import (
-        UserHouseholdCreateFields,
-        UserHouseholdFilter,
-        UserHouseholdPage,
-        UserHouseholdRead,
-        UserHouseholdUpdateInput,
-    )
-    from policyengine_api.services.v2.user_policies.types import (
-        UserPolicyCreateFields,
-        UserPolicyFilter,
-        UserPolicyPage,
-        UserPolicyRead,
-        UserPolicyUpdateInput,
-    )
-    from policyengine_api.services.v2.user_reports.types import (
-        SharedUserReportRead,
-        UserReportCreateFields,
-        UserReportPage,
-        UserReportRead,
-        UserReportUpdateInput,
-    )
-    from policyengine_api.services.v2.user_simulations.types import (
-        UserSimulationCreateFields,
-        UserSimulationPage,
-        UserSimulationRead,
-        UserSimulationUpdateInput,
-    )
-
-
-class MetadataReader(Protocol):
-    """Read the already-loaded metadata document for a country."""
-
-    def get_metadata(self, country_id: str) -> JSONObject:
-        """Return the loaded v1 metadata document for a supported country."""
-        ...
-
-
-class V2MetadataResourceReader(Protocol):
-    """Own the database session used by one v2 metadata resource request.
-
-    Every read selects one country catalog: the one published for
-    ``policyengine_version``, or the running package's catalog when it is None.
-    Absent resources raise ``MetadataResourceNotFoundError``, and list reads
-    raise ``InvalidMetadataPageError`` unless ``offset >= 0`` and
-    ``1 <= limit <= 500``.
-    """
-
-    def close(self) -> None:
-        """Release the request's database session, even after a failed read."""
-        ...
-
-    def list_models(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataModel]:
-        """Return a page holding the selected catalog's single tax-benefit model."""
-        ...
-
-    def get_model(
-        self,
-        country_id: str,
-        model_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataModel]:
-        """Return the selected catalog's model when ``model_id`` is its UUID."""
-        ...
-
-    def get_model_by_country(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-    ) -> MetadataModelSelectionResult:
-        """Return the country's model and the selected catalog's model version."""
-        ...
-
-    def list_model_versions(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataModelVersionDetail]:
-        """Return a page holding the selected catalog's single model version."""
-        ...
-
-    def get_model_version(
-        self,
-        country_id: str,
-        version_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataModelVersionDetail]:
-        """Return the selected model version when ``version_id`` is its UUID."""
-        ...
-
-    def list_variables(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        offset: int = 0,
-        limit: int = 100,
-        search: str | None = None,
-    ) -> MetadataPageResult[MetadataVariable]:
-        """Return variables in name order, optionally filtered by ``search``.
-
-        ``search`` is a case-insensitive substring of the name, label or description.
-        """
-        ...
-
-    def get_variable(
-        self,
-        country_id: str,
-        variable_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataVariable]:
-        """Return one variable of the selected catalog by UUID."""
-        ...
-
-    def list_parameters(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        offset: int = 0,
-        limit: int = 100,
-        search: str | None = None,
-    ) -> MetadataPageResult[MetadataParameterSummary]:
-        """Return parameters in name order, optionally filtered by ``search``.
-
-        ``search`` is a case-insensitive substring of the name, label or description.
-        """
-        ...
-
-    def get_parameter(
-        self,
-        country_id: str,
-        parameter_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataParameterSummary]:
-        """Return one parameter of the selected catalog by UUID."""
-        ...
-
-    def list_parameter_children(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        parent_path: str = "",
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataParameterChild]:
-        """Return the nodes and parameters one level below ``parent_path``.
-
-        An empty ``parent_path`` lists the top level of the parameter tree.
-        """
-        ...
-
-    def list_parameter_values(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        value_filter: ParameterValueFilter | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataCanonicalParameterValue]:
-        """Return canonical values, optionally for one parameter.
-
-        With the filter's ``current``, only values in effect on the UTC day of its
-        ``now`` (default: the present) are returned.
-        """
-        ...
-
-    def get_parameter_value(
-        self,
-        country_id: str,
-        value_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataCanonicalParameterValue]:
-        """Return one canonical parameter value of the selected catalog by UUID."""
-        ...
-
-    def list_datasets(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataDataset]:
-        """Return the logical input datasets of the selected catalog."""
-        ...
-
-    def get_dataset(
-        self,
-        country_id: str,
-        dataset_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataDataset]:
-        """Return one logical input dataset of the selected catalog by UUID."""
-        ...
-
-    def list_regions(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-        *,
-        region_type: str | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> MetadataPageResult[MetadataRegion]:
-        """Return the catalog's regions by code, optionally of one ``region_type``."""
-        ...
-
-    def get_region(
-        self,
-        country_id: str,
-        region_id: UUID,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataRegion]:
-        """Return one region of the selected catalog by UUID."""
-        ...
-
-    def get_region_by_code(
-        self,
-        country_id: str,
-        region_code: str,
-        policyengine_version: str | None = None,
-    ) -> MetadataDetailResult[MetadataRegion]:
-        """Return one region by code; the national region's code is the country id."""
-        ...
-
-    def get_economy_options(
-        self,
-        country_id: str,
-        policyengine_version: str | None = None,
-    ) -> MetadataEconomyOptionsResult:
-        """Return the options a client needs to configure an economy comparison.
-
-        These are the current-law policy id, regions, years and datasets.
-
-        Raise ``MetadataCatalogUnavailableError`` when the national region, its
-        dataset or the model version's options are missing from the catalog.
-        """
-        ...
-
-
-class V2PolicyResourceService(Protocol):
-    """Route-independent native policy operations for one request."""
-
-    def create_policy(
-        self,
-        command: NativePolicyCreationInput,
-    ) -> NativePolicyCreation:
-        """Store the policy, or return the identical one already stored.
-
-        Policies are immutable and deduplicated by canonical content hash;
-        ``created`` says whether this call inserted the policy.
-        """
-        ...
-
-    def get_policy(self, *, country_id: str, policy_id: UUID) -> PolicyRead:
-        """Return one policy of the country with its parameter values.
-
-        Raise ``PolicyNotFoundError`` when no such policy exists in that country.
-        """
-        ...
-
-    def list_policies(
-        self,
-        *,
-        country_id: str,
-        tax_benefit_model_id: UUID | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> PolicyPage:
-        """Return a page of the country's policies, optionally for one model."""
-        ...
-
-
-class V2HouseholdResourceService(Protocol):
-    """Route-independent native household operations for one request."""
-
-    def create_household(
-        self,
-        household_input: NativeHouseholdCreationInput,
-    ) -> NativeHouseholdCreation:
-        """Store the household, or return the identical one already stored.
-
-        Households are immutable and deduplicated by canonical content hash;
-        ``created`` says whether this call inserted the household.
-        """
-        ...
-
-    def get_household(
-        self,
-        *,
-        country_id: str,
-        household_id: UUID,
-    ) -> HouseholdRead:
-        """Return one household of the country.
-
-        Raise ``HouseholdNotFoundError`` when no such household exists there.
-        """
-        ...
-
-
-class V2UserPolicyResourceService(Protocol):
-    """Route-independent user-policy operations for one request."""
-
-    def create_user_policy(
-        self,
-        *,
-        principal: AccountPrincipal,
-        association_input: UserPolicyCreateFields,
-    ) -> UserPolicyRead:
-        """Save a policy for the caller, provisioning their user if needed."""
-        ...
-
-    def get_user_policy(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> UserPolicyRead:
-        """Return the caller's association, or raise ``UserPolicyNotFoundError``."""
-        ...
-
-    def list_user_policies(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        policy_filter: UserPolicyFilter | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> UserPolicyPage:
-        """Return a page of the caller's associations, optionally for one policy."""
-        ...
-
-    def patch_user_policy(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-        association_input: UserPolicyUpdateInput,
-    ) -> UserPolicyRead:
-        """Update the supplied fields of the caller's association and return it.
-
-        A new ``legacy_policy_id`` repoints it to another v1 policy.
-        """
-        ...
-
-    def delete_user_policy(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> None:
-        """Delete the caller's association, or raise ``UserPolicyNotFoundError``."""
-        ...
-
-
-class V2UserHouseholdResourceService(Protocol):
-    """Route-independent user-household operations for one request."""
-
-    def create_user_household(
-        self,
-        *,
-        principal: AccountPrincipal,
-        association_input: UserHouseholdCreateFields,
-    ) -> UserHouseholdRead:
-        """Save a household for the caller, provisioning their user if needed."""
-        ...
-
-    def get_user_household(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> UserHouseholdRead:
-        """Return the caller's association, or raise ``UserHouseholdNotFoundError``."""
-        ...
-
-    def list_user_households(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        household_filter: UserHouseholdFilter | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> UserHouseholdPage:
-        """Return a page of the caller's associations, optionally for one household."""
-        ...
-
-    def patch_user_household(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-        association_input: UserHouseholdUpdateInput,
-    ) -> UserHouseholdRead:
-        """Update the supplied fields of the caller's association and return it.
-
-        A new ``legacy_household_id`` repoints it to another v1 household.
-        """
-        ...
-
-    def delete_user_household(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> None:
-        """Delete the caller's association, or raise ``UserHouseholdNotFoundError``."""
-        ...
-
-
-class V2UserSimulationResourceService(Protocol):
-    """Route-independent user-simulation operations for one request."""
-
-    def create_user_simulation(
-        self,
-        *,
-        principal: AccountPrincipal,
-        association_input: UserSimulationCreateFields,
-    ) -> UserSimulationRead:
-        """Save a v1 simulation for the caller, provisioning their user if needed."""
-        ...
-
-    def get_user_simulation(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> UserSimulationRead:
-        """Return the caller's association, or raise ``UserSimulationNotFoundError``."""
-        ...
-
-    def list_user_simulations(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        legacy_simulation_id: int | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> UserSimulationPage:
-        """Return a page of the caller's associations, optionally for one simulation."""
-        ...
-
-    def patch_user_simulation(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-        association_input: UserSimulationUpdateInput,
-    ) -> UserSimulationRead:
-        """Update the supplied fields of the caller's association and return it.
-
-        A new ``legacy_simulation_id`` repoints it to another v1 simulation.
-        """
-        ...
-
-    def delete_user_simulation(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> None:
-        """Delete the caller's association, or raise ``UserSimulationNotFoundError``."""
-        ...
-
-
-class V2UserReportResourceService(Protocol):
-    """Route-independent user-report operations for one request."""
-
-    def create_user_report(
-        self,
-        *,
-        principal: AccountPrincipal,
-        association_input: UserReportCreateFields,
-    ) -> UserReportRead:
-        """Save a v1 report for the caller, provisioning their user if needed.
-
-        Linked saved reforms must be the caller's own.
-        """
-        ...
-
-    def get_user_report(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> UserReportRead:
-        """Return the caller's association, or raise ``UserReportNotFoundError``."""
-        ...
-
-    def get_shared_user_report(
-        self,
-        *,
-        country_id: str,
-        association_id: UUID,
-    ) -> SharedUserReportRead:
-        """Return any user's saved report to a link holder, without its owner.
-
-        Raise ``UserReportNotFoundError`` when the country has no such report.
-        """
-        ...
-
-    def list_user_reports(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        legacy_report_id: int | None = None,
-        offset: int = 0,
-        limit: int = 100,
-    ) -> UserReportPage:
-        """Return a page of the caller's associations, optionally for one v1 report."""
-        ...
-
-    def patch_user_report(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-        association_input: UserReportUpdateInput,
-    ) -> UserReportRead:
-        """Update the supplied fields of the caller's association and return it."""
-        ...
-
-    def delete_user_report(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        association_id: UUID,
-    ) -> None:
-        """Delete the caller's association, or raise ``UserReportNotFoundError``."""
-        ...
-
-
-class V2AccountResourceService(Protocol):
-    """Route-independent account operations for one request."""
-
-    def get_account(
-        self, *, principal: AccountPrincipal, country_id: str
-    ) -> AccountRead:
-        """Return the caller's account, provisioning a signed-in user on first use.
-
-        Raise ``AccountNotFoundError`` for an unauthenticated user that has not
-        saved anything yet.
-        """
-        ...
-
-    def update_account(
-        self,
-        *,
-        principal: AccountPrincipal,
-        country_id: str,
-        account_input: AccountUpdateInput,
-    ) -> AccountRead:
-        """Change the supplied fields of a signed-in user's account and return it.
-
-        Raise ``AccountEditRequiresSignInError`` for an unauthenticated user.
-        """
-        ...
-
-    def export_account(
-        self, *, principal: AccountPrincipal, country_id: str
-    ) -> AccountExport:
-        """Return the caller's account and all its associations, in every country."""
-        ...
-
-    def upgrade_account(
-        self,
-        *,
-        principal: UserPrincipal,
-        unauthenticated_user_id: UUID,
-        country_id: str,
-    ) -> AccountUpgrade:
-        """Move a browser's unauthenticated user into the signed-in account.
-
-        The outcome says whether it was converted in place, merged into an
-        existing account, or absent.
-        """
-        ...
-
-    def delete_account(self, *, principal: AccountPrincipal) -> AccountDeletion:
-        """Delete the caller's user and associations; an absent user succeeds.
-
-        A signed-in user's Auth0 user is deleted too when Auth0 Management is
-        configured.
-        """
-        ...
+    from policyengine_api.services.v2.user_emails.services import V2UserEmailService
+
+__all__ = [
+    "MetadataReader",
+    "NativeRouteDependencies",
+    "SimulationGatewayProbe",
+    "V2AccountResourceService",
+    "V2CountryResourceService",
+    "V2DynamicResourceService",
+    "V2HouseholdCalculationResourceService",
+    "V2HouseholdResourceService",
+    "V2MetadataResourceReader",
+    "V2PolicyResourceService",
+    "V2StoredReportResourceService",
+    "V2StoredSimulationResourceService",
+    "V2UserDynamicResourceService",
+    "V2UserHouseholdResourceService",
+    "V2UserInvitationResourceService",
+    "V2UserPolicyResourceService",
+    "V2UserReportResourceService",
+    "V2UserSimulationResourceService",
+    "V2UserTypeResourceService",
+]
 
 
 class SimulationGatewayProbe(Protocol):
@@ -702,22 +121,26 @@ def _default_metadata_reader_factory() -> MetadataReader:
     return MetadataService()
 
 
-def _default_specification_provider() -> JSONObject:
-    from policyengine_api.specification import (  # noqa: PLC0415  # reads and builds the OpenAPI document at import
-        OPENAPI_SPECIFICATION,
-    )
-
-    return OPENAPI_SPECIFICATION
-
-
 @lru_cache(maxsize=1)
 def _running_policyengine_version() -> str:
     return importlib_metadata.version("policyengine")
 
 
+@lru_cache(maxsize=1)
+def _process_selected_catalogs() -> SelectedCatalogStore:
+    """Return the catalog versions this process's metadata reads have selected."""
+    return SelectedCatalogStore()
+
+
+@lru_cache(maxsize=1)
+def _process_metadata_response_cache() -> MetadataResponseCache:
+    """Return the whole catalog-version responses this process keeps."""
+    return MetadataResponseCache()
+
+
 def _default_v2_metadata_reader_factory() -> V2MetadataResourceReader:
     from policyengine_api.data.v2.database import (
-        get_v2_session_factory,
+        get_v2_read_session_factory,
     )
     from policyengine_api.services.v2.metadata.database_session import (
         MetadataDatabaseSession,
@@ -725,9 +148,22 @@ def _default_v2_metadata_reader_factory() -> V2MetadataResourceReader:
     from policyengine_api.services.v2.metadata.services import V2MetadataService
 
     return V2MetadataService(
-        MetadataDatabaseSession(get_v2_session_factory()()),
+        MetadataDatabaseSession(get_v2_read_session_factory()()),
         running_policyengine_version=_running_policyengine_version(),
+        selected_catalogs=_process_selected_catalogs(),
     )
+
+
+def _default_v2_country_service_factory() -> V2CountryResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.countries.database_session import (
+        CountryDatabaseSession,
+    )
+    from policyengine_api.services.v2.countries.services import V2CountryService
+
+    return V2CountryService(CountryDatabaseSession(get_v2_session_factory()))
 
 
 def _default_v2_policy_service_factory() -> V2PolicyResourceService:
@@ -745,6 +181,21 @@ def _default_v2_policy_service_factory() -> V2PolicyResourceService:
     )
 
 
+def _default_v2_dynamic_service_factory() -> V2DynamicResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.dynamics.database_session import (
+        DynamicDatabaseSession,
+    )
+    from policyengine_api.services.v2.dynamics.services import V2DynamicService
+
+    return V2DynamicService(
+        DynamicDatabaseSession(get_v2_session_factory()),
+        running_policyengine_version=_running_policyengine_version(),
+    )
+
+
 def _default_v2_household_service_factory() -> V2HouseholdResourceService:
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
@@ -756,6 +207,107 @@ def _default_v2_household_service_factory() -> V2HouseholdResourceService:
 
     return V2HouseholdService(
         HouseholdDatabaseSession(get_v2_session_factory()),
+    )
+
+
+def _default_v2_household_calculation_service_factory() -> (
+    V2HouseholdCalculationResourceService
+):
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.libs.simulation_household_calculations import (
+        process_simulation_household_calculation_client,
+    )
+    from policyengine_api.services.v2.household_calculations.database_session import (
+        HouseholdCalculationDatabaseSession,
+    )
+    from policyengine_api.services.v2.household_calculations.services import (
+        V2HouseholdCalculationService,
+    )
+
+    return V2HouseholdCalculationService(
+        sources=HouseholdCalculationSources(
+            countries=_default_v2_country_service_factory(),
+            households=_default_v2_household_service_factory(),
+            policies=_default_v2_policy_service_factory(),
+            dynamics=_default_v2_dynamic_service_factory(),
+        ),
+        database_session=HouseholdCalculationDatabaseSession(get_v2_session_factory()),
+        simulation_factory=process_simulation_household_calculation_client,
+    )
+
+
+def _current_package_versions(country_id: str) -> PackageVersions:
+    """Return the country package and .py versions this process runs."""
+    return PackageVersions(
+        country_package_version=COUNTRY_PACKAGE_VERSIONS[country_id],
+        policyengine_version=POLICYENGINE_VERSION,
+    )
+
+
+def _default_simulation_submissions() -> SimulationServiceClient:
+    """Check submissions, then send them to the configured simulation service."""
+    from policyengine_api.libs.simulation_reports import (
+        process_simulation_service_client,
+    )
+    from policyengine_api.services.v2.simulation_service.services import (
+        SimulationSubmissionService,
+    )
+
+    return SimulationSubmissionService(
+        countries=_default_v2_country_service_factory(),
+        households=_default_v2_household_service_factory(),
+        policies=_default_v2_policy_service_factory(),
+        dynamics=_default_v2_dynamic_service_factory(),
+        client_factory=process_simulation_service_client,
+    )
+
+
+def _default_v2_stored_report_service_factory() -> V2StoredReportResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.report_run_records.database_session import (
+        ReportRunRecordDatabaseSession,
+    )
+    from policyengine_api.services.v2.report_run_records.services import (
+        ReportRunRecordService,
+    )
+    from policyengine_api.services.v2.stored_reports.database_session import (
+        StoredReportDatabaseSession,
+    )
+    from policyengine_api.services.v2.stored_reports.services import (
+        V2StoredReportService,
+    )
+
+    return V2StoredReportService(
+        StoredReportDatabaseSession(get_v2_session_factory()),
+        current_versions=_current_package_versions,
+        submissions=_default_simulation_submissions(),
+        run_records=ReportRunRecordService(
+            ReportRunRecordDatabaseSession(get_v2_session_factory())
+        ),
+    )
+
+
+def _default_v2_stored_simulation_service_factory() -> (
+    V2StoredSimulationResourceService
+):
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.stored_simulations.database_session import (
+        StoredSimulationDatabaseSession,
+    )
+    from policyengine_api.services.v2.stored_simulations.services import (
+        V2StoredSimulationService,
+    )
+
+    return V2StoredSimulationService(
+        StoredSimulationDatabaseSession(get_v2_session_factory()),
+        current_versions=_current_package_versions,
+        submissions=_default_simulation_submissions(),
     )
 
 
@@ -776,17 +328,61 @@ _unauthenticated_user_scheme = APIKeyHeader(
 )
 
 
+def _user_authorization(
+    request: Request, credentials: HTTPAuthorizationCredentials | None
+) -> str | None:
+    """Return the user's bearer credential, or None when the request sends none.
+
+    When the credential check before routing found a server credential, it
+    is the one that server forwards (see ``user_auth_support``).
+    """
+    caller = current_request_caller()
+    if caller is not None and caller.kind is CallerKind.SERVER:
+        # Authorization carries the server's own token; the user is the one
+        # the server forwards.
+        return forwarded_user_credential(
+            request.headers.getlist(FORWARDED_USER_AUTHORIZATION_HEADER)
+        )
+    if credentials is not None:
+        return f"Bearer {credentials.credentials}"
+    return None
+
+
 def _default_require_user(
+    request: Request,
     credentials: Annotated[
         HTTPAuthorizationCredentials | None, Depends(_user_bearer_scheme)
     ],
     unauthenticated_user: Annotated[str | None, Depends(_unauthenticated_user_scheme)],
 ) -> AccountPrincipal:
-    """Authenticate the request's account; fails closed without a credential."""
+    """Authenticate the request's account; fails closed without a credential.
+
+    When the credential check before routing found a server credential, the
+    account is the user that server forwards (see ``user_auth_support``).
+    """
     return authenticate_account_request(
-        None if credentials is None else f"Bearer {credentials.credentials}",
-        unauthenticated_user,
+        _user_authorization(request, credentials), unauthenticated_user
     )
+
+
+def _default_optional_user(
+    request: Request,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_user_bearer_scheme)
+    ],
+    unauthenticated_user: Annotated[str | None, Depends(_unauthenticated_user_scheme)],
+) -> AccountPrincipal | None:
+    """Authenticate the request's account, or return None when it names no user.
+
+    A request sending no user credential, such as an API caller's, or a
+    server's forwarding none, acts as nobody. One that sends a credential is
+    authenticated exactly as ``_default_require_user`` authenticates it, and
+    refused the same way when it is not valid.
+    """
+    user_authorization = _user_authorization(request, credentials)
+    if user_authorization is None and unauthenticated_user is None:
+        return None
+    return authenticate_account_request(user_authorization, unauthenticated_user)
 
 
 def _build_v1_legacy_reference_service() -> LegacyReferenceChecker:
@@ -827,6 +423,20 @@ def _default_v2_user_policy_service_factory() -> V2UserPolicyResourceService:
         UserPolicyDatabaseSession(get_v2_session_factory()),
         _default_legacy_reference_checker(),
     )
+
+
+def _default_v2_user_dynamic_service_factory() -> V2UserDynamicResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.user_dynamics.database_session import (
+        UserDynamicDatabaseSession,
+    )
+    from policyengine_api.services.v2.user_dynamics.services import (
+        V2UserDynamicService,
+    )
+
+    return V2UserDynamicService(UserDynamicDatabaseSession(get_v2_session_factory()))
 
 
 def _default_v2_user_household_service_factory() -> V2UserHouseholdResourceService:
@@ -896,6 +506,75 @@ def _default_v2_account_service_factory() -> V2AccountResourceService:
     )
 
 
+def _default_user_profile_source() -> UserProfileSource | None:
+    """Return the users' Auth0 tenant to read admins' user profiles from.
+
+    None without the AUTH0_USER_PROFILES_* settings. The users' issuer says
+    which identities are that tenant's users; the settings are refused
+    without it. Settings are read on each call, and raise when they are
+    unusable.
+    """
+    from policyengine_api.libs.auth0_management import (
+        build_auth0_user_profile_reader,
+    )
+
+    reader = build_auth0_user_profile_reader()
+    if reader is None:
+        return None
+    return UserProfileSource(issuer=load_user_auth_settings().issuer, reader=reader)
+
+
+def _default_user_email_service() -> V2UserEmailService:
+    """Return the email service: Postmark, and the users' Auth0 tenant.
+
+    Without the POSTMARK_* settings it sends nothing and records a WARNING
+    for each email; settings are read when an email is sent.
+    """
+    from policyengine_api.libs.postmark_email import build_postmark_email_sender
+    from policyengine_api.services.v2.user_emails.services import (
+        V2UserEmailService,
+    )
+
+    return V2UserEmailService(
+        email_sender_factory=build_postmark_email_sender,
+        user_profile_source_factory=_default_user_profile_source,
+    )
+
+
+def _default_v2_user_type_service_factory() -> V2UserTypeResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.user_types.database_session import (
+        UserTypeDatabaseSession,
+    )
+    from policyengine_api.services.v2.user_types.services import V2UserTypeService
+
+    return V2UserTypeService(
+        UserTypeDatabaseSession(get_v2_session_factory()),
+        user_profile_source_factory=_default_user_profile_source,
+        user_email_service=_default_user_email_service(),
+    )
+
+
+def _default_v2_user_invitation_service_factory() -> V2UserInvitationResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.user_invitations.database_session import (
+        UserInvitationDatabaseSession,
+    )
+    from policyengine_api.services.v2.user_invitations.services import (
+        V2UserInvitationService,
+    )
+
+    return V2UserInvitationService(
+        UserInvitationDatabaseSession(get_v2_session_factory()),
+        user_email_service=_default_user_email_service(),
+        user_profile_source_factory=_default_user_profile_source,
+    )
+
+
 @dataclass(frozen=True)
 class NativeRouteDependencies:
     """Runtime collaborators for native read routes."""
@@ -903,13 +582,26 @@ class NativeRouteDependencies:
     readiness_probe: Callable[[], bool]
     gateway_client_factory: Callable[[], SimulationGatewayProbe]
     metadata_reader_factory: Callable[[], MetadataReader]
-    specification_provider: Callable[[], JSONObject]
     v2_metadata_reader_factory: Callable[[], V2MetadataResourceReader] | None = None
+    v2_country_service_factory: Callable[[], V2CountryResourceService] | None = None
     v2_policy_service_factory: Callable[[], V2PolicyResourceService] | None = None
+    v2_dynamic_service_factory: Callable[[], V2DynamicResourceService] | None = None
     v2_household_service_factory: Callable[[], V2HouseholdResourceService] | None = None
+    v2_household_calculation_service_factory: (
+        Callable[[], V2HouseholdCalculationResourceService] | None
+    ) = None
+    v2_stored_report_service_factory: (
+        Callable[[], V2StoredReportResourceService] | None
+    ) = None
+    v2_stored_simulation_service_factory: (
+        Callable[[], V2StoredSimulationResourceService] | None
+    ) = None
     v2_user_policy_service_factory: Callable[[], V2UserPolicyResourceService] | None = (
         None
     )
+    v2_user_dynamic_service_factory: (
+        Callable[[], V2UserDynamicResourceService] | None
+    ) = None
     v2_user_household_service_factory: (
         Callable[[], V2UserHouseholdResourceService] | None
     ) = None
@@ -920,11 +612,20 @@ class NativeRouteDependencies:
         None
     )
     v2_account_service_factory: Callable[[], V2AccountResourceService] | None = None
+    v2_user_type_service_factory: Callable[[], V2UserTypeResourceService] | None = None
+    v2_user_invitation_service_factory: (
+        Callable[[], V2UserInvitationResourceService] | None
+    ) = None
+    # Whole catalog-version responses (/v2/model-catalog and its variables) are
+    # kept here once built; None reads them on every request.
+    v2_metadata_response_cache: MetadataResponseCache | None = None
     # User-owned routes attach this at router level. The default validates the
     # Auth0 bearer token, or else accepts the unauthenticated-user header, and
     # fails closed (401/403/503); tests replace it with a callable returning a
     # fixed principal.
     require_user: Callable[..., AccountPrincipal] = _default_require_user
+    # The account of a route a user may call without signing in, or None.
+    optional_user: Callable[..., AccountPrincipal | None] = _default_optional_user
 
     @classmethod
     def defaults(cls) -> NativeRouteDependencies:
@@ -933,11 +634,20 @@ class NativeRouteDependencies:
             readiness_probe=_default_readiness_probe,
             gateway_client_factory=_default_gateway_client_factory,
             metadata_reader_factory=_default_metadata_reader_factory,
-            specification_provider=_default_specification_provider,
             v2_metadata_reader_factory=_default_v2_metadata_reader_factory,
+            v2_country_service_factory=_default_v2_country_service_factory,
+            v2_metadata_response_cache=_process_metadata_response_cache(),
             v2_policy_service_factory=_default_v2_policy_service_factory,
             v2_household_service_factory=_default_v2_household_service_factory,
+            v2_household_calculation_service_factory=(
+                _default_v2_household_calculation_service_factory
+            ),
+            v2_stored_report_service_factory=_default_v2_stored_report_service_factory,
+            v2_stored_simulation_service_factory=(
+                _default_v2_stored_simulation_service_factory
+            ),
             v2_user_policy_service_factory=(_default_v2_user_policy_service_factory),
+            v2_user_dynamic_service_factory=_default_v2_user_dynamic_service_factory,
             v2_user_household_service_factory=(
                 _default_v2_user_household_service_factory
             ),
@@ -946,5 +656,10 @@ class NativeRouteDependencies:
             ),
             v2_user_report_service_factory=_default_v2_user_report_service_factory,
             v2_account_service_factory=_default_v2_account_service_factory,
+            v2_user_type_service_factory=_default_v2_user_type_service_factory,
+            v2_user_invitation_service_factory=(
+                _default_v2_user_invitation_service_factory
+            ),
             require_user=_default_require_user,
+            optional_user=_default_optional_user,
         )

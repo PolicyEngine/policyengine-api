@@ -135,6 +135,60 @@ if [[ -n "${PUBLIC_API_AUTH_ISSUER:-}" && "${PUBLIC_API_AUTH_ISSUER}" != https:/
   exit 1
 fi
 
+# Optional: the Auth0 client IDs whose client-credentials tokens are server
+# credentials. Unset or empty allows no client. Listed clients' tokens are
+# checked with the server issuer below and the audience above, so both are
+# required.
+server_client_ids="${PUBLIC_API_SERVER_CLIENT_IDS:-}"
+if [[ -n "${server_client_ids//[[:space:]]/}" ]]; then
+  if [[ ! "${server_client_ids}" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
+    echo "PUBLIC_API_SERVER_CLIENT_IDS must be Auth0 client IDs separated by commas, with no spaces or empty entries" >&2
+    exit 1
+  fi
+  if [[ -z "${PUBLIC_API_SERVER_AUTH_ISSUER:-}" || -z "${PUBLIC_API_AUTH_AUDIENCE:-}" ]]; then
+    echo "PUBLIC_API_SERVER_CLIENT_IDS requires PUBLIC_API_SERVER_AUTH_ISSUER and PUBLIC_API_AUTH_AUDIENCE" >&2
+    exit 1
+  fi
+fi
+
+# Optional: the issuer of server tokens, the Public API's own Auth0 tenant
+# (decision 1.1 · 5). Server tokens carry the same audience as users' tokens,
+# and the two issuers must differ, because the server issuer's tokens are
+# accepted only from clients.
+server_issuer="${PUBLIC_API_SERVER_AUTH_ISSUER:-}"
+if [[ -n "${server_issuer}" ]]; then
+  if [[ "${server_issuer}" != https://* ]]; then
+    echo "PUBLIC_API_SERVER_AUTH_ISSUER must be an absolute HTTPS URL" >&2
+    exit 1
+  fi
+  if [[ -z "${PUBLIC_API_AUTH_AUDIENCE:-}" ]]; then
+    echo "PUBLIC_API_SERVER_AUTH_ISSUER requires PUBLIC_API_AUTH_AUDIENCE" >&2
+    exit 1
+  fi
+  users_issuer="${PUBLIC_API_AUTH_ISSUER:-}"
+  if [[ -n "${users_issuer}" && "${server_issuer%/}" == "${users_issuer%/}" ]]; then
+    echo "PUBLIC_API_SERVER_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER" >&2
+    exit 1
+  fi
+fi
+
+# Optional: 1 refuses every request without a server credential outside the
+# public routes. Unset, empty or 0 keeps enforcement off; the deploy writes 0.
+# Switching it on with no allowed client would refuse every request.
+server_credential_required="${PUBLIC_API_SERVER_CREDENTIAL_REQUIRED:-}"
+case "${server_credential_required}" in
+  ""|0|1) ;;
+  *)
+    printf '%s=%s is invalid; expected 0 or 1\n' \
+      "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED" "${server_credential_required}" >&2
+    exit 1
+    ;;
+esac
+if [[ "${server_credential_required}" == "1" && -z "${server_client_ids//[[:space:]]/}" ]]; then
+  echo "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1 requires PUBLIC_API_SERVER_CLIENT_IDS" >&2
+  exit 1
+fi
+
 auth0_management_count=0
 for name in \
   AUTH0_MANAGEMENT_DOMAIN \
@@ -153,6 +207,54 @@ fi
 # Auth0, so only production may configure it.
 if (( auth0_management_count != 0 )) && [[ "${DEPLOYMENT_ENVIRONMENT}" != "production" ]]; then
   echo "AUTH0_MANAGEMENT_* settings are production-only; unset them for ${DEPLOYMENT_ENVIRONMENT}" >&2
+  exit 1
+fi
+
+# Optional: the admin user routes read users' emails and names from Auth0
+# through a read-only (read:users) client. It can't delete users, so staging
+# and production may both configure it.
+auth0_user_profiles_count=0
+for name in \
+  AUTH0_USER_PROFILES_DOMAIN \
+  AUTH0_USER_PROFILES_CLIENT_ID \
+  AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE; do
+  if [[ -n "${!name:-}" ]]; then
+    auth0_user_profiles_count=$((auth0_user_profiles_count + 1))
+  fi
+done
+if (( auth0_user_profiles_count != 0 && auth0_user_profiles_count != 3 )); then
+  echo "Set AUTH0_USER_PROFILES_DOMAIN, AUTH0_USER_PROFILES_CLIENT_ID, and AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE together, or none" >&2
+  exit 1
+fi
+# Only identities from the users' issuer are looked up, so without it the
+# profiles would be read for nobody.
+if (( auth0_user_profiles_count != 0 )) && [[ -z "${PUBLIC_API_AUTH_ISSUER:-}" ]]; then
+  echo "AUTH0_USER_PROFILES_* settings need PUBLIC_API_AUTH_ISSUER" >&2
+  exit 1
+fi
+
+# Optional: invitation and type-change emails go through Postmark only when
+# its server token's Secret Manager version, the sender address and the app's
+# address the emails link to are all set. Staging and production may both
+# configure it, each with its own Postmark server.
+postmark_count=0
+for name in \
+  POSTMARK_SERVER_TOKEN_SECRET_RESOURCE \
+  POSTMARK_SENDER_ADDRESS \
+  POLICYENGINE_APP_URL; do
+  if [[ -n "${!name:-}" ]]; then
+    postmark_count=$((postmark_count + 1))
+  fi
+done
+if (( postmark_count != 0 && postmark_count != 3 )); then
+  echo "Set POSTMARK_SERVER_TOKEN_SECRET_RESOURCE, POSTMARK_SENDER_ADDRESS, and POLICYENGINE_APP_URL together, or none" >&2
+  exit 1
+fi
+# The emails' links open the app, so its address is HTTPS, and has no query
+# or fragment for the links' paths to follow.
+app_url_pattern='^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?$'
+if [[ -n "${POLICYENGINE_APP_URL:-}" && ! "${POLICYENGINE_APP_URL}" =~ ${app_url_pattern} ]]; then
+  echo "POLICYENGINE_APP_URL must be an https address with no query or fragment" >&2
   exit 1
 fi
 

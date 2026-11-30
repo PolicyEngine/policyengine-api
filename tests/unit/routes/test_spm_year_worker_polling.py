@@ -8,6 +8,10 @@ import pytest
 from flask import Flask
 
 from policyengine_api import worker_spm
+from policyengine_api.economy_years import (
+    US_LAST_ECONOMY_YEAR,
+    dataset_year_unavailable_message,
+)
 from policyengine_api.libs.simulation_entrypoint import SimulationEntrypointClient
 from policyengine_api.routes import economy_routes
 from policyengine_api.runtime_cache.core import CacheNamespace
@@ -16,6 +20,7 @@ from policyengine_api.runtime_cache.reform_impacts import ReformImpactCache
 from policyengine_api.services import economy_service as economy_module
 from policyengine_api.services.budget_window_cache import BudgetWindowCache
 from policyengine_api.services.economic_impact_request import EconomicImpactRequest
+from policyengine_api.services.economy_impact_types import ImpactPolicies
 from policyengine_api.services.economy_service import EconomyService
 from policyengine_api.services.reform_impacts_service import (
     ReformImpactExecution,
@@ -30,9 +35,18 @@ SELECTION = {
     "county_vintage": "2020",
     "as_of": None,
 }
+# The annual requests ask for the last US year the Public API accepts, so they
+# reach the worker, which may still refuse the year. The budget windows run from
+# that year to the year after it: they start in a US year, so they reach it too.
+ANNUAL_YEAR = str(US_LAST_ECONOMY_YEAR)
+YEAR_AFTER = str(US_LAST_ECONOMY_YEAR + 1)
 YEAR_ERROR = {
     "code": "SPM_YEAR_UNAVAILABLE",
-    "message": "Forecast has no entry for 2036",
+    "message": f"Forecast has no entry for {YEAR_AFTER}",
+}
+DATASET_YEAR_ERROR = {
+    "code": "DATASET_YEAR_UNAVAILABLE",
+    "message": dataset_year_unavailable_message("us", YEAR_AFTER),
 }
 
 
@@ -151,12 +165,12 @@ def _typed_failure(
             "kind": "budgetWindow",
             "windowSize": 2,
             "annualImpacts": [
-                segmented_result("2035"),
-                segmented_result("2036", side),
+                segmented_result(ANNUAL_YEAR),
+                segmented_result(YEAR_AFTER, side),
             ],
         }
         if budget_window
-        else segmented_result("2036", side)
+        else segmented_result(ANNUAL_YEAR, side)
     )
     typed_error = {
         "code": "SPM_CONFIGURATION_UNAVAILABLE",
@@ -224,7 +238,7 @@ def _setup_options(service: EconomyService, *, budget_window: bool) -> Any:
             options={},
             api_version="1.0.0",
         ),
-        time_period="budget_window:2035:2" if budget_window else "2036",
+        time_period=f"budget_window:{ANNUAL_YEAR}:2" if budget_window else ANNUAL_YEAR,
     )
 
 
@@ -250,10 +264,10 @@ def _economy_request(*, budget_window: bool) -> tuple[str, dict[str, str]]:
     """Return the economy route and query for an annual or budget-window run."""
     if budget_window:
         return "/us/economy/1/over/2/budget-window", {
-            "start_year": "2035",
+            "start_year": ANNUAL_YEAR,
             "window_size": "2",
         }
-    return "/us/economy/1/over/2", {"time_period": "2036"}
+    return "/us/economy/1/over/2", {"time_period": ANNUAL_YEAR}
 
 
 def _get_economy(app: Flask, url: str, query: dict[str, str]) -> Any:
@@ -358,7 +372,11 @@ def test_typed_worker_error_is_terminal_and_replays_after_service_recreation(
             # Preserve the existing retry policy: only a newly resolved worker
             # creates a fresh canonical cache identity and permits submission.
             worker.app_name = "replacement-worker"
-            monkeypatch.setattr(stack.service, "_get_policy_jsons", lambda *_: ({}, {}))
+            monkeypatch.setattr(
+                stack.service,
+                "_get_policy_jsons",
+                lambda *_: ImpactPolicies(baseline={}, reform={}),
+            )
             response = _get_economy(app, url, query)
             assert response.status_code == 200, response.json
             assert response.json["status"] == "computing"
@@ -367,6 +385,77 @@ def test_typed_worker_error_is_terminal_and_replays_after_service_recreation(
             assert replacement.options_json == setup.options
             assert stack.annual_cache.get_by_execution_id(job_id).status == "error"
             assert worker.received.count(("POST", "/simulate/economy/comparison")) == 1
+
+    assert worker.received.count(("GET", job_path)) == 1
+
+
+@pytest.mark.parametrize("budget_window", [False, True], ids=["annual", "window"])
+def test_a_dataset_year_error_returns_400_and_replays_from_storage(
+    monkeypatch, budget_window
+):
+    """A year the worker's model cannot project is a caller error, not a 502.
+
+    The simulation service answers the poll with 400 and the stable code
+    DATASET_YEAR_UNAVAILABLE. The route returns that code and its readable
+    message, and later polls replay the stored typed failure without asking
+    the worker again.
+    """
+    _patch_spm_release(monkeypatch)
+    job_id = "dataset-year-job"
+    job_path = f"/budget-window-jobs/{job_id}" if budget_window else f"/jobs/{job_id}"
+    worker = _FailingJobWorker(
+        job_path=job_path,
+        failure=400,
+        typed_error=DATASET_YEAR_ERROR,
+        worker_result=None,
+    )
+
+    gateway = _worker_gateway()
+    backend = InMemoryCacheBackend()
+    namespace = CacheNamespace("test", "dataset-year-worker-polling")
+    stack = _install_economy_stack(monkeypatch, gateway, backend, namespace)
+    app = _economy_app()
+
+    with httpx.Client(transport=httpx.MockTransport(worker)) as gateway.client:
+        setup = _setup_options(stack.service, budget_window=budget_window)
+        if budget_window:
+            cache_key = stack.service._build_budget_window_cache_key(setup)
+            stack.window_cache.store_submitted(
+                cache_key,
+                job_id,
+                setup.observability_id,
+            )
+        else:
+            _store_annual_impact(
+                stack,
+                setup,
+                status="computing",
+                reform_impact_json={},
+                execution_id=job_id,
+            )
+        url, query = _economy_request(budget_window=budget_window)
+
+        worker.received.clear()
+        for _ in range(2):
+            response = _get_economy(app, url, query)
+            assert response.status_code == 400, response.json
+            assert response.json == {
+                "status": "error",
+                "result": None,
+                "message": DATASET_YEAR_ERROR["message"],
+                "errors": [DATASET_YEAR_ERROR],
+            }
+            if budget_window:
+                _assert_window_failure_recorded(
+                    stack.window_cache.get_state(cache_key), DATASET_YEAR_ERROR, setup
+                )
+            else:
+                _assert_annual_failure_recorded(
+                    stack.annual_cache.get_by_execution_id(job_id),
+                    DATASET_YEAR_ERROR,
+                    setup,
+                )
+            stack = _install_economy_stack(monkeypatch, gateway, backend, namespace)
 
     assert worker.received.count(("GET", job_path)) == 1
 
@@ -404,8 +493,8 @@ def test_an_uncertifiable_stored_result_becomes_terminal_instead_of_repeating(
                     "kind": "budgetWindow",
                     "windowSize": 2,
                     "annualImpacts": [
-                        segmented_result("2035"),
-                        segmented_result("2036", "reform"),
+                        segmented_result(ANNUAL_YEAR),
+                        segmented_result(YEAR_AFTER, "reform"),
                     ],
                 },
                 setup.observability_id,
@@ -415,7 +504,7 @@ def test_an_uncertifiable_stored_result_becomes_terminal_instead_of_repeating(
                 stack,
                 setup,
                 status="ok",
-                reform_impact_json=segmented_result("2036", "reform"),
+                reform_impact_json=segmented_result(ANNUAL_YEAR, "reform"),
                 execution_id=job_id,
             )
         url, query = _economy_request(budget_window=budget_window)

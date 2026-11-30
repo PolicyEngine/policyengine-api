@@ -22,15 +22,21 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
+    StringConstraints,
     model_validator,
 )
 
 from policyengine_api.constants import LOCAL_AREA_BREAKDOWN_REGIONS
-from policyengine_api.data.v2.catalog.catalog_selection import (
+from policyengine_api.data.v2.catalog.catalog_selection_validation import (
     validate_policyengine_version,
 )
 from policyengine_api.services.economic_impact_request import LocalAreaBreakdown
+from policyengine_api.services.v2.metadata.types import MetadataRegionType
+from policyengine_api.services.v2.user_types.types import (
+    MAXIMUM_EMAIL_SEARCH_MATCHES,
+)
 from policyengine_api.spm import SPMSelection
+from policyengine_api.supported_countries import SupportedCountryId
 from policyengine_api.utils.budget_window import (
     BUDGET_WINDOW_MAX_END_YEAR,
     BUDGET_WINDOW_MAX_YEARS,
@@ -40,9 +46,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
 DEFAULT_QUERY_LIMIT = 100
+# A report list reads every named report and the run its read answers in a few
+# queries.
+MAXIMUM_LISTED_REPORTS = 25
 MAXIMUM_QUERY_LIMIT = 500
 MAXIMUM_USER_ID_LENGTH = 255
-SUPPORTED_COUNTRY_IDS = frozenset({"us", "uk"})
 
 
 def normalize_country_id(value: object) -> object:
@@ -59,7 +67,7 @@ def validate_legacy_user_id(value: str) -> str:
 
 
 CountryId = Annotated[
-    Literal["us", "uk"],
+    SupportedCountryId,
     BeforeValidator(normalize_country_id),
     Field(description="Supported PolicyEngine country ID"),
 ]
@@ -78,6 +86,17 @@ Limit = Annotated[
     ),
 ]
 ResourceId = Annotated[UUID, Field(description="Exact resource UUID")]
+# A report's dataset-independent key, as the simulation service stores it: the
+# SHA-256 of its definition without the dataset, in lowercase hexadecimal.
+DatasetIndependentKey = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9a-f]{64}$",
+        description=(
+            "A report's dataset_independent_key: 64 lowercase hexadecimal digits"
+        ),
+    ),
+]
 DefaultYear = Annotated[
     int,
     Field(
@@ -232,12 +251,135 @@ class PaginationQuery(StrictQueryParameters):
     limit: Limit = DEFAULT_QUERY_LIMIT
 
 
+class CountryListQuery(StrictQueryParameters):
+    """Query contract for the countries list, which takes no parameters."""
+
+
+class CatalogVersionQuery(StrictQueryParameters):
+    """An optional exact catalog version, for routes with the country in the path."""
+
+    policyengine_version: PolicyEngineVersion | None = None
+
+
+class CatalogPageQuery(CatalogQuery, PaginationQuery):
+    """Query contract for one page of a catalog's resources."""
+
+
+class VariableCollectionQuery(CatalogPageQuery):
+    """Query contract for a page of a catalog's variables."""
+
+    search: str | None = Field(
+        default=None,
+        description="Case-insensitive substring of the name, label or description",
+    )
+
+
+class RegionCollectionQuery(CatalogPageQuery):
+    """Query contract for a page of a catalog's regions."""
+
+    region_type: MetadataRegionType | None = Field(
+        default=None, description="Keep only regions of this type"
+    )
+
+
+class ParameterTreeLevelQuery(CatalogPageQuery):
+    """Query contract shared by the routes that list one level of a parameter tree."""
+
+    parent_path: str = Field(
+        default="",
+        max_length=512,
+        description=(
+            "Path of the node whose direct children are listed; empty for the "
+            "top level. A bracket schedule's brackets are its children."
+        ),
+    )
+
+
+class ParameterChildrenQuery(ParameterTreeLevelQuery):
+    """Query contract for one level of a catalog version's parameter tree."""
+
+    reform_changeable: bool = Field(
+        default=False,
+        description=(
+            "List only the children a reform can change, sorted by label, with "
+            "child counts that count only those"
+        ),
+    )
+
+
+class DynamicParameterChildrenQuery(ParameterTreeLevelQuery):
+    """Query contract for one level of a catalog version's dynamic parameter tree."""
+
+    settable: bool = Field(
+        default=False,
+        description=(
+            "List only the children a dynamic may set (a dynamic parameter "
+            "whose economy or household flag is true, and every node above "
+            "one), sorted by label, with child counts that count only those"
+        ),
+    )
+
+
+MAXIMUM_PARAMETER_NAMES = 100
+ParameterName = Annotated[
+    str,
+    Field(min_length=1, max_length=512, description="Exact parameter path"),
+]
+
+
+class CatalogParameterQuery(CatalogQuery):
+    """Query contract for fetching several parameters of a catalog by name."""
+
+    name: list[ParameterName] = Field(
+        min_length=1,
+        max_length=MAXIMUM_PARAMETER_NAMES,
+        description="Exact parameter paths; repeat the key for each one",
+    )
+
+
+class ParameterCollectionQuery(CatalogPageQuery):
+    """Query contract for a page of a catalog's parameters."""
+
+    search: str | None = Field(
+        default=None,
+        description="Case-insensitive substring of the name, label or description",
+    )
+    name: list[ParameterName] | None = Field(
+        default=None,
+        max_length=MAXIMUM_PARAMETER_NAMES,
+        description="Keep only these exact parameter paths; repeat the key",
+    )
+
+
+class ParameterValueCollectionQuery(CatalogPageQuery):
+    """Query contract for a page of a catalog's current-law parameter values."""
+
+    parameter_id: ResourceId | None = None
+    parameter_name: list[ParameterName] | None = Field(
+        default=None,
+        max_length=MAXIMUM_PARAMETER_NAMES,
+        description="Keep only these exact parameter paths' values; repeat the key",
+    )
+    current: bool = Field(
+        default=False,
+        description="Keep only the values in effect today (UTC)",
+    )
+
+
 class PolicyCreateQuery(CatalogQuery):
     """Query contract for native immutable policy creation."""
 
 
 class PolicyDetailQuery(CountryQuery):
     """Query contract for country-scoped policy detail reads."""
+
+
+class DynamicCreateQuery(CatalogQuery):
+    """Query contract for native immutable dynamic creation."""
+
+
+class DynamicDetailQuery(CountryQuery):
+    """Query contract for country-scoped dynamic detail reads."""
 
 
 class PolicyCollectionQuery(CountryQuery, PaginationQuery):
@@ -251,6 +393,35 @@ class UserPolicyCollectionQuery(CountryQuery, PaginationQuery):
 
     policy_id: ResourceId | None = None
     legacy_policy_id: LegacyResourceId | None = None
+
+
+class UserDynamicCollectionQuery(CountryQuery, PaginationQuery):
+    """Query contract for the current user's saved dynamics."""
+
+    dynamic_id: ResourceId | None = None
+
+
+EmailSearch = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=320),
+    Field(
+        description=(
+            "Part of a user's email address, matched ignoring case. Text with "
+            "< or > is refused (422), and so is text that more than "
+            f"{MAXIMUM_EMAIL_SEARCH_MATCHES} Auth0 users match"
+        )
+    ),
+]
+
+
+class AdminUserCollectionQuery(PaginationQuery):
+    """Query contract for admins' list of signed-in users, in every country."""
+
+    email: EmailSearch | None = None
+
+
+class AdminInvitationCollectionQuery(PaginationQuery):
+    """Query contract for admins' list of open email invitations."""
 
 
 class HouseholdCreateQuery(CountryQuery):
@@ -294,6 +465,76 @@ class UserReportCollectionQuery(CountryQuery, PaginationQuery):
     """Query contract for the signed-in user's report associations."""
 
     legacy_report_id: LegacyResourceId | None = None
+
+
+class ReportCreateQuery(CountryQuery):
+    """Query contract for creating a report; the body names the same country."""
+
+
+class ReportDetailQuery(CountryQuery):
+    """Query contract for reading one report in a country.
+
+    ``run_id`` names the run to read: a report run of an economy or household
+    report, or a budget-window run of a budget window. Without it the report
+    is read with the requesting user's newest recorded run, else its newest
+    succeeded run that wasn't forced, else its newest run that wasn't forced.
+    """
+
+    run_id: ResourceId | None = Field(
+        default=None,
+        description=(
+            "The report's run to read: one of its report runs, or a budget "
+            "window's budget-window run. Without it, the requesting user's "
+            "newest recorded run, else the newest succeeded run that wasn't "
+            "forced, else the newest run that wasn't forced."
+        ),
+    )
+
+
+class ReportRunsQuery(CountryQuery):
+    """Query contract for a report's runs in a country: listing or starting one."""
+
+
+class ReportCollectionQuery(CountryQuery):
+    """Query contract for listing chosen reports of a country, or finding them.
+
+    Give either ``report_id``, repeated once per report and at most 25
+    times, or one ``dataset_independent_key``, which finds the country's
+    reports that share it; never both.
+    """
+
+    report_id: list[ResourceId] = Field(
+        default_factory=list,
+        max_length=MAXIMUM_LISTED_REPORTS,
+        description=(
+            "A report to list; repeat the key for each report. Not with "
+            "dataset_independent_key"
+        ),
+    )
+    dataset_independent_key: DatasetIndependentKey | None = Field(
+        default=None,
+        description=(
+            "Find the country's reports with this dataset_independent_key, which "
+            "a national report shares with its local-area report. Not with "
+            "report_id"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def require_one_filter(self) -> ReportCollectionQuery:
+        """Refuse a query naming both report_id and a key, or neither."""
+        if bool(self.report_id) == (self.dataset_independent_key is not None):
+            msg = "Give either report_id or dataset_independent_key"
+            raise ValueError(msg)
+        return self
+
+
+class SimulationCreateQuery(CountryQuery):
+    """Query contract for creating a simulation; the body names the same country."""
+
+
+class SimulationDetailQuery(CountryQuery):
+    """Query contract for reading one simulation in a country."""
 
 
 QueryParametersT = TypeVar("QueryParametersT", bound=StrictQueryParameters)

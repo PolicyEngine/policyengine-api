@@ -17,6 +17,7 @@ from policyengine_api.services.household_mirroring import (
 from policyengine_api.services.household_service import HouseholdCreateResult
 from policyengine_api.services.v2.households.types import LegacyHouseholdSnapshot
 from policyengine_api.services.v2.households.validators import (
+    HouseholdValidationReason,
     LegacyHouseholdTranslationError,
 )
 
@@ -131,7 +132,7 @@ def test_dual_write_processes_exact_selected_event_before_success(
 
 
 @pytest.mark.parametrize("country_id", ["ca", "ng", "il"])
-def test_dual_write_keeps_other_v1_countries_entirely_on_cloud_sql(
+def test_removed_countries_are_rejected_before_any_household_write(
     monkeypatch,
     country_id: str,
 ) -> None:
@@ -139,7 +140,6 @@ def test_dual_write_keeps_other_v1_countries_entirely_on_cloud_sql(
     with (
         patch(
             "policyengine_api.routes.household_routes.household_service.create_household",
-            return_value=_creation(country_id=country_id, mirrored=False),
         ) as create,
         patch(
             "policyengine_api.routes.household_routes.process_household_event_after_commit"
@@ -147,8 +147,8 @@ def test_dual_write_keeps_other_v1_countries_entirely_on_cloud_sql(
     ):
         response = _client().post(f"/{country_id}/household", json=_body())
 
-    assert response.status_code == 201
-    assert create.call_args.kwargs == {"record_mirror_event": False}
+    assert response.status_code == 400
+    create.assert_not_called()
     copy_event.assert_not_called()
 
 
@@ -186,7 +186,10 @@ def test_destination_failure_keeps_the_stored_create_event_pending_and_logs_an_e
     monkeypatch.setenv("DB_WRITE_HOUSEHOLD", "dual_write")
     failing_destination = MagicMock()
     failing_destination.mirror_legacy_household.side_effect = (
-        LegacyHouseholdTranslationError("private household value")
+        LegacyHouseholdTranslationError(
+            "private household value",
+            reason=HouseholdValidationReason.INCOMPLETE_MEMBERSHIPS,
+        )
     )
     with (
         patch(
@@ -211,6 +214,8 @@ def test_destination_failure_keeps_the_stored_create_event_pending_and_logs_an_e
     assert logged_record["metric_name"] == "v1_household_mirror_operations"
     assert logged_record["outcome"] == "error"
     assert logged_record["failure_category"] == "translation"
+    assert logged_record["error_type"] == "LegacyHouseholdTranslationError"
+    assert logged_record["failure_reason"] == "incomplete_memberships"
     assert logged_record["legacy_household_id"] == stored_household_id
     assert logged_record["pending_event"] is True
     assert "private household value" not in json.dumps(logged_record)

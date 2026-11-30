@@ -7,10 +7,7 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, col, select
 
 from policyengine_api.constants import POLICYENGINE_VERSION
-from policyengine_api.data.v2.catalog.catalog_selection import (
-    SelectedCatalog,
-    select_catalog,
-)
+from policyengine_api.data.v2.catalog.catalog_selection_reads import select_catalog
 from policyengine_api.data.v2.models import (
     LegacyPolicyMapping,
     Parameter,
@@ -21,6 +18,13 @@ from policyengine_api.data.v2.models import (
 
 if TYPE_CHECKING:
     from uuid import UUID
+
+    from policyengine_api.data.v2.catalog.catalog_selection_validation import (
+        SelectedCatalog,
+    )
+
+# Parameter names bound in one statement; far below PostgreSQL's 65,535 limit.
+PARAMETER_NAME_BATCH_SIZE = 1_000
 
 
 def read_policy_catalog(
@@ -42,15 +46,15 @@ def read_policy_catalog(
     )
 
 
-def read_version_parameter_ids(
+def read_version_parameter_names(
     session: Session, *, model_version_id: UUID, requested_ids: set[UUID]
-) -> set[UUID]:
-    """Return the requested parameter ids that exist in this model version."""
+) -> dict[UUID, str]:
+    """Return the names of the requested parameters this model version has, by id."""
     if not requested_ids:
-        return set()
-    return set(
+        return {}
+    return dict(
         session.exec(
-            select(Parameter.id).where(
+            select(Parameter.id, Parameter.name).where(
                 Parameter.tax_benefit_model_version_id == model_version_id,
                 col(Parameter.id).in_(requested_ids),
             )
@@ -61,16 +65,24 @@ def read_version_parameter_ids(
 def read_parameters_by_name(
     session: Session, *, model_version_id: UUID, names: set[str]
 ) -> dict[str, Parameter]:
-    """Return this model version's parameters with the given names, keyed by name."""
-    if not names:
-        return {}
-    parameters = session.exec(
-        select(Parameter).where(
-            Parameter.tax_benefit_model_version_id == model_version_id,
-            col(Parameter.name).in_(names),
-        )
-    ).all()
-    return {parameter.name: parameter for parameter in parameters}
+    """Return this model version's parameters with the given names, keyed by name.
+
+    The names are read in batches of PARAMETER_NAME_BATCH_SIZE, because a
+    PostgreSQL statement takes at most 65,535 bound values and a page of
+    policies can name more parameters than that.
+    """
+    ordered_names = sorted(names)
+    found: dict[str, Parameter] = {}
+    for start in range(0, len(ordered_names), PARAMETER_NAME_BATCH_SIZE):
+        batch = ordered_names[start : start + PARAMETER_NAME_BATCH_SIZE]
+        parameters = session.exec(
+            select(Parameter).where(
+                Parameter.tax_benefit_model_version_id == model_version_id,
+                col(Parameter.name).in_(batch),
+            )
+        ).all()
+        found.update((parameter.name, parameter) for parameter in parameters)
+    return found
 
 
 def read_policy_by_content_identity(

@@ -10,9 +10,10 @@ from policyengine_api.data.v2.models.base import TimestampedModel
 from policyengine_api.data.v2.models.metadata import TaxBenefitModel
 
 if TYPE_CHECKING:
-    from policyengine_api.data.v2.models.associations import UserPolicy
+    from policyengine_api.data.v2.models.associations import UserDynamic, UserPolicy
     from policyengine_api.data.v2.models.households import HouseholdJob
     from policyengine_api.data.v2.models.metadata import (
+        DynamicParameterValue,
         ParameterValue,
         TaxBenefitModelVersion,
     )
@@ -41,10 +42,6 @@ class Policy(TimestampedModel, table=True):
             name="uq_policies_canonicalization_content_hash",
         ),
         sa.CheckConstraint(
-            "country_id IN ('us', 'uk')",
-            name="ck_policies_country",
-        ),
-        sa.CheckConstraint(
             "canonicalization_version > 0",
             name="ck_policies_canonicalization_version",
         ),
@@ -64,7 +61,11 @@ class Policy(TimestampedModel, table=True):
         ),
     )
 
-    country_id: str = Field(max_length=2)
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
     tax_benefit_model_id: UUID = Field(
         foreign_key="tax_benefit_models.id",
         ondelete="RESTRICT",
@@ -96,19 +97,66 @@ class Policy(TimestampedModel, table=True):
 
 
 class Dynamic(TimestampedModel, table=True):
-    """Named parameter values, separate from any policy, that a simulation can apply.
+    """Immutable model assumptions, stored once per canonicalization version and hash.
 
-    Its parameter values are deleted with it.
+    A dynamic holds parameter values a simulation applies alongside its
+    policy: every parameter under ``gov.simulation.``, plus the US's
+    top-level ``simulation.`` and the UK's ``gov.dynamic.``
+    (``policyengine_api.dynamic_parameters``). It
+    is stored and hashed as a policy is, bound to one catalog version, with
+    no name or description: a user's saved dynamics (``user_dynamics``) name
+    it. Its parameter values are deleted with it; dynamics that users have
+    saved cannot be deleted.
     """
 
     __tablename__ = "dynamics"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "id",
+            "country_id",
+            name="uq_dynamics_id_country",
+        ),
+        sa.UniqueConstraint(
+            "canonicalization_version",
+            "content_hash",
+            name="uq_dynamics_canonicalization_content_hash",
+        ),
+        sa.CheckConstraint(
+            "canonicalization_version > 0",
+            name="ck_dynamics_canonicalization_version",
+        ),
+        sa.CheckConstraint(
+            "length(content_hash) = 64",
+            name="ck_dynamics_content_hash_length",
+        ),
+    )
 
-    name: str = Field(max_length=255)
-    description: str | None = None
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
+    tax_benefit_model_id: UUID = Field(
+        foreign_key="tax_benefit_models.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
+    tax_benefit_model_version_id: UUID = Field(
+        foreign_key="tax_benefit_model_versions.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
+    canonicalization_version: int
+    content_hash: str = Field(max_length=64)
 
-    parameter_values: list["ParameterValue"] = Relationship(
+    tax_benefit_model: TaxBenefitModel = Relationship(back_populates="dynamics")
+    tax_benefit_model_version: "TaxBenefitModelVersion" = Relationship(
+        back_populates="dynamics"
+    )
+    parameter_values: list["DynamicParameterValue"] = Relationship(
         back_populates="dynamic",
         cascade_delete=True,
     )
     simulations: list["Simulation"] = Relationship(back_populates="dynamic")
     household_jobs: list["HouseholdJob"] = Relationship(back_populates="dynamic")
+    user_associations: list["UserDynamic"] = Relationship(back_populates="dynamic")

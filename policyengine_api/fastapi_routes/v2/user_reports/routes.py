@@ -17,7 +17,7 @@ from policyengine_api.fastapi_routes.dependencies import (
     _default_v2_user_report_service_factory,
 )
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
-from policyengine_api.fastapi_routes.v2.errors import (
+from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     v2_error_response,
 )
@@ -35,7 +35,7 @@ from policyengine_api.fastapi_routes.v2.user_reports.response_models import (
     UserReportPageResponse,
     UserReportPageResult,
 )
-from policyengine_api.fastapi_routes.v2.user_resources import (
+from policyengine_api.fastapi_routes.v2.user_resources_support import (
     USER_RESOURCE_ERROR_RESPONSES,
     enforce_user_write_request_size,
     user_resource_operation,
@@ -46,6 +46,17 @@ from policyengine_api.query_parameters import (
 )
 from policyengine_api.services.v2.identity.types import AccountPrincipal
 
+# Only a saved report's writes can refuse its budget window.
+SAVED_REPORT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
+    400: {
+        **USER_RESOURCE_ERROR_RESPONSES[400],
+        "description": (
+            f"{USER_RESOURCE_ERROR_RESPONSES[400]['description']} Or "
+            "budget_window_years disagrees with the budget window of the "
+            "detailed-save report the saved report names."
+        ),
+    },
+}
 SHARED_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {
         "model": V2ErrorResponse,
@@ -121,13 +132,23 @@ def build_v2_user_report_router(
         "/user-reports",
         response_model=UserReportDetailResponse,
         status_code=201,
-        summary="Save a v1 report for the current user",
+        responses=SAVED_REPORT_WRITE_RESPONSES,
+        summary="Save a report for the current user",
         description=(
             "Requires a bearer access token or the PolicyEngine-Unauthenticated-User "
-            "header; the owner is taken from that credential. "
-            "Stage 12A accepts legacy_report_id only (the requested v1 report "
-            "output ID), checked in the v1 database. An optional user_policy_id "
-            "must name the same user's saved policy in the same country."
+            "header; the owner is taken from that credential. Names a "
+            "detailed-save report (report_id), which must be stored in the "
+            "country (404 otherwise), or a v1 report output (legacy_report_id), "
+            "checked in the v1 database; naming both is refused with 400, since "
+            "v1 report numbers are not connected to detailed-save reports. A "
+            "request naming a detailed-save report must give that report's "
+            "budget window as budget_window_years, or null for a report without "
+            "a window of two or more years; otherwise it is refused with 400. An "
+            "optional user_policy_id must name the same user's saved policy in "
+            "the same country. A saved report naming a detailed-save report "
+            "answers last_run_at as the owner's newest request for one of that "
+            "report's runs through /v2/reports, or null, whatever the request "
+            "sends; one naming only a v1 report output keeps the value sent."
         ),
     )
     def create_user_report(
@@ -183,7 +204,14 @@ def build_v2_user_report_router(
     @router.patch(
         "/user-reports/{association_id}",
         response_model=UserReportDetailResponse,
+        responses=SAVED_REPORT_WRITE_RESPONSES,
         summary="Update or repoint one of the current user's saved reports",
+        description=(
+            "Updates the fields sent. A saved report that names a detailed-save "
+            "report after the update, and whose report_id or last_run_at the "
+            "request sends, answers last_run_at as the owner's newest request for "
+            "one of that report's runs through /v2/reports, or null."
+        ),
     )
     def patch_user_report_route(
         association_id: UUID,

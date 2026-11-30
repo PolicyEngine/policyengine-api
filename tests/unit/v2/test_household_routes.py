@@ -25,6 +25,9 @@ from policyengine_api.fastapi_routes.v2.households.response_models import (
     HouseholdDetailResponse,
     HouseholdItem,
 )
+from policyengine_api.libs.server_credentials import (
+    PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV,
+)
 from policyengine_api.libs.user_auth import UNAUTHENTICATED_USER_HEADER
 from policyengine_api.migration_flags import (
     RouteImplementation,
@@ -39,6 +42,13 @@ from policyengine_api.services.v2.households.validators import (
     HouseholdCreationIntegrityError,
     HouseholdNotFoundError,
     HouseholdValidationError,
+    HouseholdValidationReason,
+)
+from tests.unit.credential_token_support import (
+    bearer,
+    configure_credentials,
+    server_token,
+    user_token,
 )
 
 HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-000000000010")
@@ -121,7 +131,6 @@ def _client(
         readiness_probe=lambda: True,
         gateway_client_factory=lambda: None,
         metadata_reader_factory=lambda: None,
-        specification_provider=dict,
         v2_household_service_factory=lambda: service,
     )
     settings = RouteImplementationSettings(
@@ -348,12 +357,17 @@ _CREDENTIAL_HEADERS = st.one_of(
 )
 
 
-def test_household_collection_path_never_returns_household_content() -> None:
-    """No query or credential on the collection path returns stored households.
-
-    The backing service would return a page to any route that asked, so the
-    property holds only if no collection route exists to ask it.
-    """
+@pytest.mark.parametrize("require_server", [False, True])
+def test_household_collection_path_never_returns_household_content(
+    monkeypatch: pytest.MonkeyPatch, *, require_server: bool
+) -> None:
+    """The credential gate refuses the request or the v2 router returns 404."""
+    configure_credentials(monkeypatch)
+    monkeypatch.setenv(
+        PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV, "1" if require_server else "0"
+    )
+    user_headers = {"Authorization": bearer(user_token())}
+    server_headers = {"Authorization": bearer(server_token())}
     service = HouseholdListingService()
     client, flask_calls = _client(service)
 
@@ -361,9 +375,19 @@ def test_household_collection_path_never_returns_household_content() -> None:
     @given(
         path=st.sampled_from(_COLLECTION_PATHS),
         query=_collection_queries(),
-        headers=_CREDENTIAL_HEADERS,
+        headers=_CREDENTIAL_HEADERS | st.sampled_from([user_headers, server_headers]),
     )
     @example(path="/v2/households", query=[("country_id", "us")], headers={})
+    @example(
+        path="/v2/households",
+        query=[("country_id", "us")],
+        headers=server_headers,
+    )
+    @example(
+        path="/v2/households",
+        query=[("country_id", "us")],
+        headers=user_headers,
+    )
     @example(
         path="/v2/households",
         query=[("country_id", "uk"), ("offset", "500"), ("limit", "500")],
@@ -372,7 +396,7 @@ def test_household_collection_path_never_returns_household_content() -> None:
     @example(
         path="/v2/households",
         query=[("country_id", "us"), ("default_year", "2026")],
-        headers={UNAUTHENTICATED_USER_HEADER: str(uuid4())},
+        headers={UNAUTHENTICATED_USER_HEADER: str(HOUSEHOLD_ID)},
     )
     def check(path: str, query: list[tuple[str, str]], headers: dict[str, str]) -> None:
         service.calls.clear()
@@ -384,7 +408,11 @@ def test_household_collection_path_never_returns_household_content() -> None:
         assert "result" not in response.json()
         assert flask_calls["count"] == 0
         assert response.json()["status"] == "error"
-        assert response.status_code in {401, 404, 405}
+        reaches_router = headers == server_headers or (
+            not require_server
+            and (headers == user_headers or "Authorization" not in headers)
+        )
+        assert response.status_code == (404 if reaches_router else 401)
 
     check()
 
@@ -395,63 +423,52 @@ _SELF_ASSERTED_SCHEMES = frozenset({"UnauthenticatedUser"})
 _HTTP_METHODS = frozenset(
     {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 )
-_ELEMENT_KEYWORDS = (
-    "items",
-    "prefixItems",
-    "additionalProperties",
-    "patternProperties",
-)
+_SCHEMA_REFERENCE = "#/components/schemas/"
+_RESPONSE_REFERENCE = "#/components/responses/"
 
 
-def _referenced_schemas(node: object, components: dict[str, object]) -> set[str]:
-    """Return the name of every component schema reachable from an OpenAPI node."""
-    names: set[str] = set()
-    pending = [node]
+def _holds_many_households(node: dict, schemas: dict[str, dict]) -> bool:
+    """Find a HouseholdItem reference inside a documented collection element."""
+    pending = [(node, False)]
+    visited: set[tuple[str, bool]] = set()
     while pending:
-        current = pending.pop()
-        if isinstance(current, list):
-            pending.extend(current)
-        elif isinstance(current, dict):
-            reference = current.get("$ref")
-            if isinstance(reference, str):
-                name = reference.rsplit("/", 1)[-1]
-                if name not in names:
-                    names.add(name)
-                    pending.append(components[name])
-            pending.extend(value for key, value in current.items() if key != "$ref")
-    return names
-
-
-def _holds_many_households(node: object, components: dict[str, object]) -> bool:
-    """Whether a schema has an array or map whose elements can hold a HouseholdItem.
-
-    Element schemas are followed through references and composition
-    (``anyOf``, ``allOf``, nested models), so ``list[HouseholdItem | None]``
-    and ``list[Wrapper]`` count as well as ``list[HouseholdItem]``.
-    """
-    pending = [node]
-    visited: set[str] = set()
-    while pending:
-        current = pending.pop()
-        if isinstance(current, list):
-            pending.extend(current)
-            continue
+        current, in_collection = pending.pop()
         if not isinstance(current, dict):
             continue
-        for keyword in _ELEMENT_KEYWORDS:
-            element = current.get(keyword)
-            if isinstance(element, dict | list) and "HouseholdItem" in (
-                _referenced_schemas(element, components)
-            ):
+
+        reference = current.get("$ref", "")
+        if reference.startswith(_SCHEMA_REFERENCE):
+            name = reference.removeprefix(_SCHEMA_REFERENCE)
+            if in_collection and name == "HouseholdItem":
                 return True
-        reference = current.get("$ref")
-        if isinstance(reference, str):
-            name = reference.rsplit("/", 1)[-1]
-            if name not in visited:
-                visited.add(name)
-                pending.append(components[name])
-        pending.extend(value for key, value in current.items() if key != "$ref")
+            state = (name, in_collection)
+            if state not in visited:
+                visited.add(state)
+                pending.append((schemas[name], in_collection))
+
+        pending.extend(
+            (current.get(key), True) for key in ("items", "additionalProperties")
+        )
+        pending.extend((item, True) for item in current.get("prefixItems", []))
+        pending.extend(
+            (item, True) for item in current.get("patternProperties", {}).values()
+        )
+        pending.extend(
+            (item, in_collection) for item in current.get("properties", {}).values()
+        )
+        for key in ("anyOf", "oneOf", "allOf"):
+            pending.extend((item, in_collection) for item in current.get(key, []))
     return False
+
+
+def _response_schemas(response: dict, components: dict):
+    """Yield schemas from a documented response's media types."""
+    reference = response.get("$ref", "")
+    if reference.startswith(_RESPONSE_REFERENCE):
+        response = components["responses"][reference.removeprefix(_RESPONSE_REFERENCE)]
+    for media in response.get("content", {}).values():
+        if "schema" in media:
+            yield media["schema"]
 
 
 def _reachable_without_account(
@@ -465,12 +482,16 @@ def _reachable_without_account(
 
 
 def _open_household_collections(schema: dict[str, object]) -> set[tuple[str, str]]:
-    """Return operations that return many households to a caller with no account.
+    """Find collections of HouseholdItem in successful responses in the v2 schema.
+
+    The OpenAPI security requirements identify which operations accept a
+    caller without an account.
 
     A route that returned only the caller's own households in full would also
     match; it would need an explicit, reviewed exception here.
     """
-    components = schema.get("components", {}).get("schemas", {})
+    components = schema.get("components", {})
+    schemas = components.get("schemas", {})
     return {
         (method.upper(), path)
         for path, operations in schema["paths"].items()
@@ -478,15 +499,20 @@ def _open_household_collections(schema: dict[str, object]) -> set[tuple[str, str
         if method in _HTTP_METHODS
         and _reachable_without_account(operation, schema)
         and any(
-            _holds_many_households(response, components)
+            _holds_many_households(response_schema, schemas)
             for status, response in operation.get("responses", {}).items()
             if str(status).startswith("2")
+            for response_schema in _response_schemas(response, components)
         )
     }
 
 
 class _WrappedHousehold(BaseModel):
     household: HouseholdItem
+
+
+class _SingleHouseholdWithItemsField(BaseModel):
+    items: HouseholdItem
 
 
 def test_open_household_collection_check_catches_each_list_and_credential_shape() -> (
@@ -507,6 +533,8 @@ def test_open_household_collection_check_catches_each_list_and_credential_shape(
         "/optional-token": (list[HouseholdItem], [{}, {"UserAccessToken": []}]),
         "/token-only": (list[HouseholdItem], [{"UserAccessToken": []}]),
         "/one-household": (HouseholdDetailResponse, None),
+        "/single-item": (_SingleHouseholdWithItemsField, None),
+        "/response-reference": (list[HouseholdItem], None),
     }
     for path, (response_model, security) in shapes.items():
         app.add_api_route(
@@ -517,7 +545,12 @@ def test_open_household_collection_check_catches_each_list_and_credential_shape(
             openapi_extra=None if security is None else {"security": security},
         )
 
-    assert _open_household_collections(app.openapi()) == {
+    schema = app.openapi()
+    responses = schema["paths"]["/response-reference"]["get"]["responses"]
+    schema["components"]["responses"] = {"Households": responses["200"]}
+    responses["200"] = {"$ref": "#/components/responses/Households"}
+
+    assert _open_household_collections(schema) == {
         ("GET", "/list"),
         ("GET", "/optional-items"),
         ("GET", "/map"),
@@ -525,6 +558,7 @@ def test_open_household_collection_check_catches_each_list_and_credential_shape(
         ("GET", "/signed-out-header"),
         ("GET", "/token-or-header"),
         ("GET", "/optional-token"),
+        ("GET", "/response-reference"),
     }
 
 
@@ -540,7 +574,14 @@ def test_no_open_v2_operation_returns_many_households() -> None:
 @pytest.mark.parametrize(
     ("error", "status", "message"),
     [
-        (HouseholdValidationError("invalid relationship"), 400, "relationship"),
+        (
+            HouseholdValidationError(
+                "invalid relationship",
+                reason=HouseholdValidationReason.ABSENT_MEMBERSHIP_TARGET,
+            ),
+            400,
+            "relationship",
+        ),
         (HouseholdNotFoundError("absent household"), 404, "absent"),
         (
             HouseholdContentHashCollisionError("database statement secret"),

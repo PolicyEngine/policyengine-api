@@ -24,5 +24,10 @@ gha-creds-*.json
 /.vscode
 *.db.init.lock
 
+# coverage.py data and reports written by `make test`
+.coverage
+.coverage.*
+coverage.xml
+
 # Hypothesis example database
 .hypothesis/

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
+from typing import TYPE_CHECKING, Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from policyengine_api.fastapi_routes.v2.errors import V2ErrorResponse
+from policyengine_api.fastapi_routes.v2.errors_support import V2ErrorResponse
 
 if TYPE_CHECKING:
-    from policyengine_api.services.v2.policies.types import PolicyPage, PolicyRead
+    from policyengine_api.services.v2.policies.types import (
+        CheckedPolicyPage,
+        CheckedPolicyRead,
+    )
 
 
 class StrictPolicyAPIModel(BaseModel):
@@ -52,9 +55,22 @@ class PolicyItem(StrictPolicyAPIModel):
     created_at: datetime
     updated_at: datetime
     parameter_values: list[PolicyParameterValueItem]
+    missing_parameters: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "The parameter paths this policy sets that the current "
+                "tax-benefit model (the catalog of the running PolicyEngine.py "
+                "version) no longer has, sorted; empty when it has them all. "
+                "Null when that catalog is not published, so nothing could be "
+                "checked. A policy with missing parameters cannot be run on "
+                "the current model."
+            )
+        ),
+    ]
 
     @classmethod
-    def from_read(cls, item: PolicyRead) -> PolicyItem:
+    def from_read(cls, item: CheckedPolicyRead) -> PolicyItem:
         """Build the response item by validating the service read record's fields."""
         return cls.model_validate(item)
 
@@ -78,7 +94,7 @@ class PolicyPageResult(StrictPolicyAPIModel):
     has_more: bool
 
     @classmethod
-    def from_page(cls, page: PolicyPage) -> PolicyPageResult:
+    def from_page(cls, page: CheckedPolicyPage) -> PolicyPageResult:
         """Build the response page from a service page, converting each item."""
         return cls(
             items=[PolicyItem.from_read(item) for item in page.items],
@@ -107,6 +123,19 @@ class PolicyPageResponse(PolicySuccessResponse[PolicyPageResult]):
     """Success response holding one page of policies."""
 
 
+class V2DynamicParametersErrorResponse(V2ErrorResponse):
+    """A refused policy that sets parameters only a dynamic may hold.
+
+    ``dynamic_parameters`` names each of the model's assumptions the policy
+    sets, sorted: parameters under ``gov.simulation``, plus ``simulation`` in
+    the US and ``gov.dynamic`` in the UK. Send them as a dynamic through
+    ``POST /v2/dynamics``.
+    """
+
+    code: Literal["dynamic_parameters"] = "dynamic_parameters"
+    dynamic_parameters: list[str]
+
+
 POLICY_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {
         "model": V2ErrorResponse,
@@ -125,8 +154,12 @@ POLICY_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": "The policy request body exceeds 1 MiB.",
     },
     422: {
-        "model": V2ErrorResponse,
-        "description": "The request does not match the policy schema.",
+        "model": V2DynamicParametersErrorResponse | V2ErrorResponse,
+        "description": (
+            "The request does not match the policy schema, or the policy sets "
+            "parameters only a dynamic may hold (code dynamic_parameters, "
+            "naming them)."
+        ),
     },
     500: {
         "model": V2ErrorResponse,

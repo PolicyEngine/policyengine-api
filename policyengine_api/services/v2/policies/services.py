@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.constants import POLICYENGINE_VERSION
+from policyengine_api.data.v2.catalog.catalog_selection_validation import (
+    MetadataCatalogNotPublishedError,
+)
+from policyengine_api.services.v2.dynamics.database_connectors.reads import (
+    read_dynamic_parameters_by_name,
+    read_version_dynamic_parameter_names,
+)
+from policyengine_api.services.v2.dynamics.transformations import (
+    dynamic_creation_input,
+)
 from policyengine_api.services.v2.policies.database_connectors.creates import (
     create_legacy_policy_mapping,
     create_parameter_values,
@@ -20,19 +30,25 @@ from policyengine_api.services.v2.policies.database_connectors.reads import (
     read_policy_catalog,
     read_policy_row,
     read_policy_rows,
-    read_version_parameter_ids,
+    read_version_parameter_names,
 )
 from policyengine_api.services.v2.policies.transformations import (
     canonical_policy_document,
     canonicalize_policy,
+    checked_policy_read,
+    policy_missing_parameters,
     policy_page,
     policy_parameter_values_by_policy,
     policy_read,
+    split_legacy_policy,
     stored_policy_creation_input,
     translate_legacy_policy,
 )
 from policyengine_api.services.v2.policies.types import (
     CanonicalPolicyContent,
+    CheckedPolicyPage,
+    CheckedPolicyRead,
+    LegacyPolicyMappingInput,
     LegacyPolicyPersistenceResult,
     LegacyPolicySnapshot,
     NativePolicyCreation,
@@ -48,16 +64,18 @@ from policyengine_api.services.v2.policies.validators import (
     PolicyContentHashCollisionError,
     PolicyCreationIntegrityError,
     PolicyNotFoundError,
+    refuse_dynamic_parameters,
     validate_policy_catalog,
     verify_legacy_policy_mapping,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from uuid import UUID
 
     from sqlmodel import Session
 
+    from policyengine_api.data.v2.models import DynamicParameter, Parameter
     from policyengine_api.services.v2.policies.database_session import (
         PolicyDatabaseSession,
     )
@@ -72,8 +90,11 @@ def resolve_policy_creation_input(
 ) -> ResolvedPolicyCreationInput:
     """Bind policy content to the selected catalog's model version.
 
-    Raise PolicyCatalogValidationError if the model or any parameter id is not
-    part of the selected catalog.
+    Its parameter IDs name the version's policy parameters. Raise
+    PolicyCatalogValidationError if the model or any parameter id is in
+    neither of the version's parameter tables, and
+    PolicySetsDynamicParametersError, naming them, if any is one of its
+    dynamic parameters, which only a dynamic may hold.
     """
     selected = read_policy_catalog(
         session,
@@ -84,16 +105,23 @@ def resolve_policy_creation_input(
     requested_parameter_ids = {
         value.parameter_id for value in policy_input.parameter_values
     }
-    resolved_parameter_ids = read_version_parameter_ids(
+    parameter_names = read_version_parameter_names(
         session,
         model_version_id=selected.model_version.id,
         requested_ids=requested_parameter_ids,
     )
-    return validate_policy_catalog(
+    dynamic_parameter_names = read_version_dynamic_parameter_names(
+        session,
+        model_version_id=selected.model_version.id,
+        requested_ids=requested_parameter_ids - set(parameter_names),
+    )
+    resolved = validate_policy_catalog(
         policy_input,
         selected=selected,
-        resolved_parameter_ids=resolved_parameter_ids,
+        resolved_parameter_ids={*parameter_names, *dynamic_parameter_names},
     )
+    refuse_dynamic_parameters(dynamic_parameter_names.values())
+    return resolved
 
 
 def create_resolved_policy(
@@ -185,19 +213,78 @@ def read_policy_page(
     return policy_page(rows, values, offset=offset, limit=limit)
 
 
+def with_missing_parameters(
+    session: Session,
+    policies: tuple[PolicyRead, ...],
+    *,
+    country_id: str,
+    running_policyengine_version: str = POLICYENGINE_VERSION,
+) -> tuple[CheckedPolicyRead, ...]:
+    """Return the policies with the parameters each sets that the running catalog lacks.
+
+    Each policy's ``missing_parameters`` is None when the running PolicyEngine.py
+    version has no published catalog for the country, since nothing can be
+    checked. A catalog that cannot be queried raises, as any other read would.
+    """
+    try:
+        selected = read_policy_catalog(
+            session,
+            country_id,
+            running_policyengine_version=running_policyengine_version,
+        )
+    except MetadataCatalogNotPublishedError:
+        return tuple(checked_policy_read(policy, None) for policy in policies)
+    running_model_version_id = selected.model_version.id
+    names_to_check = {
+        value.parameter_name
+        for policy in policies
+        if policy.tax_benefit_model_version_id != running_model_version_id
+        for value in policy.parameter_values
+    }
+    running_parameters = read_parameters_by_name(
+        session, model_version_id=running_model_version_id, names=names_to_check
+    )
+    return tuple(
+        checked_policy_read(
+            policy,
+            policy_missing_parameters(
+                policy,
+                running_model_version_id=running_model_version_id,
+                running_parameter_names=running_parameters,
+            ),
+        )
+        for policy in policies
+    )
+
+
 def mirror_legacy_policy_in_session(
     session: Session,
     snapshot: LegacyPolicySnapshot,
     *,
     running_policyengine_version: str = POLICYENGINE_VERSION,
-    country_package_versions: Mapping[str, str] = COUNTRY_PACKAGE_VERSIONS,
 ) -> LegacyPolicyPersistenceResult:
     """Copy one committed v1 policy into v2 and map its v1 id to the result.
 
-    The policy is translated against the running catalog. Replaying the same v1
-    policy is idempotent. Raise LegacyPolicyMappingIntegrityError if the v1 id is
-    already mapped with a different source hash or to a different v2 policy.
+    The policy is translated against the running catalog, whichever country
+    package version it was saved under. Its model assumptions (every
+    ``gov.simulation.`` value, the US's ``simulation.`` and the UK's
+    ``gov.dynamic.``) are copied into
+    a dynamic, with the UK's old labour-supply spelling rewritten, and the
+    rest into the policy, which is empty when nothing else remains; the
+    mapping names both. A v1 policy that sets no assumptions maps to no
+    dynamic. A v1 policy that already has a v2 copy returns that copy without
+    being translated again, so writing it again after a PolicyEngine.py or
+    country package upgrade still succeeds. A copy made before the split
+    existed maps to no dynamic; operator step C1 · 49 moved its assumptions
+    into a dynamic before revision 7f7335f0eb31, after which no policy can
+    hold one. Raise
+    LegacyPolicyMappingIntegrityError if the v1 id is already mapped with a
+    different source hash.
     """
+    from policyengine_api.services.v2.dynamics.services import (
+        create_resolved_dynamic,
+    )
+
     existing = read_legacy_policy_mapping(
         session,
         country_id=snapshot.country_id,
@@ -205,8 +292,16 @@ def mirror_legacy_policy_in_session(
         lock=True,
     )
     if existing is not None:
+        # v1 policies never change, so the same source hash means the mapped
+        # v2 policy is still the copy, whichever catalog is running now.
         verify_legacy_policy_mapping(
             existing, source_policy_hash=snapshot.source_policy_hash
+        )
+        return LegacyPolicyPersistenceResult(
+            policy_id=existing.policy_id,
+            policy_created=False,
+            mapping_created=False,
+            dynamic_id=existing.dynamic_id,
         )
 
     selected = read_policy_catalog(
@@ -214,46 +309,52 @@ def mirror_legacy_policy_in_session(
         snapshot.country_id,
         running_policyengine_version=running_policyengine_version,
     )
-    policy_json = snapshot.policy_json
-    if not isinstance(policy_json, dict):
-        msg = "legacy policy_json must be an object"
-        raise TypeError(msg)
-    parameters = read_parameters_by_name(
-        session,
-        model_version_id=selected.model_version.id,
-        names=set(policy_json),
-    )
-    policy_input = translate_legacy_policy(
+    split = split_legacy_policy(snapshot)
+    # Each part's names are looked up in its own table (C1 · 50): the policy's
+    # among policy parameters, the model assumptions among dynamic parameters.
+    parameters: dict[str, Parameter | DynamicParameter] = {
+        **read_parameters_by_name(
+            session,
+            model_version_id=selected.model_version.id,
+            names=set(split.policy_values),
+        ),
+        **read_dynamic_parameters_by_name(
+            session,
+            model_version_id=selected.model_version.id,
+            names=set(split.dynamic_values),
+        ),
+    }
+    translation = translate_legacy_policy(
         snapshot,
         selected=selected,
         parameters=parameters,
-        country_package_versions=country_package_versions,
     )
-    policy_result = create_resolved_policy(session, policy_input)
-    if existing is not None:
-        verify_legacy_policy_mapping(
-            existing,
-            source_policy_hash=snapshot.source_policy_hash,
-            expected_policy_id=policy_result.policy_id,
+    policy_result = create_resolved_policy(session, translation.policy)
+    dynamic_result = (
+        None
+        if translation.dynamic is None
+        else create_resolved_dynamic(
+            session, dynamic_creation_input(translation.dynamic)
         )
-        return LegacyPolicyPersistenceResult(
-            policy_id=existing.policy_id,
-            policy_created=False,
-            mapping_created=False,
-        )
-
+    )
+    dynamic_id = None if dynamic_result is None else dynamic_result.dynamic_id
     mapping_id = create_legacy_policy_mapping(
         session,
-        country_id=snapshot.country_id,
-        legacy_policy_id=snapshot.legacy_policy_id,
-        source_policy_hash=snapshot.source_policy_hash,
-        policy_id=policy_result.policy_id,
+        LegacyPolicyMappingInput(
+            country_id=snapshot.country_id,
+            legacy_policy_id=snapshot.legacy_policy_id,
+            source_policy_hash=snapshot.source_policy_hash,
+            policy_id=policy_result.policy_id,
+            dynamic_id=dynamic_id,
+        ),
     )
     if mapping_id is not None:
         return LegacyPolicyPersistenceResult(
             policy_id=policy_result.policy_id,
             policy_created=policy_result.created,
             mapping_created=True,
+            dynamic_id=dynamic_id,
+            dynamic_created=dynamic_result is not None and dynamic_result.created,
         )
     concurrent = read_legacy_policy_mapping(
         session,
@@ -264,15 +365,20 @@ def mirror_legacy_policy_in_session(
     if concurrent is None:
         msg = "legacy policy mapping conflict did not resolve to a stored row"
         raise LegacyPolicyMappingIntegrityError(msg)
+    # A concurrent copy mapped the policy first. As with a mapping found at the
+    # start, the same source hash makes its v2 policy the copy, even when it was
+    # translated with another catalog version than this one. If this copy's
+    # translation differed, the v2 policy and dynamic it inserted commit
+    # without a mapping, and the result's policy_created and dynamic_created
+    # are false because it reports the mapped ones, not those.
     verify_legacy_policy_mapping(
-        concurrent,
-        source_policy_hash=snapshot.source_policy_hash,
-        expected_policy_id=policy_result.policy_id,
+        concurrent, source_policy_hash=snapshot.source_policy_hash
     )
     return LegacyPolicyPersistenceResult(
         policy_id=concurrent.policy_id,
         policy_created=False,
         mapping_created=False,
+        dynamic_id=concurrent.dynamic_id,
     )
 
 
@@ -315,14 +421,30 @@ class V2PolicyService:
                 country_id=policy_input.country_id,
                 policy_id=persisted.policy_id,
             )
-        return NativePolicyCreation(item=item, created=persisted.created)
+            (checked,) = with_missing_parameters(
+                session,
+                (item,),
+                country_id=policy_input.country_id,
+                running_policyengine_version=self._running_policyengine_version,
+            )
+        return NativePolicyCreation(item=checked, created=persisted.created)
 
-    def get_policy(self, *, country_id: str, policy_id: UUID) -> PolicyRead:
-        """Return one policy of this country, or raise PolicyNotFoundError."""
+    def get_policy(self, *, country_id: str, policy_id: UUID) -> CheckedPolicyRead:
+        """Return one policy of this country, or raise PolicyNotFoundError.
+
+        Its ``missing_parameters`` are checked against the running catalog.
+        """
         with self._database_session.read() as session:
-            return read_complete_policy(
+            item = read_complete_policy(
                 session, country_id=country_id, policy_id=policy_id
             )
+            (checked,) = with_missing_parameters(
+                session,
+                (item,),
+                country_id=country_id,
+                running_policyengine_version=self._running_policyengine_version,
+            )
+        return checked
 
     def list_policies(
         self,
@@ -331,16 +453,29 @@ class V2PolicyService:
         tax_benefit_model_id: UUID | None = None,
         offset: int = 0,
         limit: int = 100,
-    ) -> PolicyPage:
-        """Return a page of policies, optionally for one tax-benefit model."""
+    ) -> CheckedPolicyPage:
+        """Return a page of policies, optionally for one tax-benefit model.
+
+        Each policy's ``missing_parameters`` are checked against the running
+        catalog.
+        """
         with self._database_session.read() as session:
-            return read_policy_page(
+            page = read_policy_page(
                 session,
                 country_id=country_id,
                 tax_benefit_model_id=tax_benefit_model_id,
                 offset=offset,
                 limit=limit,
             )
+            items = with_missing_parameters(
+                session,
+                page.items,
+                country_id=country_id,
+                running_policyengine_version=self._running_policyengine_version,
+            )
+        return CheckedPolicyPage(
+            items=items, offset=page.offset, limit=page.limit, has_more=page.has_more
+        )
 
     def mirror_legacy_policy(
         self, snapshot: LegacyPolicySnapshot

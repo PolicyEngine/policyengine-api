@@ -7,6 +7,10 @@ cloud_run_set_defaults
 
 bash .github/scripts/validate_cloud_run_deploy_env.sh
 
+# DEPLOYED_POLICYENGINE_VERSION and POLICYENGINE_VERSION_LIVE_SINCE, reported
+# by GET /deployment.
+live_since_vars="$(bash .github/scripts/resolve_policyengine_live_since.sh)"
+
 env_vars=(
   "APP_ENVIRONMENT=${DEPLOYMENT_ENVIRONMENT}"
   "POLICYENGINE_DB_INSTANCE_CONNECTION_NAME=${POLICYENGINE_DB_INSTANCE_CONNECTION_NAME}"
@@ -47,7 +51,16 @@ env_vars=(
   "PUBLIC_API_AUTH_REQUIRED=${PUBLIC_API_AUTH_REQUIRED}"
   "PUBLIC_API_AUTH_ISSUER=${PUBLIC_API_AUTH_ISSUER:-}"
   "PUBLIC_API_AUTH_AUDIENCE=${PUBLIC_API_AUTH_AUDIENCE:-}"
+  # Empty allows no server client (see validate_cloud_run_deploy_env.sh).
+  "PUBLIC_API_SERVER_CLIENT_IDS=${PUBLIC_API_SERVER_CLIENT_IDS:-}"
+  # Enforcement stays off unless the GitHub variable is 1.
+  "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=${PUBLIC_API_SERVER_CREDENTIAL_REQUIRED:-0}"
+  # Empty accepts no server token (see validate_cloud_run_deploy_env.sh).
+  "PUBLIC_API_SERVER_AUTH_ISSUER=${PUBLIC_API_SERVER_AUTH_ISSUER:-}"
 )
+while IFS= read -r live_since_var; do
+  env_vars+=("${live_since_var}")
+done <<<"${live_since_vars}"
 
 # Optional: account deletion removes the Auth0 user only when the Management
 # API client is configured. Validation requires all three values or none.
@@ -56,6 +69,27 @@ if [[ -n "${AUTH0_MANAGEMENT_DOMAIN:-}" ]]; then
     "AUTH0_MANAGEMENT_DOMAIN=${AUTH0_MANAGEMENT_DOMAIN}"
     "AUTH0_MANAGEMENT_CLIENT_ID=${AUTH0_MANAGEMENT_CLIENT_ID}"
     "AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE=${AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE}"
+  )
+fi
+
+# Optional: the admin user routes read users' emails and names from Auth0
+# only when the read-only profile client is configured. Validation requires
+# all three values or none.
+if [[ -n "${AUTH0_USER_PROFILES_DOMAIN:-}" ]]; then
+  env_vars+=(
+    "AUTH0_USER_PROFILES_DOMAIN=${AUTH0_USER_PROFILES_DOMAIN}"
+    "AUTH0_USER_PROFILES_CLIENT_ID=${AUTH0_USER_PROFILES_CLIENT_ID}"
+    "AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE=${AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE}"
+  )
+fi
+
+# Optional: invitation and type-change emails go through Postmark only when
+# its settings are set. Validation requires all three values or none.
+if [[ -n "${POSTMARK_SERVER_TOKEN_SECRET_RESOURCE:-}" ]]; then
+  env_vars+=(
+    "POSTMARK_SERVER_TOKEN_SECRET_RESOURCE=${POSTMARK_SERVER_TOKEN_SECRET_RESOURCE}"
+    "POSTMARK_SENDER_ADDRESS=${POSTMARK_SENDER_ADDRESS}"
+    "POLICYENGINE_APP_URL=${POLICYENGINE_APP_URL}"
   )
 fi
 
