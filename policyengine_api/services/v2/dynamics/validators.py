@@ -61,10 +61,15 @@ class DynamicParametersMissingError(PolicyParametersMissingError):
     ``policy_id``, the base error's field).
     """
 
+    def __init__(self, dynamic_id: UUID, missing_parameters: tuple[str, ...]) -> None:
+        """Name the dynamic and the parameters it sets that are missing."""
+        super().__init__(dynamic_id, missing_parameters)
+        self._dynamic_id = dynamic_id
+
     @property
     def dynamic_id(self) -> UUID:
         """The dynamic that sets the missing parameters."""
-        return self.policy_id
+        return self._dynamic_id
 
     def __str__(self) -> str:
         """Name the dynamic and each missing parameter."""

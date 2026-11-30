@@ -14,6 +14,7 @@ from policyengine_api.query_parameters import CountryId
 from policyengine_api.spm import SPMSelection
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from policyengine_api.services.v2.countries.types import CountryRead
@@ -34,6 +35,22 @@ MAXIMUM_PARALLEL_AXES = 32
 # then succeeded or failed.
 HouseholdJobStatusName = Literal["pending", "running", "succeeded", "failed"]
 
+# The year a household given in the request is calculated for: the years a
+# stored household's default_year may take, which the simulation service
+# accepts too.
+InlineCalculationYear = Annotated[
+    int,
+    Field(
+        ge=1900,
+        le=2200,
+        description=(
+            "The calculation's year: the year of every value in household, of "
+            "axes without a period, and of the variables add_missing_variables "
+            "adds"
+        ),
+    ),
+]
+
 
 class StrictCalculationModel(BaseModel):
     """Base for household calculation input: no unknown fields, finite numbers."""
@@ -45,8 +62,8 @@ class HouseholdCalculationAxis(StrictCalculationModel):
     """One input varied across points.
 
     The variable ``name`` takes ``count`` evenly spaced values from ``min`` to
-    ``max`` in ``period`` (the household's ``default_year`` when omitted), for
-    the entity member at position ``index`` (the first when omitted).
+    ``max`` in ``period`` (the calculation's year when omitted), for the
+    entity member at position ``index`` (the first when omitted).
     """
 
     name: Annotated[str, Field(min_length=1, max_length=255)]
@@ -66,6 +83,30 @@ AxisGroup = Annotated[
 def _omit_spm_default(schema: dict[str, Any]) -> None:
     # Omitting spm sends no SPM settings; an explicit null is not a selection.
     schema.pop("default", None)
+
+
+def _limited_axis_groups(
+    axes: list[list[HouseholdCalculationAxis]] | None,
+) -> list[list[HouseholdCalculationAxis]] | None:
+    """Return the axes, or raise ValueError for uneven groups or too many points."""
+    if axes is None:
+        return None
+    for group in axes:
+        if len({axis.count for axis in group}) != 1:
+            msg = "the axes of one group must share one point count"
+            raise ValueError(msg)
+    if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
+        msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+        raise ValueError(msg)
+    return axes
+
+
+def _spm_object(value: object) -> object:
+    """Return ``spm`` as given, or raise ValueError for an explicit null."""
+    if value is None:
+        msg = "spm must be an object when supplied"
+        raise ValueError(msg)
+    return value
 
 
 class HouseholdCalculationInput(StrictCalculationModel):
@@ -100,25 +141,62 @@ class HouseholdCalculationInput(StrictCalculationModel):
         cls, axes: list[list[HouseholdCalculationAxis]] | None
     ) -> list[list[HouseholdCalculationAxis]] | None:
         """Refuse groups of uneven point counts and grids of too many points."""
-        if axes is None:
-            return None
-        for group in axes:
-            if len({axis.count for axis in group}) != 1:
-                msg = "the axes of one group must share one point count"
-                raise ValueError(msg)
-        if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
-            msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
-            raise ValueError(msg)
-        return axes
+        return _limited_axis_groups(axes)
 
     @field_validator("spm", mode="before")
     @classmethod
     def require_spm_object(cls, value: object) -> object:
         """Refuse an explicit null ``spm``; omit the field to send no settings."""
-        if value is None:
-            msg = "spm must be an object when supplied"
-            raise ValueError(msg)
-        return value
+        return _spm_object(value)
+
+
+class InlineHouseholdCalculationInput(StrictCalculationModel):
+    """A household given in the request, to calculate under the values given with it.
+
+    ``household`` is the situation ``/calculate`` takes, without axes: its
+    people and groups by plural, each record keyed by the caller's name,
+    with the groups' ``members`` and one plain value per variable, never
+    values by period. ``year`` is the calculation's year: each value is
+    that year's, and it is the period of axes without one and of the
+    variables ``add_missing_variables`` adds. ``policy`` gives each
+    parameter's values by period, as ``/calculate``'s policy does; without
+    it the household is calculated under current law. ``axes``,
+    ``add_missing_variables`` and ``spm`` are as for a stored household.
+    Neither the household nor the policy is stored.
+    """
+
+    country_id: CountryId
+    year: InlineCalculationYear
+    household: dict[str, JsonValue]
+    policy: dict[str, dict[str, JsonValue]] | None = None
+    axes: Annotated[list[AxisGroup], Field(max_length=MAXIMUM_AXIS_GROUPS)] | None = (
+        None
+    )
+    add_missing_variables: bool = False
+    spm: SPMSelection | SkipJsonSchema[None] = Field(
+        default=None, json_schema_extra=_omit_spm_default
+    )
+
+    @field_validator("axes")
+    @classmethod
+    def limit_axis_points(
+        cls, axes: list[list[HouseholdCalculationAxis]] | None
+    ) -> list[list[HouseholdCalculationAxis]] | None:
+        """Refuse groups of uneven point counts and grids of too many points."""
+        return _limited_axis_groups(axes)
+
+    @field_validator("spm", mode="before")
+    @classmethod
+    def require_spm_object(cls, value: object) -> object:
+        """Refuse an explicit null ``spm``; omit the field to send no settings."""
+        return _spm_object(value)
+
+
+# What a submission calculates: a stored household, or one given in the
+# request.
+HouseholdCalculationSubmission = (
+    HouseholdCalculationInput | InlineHouseholdCalculationInput
+)
 
 
 @dataclass(frozen=True)
@@ -133,14 +211,17 @@ class HouseholdCalculationAccepted:
 class HouseholdCalculationSubmitted:
     """A calculation the simulation service accepted, and what it calculates.
 
-    ``year`` is the household's default year, which the simulation service
-    calculates. ``dynamic_id`` is the dynamic it applies, None for none.
+    ``year`` is the year the simulation service calculates: a stored
+    household's default year, or the year given with a household in the
+    request. ``household_id`` and ``policy_id`` are None for a household
+    and policy given in the request, which are not stored. ``dynamic_id``
+    is the dynamic it applies, None for none.
     """
 
     calculation_id: UUID
     status: HouseholdJobStatusName
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -316,6 +397,18 @@ class PolicySource(Protocol):
         """
         ...
 
+    def parameters_missing_from_running_catalog(
+        self, *, country_id: str, parameter_names: Collection[str]
+    ) -> tuple[str, ...] | None:
+        """Return the named parameters the running catalog version lacks, sorted.
+
+        A name is present when either of the version's parameter tables has
+        it: its policy parameters, or its dynamic parameters (the model's
+        assumptions). Return None when the running .py version has no
+        published catalog for the country, so nothing can be checked.
+        """
+        ...
+
 
 @dataclass(frozen=True)
 class HouseholdCalculationSources:
@@ -337,13 +430,15 @@ class HouseholdCalculationSources:
 class HouseholdCalculationSubmitter(Protocol):
     """The simulation service's ``POST /household-calculations``.
 
-    The simulation service reads the household, the policy's and the
-    dynamic's parameter values and the catalog version from API v1's tables
-    itself, inserts the job and starts its Modal call.
+    For a stored household, the simulation service reads the household, the
+    policy's and the dynamic's parameter values from API v1's tables
+    itself; a household given in the request comes with its parameter
+    values. It reads the catalog version, inserts the job and starts its
+    Modal call.
     """
 
     def submit(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationAccepted:
         """Submit the calculation and return the job the service created.
 

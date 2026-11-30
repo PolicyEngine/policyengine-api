@@ -32,15 +32,17 @@ class HouseholdCalculationSubmittedItem(StrictHouseholdCalculationAPIModel):
     """A calculation the simulation service accepted.
 
     Poll ``GET /v2/household-calculations/{calculation_id}`` until ``status``
-    is ``succeeded`` or ``failed``. ``dynamic_id`` is the dynamic whose model
-    assumptions apply, null for none. ``year`` is the household's default
-    year, which is calculated.
+    is ``succeeded`` or ``failed``. ``household_id`` and ``policy_id`` are
+    null for a household and parameter values given in the request, which
+    are not stored. ``dynamic_id`` is the dynamic whose model assumptions
+    apply, null for none. ``year`` is the year calculated: a stored
+    household's default year, or the year given with the household.
     """
 
     calculation_id: UUID
     status: CalculationStatus
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -209,10 +211,13 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2MissingParametersErrorResponse | V2ErrorResponse,
         "description": (
             "The request does not match the schema; the country does not offer "
-            "household calculations; the household has no default year; the "
-            "policy or the dynamic sets parameters the running catalog version "
-            "does not have (code missing_parameters, which names them; the "
-            "policy is checked first); or the simulation service refuses the "
+            "household calculations; the household has no default year; a "
+            "household given in the request gives a value by period, holds "
+            "axes, or has an axis in a period other than its year, which the "
+            "message names; the policy or the dynamic sets parameters the "
+            "running catalog version does not have (code missing_parameters, "
+            "which names them; the policy is checked first); or the simulation "
+            "service refuses the "
             "caller's data, with its reason in the message: its 422, such as a "
             "parameter both the policy and the dynamic set, or its 400 for a "
             "dynamic it does not find, with its code."

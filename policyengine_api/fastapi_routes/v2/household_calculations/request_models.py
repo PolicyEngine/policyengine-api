@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
+from pydantic import Discriminator, Tag
+
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationInput,
+    InlineHouseholdCalculationInput,
 )
+
+STORED_FORM = "stored"
+INLINE_FORM = "inline"
 
 
 class HouseholdCalculationRequest(HouseholdCalculationInput):
@@ -27,3 +35,53 @@ class HouseholdCalculationRequest(HouseholdCalculationInput):
         return HouseholdCalculationInput.model_validate(
             self.model_dump(mode="python", exclude_unset=True)
         )
+
+
+class InlineHouseholdCalculationRequest(InlineHouseholdCalculationInput):
+    """A household given in the request, to calculate for one year.
+
+    ``household`` is the situation ``/calculate`` takes, without axes: its
+    people and groups by plural (``people``, ``households``, ``tax_units``
+    and so on), each record keyed by a name, with the groups' ``members``
+    and one plain value per variable, such as ``"age": 40``; ``null`` asks
+    for a value to be calculated. Every value is ``year``'s, and a value
+    given by period is refused. ``policy`` gives each parameter's values by
+    period, as ``/calculate``'s policy does; without it the household is
+    calculated under current law. Each group in ``axes`` varies its inputs
+    in ``year`` across ``count`` points; several groups form a grid of at
+    most 10,000 points. ``add_missing_variables`` and ``spm`` are as for a
+    stored household. Neither the household nor the policy is stored, and
+    the calculation is answered with no household or policy ID. Each
+    submission starts a new calculation.
+    """
+
+    def to_service_input(self) -> InlineHouseholdCalculationInput:
+        """Convert the request to the calculation service's input."""
+        return InlineHouseholdCalculationInput.model_validate(
+            self.model_dump(mode="python", exclude_unset=True)
+        )
+
+
+def _request_form(body: object) -> str | None:
+    """Tell the two request forms apart by the household field the body names.
+
+    A body naming ``household`` gives its household; any other names a
+    stored one, and is refused as such without ``household_id``. A body
+    naming both is in neither form.
+    """
+    if not isinstance(body, dict):
+        return STORED_FORM
+    if "household" not in body:
+        return STORED_FORM
+    if "household_id" in body:
+        return None
+    return INLINE_FORM
+
+
+# The body of POST /v2/household-calculations: a stored household, or one
+# given in the request.
+HouseholdCalculationBody = Annotated[
+    Annotated[HouseholdCalculationRequest, Tag(STORED_FORM)]
+    | Annotated[InlineHouseholdCalculationRequest, Tag(INLINE_FORM)],
+    Discriminator(_request_form),
+]

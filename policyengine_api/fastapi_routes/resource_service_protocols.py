@@ -13,7 +13,7 @@ from policyengine_api.fastapi_routes.saved_item_service_protocols import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from uuid import UUID
 
     from policyengine_api.data.v2.models import UserType
@@ -24,8 +24,8 @@ if TYPE_CHECKING:
         NativeDynamicCreationInput,
     )
     from policyengine_api.services.v2.household_calculations.types import (
-        HouseholdCalculationInput,
         HouseholdCalculationRead,
+        HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
     )
     from policyengine_api.services.v2.households.types import (
@@ -130,6 +130,16 @@ class V2PolicyResourceService(Protocol):
         """
         ...
 
+    def parameters_missing_from_running_catalog(
+        self, *, country_id: str, parameter_names: Collection[str]
+    ) -> tuple[str, ...] | None:
+        """Return the named parameters the running catalog version lacks, sorted.
+
+        A name is present as a policy or a dynamic parameter. Return None when
+        the running .py version has no published catalog for the country.
+        """
+        ...
+
     def list_policies(
         self,
         *,
@@ -198,15 +208,17 @@ class V2HouseholdCalculationResourceService(Protocol):
     """Route-independent household calculation operations for one request."""
 
     def submit_calculation(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationSubmitted:
-        """Send a stored household's calculation to the simulation service.
+        """Send a household's calculation, stored or given, to the simulation service.
 
         Raise ``HouseholdCalculationCountryError`` for a country without
         household calculations, ``HouseholdNotFoundError``,
         ``PolicyNotFoundError`` or ``DynamicNotFoundError`` for a record not
         stored in that country, ``HouseholdCalculationYearError`` for a
-        household without a default year, ``PolicyParametersMissingError``
+        household without a default year, ``HouseholdCalculationInputError``
+        for a household given in the request that breaks a rule of that
+        form, ``PolicyParametersMissingError``
         (``DynamicParametersMissingError`` for a dynamic) for one setting
         parameters the running catalog version lacks, and the simulation
         service errors when it refuses the calculation.

@@ -1,10 +1,12 @@
-"""Native FastAPI routes calculating stored households, and reading the results.
+"""Native FastAPI routes calculating households, and reading the results.
 
 The calculation runs on the simulation service, which records it as a job in
 ``household_jobs``; the routes need no account. Submitting sends the
-simulation service the stored household's, policy's and dynamic's IDs once
-API v1's own checks pass; reading reads the job from the database and never
-calls the simulation service.
+simulation service the stored household's, policy's and dynamic's IDs, or a
+household given in the request with its parameter values and year, once
+API v1's own checks pass; a household given in the request is not stored.
+Reading reads the job from the database and never calls the simulation
+service.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     v2_missing_parameters_response,
 )
 from policyengine_api.fastapi_routes.v2.household_calculations.request_models import (
-    HouseholdCalculationRequest,
+    HouseholdCalculationBody,
 )
 from policyengine_api.fastapi_routes.v2.household_calculations.response_models import (
     HOUSEHOLD_CALCULATION_ERROR_RESPONSES,
@@ -42,6 +44,7 @@ from policyengine_api.request_context import current_observability_id
 from policyengine_api.services.v2.dynamics.validators import DynamicNotFoundError
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationInputError,
     HouseholdCalculationNotFoundError,
     HouseholdCalculationResultUnreadableError,
     HouseholdCalculationStorageError,
@@ -75,6 +78,7 @@ HOUSEHOLD_CALCULATION_ERROR_MAPPINGS = (
         (
             HouseholdCalculationCountryError,
             HouseholdCalculationYearError,
+            HouseholdCalculationInputError,
             SimulationServiceInvalidRequestError,
         ),
         422,
@@ -139,10 +143,10 @@ def build_v2_household_calculation_router(
         response_model=HouseholdCalculationSubmittedResponse,
         status_code=202,
         responses=SUBMISSION_REFUSAL_RESPONSES,
-        summary="Calculate a stored household under a stored policy",
+        summary="Calculate a stored household, or one given in the request",
     )
     def submit_household_calculation(
-        body: HouseholdCalculationRequest,
+        body: HouseholdCalculationBody,
         response: Response,
     ) -> HouseholdCalculationSubmittedResponse | JSONResponse:
         def submit() -> HouseholdCalculationSubmittedResponse | JSONResponse:
