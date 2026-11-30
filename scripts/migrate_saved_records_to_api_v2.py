@@ -4,18 +4,19 @@
 The one-time migration (D4 · 1). Usage::
 
     migrate_saved_records_to_api_v2.py [--dry-run]
-        [--drop-missing-parameters] [--country us|uk ...] [--limit N]
-        [--user-id UUID ...]
+        [--drop-missing-parameters] [--kind KIND ...] [--country us|uk ...]
+        [--limit N] [--user-id UUID ...]
+    migrate_saved_records_to_api_v2.py --compare-sample N [--country us|uk ...]
 
 It reads every saved reform, saved household, saved report and saved
 simulation that holds an API v1 reference and no API v2 reference, oldest
-first, and gives each of the first three the API v2 record that v1
+first, and gives each of the first three the API v2 record that API v1
 reference stands for: a saved reform its API v1 policy's copy, split into a
-policy and a dynamic, with a saved dynamic of the same name when the v1
-policy sets model assumptions; a saved household its API v1 household's copy; a
-saved report the report the simulation service finds or creates for the v1
-report's definition. Each row keeps its API v1 reference. Saved simulations are
-only listed. Running it again picks up what is left.
+policy and a dynamic, with a saved dynamic of the same name when the API v1
+policy sets model assumptions; a saved household its API v1 household's
+copy; a saved report the report the simulation service finds or creates for
+the API v1 report's definition. Each row keeps its API v1 reference. Saved
+simulations are only listed. Running it again picks up what is left.
 
 - ``--dry-run`` reads both databases and writes nothing; it calls no other
   service.
@@ -23,27 +24,32 @@ only listed. Running it again picks up what is left.
   and listed. ``--drop-missing-parameters`` (the last run, E1 · 4) migrates
   it from the parameters that still exist and lists those it dropped; a row
   whose every parameter is missing is still left and listed.
-- ``--country`` keeps the run to one country (both without it), ``--limit``
-  to the oldest N rows of each kind, and ``--user-id`` to those owners' rows.
-  The closing check covers the same rows.
+- ``--kind`` keeps the run to those kinds of saved record (``saved_reform``,
+  ``saved_household``, ``saved_report``, ``saved_simulation``; all without
+  it), ``--country`` to one country (both without it), ``--limit`` to the
+  oldest N rows of each kind, and ``--user-id`` to those owners' rows. The
+  closing check covers the same rows.
+- ``--compare-sample N`` migrates nothing: it prints API v1's stored
+  budgetary impact next to the newest successful run's for N migrated
+  economy reports, starts no run and exits 0.
 
 It prints one JSON document: counts of each kind's rows by outcome, every
 row's result (the API v2 ID it now holds, or why not), and the closing
-check, which counts the rows still holding only an API v1 reference by why. It
-exits 0 when the check passes (nothing failed, and nothing is left but rows
-with missing parameters and saved simulations), 1 when it doesn't, and 2 for
-bad arguments.
+check, which counts the rows still holding only an API v1 reference by why.
+It exits 0 when the check passes (nothing failed, and nothing is left but
+rows with missing parameters and saved simulations), 1 when it doesn't, and
+2 for bad arguments.
 
 Run it from a checkout of the commit deployed in that environment, since
 copies bind to the running .py version's catalog. It connects as the
 deployed API v1 does:
 
-- the API v2 database as the runtime role: ``V2_RUNTIME_DATABASE_URL``
-  (or ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
+- the API v2 database as the runtime role: ``V2_RUNTIME_DATABASE_URL`` (or
+  ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
   and ``V2_SUPABASE_ENVIRONMENT``; a dry run's transactions are read only;
-- API v1's database read only, as ``policyengine_schema_reader`` through the Cloud
-  SQL Auth Proxy on 127.0.0.1 (``POLICYENGINE_DB_READONLY_PASSWORD``, and
-  ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it).
+- API v1's database read only, as ``policyengine_schema_reader`` through
+  the Cloud SQL Auth Proxy on 127.0.0.1 (``POLICYENGINE_DB_READONLY_PASSWORD``,
+  and ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it).
 """
 
 from __future__ import annotations
@@ -66,6 +72,7 @@ from policyengine_api.services.v2.saved_record_migration.transformations import 
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
     MigrationOptions,
+    SavedRecordKind,
 )
 
 if TYPE_CHECKING:
@@ -207,6 +214,13 @@ def _parser() -> argparse.ArgumentParser:
         help="Migrate at most this many rows of each kind, oldest first",
     )
     parser.add_argument(
+        "--kind",
+        action="append",
+        choices=[kind.value for kind in SavedRecordKind],
+        dest="kinds",
+        help="Migrate this kind of saved record only; repeat for more (all without it)",
+    )
+    parser.add_argument(
         "--compare-sample",
         type=_positive_integer,
         metavar="N",
@@ -236,6 +250,13 @@ def _options(arguments: argparse.Namespace) -> MigrationOptions:
         ),
         limit=arguments.limit,
         user_ids=None if arguments.user_ids is None else tuple(arguments.user_ids),
+        kinds=(
+            tuple(SavedRecordKind)
+            if arguments.kinds is None
+            else tuple(
+                kind for kind in SavedRecordKind if kind.value in arguments.kinds
+            )
+        ),
     )
 
 
@@ -266,6 +287,7 @@ def main(
             or arguments.drop_missing_parameters
             or arguments.limit is not None
             or arguments.user_ids is not None
+            or arguments.kinds is not None
         ):
             parser.error("--compare-sample takes only --country")
         with migrator_factory(dry_run=True) as migrator:

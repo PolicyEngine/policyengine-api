@@ -187,15 +187,18 @@ def closing_check(
 ) -> ClosingCheck:
     """Count the rows still holding only an API v1 reference by what the run did.
 
-    ``remaining`` holds, for each kind, the rows holding only an API v1 reference
-    when the run ended. A row the run migrated, or in a dry run would
-    migrate, isn't counted. Any other row is counted by its outcome, and one
-    the run has no result for as not attempted. The check passes when
-    nothing failed and nothing was left unattempted.
+    ``remaining`` holds, for each kind the run took, the rows holding only an
+    API v1 reference when the run ended; the check covers those kinds only. A
+    row the run migrated, or in a dry run would migrate, isn't counted. Any
+    other row is counted by its outcome, and one the run has no result for as
+    not attempted. The check passes when nothing failed and nothing was left
+    unattempted.
     """
     outcomes = {(result.kind, result.row_id): result.outcome for result in results}
     counted: list[RemainingV1References] = []
     for kind in SavedRecordKind:
+        if kind not in remaining:
+            continue
         counts: Counter[str] = Counter()
         for row_id in remaining.get(kind, ()):
             outcome = outcomes.get((kind, row_id))
@@ -248,7 +251,7 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
     result (a rollback clears the API v2 reference of the rows it
     lists as migrated), and the closing check.
     """
-    counts: dict[str, dict[str, int]] = {kind.value: {} for kind in SavedRecordKind}
+    counts: dict[str, dict[str, int]] = {kind.value: {} for kind in run.options.kinds}
     for result in run.results:
         by_outcome = counts[result.kind.value]
         by_outcome[result.outcome.value] = by_outcome.get(result.outcome.value, 0) + 1
@@ -256,6 +259,7 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
         "mode": "migrate" if run.options.apply else "dry_run",
         "drop_missing_parameters": run.options.drop_missing_parameters,
         "countries": list(run.options.country_ids),
+        "kinds": [kind.value for kind in run.options.kinds],
         "limit": run.options.limit,
         "user_ids": (
             None
@@ -278,6 +282,9 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
                 for item in run.closing_check.remaining
             },
         },
+        "sample_comparison": (
+            "not run: run the command with --compare-sample N for it"
+        ),
     }
 
 

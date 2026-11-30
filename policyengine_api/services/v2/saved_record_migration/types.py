@@ -1,10 +1,10 @@
 """Types of the one-time migration of saved records' API v1 references (D4 · 1).
 
-Saved reforms, saved reports and saved households that hold only a v1
-reference are given the API v2 record that reference stands for;
-saved simulations holding only an API v1 reference are listed. Each row's outcome
-is a ``SavedRecordResult``, and a run's is a ``MigrationRun`` with its closing
-check.
+Saved reforms, saved reports and saved households that hold only an API v1
+reference are given the API v2 record that reference stands for; saved
+simulations holding only an API v1 reference are listed. Each row's outcome
+is a ``SavedRecordResult``, and a run's is a ``MigrationRun`` with its
+closing check.
 """
 
 from __future__ import annotations
@@ -86,7 +86,8 @@ class MigrationOptions:
     (E1 · 4): rows whose policies set parameters the running catalog lacks
     migrate from the parameters that still exist. ``limit`` caps the rows of
     each kind a run takes, oldest first; ``user_ids`` keeps the run to those
-    owners' rows. The closing check covers the same countries and owners.
+    owners' rows, and ``kinds`` to those kinds of saved record. The closing
+    check covers the same countries, owners and kinds.
     """
 
     apply: bool
@@ -94,6 +95,7 @@ class MigrationOptions:
     country_ids: tuple[str, ...] = ("uk", "us")
     limit: int | None = None
     user_ids: tuple[UUID, ...] | None = None
+    kinds: tuple[SavedRecordKind, ...] = tuple(SavedRecordKind)
 
 
 @dataclass(frozen=True)
@@ -139,8 +141,8 @@ class V1ReportDefinition:
     Simulation 1 is the baseline and simulation 2 the reform. A report of one
     economy simulation names that simulation's policy on both sides; a report
     of one household simulation has no reform. ``region`` is an economy
-    report's API v1 region, and ``legacy_household_id`` a household report's v1
-    household.
+    report's API v1 region, and ``legacy_household_id`` a household report's
+    API v1 household.
     """
 
     country_id: str

@@ -223,7 +223,7 @@ class V2SavedRecordMigrationService:
             for record in self._pending(options, limit=options.limit)
         )
         remaining: dict[SavedRecordKind, set[UUID]] = {
-            kind: set() for kind in SavedRecordKind
+            kind: set() for kind in options.kinds
         }
         for record in self._pending(options, limit=None):
             remaining[record.kind].add(record.row_id)
@@ -309,40 +309,44 @@ class V2SavedRecordMigrationService:
     def _pending(
         self, options: MigrationOptions, *, limit: int | None
     ) -> list[PendingSavedRecord]:
-        """Return the rows holding only an API v1 reference.
+        """Return the rows of the chosen kinds holding only an API v1 reference.
 
         Saved reforms come first, then households and reports, which reuse
         the copies they made, then simulations.
         """
         countries = options.country_ids
         users = options.user_ids
+        pending: list[PendingSavedRecord] = []
         with self._database.read() as session:
-            return [
-                *(
+            if SavedRecordKind.SAVED_REFORM in options.kinds:
+                pending.extend(
                     pending_saved_reform(row)
                     for row in read_saved_reforms_holding_only_v1_policies(
                         session, country_ids=countries, user_ids=users, limit=limit
                     )
-                ),
-                *(
+                )
+            if SavedRecordKind.SAVED_HOUSEHOLD in options.kinds:
+                pending.extend(
                     pending_saved_household(row)
                     for row in read_saved_households_holding_only_v1_households(
                         session, country_ids=countries, user_ids=users, limit=limit
                     )
-                ),
-                *(
+                )
+            if SavedRecordKind.SAVED_REPORT in options.kinds:
+                pending.extend(
                     pending_saved_report(row)
                     for row in read_saved_reports_holding_only_v1_reports(
                         session, country_ids=countries, user_ids=users, limit=limit
                     )
-                ),
-                *(
+                )
+            if SavedRecordKind.SAVED_SIMULATION in options.kinds:
+                pending.extend(
                     pending_saved_simulation(row)
                     for row in read_saved_simulations_holding_only_v1_simulations(
                         session, country_ids=countries, user_ids=users, limit=limit
                     )
-                ),
-            ]
+                )
+        return pending
 
     def _migrate_record(
         self,

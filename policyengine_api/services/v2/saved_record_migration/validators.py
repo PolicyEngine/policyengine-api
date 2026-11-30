@@ -1,11 +1,12 @@
 """Checks the one-time migration makes on rows it has already read (D4 · 1).
 
-An API v1 report is rebuilt from its report output and simulations as API v1's report
-spec reads them (``policyengine_api.services.report_spec_service``), and a v1
-region is translated through the catalog's region reference files, which
-pair each catalog region with the API v1 region it replaces (``v1_code``). A row
-that can't be migrated raises ``SavedRecordMigrationRefusal`` with a reason,
-and keeps its API v1 reference.
+An API v1 report is rebuilt from its report output and simulations as API
+v1's report spec reads them (``policyengine_api.services.report_spec_service``),
+and an API v1 region is translated through the catalog's region reference
+files, which pair each catalog region with the API v1 region it replaces
+(``v1_code``). A row that can't be migrated raises
+``SavedRecordMigrationRefusal`` with a reason, and keeps its API v1
+reference.
 """
 
 from __future__ import annotations
