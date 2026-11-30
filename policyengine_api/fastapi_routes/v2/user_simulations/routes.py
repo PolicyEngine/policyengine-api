@@ -13,8 +13,8 @@ from policyengine_api.fastapi_routes.dependencies import (
     _default_v2_user_simulation_service_factory,
 )
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
-from policyengine_api.fastapi_routes.v2.errors import v2_error_response
-from policyengine_api.fastapi_routes.v2.user_resources import (
+from policyengine_api.fastapi_routes.v2.errors_support import v2_error_response
+from policyengine_api.fastapi_routes.v2.user_resources_support import (
     USER_RESOURCE_ERROR_RESPONSES,
     enforce_user_write_request_size,
     user_resource_operation,
@@ -98,12 +98,14 @@ def build_v2_user_simulation_router(
         "/user-simulations",
         response_model=UserSimulationDetailResponse,
         status_code=201,
-        summary="Save a v1 simulation for the current user",
+        summary="Save a simulation for the current user",
         description=(
             "Requires a bearer access token or the PolicyEngine-Unauthenticated-User "
-            "header; the owner is taken from that credential. "
-            "Stage 12A accepts legacy_simulation_id only, checked in the v1 "
-            "database."
+            "header; the owner is taken from that credential. Names a "
+            "detailed-save simulation (simulation_id), which must be of the "
+            "country's model (404 otherwise), or a v1 simulation "
+            "(legacy_simulation_id), checked in the v1 database; naming both "
+            "is refused with 400."
         ),
     )
     def create_user_simulation(

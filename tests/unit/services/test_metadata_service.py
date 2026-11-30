@@ -49,7 +49,7 @@ class TestMetadataService:
                     "country/england",
                     "country/scotland",
                     "country/wales",
-                    "country/ni",
+                    "country/northern_ireland",
                 ],
             ),
             (
@@ -63,9 +63,6 @@ class TestMetadataService:
                     "state/fl",
                 ],
             ),
-            ("ca", 3, ["ca"]),
-            ("ng", 4, ["ng"]),
-            ("il", 5, ["il"]),
         ],
     )
     def test_verify_metadata_for_given_country(
@@ -144,7 +141,7 @@ class TestMetadataService:
         ("country_id", "expected_label"),
         [
             ("us", "Microcosm"),
-            ("uk", "Enhanced FRS"),
+            ("uk", "Microcosm"),
         ],
     )
     def test_default_dataset_uses_user_facing_label(self, country_id, expected_label):

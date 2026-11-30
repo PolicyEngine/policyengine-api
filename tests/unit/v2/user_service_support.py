@@ -8,12 +8,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-import sqlalchemy as sa
-from sqlalchemy.orm import sessionmaker
-from sqlmodel import Session, create_engine
-
 from policyengine_api.data.v2.models import (
-    V2_METADATA,
+    Dynamic,
     Household,
     LegacyHouseholdMapping,
     LegacyPolicyMapping,
@@ -31,9 +27,14 @@ from policyengine_api.services.v2.legacy_refs.types import LegacyRecordKind
 from policyengine_api.services.v2.legacy_refs.validators import (
     require_legacy_references,
 )
+from tests.fixtures.database_sessions import sqlite_v2_sessions
+from tests.fixtures.v2_countries import add_listed_countries
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator, Mapping
+
+    from sqlalchemy.orm import sessionmaker
+    from sqlmodel import Session
 
 ISSUER = "https://auth.example.test/"
 ALICE = UserPrincipal(issuer=ISSUER, subject="google-oauth2|alice")
@@ -106,28 +107,26 @@ class V2Store:
     policy_id: UUID
     uk_policy_id: UUID
     household_id: UUID
+    uk_household_id: UUID
+    dynamic_id: UUID
+    other_dynamic_id: UUID
+    uk_dynamic_id: UUID
 
 
 @contextmanager
 def v2_store() -> Iterator[V2Store]:
-    """Create an isolated SQLite v2 schema with mirrored v1 records."""
-    engine = create_engine("sqlite://")
+    """Create an isolated SQLite v2 schema with mirrored v1 records.
 
-    @sa.event.listens_for(engine, "connect")
-    def enable_foreign_keys(dbapi_connection, _connection_record) -> None:
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
-        # SQLAlchemy's documented pysqlite recipe: let SQLAlchemy own BEGIN so
-        # provisioning savepoints behave as they do on Postgres.
-        dbapi_connection.isolation_level = None
+    SQLite enforces its foreign keys, and provisioning's savepoints behave as
+    they do on PostgreSQL.
+    """
+    with sqlite_v2_sessions(foreign_keys=True) as sessions:
+        yield _store_mirrored_records(sessions)
 
-    @sa.event.listens_for(engine, "begin")
-    def begin_transaction(connection) -> None:
-        connection.exec_driver_sql("BEGIN")
 
-    V2_METADATA.create_all(engine)
-    sessions = sessionmaker(engine, class_=Session, expire_on_commit=False)
+def _store_mirrored_records(sessions: sessionmaker[Session]) -> V2Store:
+    with sessions() as session:
+        add_listed_countries(session)
     with sessions.begin() as session:
         model = TaxBenefitModel(name="policyengine-us")
         version = TaxBenefitModelVersion(
@@ -166,7 +165,28 @@ def v2_store() -> Iterator[V2Store]:
             canonicalization_version=1,
             content_hash="c" * 64,
         )
-        session.add_all([value, uk_policy, household])
+        uk_household = Household(
+            country_id="uk",
+            default_year=2026,
+            household_data={"people": [], "household": []},
+            canonicalization_version=1,
+            content_hash="f" * 64,
+        )
+        dynamics = {
+            name: Dynamic(
+                country_id=country_id,
+                tax_benefit_model=model,
+                tax_benefit_model_version=version,
+                canonicalization_version=1,
+                content_hash=content_hash * 64,
+            )
+            for name, country_id, content_hash in (
+                ("us", "us", "1"),
+                ("other_us", "us", "2"),
+                ("uk", "uk", "3"),
+            )
+        }
+        session.add_all([value, uk_policy, household, uk_household, *dynamics.values()])
         session.flush()
         session.add_all(
             [
@@ -187,13 +207,13 @@ def v2_store() -> Iterator[V2Store]:
             ]
         )
         session.flush()
-        store = V2Store(
+        return V2Store(
             sessions=sessions,
             policy_id=policy.id,
             uk_policy_id=uk_policy.id,
             household_id=household.id,
+            uk_household_id=uk_household.id,
+            dynamic_id=dynamics["us"].id,
+            other_dynamic_id=dynamics["other_us"].id,
+            uk_dynamic_id=dynamics["uk"].id,
         )
-    try:
-        yield store
-    finally:
-        engine.dispose()

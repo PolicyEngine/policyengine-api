@@ -9,14 +9,35 @@ from policyengine_api.constants import (
     POLICYENGINE_CORE_VERSION,
     POLICYENGINE_VERSION,
     REGION_PREFIXES,
+    RUNTIME_CACHE_SCHEMA_VERSIONS,
+    RUNTIME_CACHE_VERSION_LENGTH,
     UK_REGION_TYPES,
     US_REGION_TYPES,
     _bundle_dataset_display_label,
     _load_policyengine_bundle,
     _normalize_distribution_name,
     _resolve_distribution_version,
+    get_economy_impact_cache_version,
     get_py_manifest,
 )
+
+# Prepended to a subprocess script: any import of .py (the ``policyengine``
+# package) after this raises.
+BLOCK_POLICYENGINE_IMPORTS = """
+import importlib.abc
+import json
+import sys
+
+
+class BlockPolicyEngineImports(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "policyengine" or fullname.startswith("policyengine."):
+            raise AssertionError(f"Unexpected import: {fullname}")
+        return None
+
+
+sys.meta_path.insert(0, BlockPolicyEngineImports())
+"""
 
 
 class TestBundleDatasetDisplayLabels:
@@ -24,6 +45,8 @@ class TestBundleDatasetDisplayLabels:
         ("dataset_name", "expected_label"),
         [
             ("populace_us_2024", "Microcosm"),
+            ("microcosm_uk_2024_25", "Microcosm"),
+            ("microcosm_uk_2024_25_dense", "Microcosm"),
             ("enhanced_frs_2024_25", "Enhanced FRS"),
             ("future_dataset", "Certified dataset"),
             (None, "Certified dataset"),
@@ -111,6 +134,24 @@ class TestRegionPrefixes:
             assert len(REGION_PREFIXES["us"]) == 3
 
 
+class TestEconomyImpactCacheVersion:
+    # Since its move to .py 4.x, the simulation API returned decile.relative
+    # and the UK wealth_decile.relative as percentages (x100) instead of
+    # fractions (PolicyEngine/policyengine-sim-api#827). Economy results
+    # cached under schema version 3 can hold those values, and the cache key
+    # does not change when the simulation API's code does, so version 4 makes
+    # every economy cache lookup miss them and recompute.
+    def test__economy_impact_schema_version_is_4(self):
+        assert RUNTIME_CACHE_SCHEMA_VERSIONS["economy_impact"] == 4
+
+    @pytest.mark.parametrize("country_id", ["us", "uk"])
+    def test__economy_impact_cache_version_carries_schema_version_4(self, country_id):
+        cache_version = get_economy_impact_cache_version(country_id)
+
+        assert cache_version.startswith("e4")
+        assert len(cache_version) == RUNTIME_CACHE_VERSION_LENGTH
+
+
 class TestDistributionVersionHelpers:
     def test__normalize_distribution_name(self):
         assert _normalize_distribution_name("policyengine_core") == (
@@ -165,21 +206,9 @@ class TestPolicyEngineBundleVersions:
         assert manifest_path.exists()
 
     def test__constants_load_from_manifest_without_importing_policyengine(self):
-        code = """
-import importlib.abc
-import json
-import sys
-
-
-class BlockPolicyEngineImports(importlib.abc.MetaPathFinder):
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "policyengine" or fullname.startswith("policyengine."):
-            raise AssertionError(f"Unexpected import: {fullname}")
-        return None
-
-
-sys.meta_path.insert(0, BlockPolicyEngineImports())
-
+        code = (
+            BLOCK_POLICYENGINE_IMPORTS
+            + """
 from policyengine_api.constants import (  # noqa: E402
     COUNTRY_PACKAGE_VERSIONS,
     POLICYENGINE_CORE_VERSION,
@@ -197,6 +226,7 @@ print(
     )
 )
 """
+        )
         result = subprocess.run(
             [sys.executable, "-c", code],
             text=True,
@@ -206,6 +236,45 @@ print(
 
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout) == self._expected_bundle_versions()
+
+    def test__uk_area_lists_load_without_importing_policyengine(self):
+        """.py's packaged area lists are read in file order, without importing .py.
+
+        Importing any .py module builds .py's country models, which takes
+        several seconds and requests release manifests over the network.
+        """
+        code = (
+            BLOCK_POLICYENGINE_IMPORTS
+            + """
+from policyengine_api.data.uk_regions import uk_areas  # noqa: E402
+
+print(
+    json.dumps(
+        {
+            area_type: [area.name for area in uk_areas(area_type)]
+            for area_type in ("constituency", "local_authority")
+        }
+    )
+)
+"""
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+        from policyengine.countries.uk.regions import build_uk_region_registry
+
+        registry = build_uk_region_registry(
+            include_constituencies=True, include_local_authorities=True
+        )
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout) == {
+            area_type: [region.label for region in registry.get_by_type(area_type)]
+            for area_type in ("constituency", "local_authority")
+        }
 
     def test__load_policyengine_bundle_rejects_missing_manifest(
         self, monkeypatch, tmp_path

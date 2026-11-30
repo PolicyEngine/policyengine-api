@@ -13,21 +13,15 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from starlette.datastructures import MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
-from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Match, Mount
 
 from policyengine_api.constants import VERSION
+from policyengine_api.content_encoding import NegotiatedGZipMiddleware
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
-from policyengine_api.fastapi_routes.health import (
-    build_core_health_router,
-    build_readiness_router,
-)
+from policyengine_api.fastapi_routes.health import build_core_health_router
 from policyengine_api.fastapi_routes.metadata import build_metadata_router
-from policyengine_api.fastapi_routes.specification import (
-    build_specification_router,
-)
-from policyengine_api.fastapi_routes.v2.errors import (
+from policyengine_api.fastapi_routes.v2.errors_support import (
     V2AuthenticationRequiredError,
     V2AuthenticationUnavailableError,
     V2PermissionDeniedError,
@@ -45,6 +39,12 @@ from policyengine_api.observability.identifiers import (
     OBSERVABILITY_ID_HEADER,
     normalize_observability_id,
 )
+from policyengine_api.request_caller import (
+    bind_request_caller,
+    caller_attributes,
+    check_request_caller,
+    reset_request_caller,
+)
 from policyengine_api.request_context import (
     REQUEST_ID_HEADER,
     _asgi_incoming_observability_id,
@@ -53,14 +53,18 @@ from policyengine_api.request_context import (
     current_observability_id,
     generate_request_id,
 )
+from policyengine_api.vary_headers import UniqueVaryMiddleware
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
     from contextlib import AbstractAsyncContextManager
+    from contextvars import Token
 
     from policyengine_observability import ObservabilityRuntime
     from starlette.routing import BaseRoute
     from starlette.types import ASGIApp, Scope
+
+    from policyengine_api.libs.server_credentials import RequestCaller
 
 
 def _apply_request_id_header(
@@ -120,6 +124,11 @@ class _RequestContextTokens:
         self._incoming_observability_id_token = _asgi_incoming_observability_id.set(
             incoming_observability_id
         )
+        self._caller_token: Token[RequestCaller | None] | None = None
+
+    def bind_caller(self, caller: RequestCaller) -> None:
+        """Bind the request's checked caller in the context."""
+        self._caller_token = bind_request_caller(caller)
 
     def rebind_request_id(self, request_id: str) -> None:
         """Replace the request ID in the context."""
@@ -128,6 +137,8 @@ class _RequestContextTokens:
 
     def reset(self) -> None:
         """Restore every context variable to its value before the request."""
+        if self._caller_token is not None:
+            reset_request_caller(self._caller_token)
         _asgi_request_id.reset(self._request_id_token)
         _asgi_observability_id.reset(self._observability_id_token)
         _asgi_incoming_observability_id.reset(self._incoming_observability_id_token)
@@ -182,6 +193,12 @@ class _NativeRouteTelemetry:
             )
         self._request_id = request_id
         return request_id
+
+    def record_caller(self, caller: RequestCaller) -> None:
+        """Record the request's checked caller in its runtime record."""
+        # Telemetry must never fail the request.
+        with contextlib.suppress(Exception):
+            self._runtime.set_context(**caller_attributes(caller))
 
     def annotate_response(
         self,
@@ -247,9 +264,23 @@ async def _call_route(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
     telemetry: _NativeRouteTelemetry | None,
+    context_tokens: _RequestContextTokens,
+    request_runtime: ObservabilityRuntime,
 ) -> Response:
-    """Call the route, recording a native route that raises as a server error."""
+    """Check the request's credential, then call the route.
+
+    The check runs before route matching, for Flask and native routes alike
+    (see :mod:`policyengine_api.request_caller`); a refused credential
+    returns the refusal without calling the route. A native route that
+    raises, or a check that raises, is recorded as a server error.
+    """
     try:
+        caller = await check_request_caller(request, request_runtime)
+        if isinstance(caller, Response):
+            return caller
+        context_tokens.bind_caller(caller)
+        if telemetry is not None:
+            telemetry.record_caller(caller)
         return await call_next(request)
     except Exception as error:
         if telemetry is not None:
@@ -307,7 +338,9 @@ async def _serve_with_request_context(
         request_id = telemetry.begin(request_id, context_tokens)
 
     try:
-        response = await _call_route(request, call_next, telemetry)
+        response = await _call_route(
+            request, call_next, telemetry, context_tokens, request_runtime
+        )
         return _finish_response(response, request_id, telemetry)
     finally:
         context_tokens.reset()
@@ -420,10 +453,6 @@ def _include_native_routers(
     """Include the always-native routers and those the settings select."""
     app.include_router(build_core_health_router(dependencies))
     app.include_router(build_v2_router(dependencies))
-    if route_settings.health is RouteImplementation.FASTAPI_NATIVE:
-        app.include_router(build_readiness_router(dependencies))
-    if route_settings.specification is RouteImplementation.FASTAPI_NATIVE:
-        app.include_router(build_specification_router(dependencies))
     if route_settings.metadata is RouteImplementation.FASTAPI_NATIVE:
         app.include_router(build_metadata_router(dependencies))
 
@@ -456,7 +485,8 @@ def create_asgi_app(
     # Cloud Run because it does not have an nginx sidecar to handle gzip.
     # Measured on the real payload: level 9 = 5.5s -> 9.0MB, level 4 = 0.7s ->
     # 9.9MB — 7.5x faster for ~10% larger output.
-    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=4)
+    # It weighs Accept-Encoding qualities, so a client refusing gzip gets none.
+    app.add_middleware(NegotiatedGZipMiddleware, minimum_size=1000, compresslevel=4)
     app.exception_handler(Exception)(_add_headers_to_unhandled_errors)
     app.exception_handler(RequestValidationError)(_typed_v2_request_validation_error)
     app.exception_handler(V2RequestTooLargeError)(_oversized_v2_request)
@@ -471,7 +501,9 @@ def create_asgi_app(
     app.mount("/", WSGIMiddleware(wsgi_app))
     # The public API already permits every web origin. Use the standard ASGI
     # implementation while preserving the existing reflected-origin response.
-    return CORSMiddleware(
+    # UniqueVaryMiddleware wraps it, because CORS and gzip each append to Vary
+    # values a route may already have named.
+    cors_app = CORSMiddleware(
         app=app,
         allow_origin_regex=".*",
         allow_methods=["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
@@ -480,7 +512,10 @@ def create_asgi_app(
             REQUEST_ID_HEADER,
             OBSERVABILITY_ID_HEADER,
             "WWW-Authenticate",
+            # v2 metadata responses carry an ETag a client may revalidate with.
+            "ETag",
         ],
         allow_credentials=False,
         max_age=600,
     )
+    return UniqueVaryMiddleware(cors_app)

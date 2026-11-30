@@ -33,11 +33,18 @@ routes. The legacy builder stays browser-only, signed in or not.
 
 ## User types and credentials
 
-`users.user_type` is `standard` or `unauthenticated`.
+`users.user_type` is `unauthenticated`, `standard`, `author` or `admin`, in
+that order: each type has every permission of the types before it, and
+`user_type_meets_minimum` in `policyengine_api/services/v2/identity/validators.py`
+checks a type against a minimum.
 
-- A **standard** user is backed by one or more verified sign-in identities.
-  Every user that existed before this revision, including the Stage 10
-  legacy-mapping users, is standard.
+- A **signed-in** user, of type `standard`, `author` or `admin`, is backed by
+  one or more verified sign-in identities. Every user that existed before the
+  Stage 12A revision (`fbb7488ebe8a`), including the Stage 10 legacy-mapping
+  users, is standard, and so is every user a first sign-in provisions.
+  Signing in again, and moving a browser's records into the account at
+  sign-in, never changes a stored type: every request resolves a signed-in
+  user with the type stored in `users`.
 - An **unauthenticated** user belongs to one signed-out browser. Its `id` is
   the browser's UUID, and every other user column (`first_name`, `last_name`,
   `email`, `primary_country`) is NULL. Its timestamps work as usual.
@@ -48,7 +55,8 @@ body that is not parseable JSON is rejected, with 422, by FastAPI first):
 
 | Request | Principal or response |
 | --- | --- |
-| `Authorization: Bearer <token>` | Validated as below; a valid user token is a `UserPrincipal`. The unauthenticated-user header is ignored. |
+| `Authorization: Bearer <token>`, not a server's | Validated as below; a valid user token is a `UserPrincipal`. The unauthenticated-user header is ignored. |
+| A server's token in `Authorization` | The user the server forwards: `PolicyEngine-User-Authorization: Bearer <token>` takes the place of `Authorization` in this table, and `PolicyEngine-Unauthenticated-User` works as below (see [Settings](#settings)). |
 | No bearer token, `PolicyEngine-Unauthenticated-User: <canonical UUID>` | `UnauthenticatedPrincipal(user_id)`. Needs no Auth0 configuration. |
 | No bearer token and no header, or a header that is not a canonical UUID | 401 with `WWW-Authenticate: Bearer` |
 
@@ -59,18 +67,30 @@ Uppercase, unhyphenated, braced, and `urn:uuid:` forms are rejected.
 Bearer tokens are RS256 Auth0 access tokens for the Public API audience.
 `libs/user_auth.py` validates them against `{issuer}.well-known/jwks.json` and
 checks `iss` and `aud`. The decoder is ported from the Simulation Entrypoint.
-For a bearer token:
+For a bearer token in `Authorization`, the credential check before routing
+answers first (see [Settings](#settings)):
 
-- an invalid token: 401 with `WWW-Authenticate: Bearer error="invalid_token"`
-  (an invalid token never falls back to the header);
-- a machine-to-machine (`…@clients`) token: 403;
+- an invalid token, or another scheme: 401 with `WWW-Authenticate: Bearer`
+  and "Authentication is required" (an invalid token never falls back to the
+  header);
+- a machine-to-machine (`…@clients`) token from the users' tenant, or from
+  the Public API's own tenant (`PUBLIC_API_SERVER_AUTH_ISSUER`) but of a
+  client not in `PUBLIC_API_SERVER_CLIENT_IDS`: the same 401, as is any
+  token from the Public API's own tenant without a client subject;
+- a listed client's token from the Public API's own tenant: the request is
+  from a server, so the user routes read the user it forwards (below), and
+  answer 401 when it forwards none;
 - authentication not configured, or signing keys unreachable: 503.
+
+The user routes' own `WWW-Authenticate: Bearer error="invalid_token"`
+answer remains for a token that passes the check and then fails the routes'
+second validation, for example by expiring in between.
 
 The type alias `AccountPrincipal = UserPrincipal | UnauthenticatedPrincipal`
 flows from the routes through every service.
 
-An unauthenticated principal never acts on a standard user. When its UUID
-names a standard user (one converted from this browser, or anyone else's), the
+An unauthenticated principal never acts on a signed-in user. When its UUID
+names a signed-in user (one converted from this browser, or anyone else's), the
 request gets 401 with `WWW-Authenticate: Bearer` and the message "This
 browser's saved work now belongs to a signed-in account; sign in to continue".
 After a conversion, app v3 should sign the user in, or generate a new UUID to
@@ -81,6 +101,321 @@ CORS already allows every request header (`allow_headers=["*"]` in
 cross-origin; a unit test covers the preflight. OpenAPI publishes the header as
 the `UnauthenticatedUser` API-key security scheme, an alternative to
 `UserAccessToken`.
+
+## Minimum user types and admins
+
+A route can require a minimum user type with a dependency from
+`policyengine_api/fastapi_routes/v2/user_type_support.py`
+(`minimum_user_type_dependency`). It reads the caller's stored type without
+provisioning a user: a signed-in caller with no user yet counts as standard,
+and a signed-out browser as unauthenticated. Below the minimum the route
+answers 403; when the type can't be read, 503.
+
+Only admins use the routes under `/v2/admin`. The router checks the caller's
+type first, and each operation checks it again in its own transaction.
+
+| Route | What it does |
+| --- | --- |
+| `GET /v2/admin/users?email=&offset=&limit=` | Signed-in users, newest first; `email` matches any part of the user's own or any identity's stored email, or, with Auth0 user profiles configured, of the user's Auth0 email (see "Emails and names from Auth0"), ignoring case, with every character, `%` and `_` included, matching itself. |
+| `GET /v2/admin/users/{user_id}` | One signed-in user. |
+| `PATCH /v2/admin/users/{user_id}` `{"user_type": …, "expected_user_type": …}`, each `standard`, `author` or `admin` | Changes the type and records the change. The type the user already has changes and records nothing, whatever `expected_user_type` is. Otherwise `expected_user_type`, the type the admin last read, must still be the stored type: when it differs, the change is refused with 409 and nothing is written. Only the type is compared, so a type changed and changed back since the read is not detected. |
+| `GET /v2/admin/users/{user_id}/user-type-changes` | The user's recorded changes, newest first. |
+| `GET /v2/admin/users/{user_id}/saved-items` | Read-only: what the user's own `GET /v2/me/export` returns, the user and every policy, dynamic, household, simulation and report it saved, in every country. The user's `email` is the one its admin user item shows; its names are the stored ones, as the user's own export has them. |
+| `DELETE /v2/admin/users/{user_id}` | Deletes the user's account and saved records, and the Auth0 users of its sign-in identities, as `DELETE /v2/me` deletes the caller's own (see [Admins' account deletions](#admins-account-deletions)). 204. |
+
+An admin user item is `{id, user_type, email, first_name, last_name,
+primary_country, created_at, last_seen_at}`. Without Auth0 user profiles,
+`email` is that of the most recently seen of the user's identities that has
+one, else the user's own, and the names are the user's stored ones;
+`last_seen_at` is when the user's most recently seen identity was last seen. Unauthenticated users are
+never listed, read, changed or deleted (404), since their IDs are their
+browsers' credentials.
+
+An admin's read of saved items and the user's own export run the same code,
+`export_user_in_session` in `services/v2/user_accounts/services.py`, which
+reads the user and its saved items by user ID. Each successful read is
+recorded as the runtime event `admin_read_v2_user_saved_items`, with
+`admin_v2_user_id` and `v2_user_id` (both signed-in users' IDs) and nothing
+the user saved. A refused read (403 or 404) emits no event, so the event
+never names an unauthenticated user's ID; the request log and Cloud Run's own
+request logs still record every request's path, which holds the requested ID,
+as they do for the other admin routes. It is a runtime event
+(`ObservabilityRuntime.event`) rather than a log record because the deployed
+process leaves the root logger at WARNING, which drops a module logger's INFO
+records (see `docs/engineering/skills/observability.md`).
+
+### Emails and names from Auth0
+
+Auth0 access tokens carry no email claim, and the Public API stores no email
+it doesn't receive, so stored emails are mostly empty. With the
+`AUTH0_USER_PROFILES_*` settings (see "Settings"), the admin routes read each
+user's email and names from the users' Auth0 tenant through its Management
+API when an admin asks, and store none of them:
+
+- Only identities whose issuer equals `PUBLIC_API_AUTH_ISSUER`, normalized
+  with a trailing `/` as identities store it, are looked up; their subjects
+  are Auth0 user IDs. Identities from any other issuer keep their stored
+  values. The profile settings are refused without `PUBLIC_API_AUTH_ISSUER`
+  (readiness and the deploy validation fail), since no identity could be
+  looked up.
+- `GET /v2/admin/users` reads the page from the database as before, then
+  reads the page's profiles with one `GET /api/v2/users` search for each
+  group of at most 50 user IDs (`q=user_id:("…" OR "…")`,
+  `search_engine=v3`, `sort=user_id:1`, only `user_id`, `email`,
+  `email_verified`, `given_name`, `family_name` and `name`), all through one
+  HTTP client, so one connection serves them. `GET /v2/admin/users/{user_id}`,
+  the `PATCH` response, the history's `changed_by_email` and the saved-items
+  read's user `email` are filled the same way.
+- Each user's profiles are taken in identity order, most recently seen
+  first. `email` is the first verified email, else the first email, else the
+  stored one. `first_name` and `last_name` are the given and family names of
+  the first profile with either, each else the stored one; when neither a
+  profile nor the user has a first or last name, a profile's full `name` that
+  isn't an email address (Auth0 sets a password user's `name` to its email)
+  is the first name.
+- `GET /v2/admin/users?email=…` refuses text with `<` or `>` with 422
+  before any Auth0 call, with or without the profile settings: no email
+  address holds them unquoted, and Auth0's query syntax reads them as a
+  range (`email:>a*`) and can't escape them. It then searches Auth0 for the
+  users whose email contains the text: `email:*text*`, or `email:text*` (a
+  prefix) for fewer than three characters, since Auth0 needs three
+  characters after a leading wildcard. The text is lowercased, and every
+  Lucene special character (`+ - & | ! ( ) { } [ ] ^ " ~ * ? : \ /`) and
+  whitespace in it is escaped, so it can't change the query. Results are
+  read 50 a page, sorted by user ID so pages don't shift, through one HTTP
+  client, counting each user once. The search stops once more than 200
+  Auth0 users match (`MAXIMUM_EMAIL_SEARCH_MATCHES`), which takes at most
+  five pages, and the route answers 422 "More than 200 users match that
+  email text; enter more of it"; exactly 200 are served. A full fifth page
+  counts as more than 200 too: only duplicate or ID-less entries can make
+  it full, and it may hide more users. Otherwise the
+  route lists the users with an identity from the users' issuer among
+  those Auth0 users, together with the users whose stored email matches as
+  before, newest first, with the same `offset`, `limit` and `has_more`.
+  Auth0's search is eventually consistent, so a user created or changed
+  moments ago may be missing. Without the profile settings (local
+  development), the search reads stored emails only.
+- When the profile settings are present but Auth0 can't answer (a timeout,
+  a connection error, a failed token request, 403 for a client without
+  `read:users`, 429, a 5xx), the list, the single read, the `PATCH`
+  response, the history and the saved-items read answer with stored values
+  and record the WARNING
+  `admin_user_profiles_unavailable` with only the operation, the error type
+  and a cause: `http_<status>` (`http_403` for a client without
+  `read:users`, `http_429` for rate limiting), `timeout`,
+  `connection_error`, `unreadable_answer`, `token_http_<status>`,
+  `token_unreadable_answer`, `secret_unavailable`, `invalid_settings` or
+  `unknown`; never an email, a user ID, a token or a secret. A type change
+  is committed before its response reads Auth0, so it stands either way. An
+  email search can't be served without Auth0 and answers 503.
+- Each Auth0 call is a Management API request, rate limited per tenant (2 a
+  second on the Free plan). A rate-limited request (429) is retried once
+  after the wait Auth0 gives, from `Retry-After` (which comes first) or
+  `X-RateLimit-Reset` less the current time, when that wait fits in what is
+  left of the admin request's budget: 2 seconds of waiting in total, shared
+  by the email search and the profile read of one admin request
+  (`policyengine_api.libs.rate_limit_wait_budget`; a negative or non-finite
+  wait is never taken). Otherwise,
+  or when the retry is rate limited too, or the wait isn't a finite number,
+  Auth0 counts as unable to answer. A page of 100 users needs at least two
+  profile searches, and an email search at most five pages more.
+
+The response shapes are unchanged; the routes' OpenAPI descriptions say where
+the emails and names come from.
+
+Each change is a row of `user_type_changes`: the user, the previous and new
+types, the admin (`changed_by_user_id`), the `source`, `admin_route`,
+`invitation` or `script`, and `dismissed_at`, when the user dismissed the
+app's notice of it. Deleting the user deletes its changes; deleting the admin
+keeps them with no admin.
+
+A change that would leave no admin is refused with 409, and so is the last
+admin's `DELETE /v2/me` and the last admin's deletion of their own account
+through `DELETE /v2/admin/users/{user_id}`. Every change, the script's and an
+invitation's included, every invitation an admin creates, resends or revokes,
+and every signed-in account deletion, an admin's included, first takes one
+transaction-scoped advisory lock
+(`pg_advisory_xact_lock(8629020026100001)`), then reads the admins in a
+statement of its own and checks the caller, the invitation's admin and the
+deleted user against them. Because of that lock, concurrent changes,
+invitations and deletions run one at a time, and each reads the admins the
+ones before it committed; an admin demoted or deleted by an earlier change or
+deletion is then refused with 403. An admin's change to
+another type then also compares the user's locked row with
+`expected_user_type`, as the route table says; the script's changes don't. Locking the admins' rows instead would miss
+a user promoted while the lock was awaited, since a waiting query rechecks
+only the rows its snapshot matched.
+
+### Admins' account deletions
+
+`DELETE /v2/admin/users/{user_id}` deletes another signed-in user's account
+the way `DELETE /v2/me` deletes the caller's own, through the same code
+(`V2AccountService.delete_user_account_as_admin`, which shares the deletion
+by user ID with `delete_account`):
+
+1. When Auth0 Management is configured, it reads the client secret and
+   obtains a Management token first; if either fails it answers 503 with
+   nothing deleted.
+2. In one transaction it takes the user-type change lock, reads the admins,
+   and refuses a caller who isn't one of them (403), an ID with no signed-in
+   user, including an unauthenticated user's (404), and the only admin (409).
+   It then deletes the user's `legacy_user_mappings` rows and the user, whose
+   identities, saved records and type changes cascade.
+3. It deletes the Auth0 user of each of the user's sign-in identities from the
+   Public API's issuer, oldest first, trying every one even after one fails,
+   since the identities that named them are already gone. If any fails it
+   answers 502. Unlike `DELETE /v2/me`, a retry finds no user and answers
+   404, so the message says how many of the Auth0 users of the account's
+   identities from the Public API's Auth0 tenant remain, and tells the admin
+   to find them in Auth0 by the email the admin user routes showed for the
+   user before the deletion, and delete them there. The response names no
+   email, subject or token, and the user's row, with its email, is gone.
+   Without
+   Auth0 Management the Auth0 users are kept, as for `DELETE /v2/me`, and so
+   they are when none of the user's identities is from the Public API's
+   issuer; each case logs a WARNING record
+   (`auth0_user_deletion_skipped_not_configured`,
+   `auth0_user_deletion_skipped_no_identity_under_issuer`).
+
+Since the caller must be an admin, the deleted user can be the only admin only
+when admins delete their own account. That is allowed while another admin
+exists: the account is deleted exactly as by `DELETE /v2/me`, its Auth0 users
+included, and the admin's next request has no user, so the admin routes
+answer 403. The only admin's own deletion is refused with 409 and deletes
+nothing. Two admins deleting each other at once leave one: the second deletion
+to get the lock finds its caller deleted and is refused with 403.
+
+Deleting an account, by `DELETE /v2/me` or by an admin, doesn't end the
+deleted user's access tokens. Until a token expires, a request with it to a
+route that provisions users, such as `GET /v2/me` or a saved-records route,
+creates a new, empty standard account for its identity. Likewise, an Auth0
+user left in Auth0 after a 502 can still sign in, and its first request gets
+a new, empty standard account.
+
+Each deletion is recorded, once the data is deleted and before the Auth0
+users are removed, as the INFO runtime event `admin_deleted_v2_user_account`
+with `admin_v2_user_id` and `v2_user_id`, the admin's and the deleted user's
+v2 user UUIDs. It is a runtime event rather than a standard-library log record
+because the deployed process keeps the root logger at WARNING, which drops
+INFO records. Neither it nor the Auth0 warnings record an email, a subject or
+a token.
+
+`scripts/set_v2_user_type.py --email <address> --user-type <type>` sets the
+type of the one signed-in user whose own or any identity's email is exactly
+that address, ignoring case, and records the change with `source = script`
+and no admin. It connects as the runtime role with the deployed Public API's
+settings (`V2_RUNTIME_DATABASE_URL` or
+`V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE`, `V2_SUPABASE_PROJECT_REF`,
+`V2_SUPABASE_ENVIRONMENT`), and refuses an address with no signed-in user, or
+several, and the last admin's demotion. A person's user exists only after
+their first signed-in request to the detailed-save routes. Like an admin's
+change, the script's change emails the user (below), and the script says
+whether it did and, if not, why (for example `no_verified_email`). That needs
+the `POSTMARK_*` settings, and the `AUTH0_USER_PROFILES_*` settings with
+`PUBLIC_API_AUTH_ISSUER` and `PUBLIC_API_AUTH_AUDIENCE`.
+
+### Email invitations
+
+An admin invites an email address to become an author or admin; the person
+signs in, or signs up, through Auth0 and the app accepts the invitation for
+them. No email address of a user is stored: the invitee's is read from Auth0
+when they accept.
+
+| Route | What it does |
+| --- | --- |
+| `POST /v2/admin/invitations` `{"email": …, "user_type": "author" or "admin"}` | Creates the invitation (201), then emails its link. `email` is stripped and must be one address (an `@` with text on both sides, no whitespace, `<` or `>`, at most 320 characters). An open invitation to the same address, compared ignoring case, is revoked first. |
+| `GET /v2/admin/invitations?offset=&limit=` | Open invitations (neither accepted nor revoked), newest first, expired ones included. |
+| `POST /v2/admin/invitations/{invitation_id}/resend` | A new link and a new 7-day expiry, the caller as its inviting admin, and the email again; 404 unless the invitation is open. An expired one can be resent. |
+| `DELETE /v2/admin/invitations/{invitation_id}` | Revokes it (204); 404 unless it is open. |
+| `POST /v2/me/invitations/accept?country_id=` `{"token": …}` | Signed-in users only (401 for the unauthenticated-user header). Accepts it; see below. |
+
+An invitation item is `{id, email, user_type, invited_by_user_id, created_at,
+expires_at, expired, last_sent_at, last_send_error}`. `last_sent_at` is when
+Postmark accepted the email with the current link; `last_send_error` names
+why the last send failed, as `not_configured`, `timeout`,
+`connection_error`, `http_<status>`, `postmark_<ErrorCode>` (`postmark_406`
+for an address Postmark suppresses) or `secret_unavailable`. A failed send
+still answers 201 or 200, and the invitation stays open for a resend.
+
+Each invitation's token is 32 random bytes from `secrets`, URL-safe base64,
+sent only in the email's link, `<POLICYENGINE_APP_URL>/invitations/accept#token=<token>`:
+in the fragment, which browsers never send to a server. `user_invitations`
+stores only its SHA-256 digest, in hexadecimal. A resend replaces it, so the
+earlier link finds no invitation.
+
+Acceptance first reads the signed-in identity's profile from the users'
+Auth0 tenant by its Auth0 user ID, through the `AUTH0_USER_PROFILES_*`
+client (503 `auth0_unavailable` without those settings or when Auth0 can't
+answer; the app tries again). An identity from another issuer, or one Auth0
+doesn't know, has no verified email. Then, in one transaction, the caller's
+user is provisioned as on any first signed-in request, the user-type change
+lock is taken, and these are checked in order, each refusal naming its
+`code` next to `status` and `message`:
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 410 | `invitation_not_found` | No invitation has the token's digest. |
+| 410 | `invitation_revoked` | It was revoked, or replaced by a newer invitation to the address. |
+| 410 | `invitation_accepted` | It was accepted already. |
+| 410 | `invitation_expired` | Its 7 days have passed. |
+| 409 | `inviter_not_admin` | Its inviting admin is no longer among the admins read after the lock. |
+| 409 | `email_not_verified` | Auth0 has no verified email for the user; it may after they open Auth0's verification email. |
+| 403 | `email_mismatch` | The verified email isn't the invited address, compared whole and ignoring case. The invitation stays open. |
+
+Otherwise the invitation is marked accepted by the user, and the user gets
+its type unless they already have it or a higher one: an invitation never
+lowers a type, so the last-admin rule can't apply. A change is recorded with
+`source = invitation` and the inviting admin as `changed_by_user_id`. The
+response is `{user_type, previous_user_type, type_changed}`. Nothing changes
+when any check refuses. Deleting an account deletes the invitations it
+accepted, whose address was the user's own; the invitations an admin sent
+are kept without the admin. An invitation that is never accepted keeps its
+address until someone deletes it.
+
+### Type-change emails and the notice
+
+After a type change commits, through an admin's `PATCH`, an invitation or
+the script, the user, and only the user, is emailed. The address is the
+first verified Auth0 email among the user's identities from the users'
+issuer, most recently seen first, read then and never stored; an
+acceptance uses the address it already read. When there are no `POSTMARK_*`
+settings, no user profile settings, no verified email, Auth0 can't answer,
+or the send fails, nothing is sent and the WARNING
+`user_type_change_email_not_sent` names only the v2 user ID and a cause
+(`not_configured`, `no_user_profiles`, `no_verified_email`,
+`profiles_unavailable`, or the sender's cause); an unsent invitation is the
+WARNING `user_invitation_email_not_sent` with the invitation's ID. A failed
+email never undoes or fails the change, and there is no queue: an admin
+resends an invitation instead.
+
+`GET /v2/me` answers `result.latest_type_change`, `{id, previous_user_type,
+user_type, changed_at}`, for the user's most recent change until
+`POST /v2/me/type-changes/{type_change_id}/dismiss?country_id=` (204;
+signed-in users only; 404 for a change that isn't the caller's) sets its
+`dismissed_at`. It is null when the user's type never changed, once the most
+recent change is dismissed (an older one doesn't come back), and for a
+signed-out browser. `PATCH /v2/me` answers only `result.item`.
+
+### Sending through Postmark
+
+`policyengine_api/libs/postmark_email.py` sends each email with Postmark's
+`POST https://api.postmarkapp.com/email/withTemplate`, on the `outbound`
+transactional message stream, from `POSTMARK_SENDER_ADDRESS`, with the
+template alias and its data:
+
+| Template alias | To | Template data |
+| --- | --- | --- |
+| `user-invitation` | The invited address | `user_type`, `accept_url`, `expires_at` (for example `19 November 2026, 14:05 UTC`), `app_url` |
+| `user-type-changed` | The user's verified Auth0 email | `previous_user_type`, `user_type`, `promoted` (the new type has more permissions), `app_url` |
+
+A timeout, a connection error, 429 or a 5xx is tried again, three attempts in
+all, after waits of 0.5 and 1 second, within the request; a retried timeout
+may send an email twice. Any other answer, such as 422 with Postmark's own
+error code, is final. Postmark keeps the templates and their layout, delivers
+to the recipient's mail server, signs with DKIM, suppresses addresses that
+bounced or complained, and logs each message, so the Public API does none of
+that. The templates are created on each environment's Postmark server
+(C3 · 14).
 
 ## Provisioning strategies
 
@@ -107,7 +442,7 @@ provision), and `resolve_for_read_in_session`. `find_principal_user_in_session`,
   write waits for a conversion in progress and then sees its result. If the
   user was deleted between the insert and the re-read (by its own account
   deletion, or a merge at sign-in), the insert runs once more. A row that
-  turns out to be standard gets the 401 above.
+  turns out to be a signed-in user's gets the 401 above.
 
 **Reads never provision an unauthenticated user.** An absent one behaves as a
 user with no records: lists are empty, gets return 404, `GET /v2/me` returns
@@ -121,25 +456,25 @@ and DELETE on a record it does not own still return 404.
 `convert_unauthenticated_user_in_session(session, unauthenticated_user_id=...,
 principal=..., country_id=...)` in one transaction. It first locks the
 browser's `users` row `FOR UPDATE`, but only while that row is
-unauthenticated: a standard user's row is never locked.
+unauthenticated: a signed-in user's row is never locked.
 
 | State | Outcome | What happens |
 | --- | --- | --- |
 | The identity has no user yet; the browser's unauthenticated user exists | `converted` | The `user_identities` row (issuer, subject, verified email) is inserted pointing at the browser's `users.id`; the user becomes `standard` with `primary_country = country_id`. The ID is unchanged, so every association stays owned. |
-| The identity already belongs to standard user S; the unauthenticated user exists | `merged` | Every row of `user_policies`, `user_household_associations`, `user_simulation_associations`, and `user_report_associations` owned by the unauthenticated user moves to S with its ID, contents, and timestamps unchanged; then the unauthenticated user is deleted. |
+| The identity already belongs to signed-in user S; the unauthenticated user exists | `merged` | Every row of `user_policies`, `user_dynamics`, `user_household_associations`, `user_simulation_associations`, and `user_report_associations` owned by the unauthenticated user moves to S with its ID, contents, and timestamps unchanged; then the unauthenticated user is deleted. S keeps its stored type. |
 | No unauthenticated user with that ID | `none` | The identity's user is resolved, or provisioned, as on any request. |
-| The ID names a standard user (already converted, or anyone else's) | `none` | That user is never touched; the identity's user is resolved as on any request. |
+| The ID names a signed-in user (already converted, or anyone else's) | `none` | That user is never touched; the identity's user is resolved as on any request. |
 
 The association tables have no uniqueness involving the owner
 (`client_ref` and its per-user constraints were removed), so a merge never
 conflicts. Association IDs do not change, so a report's `user_policy_id` link
 stays valid. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
-only to standard users and are untouched.
+only to signed-in users and are untouched.
 
 Concurrency on Postgres:
 
 - Concurrent upgrades of one browser run one at a time behind the
-  `FOR UPDATE` lock. The first converts (or merges); the rest find a standard
+  `FOR UPDATE` lock. The first converts (or merges); the rest find a signed-in
   user and return `none`.
 - A first sign-in racing an upgrade, or two browsers upgrading into a new
   account at once, are reconciled by `UNIQUE(issuer, subject)`: the identity
@@ -150,7 +485,7 @@ Concurrency on Postgres:
   unauthenticated user (merged).
 - Deleting an unauthenticated account matches only `user_type =
   'unauthenticated'`, so a deletion racing a conversion never deletes the
-  converted standard user.
+  converted signed-in user.
 
 ## Security notes
 
@@ -162,7 +497,7 @@ Concurrency on Postgres:
   headers, and `UnauthenticatedPrincipal` and `ResolvedUser` keep the ID out
   of `repr`. Responses still include `user_id` and `id`, but only to the
   credential's owner.
-- **An unauthenticated principal never acts on a standard user**, including
+- **An unauthenticated principal never acts on a signed-in user**, including
   the one its own browser converted into (see "User types and credentials").
 - **Anyone can mint unauthenticated users.** Any new UUID creates one on its
   first write, without signing in. Only edge throttling bounds how fast one
@@ -183,6 +518,16 @@ Concurrency on Postgres:
     `legacy_policy_mappings` / `legacy_household_mappings` when a mapping
     exists.
   - Changing the legacy ID re-resolves the v2 reference, or clears it.
+  - `PATCH /v2/user-policies` also accepts `policy_id`, which must name a v2
+    policy in the row's country. Supplied alone, it points the row at that
+    policy and clears `legacy_policy_id`, so an edited reform keeps its saved
+    ID, name and creation time. Supplied with `legacy_policy_id`, both are
+    stored, and `policy_id` must be the mirror copy of that v1 policy when
+    one exists.
+  - `PATCH /v2/user-households` accepts `household_id` the same way: it must
+    name a v2 household in the row's country; alone, it clears
+    `legacy_household_id`; with `legacy_household_id`, both are stored, and
+    it must be the copy of that v1 household when one exists.
   - `user-simulations` and `user-reports` accept only legacy IDs in 12A.
 - **Stage 10 mirror rows.** A `user_policies` row with a
   `legacy_user_policy_mappings` entry returns 409 on PATCH and DELETE. The
@@ -208,10 +553,18 @@ Concurrency on Postgres:
   Manager and obtains a Management token. If either fails, it returns 503 with
   nothing deleted. It then deletes the user's `legacy_user_mappings` rows
   (RESTRICT FK), then the user (identities and associations cascade), then the
-  Auth0 user. A 401 from Auth0 drops the cached token and retries once with a
-  fresh one. If the Auth0 call still fails after the data is gone, the route
-  returns 502 and a retry is safe. The Management settings are read only for
-  this route. For an unauthenticated user, `DELETE /v2/me` deletes the user and
+  Auth0 user of each of the user's sign-in identities, trying every one even
+  after one fails. A 401 from Auth0 drops the cached token and retries once
+  with a fresh one. If any Auth0 deletion still fails after the data is gone,
+  the route returns 502, and `auth0_user_deletion_failed` logs how many Auth0
+  users remain, without their subjects. A retry with the same token is safe:
+  it finds no user and deletes only the Auth0 user of the token's own
+  identity, so an Auth0 user of another identity that failed stays and must
+  be deleted in Auth0. The Management settings are read only for
+  this route and admins' `DELETE /v2/admin/users/{user_id}` (see
+  [Admins' account deletions](#admins-account-deletions)), which deletes
+  another user's account the same way. For an unauthenticated user,
+  `DELETE /v2/me` deletes the user and
   its associations, never builds the Auth0 client, and returns 204 even when
   the user does not exist.
 - **Removed before release: browser imports.** The earlier design kept
@@ -233,17 +586,17 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 | `PATCH /v2/me` | Updates `first_name`, `last_name`, `primary_country` | 403 |
 | `GET /v2/me/export` | The user and every association, all countries | The same; `user: null` and empty lists before the first saved record |
 | `POST /v2/me/upgrade?country_id=` | Requires the header too (422 without it); `{"item": MeItem, "outcome": ...}` | 401 (a bearer token is required) |
-| `DELETE /v2/me` | 204; deletes data, then the Auth0 user when configured | 204; deletes data, never calls Auth0 |
-| `/v2/user-policies`, `/v2/user-households`, `/v2/user-simulations`, `/v2/user-reports` | POST (201), list, GET, PATCH, DELETE (204), owner-scoped | The same; reads never provision |
+| `DELETE /v2/me` | 204; deletes data, then the Auth0 user when configured; 409 for the last admin, deleting nothing | 204; deletes data, never calls Auth0 |
+| `/v2/user-policies`, `/v2/user-dynamics`, `/v2/user-households`, `/v2/user-simulations`, `/v2/user-reports` | POST (201), list, GET, PATCH, DELETE (204), owner-scoped | The same; reads never provision |
 | `GET /v2/shared-reports/{id}?country_id=` | No credential: any user's saved report in that country, without its owner (404 when none) | The same |
 
 ### Shared reports
 
 A saved report's ID is its shareable link, so `GET /v2/shared-reports/{id}`
 takes no credential and sits outside the authenticated user-report router. It
-never provisions a user. Its item is `{id, country_id, legacy_report_id, name,
-source_note, provisions, validation, budget_window_years, baseline_reform,
-last_run_at, created_at, updated_at}`:
+never provisions a user. Its item is `{id, country_id, report_id,
+legacy_report_id, name, source_note, provisions, validation,
+budget_window_years, baseline_reform, last_run_at, created_at, updated_at}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -254,8 +607,36 @@ last_run_at, created_at, updated_at}`:
   provisions. There is no shared list or search, and the owner routes stay
   owner-scoped.
 
+### Saved detailed-save simulations and reports
+
+`POST` and `PATCH` on `/v2/user-simulations` and `/v2/user-reports` take a
+detailed-save `simulation_id` or `report_id` beside the v1
+`legacy_simulation_id` and `legacy_report_id`:
+
+- A saved report names a report stored in its country (`reports.country`),
+  and a saved simulation a simulation of its country's model
+  (`policyengine-<country>`); any other is 404. The check is a `SELECT` in the
+  write's own transaction. B1 · 11's `RESTRICT` foreign keys refuse a record
+  deleted between the check and the write, and that SQLSTATE 23503 on the key
+  is answered as 404 too.
+- v1 report and simulation numbers are not connected to detailed-save
+  records, so a request naming both kinds of reference, or an update that
+  would leave a saved record naming both, is 400. Only the production
+  migration writes saved records holding both. A record holding both can
+  still be renamed.
+- Neither reference can be cleared. No route looks a detailed-save record up
+  by its v1 number, and no read starts a run.
+- A detailed-save report stores its own budget window
+  (`reports.budget_window_size`), so a saved report naming one gives the same
+  `budget_window_years`, or null for a report without a window of two or more
+  years (a saved report stores a one-year window as null). Anything else is
+  400, on create and on any update naming `report_id` or
+  `budget_window_years`; it is read in the write's transaction. A saved v1
+  report keeps the `budget_window_years` it is given.
+
 `MeItem` is `{id, user_type, primary_country, first_name, last_name, email,
-created_at}`; `user_type` is `standard` or `unauthenticated`, and
+created_at}`; `user_type` is `unauthenticated` or the signed-in user's stored
+type (`standard`, `author` or `admin`), and
 `primary_country` is null only for an unauthenticated user. The upgrade
 response is
 `{"status": "ok", "message": null, "result": {"item": <MeItem of the signed-in
@@ -314,7 +695,7 @@ from the final SQLModel metadata. It has no post-generation corrections.
   "Rollback").
 
 The models drop the `user_associations` relationships from v2 simulations and
-reports. `V2_ALEMBIC_HEAD_REVISION` is `fbb7488ebe8a`.
+reports. `V2_ALEMBIC_HEAD_REVISION` was `fbb7488ebe8a` when Stage 12A shipped.
 
 ### Reshape safety
 
@@ -343,6 +724,11 @@ revision run (see "Schema compatibility" below), but that revision serves
 caller can list a user's saved items by `user_id`, read, rename or delete one
 by record ID, and create rows for any user. Rolling the application back
 would therefore hand users' saved work to anyone.
+
+While any instance runs a revision older than the admin routes (during a
+deploy, or after an application rollback), the last admin's `DELETE /v2/me`
+there is neither refused nor serialized with type changes, so it can leave no
+admin; `scripts/set_v2_user_type.py` makes another admin afterwards.
 
 - **Before any user-owned record exists, an application rollback is safe
   without a database downgrade.** Signed-out saving needs no configuration, so
@@ -383,7 +769,23 @@ would therefore hand users' saved work to anyone.
   `household_id`, `simulation_id`, `report_id`, `country`, and
   `users.primary_country`, so it fails while legacy-only rows, any simulation
   or report associations, or any unauthenticated user exist. Removing them
-  first deletes users' saved work.
+  first deletes users' saved work. From the head, the later revisions'
+  downgrades run first: the users' saved dynamics revision (`d417fe8b1b17`)
+  drops every saved dynamic, the report column drops revision (`4e30076d4b9f`) adds
+  the dropped report columns back empty, the cliff impacts revision (`bc334f9877b7`) drops
+  every simulation run's cliff results, the dynamics revision
+  (`9d1d12a7ac58`) needs `dynamics` empty, the user invitations revision
+  (`f519a77ba122`) drops
+  every invitation and dismissal and needs no change with source
+  `invitation`, the shared reports revision (`94dc43079186`) drops
+  every user's report-run record, every simulation and report key, the runs'
+  `forced` markers, the window runs' .py versions and the one-unfailed-run
+  indexes, and needs no report or report run to exist, since the report column
+  drops revision restored their labels and triggers empty, the
+  user type changes revision (`970be5d29283`) drops every recorded change,
+  the user types revision (`617f531f1506`) needs no
+  author or admin, and the simulation runs revision (`1356f658347d`) needs
+  `simulations` empty.
 
 ### Schema compatibility
 
@@ -402,9 +804,9 @@ row with a NULL `primary_country` does not fail there.
 
 The lifecycle test `test_stage_12a_schema_serves_the_previous_revision`
 exercises this rather than only comparing columns. It reflects the schema at
-the parent revision with SQLAlchemy and upgrades to head. Then, through the
-reflected parent tables, it does the following for every table the parent
-revision maps:
+the parent revision with SQLAlchemy and upgrades to `fbb7488ebe8a`. Then,
+through the reflected parent tables, it does the following for every table the
+parent revision maps:
 
 - inserts a row that supplies only the parent's required columns (plus the
   nullable values that the parent's own check constraints demand);
@@ -412,13 +814,13 @@ revision maps:
 - rewrites every non-key column;
 - deletes the row.
 
-Rows of the two dormant tables are inserted through head's tables, since only
-new code writes them, and are then read, rewritten, and deleted through the
-parent's. The test also deletes, through the parent's `users` table, a user who
-owns rows in all four association tables and a `user_identities` row, and it
-checks that every one of them cascades away. It fails if head drops a parent
-column, or adds a required column without a server default to a table the
-parent revision writes.
+Rows of the two dormant tables are inserted through the Stage 12A tables,
+since only new code writes them, and are then read, rewritten, and deleted
+through the parent's. The test also deletes, through the parent's `users`
+table, a user who owns rows in all four association tables and a
+`user_identities` row, and it checks that every one of them cascades away. It
+fails if Stage 12A drops a parent column, or adds a required column without a
+server default to a table the parent revision writes.
 
 ## Settings
 
@@ -426,34 +828,140 @@ No setting is new for signed-out saving: the unauthenticated-user header works
 whether or not the Auth0 settings below are present. Without them, bearer
 requests keep their 401/503 behavior, and signed-out requests still work.
 
+[Auth0 tenants and tokens](cloud-run-operations.md#auth0-tenants-and-tokens)
+lists which tenant issues each token in each environment.
+
 | Setting | Source | Meaning |
 | --- | --- | --- |
 | `PUBLIC_API_AUTH_REQUIRED` | GitHub variable (`staging`, `production`) | `1` requires issuer and audience; `0` allows them to be absent, so bearer requests answer 401 or 503 |
-| `PUBLIC_API_AUTH_ISSUER` | GitHub variable | Auth0 issuer URL, normalized to a trailing `/` (the custom domain, for example `https://auth.policyengine.org/`) |
+| `PUBLIC_API_AUTH_ISSUER` | GitHub variable | Issuer URL of the users' Auth0 tenant, normalized to a trailing `/`: the custom domain `https://auth.policyengine.org/` in production, the tenant's own domain `https://policyengine-dev.uk.auth0.com/` in staging |
 | `PUBLIC_API_AUTH_AUDIENCE` | GitHub variable | The Public API resource-server identifier |
+| `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` | GitHub variable (optional) | `1` refuses every request without a server credential outside the public routes; unset, empty or `0` (what deploys write by default) serves them. `1` needs `PUBLIC_API_SERVER_CLIENT_IDS` |
+| `PUBLIC_API_SERVER_AUTH_ISSUER` | GitHub variable (optional) | Issuer of server tokens: the Public API's own Auth0 tenant (decision 1.1 · 5), for example `https://policyengine-api.uk.auth0.com/` in production and `https://policyengine-api-staging.uk.auth0.com/` in staging. Normalized to a trailing `/`; HTTPS; needs `PUBLIC_API_AUTH_AUDIENCE` and must differ from `PUBLIC_API_AUTH_ISSUER`. Set it to the new tenant's issuer exactly as its OpenID configuration publishes it: the check can't tell that another domain of the users' tenant, such as `policyengine.uk.auth0.com`, names the same tenant. Unset accepts no server token |
+| `PUBLIC_API_SERVER_CLIENT_IDS` | GitHub variable (optional) | Auth0 client IDs in that tenant, separated by commas, whose client-credentials tokens are server credentials (`policyengine_api.libs.server_credentials`); unset or empty allows none, and a list needs `PUBLIC_API_SERVER_AUTH_ISSUER` |
 | `AUTH0_MANAGEMENT_DOMAIN` | GitHub variable (optional, `production` only) | Canonical tenant domain (the Management API is not served on custom domains) |
 | `AUTH0_MANAGEMENT_CLIENT_ID` | GitHub variable (optional, `production` only) | M2M client with `delete:users` |
 | `AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE` | GitHub secret (optional, `production` only) | Secret Manager version holding the M2M client secret |
+| `AUTH0_USER_PROFILES_DOMAIN` | GitHub variable (optional, `staging` and `production`) | The users' tenant's canonical domain, for reading users' emails and names for the admin routes; the group needs `PUBLIC_API_AUTH_ISSUER` |
+| `AUTH0_USER_PROFILES_CLIENT_ID` | GitHub variable (optional, `staging` and `production`) | Read-only M2M client with `read:users` |
+| `AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE` | GitHub secret (optional, `staging` and `production`) | Secret Manager version holding that client's secret |
+| `POSTMARK_SERVER_TOKEN_SECRET_RESOURCE` | GitHub secret (optional, `staging` and `production`) | Secret Manager version holding the environment's Postmark server token, read when an email is sent (`POSTMARK_SERVER_TOKEN`, the token itself, is for local use) |
+| `POSTMARK_SENDER_ADDRESS` | GitHub variable (optional, `staging` and `production`) | The emails' From address, on a sender signature or domain the Postmark server has verified; may carry a display name |
+| `POLICYENGINE_APP_URL` | GitHub variable (optional, `staging` and `production`) | The app's HTTPS address the emails link to, with no query or fragment; the accept page is its `/invitations/accept` |
 
 > **Set the final issuer before the first sign-in.** `user_identities` is
 > keyed by `(issuer, subject)`, so `PUBLIC_API_AUTH_ISSUER` must hold its
-> final value, the custom domain (for example
-> `https://auth.policyengine.org/`) rather than the tenant's `*.auth0.com`
-> domain, before anyone signs in to that environment. Changing it later
-> makes every existing user look new: their next sign-in provisions a new,
+> final value before anyone signs in to that environment. In production that
+> is the custom domain `https://auth.policyengine.org/`, not the tenant's
+> `*.auth0.com` domain. Staging's users' tenant has no custom domain, so its
+> final value is `https://policyengine-dev.uk.auth0.com/`. Changing the value
+> later makes every existing user look new: their next sign-in provisions a new,
 > empty account, and their old account and its saved work are orphaned,
 > with no sign-in that can read, export, or delete them. Nothing re-keys
 > identities automatically.
 
+The two Auth0 groups, `AUTH0_MANAGEMENT_*` and `AUTH0_USER_PROFILES_*`, are
+each all-or-none: a domain, a client ID and exactly one client-secret source
+(`…_CLIENT_SECRET_RESOURCE`, or `…_CLIENT_SECRET` for local use). Both use
+the same client code and token cache; they are separate so that staging can
+read users without being able to delete them.
+
+The email settings, `POSTMARK_SENDER_ADDRESS`, `POLICYENGINE_APP_URL` and
+exactly one server-token source, are all-or-none too. Without them no email
+is sent, each unsent one is a WARNING, and invitations stay open with
+`last_send_error` `not_configured`. Invitations can be accepted only with the
+`AUTH0_USER_PROFILES_*` settings, and type-change emails need both groups.
+
 `readiness.validate_policy_runtime_configuration` validates the
-`PUBLIC_API_AUTH_*` and `AUTH0_MANAGEMENT_*` settings. Inconsistent values fail
-readiness, which is the deploy gate. Request handling reads the
+`PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`,
+`PUBLIC_API_SERVER_CLIENT_IDS`, `AUTH0_MANAGEMENT_*`,
+`AUTH0_USER_PROFILES_*` and email settings. Inconsistent values fail
+readiness, which the deploy waits on. Request handling reads the
 `PUBLIC_API_AUTH_*` settings only for a bearer token, so nothing in them
 blocks a signed-out request. `validate_cloud_run_deploy_env.sh` requires
 `PUBLIC_API_AUTH_REQUIRED` (`0` or `1`) and checks the issuer, audience, and
-all-or-none Management settings, and it rejects Management settings outside
-production. `deploy_cloud_run_candidate.sh` writes them to
-the revision. The release test step unsets them.
+all-or-none Management and user profile settings, and it rejects Management
+settings outside production, user profile settings without
+`PUBLIC_API_AUTH_ISSUER` and a malformed `PUBLIC_API_SERVER_CLIENT_IDS`.
+It allows the user profile settings in staging and production, and the
+email settings there too, all three or none, with an HTTPS
+`POLICYENGINE_APP_URL`. `deploy_cloud_run_candidate.sh` writes them to the
+revision from each deploy job's `env:` in `push.yml`. The release test step
+unsets the `PUBLIC_API_AUTH_*` and `PUBLIC_API_SERVER_*` settings; the
+`release-tests` job never receives the `AUTH0_MANAGEMENT_*`,
+`AUTH0_USER_PROFILES_*` or email settings.
+
+Every request's `Authorization` header is checked before route matching
+(`policyengine_api.request_caller`), so a bearer token sent to any route, not
+only a user route, is validated. A token that fails validation, an
+unlisted client's token and two `Authorization` headers get the Public API's
+plain 401 (`WWW-Authenticate: Bearer`,
+`{"status":"error","message":"Authentication is required"}`) before the route
+runs; an expired user token is refused there too, so a user route no longer
+answers it with `error="invalid_token"`. A bearer token that cannot be checked
+gets 503. A signed-in user's valid token passes the check and the user route
+checks it again.
+
+A PolicyEngine server whose token passes that check acts for a user by
+forwarding the user's credential: a signed-in user's token in
+`PolicyEngine-User-Authorization: Bearer <token>`, or a signed-out browser's
+`PolicyEngine-Unauthenticated-User`. The user routes authenticate that user
+with the same code as a direct request's credential
+(`fastapi_routes.v2.user_auth_support`), including `POST /v2/me/upgrade`.
+Two differences, both still refusals, because a forwarded token is not
+checked before routing:
+
+- an expired or invalid one gets the user routes' own 401 with
+  `WWW-Authenticate: Bearer error="invalid_token"` and "The bearer access
+  token is invalid", where a direct one now gets the plain 401 above; two
+  forwarded headers get that `invalid_token` 401 too;
+- a machine-to-machine token from the users' tenant gets 403 whether or not
+  its client is in `PUBLIC_API_SERVER_CLIENT_IDS`, where a direct one gets
+  401; a forwarded token from the Public API's own tenant is no user token,
+  so it gets the `invalid_token` 401.
+`PolicyEngine-User-Authorization` is read only from a server; on any other
+request it is ignored. It is not in the OpenAPI schema, because only servers
+send it.
+
+With `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, the same check, before route
+matching, also refuses every request that has no server credential, a
+signed-in user's own token included, with that 401. `/` and unknown paths are
+refused too; a server gets the normal 404 for an unknown path. Only
+`GET`/`HEAD /health`, `GET /v2/openapi.json` and CORS preflights (`OPTIONS`
+with `Origin` and `Access-Control-Request-Method`) answer without a
+credential, matched exactly on the decoded path. They are exempted in the
+Public API's own code, because Cloud Run's startup probe calls `/health` on
+the container directly. A malformed value, or `1` with no allowed client,
+fails readiness and the deploy validation; a revision that has one anyway
+answers 503 to every non-public request that is not from a server. With a
+malformed value it still serves listed servers; with no allowed client there
+are none.
+
+The deploy's own tests of each candidate send the CI server credential, so
+they pass with enforcement on or off. Each push.yml job that calls a deployed
+Public API (the staging integration tests, the live simulation tests and the
+production smoke tests) requests one Auth0 client-credentials token with
+`.github/scripts/request_ci_server_token.sh`, from the CI client of its own
+GitHub environment, and passes it to its test step as
+`CI_SERVER_ACCESS_TOKEN`. The tests send it in `Authorization: Bearer` on
+every request (`tests/integration/deployed_api_credentials.py`), and forward
+the signed-in test user's token in `PolicyEngine-User-Authorization`. Only
+two kinds of request send no credential: the health polling, on a public
+route, and the user-route refusal checks, which also run without any
+credential on purpose (the `uncredentialed_api_client` fixture). The CI
+client's settings are in both the `staging` and `production` environments:
+
+| Setting | Kind |
+| --- | --- |
+| `CI_SERVER_AUTH0_DOMAIN` | variable; the tenant's host, whose issuer `https://<host>/` must equal the environment's `PUBLIC_API_SERVER_AUTH_ISSUER` |
+| `CI_SERVER_AUTH0_CLIENT_ID` | variable; must be in the environment's `PUBLIC_API_SERVER_CLIENT_IDS` |
+| `CI_SERVER_AUTH0_CLIENT_SECRET` | secret |
+| `CI_SERVER_AUTH0_AUDIENCE` | variable; equals the environment's `PUBLIC_API_AUTH_AUDIENCE` |
+
+The script checks those three conditions before it requests a token, so one
+environment's token never reaches the other environment's candidate. A
+missing setting fails the job; so does a test run without
+`CI_SERVER_ACCESS_TOKEN`, rather than skipping.
 
 The staging deploy gate (`tests/integration/test_live_v2_policies.py`) also
 needs the following in the GitHub `staging` environment:
@@ -473,15 +981,20 @@ into it, and deletes everything it created, so it can run repeatedly. With
 Management API deletion configured, deleting the account would also delete
 the CI user from Auth0, so the staging deploy job never receives the
 `AUTH0_MANAGEMENT_*` settings and the deploy validation rejects them outside
-production.
+production. The `AUTH0_USER_PROFILES_*` client only reads users, so staging
+may have it.
 
 ## Auth0 prerequisites (operator)
 
-Configure staging first, then production:
+Configure staging's users' tenant (`policyengine-dev`) first, then
+production's (`policyengine`).
+[Auth0 tenants and tokens](cloud-run-operations.md#auth0-tenants-and-tokens)
+lists every tenant and the tokens it issues.
 
-1. **Custom domain** (for example `auth.policyengine.org`). Tokens then carry
-   that issuer. Finish this before setting `PUBLIC_API_AUTH_ISSUER`, which
-   must not change once a user has signed in (see "Settings").
+1. **Custom domain, production only** (`auth.policyengine.org`). Tokens
+   requested through it carry that issuer. Finish this before setting
+   production's `PUBLIC_API_AUTH_ISSUER`, which must not change once a user
+   has signed in (see "Settings"). Staging uses its tenant's own domain.
 2. **Public API resource server** (RS256), whose identifier becomes
    `PUBLIC_API_AUTH_AUDIENCE`.
 3. **Social connections and SPA applications** for app v3.
@@ -502,6 +1015,38 @@ Configure staging first, then production:
 
    Without the grant, every signed-in account deletion returns 503 and
    deletes nothing.
+6. **Optional read-only Management API M2M client** with only `read:users`,
+   in each environment's users' tenant (staging and production), for the
+   admin routes' emails and names. Put its domain and client ID in that
+   GitHub environment's `AUTH0_USER_PROFILES_DOMAIN` and
+   `AUTH0_USER_PROFILES_CLIENT_ID` variables, store its client secret in
+   Secret Manager, put the version's resource name in the environment's
+   `AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE` secret, and grant that
+   environment's Cloud Run runtime service account
+   (`policyengine-api-cr-staging@policyengine-api.iam.gserviceaccount.com`
+   in staging, the `GCP_CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT` GitHub secret in
+   production) `roles/secretmanager.secretAccessor` on that secret, with the
+   command above. Without the grant, or without `read:users`, admins see
+   stored values and an email search answers 503.
+
+## Postmark prerequisites (operator)
+
+For each environment, staging first (C3 · 14):
+
+1. **A Postmark server** with a verified sender signature or domain for the
+   sender address (DKIM and Return-Path records in the sending domain's DNS).
+   Postmark may review a new account before it sends to outside addresses.
+2. **Two templates**, with the aliases `user-invitation` and
+   `user-type-changed`, filled from the template data under "Sending through
+   Postmark"; create them on the staging server and copy them to the
+   production server with Postmark's template copying.
+3. **The server token** in Secret Manager, its version's resource name in
+   the environment's `POSTMARK_SERVER_TOKEN_SECRET_RESOURCE` GitHub secret,
+   and `roles/secretmanager.secretAccessor` on that secret for the
+   environment's Cloud Run runtime service account, with the command above.
+   Without the grant every email fails with `secret_unavailable`.
+4. **`POSTMARK_SENDER_ADDRESS` and `POLICYENGINE_APP_URL`**, GitHub variables
+   of the environment. They take effect at the next deploy.
 
 ## Rollout
 
@@ -548,7 +1093,8 @@ uv run pytest tests/unit/v2 tests/unit/libs tests/unit/test_readiness.py \
 V2_ALEMBIC_DISPOSABLE_TEST=1 \
 V2_MIGRATION_DATABASE_URL="postgresql+psycopg://.../policyengine_v2_alembic_test" \
   uv run pytest tests/integration/test_alembic_v2_lifecycle.py \
-  tests/integration/test_v2_user_identity_persistence.py -q
+  tests/integration/test_v2_user_identity_persistence.py \
+  tests/integration/test_v2_user_type_persistence.py -q
 python scripts/export_migration_contracts.py
 python scripts/run_quality_guards.py
 ```
@@ -561,8 +1107,8 @@ The disposable-Postgres suite proves the following:
 - concurrent upgrades of one browser convert exactly once;
 - two browsers upgrading into a new account at once share it: one converts,
   the other merges;
-- a merge moves all four association kinds with their IDs, keeps report links
-  valid, and deletes the unauthenticated user;
+- a merge moves every association kind, saved dynamics included, with their
+  IDs, keeps report links valid, and deletes the unauthenticated user;
 - a signed-out write waits for a conversion and then gets 401, or, after a
   merge, starts a new unauthenticated user;
 - a signed-out account deletion racing a conversion never deletes the
@@ -570,9 +1116,13 @@ The disposable-Postgres suite proves the following:
 - named `ON CONFLICT` targets work;
 - `MATCH SIMPLE` composite keys accept NULL v2 references;
 - account deletion cascades after removing legacy mappings;
+- the runtime role deletes another user's account for an admin;
+- an admin's deletion of their own account waits for a concurrent demotion
+  of the other admin and is then refused as the last admin's;
+- two admins deleting each other at once leave one admin;
 - NaN and Infinity never reach JSONB;
-- the parent revision's table usage works against head (see "Schema
-  compatibility");
+- the parent revision's table usage works against the Stage 12A schema (see
+  "Schema compatibility");
 - the qualification transaction is read-only.
 
 ## Deferred
@@ -583,5 +1133,5 @@ The disposable-Postgres suite proves the following:
 - A retention policy for unauthenticated users whose browsers never return.
   Nothing expires them today.
 - An explicit claim flow for legacy-app users (`POST /v2/me/legacy-claims`).
-- Accepting v2 `simulation_id` / `report_id` once the Simulation Entrypoint owns
-  those records.
+- Saved simulations and reports have accepted detailed-save `simulation_id` and
+  `report_id` since C1 · 8; see "Saved detailed-save simulations and reports".

@@ -371,10 +371,10 @@ class SimulationService:
         """Apply the given status, output or error message and sync the run history.
 
         Return None when nothing was given; a JSON-encoded null output counts as
-        none. An applied update restamps the simulation with the installed country
-        package version. A complete result from the installed model is final: an
-        update that only repeats it returns the simulation unchanged, and one that
-        would change it raises SimulationAlreadyCompleteError. Raise ValueError for
+        none. New output is stamped with the installed country package version.
+        A complete result from the installed model or a newer one is final if
+        its SPM output is current. A repeat leaves it unchanged. A conflicting
+        update raises SimulationAlreadyCompleteError. Raise ValueError for
         a completion without output, output with legacy ``spm_config`` or an
         invalid SPM receipt, and LookupError if the simulation does not exist.
         """
@@ -401,7 +401,9 @@ class SimulationService:
                 return simulation
             for key, value in values.items():
                 setattr(simulation, key, value)
-            simulation.api_version = COUNTRY_PACKAGE_VERSIONS.get(country_id)
+            # Status and error changes preserve the producing model of any output.
+            if "output" in values or simulation.output is None:
+                simulation.api_version = COUNTRY_PACKAGE_VERSIONS.get(country_id)
             return self.ensure_simulation_dual_write_state(
                 session,
                 simulation_id,

@@ -329,6 +329,13 @@ def test_result_from_an_older_model_can_be_calculated_again(
         client, orm_session_factory, version
     )
 
+    metadata = _patch(client, "simulation", simulation_id, error_message="note")
+    assert metadata.status_code == 200
+    assert (
+        _stored(orm_session_factory, Simulation, simulation_id)["api_version"]
+        == version
+    )
+
     response = _patch(
         client, "simulation", simulation_id, status="complete", output=FORGED_RESULT
     )
@@ -475,6 +482,29 @@ def test_outdated_report_id_cannot_reopen_its_complete_current_equivalent(
     assert _snapshot(orm_session_factory, ReportOutput, current_id) == before
 
 
+def test_repeat_through_outdated_report_id_leaves_historical_columns_unchanged(
+    client, orm_session_factory
+):
+    outdated_id = _outdated_complete_report(client, orm_session_factory)
+    output = {"household": 2}
+    assert (
+        _patch(
+            client, "report", outdated_id, status="complete", output=output
+        ).status_code
+        == 200
+    )
+    current_id = _current_report_for(orm_session_factory, outdated_id)
+    with orm_session_factory.begin() as session:
+        session.get(ReportOutput, current_id).report_spec_json = None
+    before = _snapshot(orm_session_factory, ReportOutput, current_id)
+
+    repeated = _patch(client, "report", outdated_id, status="complete", output=output)
+
+    assert repeated.status_code == 200
+    assert repeated.get_json()["result"]["id"] == outdated_id
+    assert _snapshot(orm_session_factory, ReportOutput, current_id) == before
+
+
 def test_server_started_report_rerun_is_not_final(client, orm_session_factory):
     report_id = _new_report(client)
     _patch(client, "report", report_id, status="complete", output={"household": 1})
@@ -496,6 +526,19 @@ def test_server_started_report_rerun_is_not_final(client, orm_session_factory):
     }
 
 
+@pytest.mark.parametrize("output", [42, {"kind": "budgetWindow", "annualImpacts": []}])
+def test_us_economy_completion_requires_a_result_with_provenance(
+    client, orm_session_factory, output
+):
+    report_id = _new_economy_report(client)
+    before = _snapshot(orm_session_factory, ReportOutput, report_id)
+
+    response = _patch(client, "report", report_id, status="complete", output=output)
+
+    assert response.status_code == 400
+    assert _snapshot(orm_session_factory, ReportOutput, report_id) == before
+
+
 # Malformed updates
 
 
@@ -514,6 +557,11 @@ def test_completion_needs_an_output(client, orm_session_factory, resource):
 
     assert [response.status_code for response in responses] == [400, 400]
     assert _snapshot(orm_session_factory, model, record_id) == before
+
+
+@pytest.mark.parametrize("resource", ["simulation", "report"])
+def test_update_body_must_be_an_object(client, resource):
+    assert client.patch(f"/us/{resource}", json=[]).status_code == 400
 
 
 @pytest.mark.parametrize("resource", ["simulation", "report"])
@@ -563,6 +611,22 @@ def test_json_string_output_repeats_as_itself(client, orm_session_factory, resou
     assert changed.status_code == 409
     assert _stored(orm_session_factory, model, record_id)["output"] == "1"
     assert _snapshot(orm_session_factory, model, record_id) == snapshot
+
+
+@pytest.mark.parametrize("resource", ["simulation", "report"])
+def test_completed_json_numbers_and_booleans_are_distinct(client, resource):
+    record_id = (
+        _new_simulation(client) if resource == "simulation" else _new_report(client)
+    )
+    completed = _patch(
+        client, resource, record_id, status="complete", output={"value": 1}
+    )
+    changed = _patch(
+        client, resource, record_id, status="complete", output={"value": True}
+    )
+
+    assert completed.status_code == 200
+    assert changed.status_code == 409
 
 
 # Properties over every update sequence

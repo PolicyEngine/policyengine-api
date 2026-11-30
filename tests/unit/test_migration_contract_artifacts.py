@@ -13,23 +13,28 @@ def test_migration_contract_payload_summarizes_route_contracts():
     assert payload["version"] == 1
     assert payload["metadata"] == {
         "route_group_count": 9,
-        "workflow_count": 15,
-        "request_count": 86,
+        "workflow_count": 20,
+        "request_count": 119,
         "db_entity_count": 6,
         "sim_flow_count": 3,
     }
     assert {workflow["name"] for workflow in payload["workflows"]} == {
         "policy_save_search",
         "policy_resources_v2",
+        "dynamic_resources_v2",
         "user_policy_associations_v2",
+        "user_dynamic_associations_v2",
         "household_save_read",
         "household_resources_v2",
+        "household_calculations_v2",
         "user_household_associations_v2",
         "user_simulation_associations_v2",
         "user_report_associations_v2",
         "user_account_v2",
         "household_calculate",
         "region_selection",
+        "country_selection_v2",
+        "detailed_save_reports_v2",
         "metadata_resources_v2_preview",
         "simulation_submit_poll",
         "report_create_poll",
@@ -138,8 +143,8 @@ def test_user_contracts_require_a_signed_in_or_signed_out_credential():
     headers_by_request = Counter(tuple(request["headers"]) for request in user_requests)
 
     assert headers_by_request == {
-        ("Authorization",): 24,
-        ("PolicyEngine-Unauthenticated-User",): 23,
+        ("Authorization",): 31,
+        ("PolicyEngine-Unauthenticated-User",): 28,
         ("Authorization", "PolicyEngine-Unauthenticated-User"): 1,
     }
     assert all("user_id=" not in request["path"] for request in user_requests)

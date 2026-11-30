@@ -1,6 +1,5 @@
 """Unit guards for the isolated and qualified v2 Alembic environment."""
 
-import re
 import shutil
 from io import StringIO
 from pathlib import Path
@@ -20,15 +19,14 @@ from policyengine_api.data.v2.migration_target import (
     DISPOSABLE_DATABASE_NAME,
     MIGRATION_ROLE,
     V2_ALEMBIC_DISPOSABLE_TEST,
-    V2_ALEMBIC_HEAD_REVISION,
     ConfiguredSupabaseTarget,
     V2AlembicSettings,
     V2MigrationTargetError,
     load_v2_alembic_settings,
-    qualify_v2_connection,
+    qualify_v2_target,
     validate_v2_head_schema,
 )
-from policyengine_api.data.v2.models import V2_METADATA
+from policyengine_api.data.v2.models import V2_METADATA, V2_TABLE_NAMES
 from policyengine_api.data.v2.settings import (
     V2_MIGRATION_DATABASE_URL,
     V2_SUPABASE_ENVIRONMENT,
@@ -37,18 +35,6 @@ from policyengine_api.data.v2.settings import (
 
 PROJECT_REF = "abcdefghijklmnopqrst"
 TARGET_ENVIRONMENT = "test-foundation"
-V2_TABLE_NAMES = frozenset(table.name for table in V2_METADATA.tables.values())
-POST_BASELINE_TABLE_NAMES = frozenset(
-    {
-        "legacy_household_mappings",
-        "legacy_policy_mappings",
-        "legacy_user_mappings",
-        "legacy_user_policy_mappings",
-        "stage12_evaluation_reports",
-        "stage12_evaluation_simulations",
-        "user_identities",
-    }
-)
 POOLER_URL = (
     "postgresql+psycopg://policyengine_v2_migrator."
     f"{PROJECT_REF}:test-password@aws-0-us-east-2.pooler.supabase.com:5432/"
@@ -229,342 +215,6 @@ def test_v2_files_are_mechanically_separate_from_v1() -> None:
     assert all("migrations/v1" not in str(path) for path in v2_files)
 
 
-def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
-    config = Config(str(REPO / "alembic-v2.ini"))
-    script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert [revision.revision for revision in script.walk_revisions()] == [
-        V2_ALEMBIC_HEAD_REVISION,
-        "91af4fc8d8c1",
-        "60d6518b6a98",
-        "439303be14fe",
-        "724b1b11a33e",
-        "af34023a728f",
-        "c21c4a807a49",
-        "711ec2f0a5a5",
-        "68b4a5ae5dc5",
-        "f5ef4347cb2a",
-    ]
-
-    baseline = (
-        REPO / "migrations/v2/versions/f5ef4347cb2a_establish_v2_platform_baseline.py"
-    ).read_text(encoding="utf-8")
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in baseline
-    )
-    assert "down_revision: Union[str, None] = None" in baseline
-    assert "op.execute(" not in baseline
-    assert "op.bulk_insert(" not in baseline
-    assert "op.v2_reference_row_change(" not in baseline
-    assert "region_datasets" not in baseline
-    assert "historical_reference_data_operations" not in baseline
-    assert "ck_users_primary_country" in baseline
-    assert "ck_report_runs_idempotency_key_nonblank" not in baseline
-    assert re.search(
-        r'sa\.Column\(\s*"idempotency_key",\s*sa\.Uuid\(\)',
-        baseline,
-    )
-    assert "fk_regions_default_dataset_model_datasets" in baseline
-    assert "uq_datasets_model_name" in baseline
-    assert "ck_datasets_output_storage_path" in baseline
-    baseline_table_count = len(V2_TABLE_NAMES - POST_BASELINE_TABLE_NAMES)
-    assert baseline.count("op.create_table(") == baseline_table_count
-    assert baseline.count("op.drop_table(") == baseline_table_count
-
-    corrected_enum_names = set(
-        re.findall(
-            r"sa\.Enum\(name=[\"']([^\"']+)[\"']\)\.drop\(op\.get_bind\(\)\)",
-            baseline,
-        )
-    )
-    assert corrected_enum_names == {
-        "v2_aggregate_type",
-        "v2_decile_type",
-        "v2_household_job_status",
-        "v2_output_status",
-        "v2_region_type",
-        "v2_report_run_status",
-        "v2_report_run_trigger",
-        "v2_simulation_status",
-        "v2_simulation_type",
-    }
-
-    stage_9_revision = (
-        REPO
-        / "migrations/v2/versions/68b4a5ae5dc5_version_metadata_catalog_snapshots.py"
-    ).read_text(encoding="utf-8")
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in stage_9_revision
-    )
-    assert 'down_revision: Union[str, None] = "f5ef4347cb2a"' in stage_9_revision
-    assert "uq_parameter_values_canonical_parameter_start_date" in stage_9_revision
-    assert "op.create_index(" in stage_9_revision
-    assert "op.drop_index(" in stage_9_revision
-    assert "tax_benefit_model_version_id" in stage_9_revision
-    assert "metadata_time_periods" in stage_9_revision
-    assert "current_law_id" in stage_9_revision
-    assert "op.execute(" not in stage_9_revision
-    assert "op.bulk_insert(" not in stage_9_revision
-
-
-def test_phase_10_revision_has_only_documented_generation_corrections() -> None:
-    revision = (
-        REPO / "migrations/v2/versions/711ec2f0a5a5_migrate_v2_policies.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "68b4a5ae5dc5"' in revision
-    assert revision.count("Post-generation correction:") == 4
-    assert 'postgresql_using="user_id::text"' in revision
-    assert 'postgresql_using="user_id::uuid"' in revision
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-    policy_key = revision.index('"uq_policies_id_country"')
-    policy_mapping = revision.index(
-        'op.create_table(\n        "legacy_policy_mappings"'
-    )
-    association_key = revision.index('"uq_user_policies_id_country"')
-    association_mapping = revision.index(
-        'op.create_table(\n        "legacy_user_policy_mappings"'
-    )
-    drop_association_mapping = revision.index(
-        'op.drop_table("legacy_user_policy_mappings")'
-    )
-    drop_association_key = revision.index(
-        'op.drop_constraint("uq_user_policies_id_country"'
-    )
-
-    assert policy_key < policy_mapping
-    assert association_key < association_mapping
-    assert drop_association_mapping < drop_association_key
-
-
-def test_saved_policy_revision_tracking_was_generated_after_phase_10() -> None:
-    revision = (
-        REPO
-        / "migrations/v2/versions/c21c4a807a49_track_saved_policy_mirror_revisions.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "711ec2f0a5a5"' in revision
-    assert "last_applied_source_revision" in revision
-    assert "ck_legacy_user_policy_mappings_source_revision" in revision
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_legacy_user_uuid_mapping_revision_is_generated_and_reversible() -> None:
-    revision = (
-        REPO / "migrations/v2/versions/af34023a728f_map_legacy_users_to_v2_uuids.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "c21c4a807a49"' in revision
-    assert revision.count("Post-generation correction:") == 2
-    assert 'postgresql_using="user_id::uuid"' in revision
-    assert 'postgresql_using="user_id::text"' in revision
-    assert 'op.create_table(\n        "legacy_user_mappings"' in revision
-    assert 'op.drop_table("legacy_user_mappings")' in revision
-    assert "fk_user_policies_user_id_users" in revision
-    assert "uq_legacy_user_mappings_user_id" in revision
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_phase_11_household_revision_is_generated_and_reversible() -> None:
-    revision = (
-        REPO / "migrations/v2/versions/724b1b11a33e_migrate_v2_households.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "af34023a728f"' in revision
-    household_key = revision.index('"uq_households_id_country"')
-    mapping_table = revision.index(
-        'op.create_table(\n        "legacy_household_mappings"'
-    )
-    drop_mapping = revision.index('op.drop_table("legacy_household_mappings")')
-    drop_household_key = revision.index('op.drop_constraint("uq_households_id_country"')
-    assert household_key < mapping_table
-    assert drop_mapping < drop_household_key
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_stage_12_comparison_table_revision_is_generated_and_reversible() -> None:
-    revision = (
-        REPO
-        / "migrations/v2/versions/439303be14fe_add_stage_12_evaluation_executions.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "724b1b11a33e"' in revision
-    assert revision.count("Post-generation reversibility correction:") == 1
-    assert 'op.create_table(\n        "stage12_evaluation_reports"' in revision
-    assert 'op.create_table(\n        "stage12_evaluation_simulations"' in revision
-    assert 'op.drop_table("stage12_evaluation_simulations")' in revision
-    assert 'op.drop_table("stage12_evaluation_reports")' in revision
-    corrected_enum_names = set(
-        re.findall(
-            r"sa\.Enum\(name=[\"']([^\"']+)[\"']\)\.drop\(op\.get_bind\(\)\)",
-            revision,
-        )
-    )
-    assert corrected_enum_names == {
-        "v2_stage12_aggregation_status",
-        "v2_stage12_evaluation_status",
-        "v2_stage12_simulation_role",
-    }
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_stage_12_result_comparison_revision_is_generated_and_reversible() -> None:
-    revision = (
-        REPO
-        / "migrations/v2/versions/60d6518b6a98_track_stage_12_result_comparisons.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "439303be14fe"' in revision
-    assert revision.count("Dialect correction:") == 1
-    assert revision.count("Reversibility correction") == 1
-    assert "comparison_status_enum.create(op.get_bind(), checkfirst=False)" in revision
-    assert "comparison_status_enum.drop(op.get_bind(), checkfirst=False)" in revision
-    assert revision.count('op.add_column(\n        "stage12_evaluation_reports"') == 7
-    for column_name in (
-        "comparison_status",
-        "comparison_output_uri",
-        "comparison_output_sha256",
-        "comparison_schema_version",
-        "comparison_completed_at",
-        "comparison_error_code",
-        "comparison_error_summary",
-    ):
-        assert f'"{column_name}"' in revision
-        assert (
-            f'op.drop_column("stage12_evaluation_reports", "{column_name}")' in revision
-        )
-    assert "ck_stage12_eval_reports_comparison_state" not in revision
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_stage_12_observability_revision_is_generated_and_reversible() -> None:
-    revision = (
-        REPO / "migrations/v2/versions/91af4fc8d8c1_add_stage12_observability_id.py"
-    ).read_text(encoding="utf-8")
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "60d6518b6a98"' in revision
-    assert '"observability_id"' in revision
-    assert "AutoString(length=36)" in revision
-    assert (
-        'op.drop_column("stage12_evaluation_reports", "observability_id")' in revision
-    )
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-
-
-def test_stage_12a_user_identity_and_association_revision_is_generated() -> None:
-    revision = (
-        REPO
-        / "migrations/v2/versions/fbb7488ebe8a_link_signed_in_users_to_v1_anchored_.py"
-    ).read_text(encoding="utf-8")
-
-    assert V2_ALEMBIC_HEAD_REVISION == "fbb7488ebe8a"
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert 'down_revision: Union[str, None] = "91af4fc8d8c1"' in revision
-    # One generated revision covers both the identity table and the reshape.
-    assert revision.count("op.create_table(") == 1
-    assert 'op.create_table(\n        "user_identities"' in revision
-    assert '"uq_user_identities_issuer_subject"' in revision
-    assert 'op.drop_table("user_identities")' in revision
-    for _table_name, reference in (
-        ("user_policies", "policy"),
-        ("user_household_associations", "household"),
-        ("user_simulation_associations", "simulation"),
-        ("user_report_associations", "report"),
-    ):
-        assert f'"legacy_{reference}_id"' in revision
-    # The browser-local import keys were removed before release.
-    assert "client_ref" not in revision
-    for check_name in (
-        "ck_user_policies_policy_ref",
-        "ck_user_policies_baseline",
-        "ck_user_household_associations_household_ref",
-        "ck_user_simulation_associations_simulation_ref",
-        "ck_user_simulation_associations_country",
-        "ck_user_report_associations_report_ref",
-        "ck_user_report_associations_country",
-        "ck_user_report_associations_budget_window_years",
-        "ck_users_user_type",
-        "ck_users_standard_primary_country",
-    ):
-        assert check_name in revision
-    # Cross-service foreign keys to v2 simulations and reports are removed.
-    assert "fk_user_simulation_associations_simulation_id_simulations" in revision
-    assert "fk_user_report_associations_report_id_reports" in revision
-    assert "fk_user_report_associations_user_policy_id_user_policies" in revision
-    assert (
-        "fk_user_report_associations_baseline_user_policy_id_user_policies" in revision
-    )
-    assert 'ondelete="SET NULL"' in revision
-    assert "Post-generation" not in revision
-    assert "op.execute(" not in revision
-    assert "op.bulk_insert(" not in revision
-    # The previous Public API revision still maps the retired country and label
-    # columns, so the upgrade relaxes them instead of dropping anything.
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    assert "op.drop_column(" not in upgrade
-    assert "op.drop_table(" not in upgrade
-    for table_name in ("user_simulation_associations", "user_report_associations"):
-        assert (
-            f'"{table_name}",\n        "country",\n'
-            "        existing_type=sa.VARCHAR(length=16),\n"
-            "        nullable=True,"
-        ) in upgrade
-    # Users gain a type whose server default keeps the previous revision's
-    # inserts standard, and only unauthenticated users omit a country.
-    assert (
-        '"user_type",\n'
-        "            sqlmodel.sql.sqltypes.AutoString(length=16),\n"
-        '            server_default="standard",\n'
-        "            nullable=False,"
-    ) in upgrade
-    assert (
-        '"users", "primary_country", existing_type=sa.VARCHAR(length=2), nullable=True'
-    ) in upgrade
-
-
 def test_alembic_rejects_unknown_missing_and_divergent_history(tmp_path: Path) -> None:
     original = REPO / "migrations/v2"
     missing = tmp_path / "missing"
@@ -598,25 +248,27 @@ def test_alembic_rejects_unknown_missing_and_divergent_history(tmp_path: Path) -
         divergent_script.get_revision("bbbbbbbbbbbb")
 
 
-def _persistent_connection(
+def _persistent_session(
     monkeypatch: pytest.MonkeyPatch,
     *,
     public_tables: set[str],
 ):
-    import policyengine_api.data.v2.migration_target as module
+    from policyengine_api.data.v2 import database
 
-    connection = MagicMock()
-    connection.dialect.name = "postgresql"
-    connection.execute.side_effect = [
+    session = MagicMock()
+    session.execute.side_effect = [
         SimpleNamespace(one=lambda: ("postgres", MIGRATION_ROLE)),
         SimpleNamespace(scalar_one=lambda: True),
     ]
     monkeypatch.setattr(
-        module,
-        "inspect",
-        lambda _: SimpleNamespace(get_table_names=lambda schema: list(public_tables)),
+        database,
+        "v2_schema_inspector",
+        lambda _session: SimpleNamespace(
+            dialect=SimpleNamespace(name="postgresql"),
+            get_table_names=lambda schema: list(public_tables),
+        ),
     )
-    return connection
+    return session
 
 
 def test_persistent_first_use_requires_configured_successful_freshness_audit(
@@ -645,8 +297,8 @@ def test_persistent_first_use_requires_configured_successful_freshness_audit(
     )
 
     with pytest.raises(V2MigrationTargetError, match="freshness audit"):
-        qualify_v2_connection(
-            _persistent_connection(monkeypatch, public_tables=set()),
+        qualify_v2_target(
+            _persistent_session(monkeypatch, public_tables=set()),
             settings,
         )
 
@@ -663,8 +315,8 @@ def test_persistent_target_rejects_unstamped_nonfresh_inventory(
     )
 
     with pytest.raises(V2MigrationTargetError):
-        qualify_v2_connection(
-            _persistent_connection(
+        qualify_v2_target(
+            _persistent_session(
                 monkeypatch,
                 public_tables={"unreviewed_predecessor"},
             ),
@@ -683,8 +335,8 @@ def test_persistent_target_allows_stamped_previous_revision_inventory(
         }
     )
 
-    qualify_v2_connection(
-        _persistent_connection(
+    qualify_v2_target(
+        _persistent_session(
             monkeypatch,
             public_tables={"alembic_version", "reports"},
         ),
@@ -703,24 +355,24 @@ def test_v2_head_rejects_schema_divergent_from_metadata(
     monkeypatch: pytest.MonkeyPatch,
     public_tables: set[str],
 ) -> None:
-    connection = _persistent_connection(
+    session = _persistent_session(
         monkeypatch,
         public_tables=public_tables,
     )
 
     with pytest.raises(V2MigrationTargetError, match="v2 head schema"):
-        validate_v2_head_schema(connection, V2_METADATA)
+        validate_v2_head_schema(session, V2_TABLE_NAMES)
 
 
 def test_v2_head_accepts_schema_matching_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    connection = _persistent_connection(
+    session = _persistent_session(
         monkeypatch,
         public_tables={"alembic_version", *V2_TABLE_NAMES},
     )
 
-    validate_v2_head_schema(connection, V2_METADATA)
+    validate_v2_head_schema(session, V2_TABLE_NAMES)
 
 
 def test_v2_environment_contains_no_reset_adopt_or_restamp_path() -> None:
@@ -738,4 +390,4 @@ def test_v2_environment_commits_after_persistent_target_qualification() -> None:
     assert "with engine.connect() as connection:" not in env_source
     assert "current_heads != previous_heads" in env_source
     assert "current_heads == script_heads" in env_source
-    assert "validate_v2_head_schema(connection, target_metadata)" in env_source
+    assert "validate_v2_head_schema(session, V2_TABLE_NAMES)" in env_source

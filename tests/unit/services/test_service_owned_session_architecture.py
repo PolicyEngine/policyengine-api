@@ -32,7 +32,7 @@ PACKAGE_ROOT = PROJECT_ROOT / "policyengine_api"
         ),
         (
             PolicyService,
-            ("get_policy", "get_policy_json", "search_policies", "set_policy"),
+            ("get_policy", "get_policy_json", "set_policy"),
         ),
         (
             UserPolicyService,
@@ -61,7 +61,6 @@ PACKAGE_ROOT = PROJECT_ROOT / "policyengine_api"
         (
             ReformImpactsService,
             (
-                "get_recent_reform_impacts",
                 "get_all_reform_impacts",
                 "get_all_reform_impacts_by_options_hash_prefix",
                 "set_reform_impact",

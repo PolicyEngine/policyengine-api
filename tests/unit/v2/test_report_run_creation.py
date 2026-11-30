@@ -3,45 +3,53 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from uuid import uuid4
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.pool import StaticPool
-from sqlmodel import Session, create_engine, select
+from sqlmodel import Session, select
 
 from policyengine_api.data.v2.models import (
-    V2_METADATA,
     Report,
     ReportRun,
     ReportRunStatus,
-    ReportRunTrigger,
     TaxBenefitModel,
 )
 from policyengine_api.data.v2.report_runs import (
     ReportNotFoundError,
+    ReportRunInputs,
     ReportRunPackageVersions,
+    ReportRunSimulationRuns,
     create_report_run,
+)
+from tests.fixtures.database_sessions import sqlite_v2_sessions
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from sqlalchemy.orm import sessionmaker
+
+# The simulation runs each report run compares. SQLite doesn't enforce foreign
+# keys, so these tests store no simulation run rows for them.
+SIMULATION_RUNS = ReportRunSimulationRuns(
+    baseline_simulation_run_id=UUID(int=101), reform_simulation_run_id=UUID(int=102)
 )
 
 
 @pytest.fixture
-def engine():
-    test_engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    V2_METADATA.create_all(test_engine)
-    yield test_engine
-    test_engine.dispose()
+def sessions() -> Iterator[sessionmaker[Session]]:
+    with sqlite_v2_sessions() as session_factory:
+        yield session_factory
 
 
 def _create_report(session: Session) -> Report:
+    model = TaxBenefitModel(name=f"model-{uuid4()}")
+    session.add(model)
+    session.flush()
     report = Report(
-        label="Distributional report",
         country="us",
-        tax_benefit_model=TaxBenefitModel(name=f"model-{uuid4()}"),
+        tax_benefit_model_id=model.id,
         inputs={},
     )
     session.add(report)
@@ -49,38 +57,22 @@ def _create_report(session: Session) -> Report:
     return report
 
 
-def test_unknown_report_is_rejected_before_any_validation(engine) -> None:
+def test_unknown_report_is_rejected_before_any_validation(sessions) -> None:
     with (
-        Session(engine) as session,
+        sessions(expire_on_commit=True) as session,
         pytest.raises(ReportNotFoundError, match="does not exist"),
     ):
         create_report_run(
             session,
             report_id=uuid4(),
-            versions=ReportRunPackageVersions(
-                country_package_version="",
-                policyengine_version="",
-            ),
-            trigger=ReportRunTrigger.MANUAL,
-        )
-
-
-def test_manual_run_without_a_key_is_rejected_before_version_checks(engine) -> None:
-    with Session(engine) as session:
-        report = _create_report(session)
-
-        with pytest.raises(
-            ValueError, match=r"^manual report reruns require an idempotency key$"
-        ):
-            create_report_run(
-                session,
-                report_id=report.id,
+            inputs=ReportRunInputs(
                 versions=ReportRunPackageVersions(
                     country_package_version="",
                     policyengine_version="",
                 ),
-                trigger=ReportRunTrigger.MANUAL,
-            )
+                simulation_runs=SIMULATION_RUNS,
+            ),
+        )
 
 
 @pytest.mark.parametrize(
@@ -88,11 +80,11 @@ def test_manual_run_without_a_key_is_rejected_before_version_checks(engine) -> N
     [("", "4.5.6"), ("1.2.3", "")],
 )
 def test_empty_package_versions_are_rejected(
-    engine,
+    sessions,
     country_package_version: str,
     policyengine_version: str,
 ) -> None:
-    with Session(engine) as session:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
 
         with pytest.raises(
@@ -101,26 +93,30 @@ def test_empty_package_versions_are_rejected(
             create_report_run(
                 session,
                 report_id=report.id,
-                versions=ReportRunPackageVersions(
-                    country_package_version=country_package_version,
-                    policyengine_version=policyengine_version,
+                inputs=ReportRunInputs(
+                    versions=ReportRunPackageVersions(
+                        country_package_version=country_package_version,
+                        policyengine_version=policyengine_version,
+                    ),
+                    simulation_runs=SIMULATION_RUNS,
                 ),
-                trigger=ReportRunTrigger.SYSTEM,
             )
 
 
-def test_run_without_a_key_is_inserted_without_a_savepoint(engine) -> None:
-    with Session(engine) as session:
+def test_run_without_a_key_is_inserted_without_a_savepoint(sessions) -> None:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
 
         run = create_report_run(
             session,
             report_id=report.id,
-            versions=ReportRunPackageVersions(
-                country_package_version="1.2.3",
-                policyengine_version="4.5.6",
+            inputs=ReportRunInputs(
+                versions=ReportRunPackageVersions(
+                    country_package_version="1.2.3",
+                    policyengine_version="4.5.6",
+                ),
+                simulation_runs=SIMULATION_RUNS,
             ),
-            trigger=ReportRunTrigger.INITIAL,
         )
 
         stored = session.exec(select(ReportRun)).one()
@@ -128,13 +124,14 @@ def test_run_without_a_key_is_inserted_without_a_savepoint(engine) -> None:
         assert run.report_id == report.id
         assert run.country_package_version == "1.2.3"
         assert run.policyengine_version == "4.5.6"
-        assert run.trigger is ReportRunTrigger.INITIAL
         assert run.idempotency_key is None
         assert run.status is ReportRunStatus.PENDING
+        assert run.baseline_simulation_run_id == UUID(int=101)
+        assert run.reform_simulation_run_id == UUID(int=102)
 
 
 def test_conflict_without_a_matching_keyed_run_reraises(
-    engine,
+    sessions,
     monkeypatch,
 ) -> None:
     conflict = IntegrityError("insert", {}, Exception("unrelated constraint"))
@@ -144,7 +141,7 @@ def test_conflict_without_a_matching_keyed_run_reraises(
         raise conflict
         yield
 
-    with Session(engine) as session:
+    with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
         monkeypatch.setattr(session, "begin_nested", failing_savepoint)
 
@@ -152,11 +149,13 @@ def test_conflict_without_a_matching_keyed_run_reraises(
             create_report_run(
                 session,
                 report_id=report.id,
-                versions=ReportRunPackageVersions(
-                    country_package_version="1.2.3",
-                    policyengine_version="4.5.6",
+                inputs=ReportRunInputs(
+                    versions=ReportRunPackageVersions(
+                        country_package_version="1.2.3",
+                        policyengine_version="4.5.6",
+                    ),
+                    simulation_runs=SIMULATION_RUNS,
                 ),
-                trigger=ReportRunTrigger.MANUAL,
                 idempotency_key=uuid4(),
             )
 

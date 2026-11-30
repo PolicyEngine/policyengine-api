@@ -24,7 +24,7 @@ ROUTE_ROOT = Path(__file__).parents[3] / "policyengine_api" / "routes"
         ),
         (
             PolicyService,
-            ("get_policy", "get_policy_json", "search_policies", "set_policy"),
+            ("get_policy", "get_policy_json", "set_policy"),
         ),
         (
             SimulationService,

@@ -131,10 +131,39 @@ household ID. No background process scans events. Use the exact-event workflow
 described below to copy a pending event.
 
 Monitor structured records with `metric_name=v1_household_mirror_operations`.
+A successful copy's message is `V1 household immediate copy completed`, and a
+failed copy's is `V1 household immediate copy failed`, at ERROR.
 Alert on `outcome=error`, grouped by `failure_category` and `country_id`, and
-inspect `pending_event`. Records contain the legacy identifier, destination
-UUID when available, configured and actual database sources, duration, and
-outcome; they contain no household values, SQL, database URLs, or credentials.
+inspect `pending_event`. The copy service logs each record with the legacy
+identifier, destination UUID when available, configured and actual database
+sources, duration, and outcome; it logs no household values, SQL, database
+URLs, or credentials. The observability runtime then drops attributes whose
+keys contain `household` or `person` and attributes whose values are null or
+not single values, so in the log bucket a record has no `legacy_household_id`,
+`destination_household_id`, `household_created`, `attempted_write_sources` or
+`actual_write_sources`, nor `mapping_created` when it is null, and
+`attributes.omitted_count` counts what was dropped.
+
+A failed copy also records the exception's class name in `error_type`, and a
+`translation` failure records a fixed `failure_reason`. For other categories
+`failure_reason` is null, so the log bucket's record has none. The record
+never holds the error's message, which can quote the household's names.
+
+These are the reasons a copy can record. A translation whose result breaks a
+v2 household document rule records that rule's reason:
+
+| Source | `failure_reason` |
+| --- | --- |
+| The v1 household | `legacy_unsupported_collections` (a top-level key other than `people`, the country's group collections and, for the US, `spm`), `legacy_people_not_object`, `legacy_groups_not_object`, `legacy_group_not_object`, `legacy_members_not_named_people`, `legacy_person_in_multiple_groups`, `legacy_person_not_object`, `legacy_ambiguous_default_year` (values without periods and no single year the others give), `legacy_default_year_out_of_range` (the year the periods give is outside the years v2 accepts), `legacy_period_invalid` (a period key whose dates can't be computed, such as `day:9999-12-31:2`), `value_not_json` (values nested deeper than the v2 document allows) |
+| The translated v2 document | `incomplete_memberships` (a person in no record of one of the country's entity collections), `invalid_identifier` (a person or group name that is blank or longer than 255 characters), `too_many_records`, `too_many_values`, `spm_not_object`, `spm_selection_invalid` |
+
+The other `HouseholdValidationReason` codes name rules that the translation's
+own output always meets, such as `duplicate_record_id` or
+`absent_membership_target`; they apply to documents sent to the v2 household
+routes, not to copies. A v1 household holding a value that isn't
+standards-compliant JSON in other ways, such as a number that isn't finite, is
+not saved at all while dual-write is on: recording its copy event validates the
+snapshot, so the v1 save fails and no copy is attempted.
 
 ## Exact-Event Operator
 
@@ -168,9 +197,12 @@ gh workflow run process-v1-household-mirror-event.yml \
 ```
 
 The workflow starts an environment-specific Cloud SQL Auth Proxy and the
-command connects through it as `policyengine_schema_migrator`. The
-corresponding local command is intended only for an already authenticated
-operator with the same explicit settings and an active staging-only proxy:
+command connects through it as `policyengine_schema_migrator`. The workflow
+installs the runtime dependencies from `uv.lock` (`uv sync --frozen`), and the
+script runs the command through `uv run --frozen`, so a local run needs uv and
+uses the same locked versions. The corresponding local command is intended only
+for an already authenticated operator with the same explicit settings and an
+active staging-only proxy:
 
 ```bash
 bash .github/scripts/run_household_mirror_event_operator.sh \
@@ -256,3 +288,108 @@ Apply the reviewed schema revisions and application image only to independently
 verified production targets. Enable native v2 use and v1 create copying as
 separate operational decisions and retain the preceding application revision
 for immediate rollback.
+
+## Removal of Canada, Nigeria and Israel
+
+The Public API no longer serves Canada, Nigeria and Israel, and their country
+packages are no longer installed. Their v1 household requests are rejected as
+unknown countries before any write, so the Cloud SQL-only path described
+above for those countries no longer runs. Existing Cloud SQL rows for them
+are kept.
+
+## Household Calculations
+
+`POST /v2/household-calculations` calculates a household stored through
+`/v2/households`, under a policy stored through `/v2/policies` or under
+current law, on the simulation service's v2 household functions. It needs no
+account. The body names `country_id`, `household_id`, an optional
+`policy_id`, optional `axes` (at most 8 groups of at most 32 axes, one point
+count per group, at most 10,000 points in all), `add_missing_variables` and
+optional `spm` settings. The year calculated is the household's
+`default_year`. Before anything is sent, the Public API checks, in order:
+
+1. that the country's `countries` row has `household_enabled` (422 otherwise);
+2. that the household, and the policy when one is named, exist in that
+   country (404 otherwise);
+3. that the household has a `default_year` (422 otherwise);
+4. that the policy sets no parameter the running catalog version lacks (422
+   with `code` `missing_parameters` and the parameters' names in
+   `missing_parameters`). A policy no published catalog of the running
+   PolicyEngine.py version can check passes.
+
+It then sends the simulation service's `POST /household-calculations` the
+IDs and options, with the request's ID and observability ID headers. The
+answer is 202 with the new job's `calculation_id` and `status`; each
+submission creates a new job. The simulation service's 422 reasons reach the
+caller as 422.
+
+Answers after which no job of the submission runs are 503: its 400 (a
+household, policy or catalog version it can't find, with its reason), its
+401, 403, 404, 405, 413 and 429 (its authentication, routing, body-size and
+rate limits, before its route runs), its own 503, which names its code (it
+isn't configured, its manifest or database can't be read, or Modal refused
+the call, after which it fails the job it had created), a refusal the Public
+API can't read, a connection never made, missing configuration and a gateway
+token it can't fetch. A failed catalog query in the policy check is 503 too.
+
+Answers that may come after it created the job are 502: a 202 whose body the
+Public API can't read, its 500 (`internal_error`), any status not named
+above (such as 200, a redirect, 408, 409 or 501), an answer lost after the
+submission may have been sent (a read timeout or a dropped connection), and
+an answer a proxy in front of it gave in its place: a 502 or 504, which it
+never answers itself, or a 503 without its code. No route finds a
+household job without its ID, so the 502's message asks the caller to submit
+the household calculation again, and says that this creates a second job if
+the first request went through.
+
+The simulation service's text may hold stored data, and the route needs no
+account, so after its 500 or 503, or a status not named above, the message
+gives only its status and its `code` when that is a fixed identifier
+(lower-case letters, digits and underscores, starting with a letter, at most
+64 characters), for example "The simulation service may have created the
+household job, but it failed (500 internal_error)." The 400 and 422 refusals
+keep its reasons, which name the caller's own household, policy and fields.
+After a lost answer or a proxy's status, the message says "its answer was
+lost" and names the transport error or the proxy's status. Every
+answer given once the call was attempted carries
+`X-PolicyEngine-Observability-Id` with the attempt's ID, which the
+simulation service never received after a connection never made or a token
+that couldn't be fetched; a refusal before the attempt carries none, not even
+the caller's.
+
+`GET /v2/household-calculations/{calculation_id}` reads the job from
+`household_jobs`, which the simulation service inserts and its household
+function completes, as the runtime role, and never calls the simulation
+service. It answers the job's status, catalog and package versions and
+times; once it succeeded, `result` (the calculated household in its stored
+key order, its warnings, the SPM selection applied and the SPM receipt);
+once it failed, `error` (the household function's error code and message,
+with the inputs it doesn't recognize and its SPM error, or only the job's
+error message when it failed without one). An unknown ID is 404, and a
+succeeded job whose result can't be read is 500.
+
+The call to the simulation service goes through
+`policyengine_api/libs/simulation_household_calculations.py`, at
+`SIMULATION_ENTRYPOINT_URL` with the gateway credentials of every other
+simulation call. `post_household_calculation`
+(`policyengine_api/libs/simulation_service_operations.py`) is the only code
+that sends the request: it builds it with the simulation service's generated
+client, `policyengine-api-simulation-client`, from its
+`submit_household_calculation` operation and `HouseholdCalculationRequest`
+model.
+
+The live staging job runs, after the other live tests: a submit and read
+cycle, six calculations submitted at once (each accepted within
+`STAGING_HOUSEHOLD_SUBMIT_LIMIT_SECONDS`, 10 by default, and finished within
+`STAGING_HOUSEHOLD_FINISH_LIMIT_SECONDS`, 300), a household across 401 axis
+points, and a parity set of three US and three UK households compared value
+by value with `/calculate` and `/calculate-full`. The parity set waits 320 s
+for each `/calculate` or `/calculate-full` answer, longer than the candidate's
+300 s Cloud Run request timeout: `/calculate-full` calculates every variable
+the household leaves out, which took 224 s on staging. A unit test sends each
+parity household through those routes with the installed country models and
+replaces only the calculation, so a household the routes refuse before
+calculating, in their input checks or situation parsing, fails before a
+release. The checks
+need the simulation service's household calculation route deployed to staging
+first.

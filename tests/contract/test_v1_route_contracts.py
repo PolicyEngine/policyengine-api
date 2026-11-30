@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from flask import Flask, Response
+from flask import Flask
 
 from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.v1_models import (
@@ -169,14 +169,6 @@ def create_contract_flask_app() -> Flask:
     app.register_blueprint(simulation_bp)
     app.register_blueprint(report_output_bp)
 
-    @app.route("/liveness-check")
-    def liveness_check():
-        return Response("OK", status=200, mimetype="text/plain")
-
-    @app.route("/readiness-check")
-    def readiness_check():
-        return Response("OK", status=200, mimetype="text/plain")
-
     return app
 
 
@@ -270,29 +262,6 @@ def _patched_route_dependencies():
         patch(
             "policyengine_api.routes.policy_routes.policy_service.set_policy",
             return_value=(123, "Policy created successfully", False),
-        )
-    )
-    stack.enter_context(
-        patch(
-            "policyengine_api.routes.policy_routes.policy_service.search_policies",
-            return_value=[
-                Policy(
-                    id=123,
-                    country_id="us",
-                    label="Tax reform",
-                    api_version="1",
-                    policy_json={},
-                    policy_hash="hash-1",
-                ),
-                Policy(
-                    id=124,
-                    country_id="us",
-                    label="Tax reform",
-                    api_version="1",
-                    policy_json={},
-                    policy_hash="hash-1",
-                ),
-            ],
         )
     )
     stack.enter_context(
@@ -433,11 +402,6 @@ _EXPECTED_SUBSETS: dict[tuple[str, str | None], dict] = {
         "message": None,
         "result": {"label": "Current law"},
     },
-    ("/us/policies", None): {
-        "status": "ok",
-        "message": "Policies found",
-        "result": [{"id": 123, "label": "Tax reform"}],
-    },
     ("/us/household", None): {
         "status": "ok",
         "message": None,
@@ -521,18 +485,6 @@ def test_app_v2_api_v1_route_contract(
     _assert_no_stage12_private_fields(payload)
 
 
-def test_health_routes_contract(contract_client: ContractClient):
-    liveness = contract_client.open("/liveness-check", method="GET")
-    readiness = contract_client.open("/readiness-check", method="GET")
-
-    assert liveness.status_code == 200
-    assert liveness.data == b"OK"
-    assert "text/plain" in liveness.content_type
-    assert readiness.status_code == 200
-    assert readiness.data == b"OK"
-    assert "text/plain" in readiness.content_type
-
-
 def test_invalid_country_contract(contract_client: ContractClient):
     response = contract_client.open("/zz/metadata", method="GET")
 
@@ -541,8 +493,6 @@ def test_invalid_country_contract(contract_client: ContractClient):
         response_json(response),
         {
             "status": "error",
-            "message": (
-                "Country zz not found. Available countries are: uk, us, ca, ng, il"
-            ),
+            "message": "Country zz not found. Available countries are: uk, us",
         },
     )

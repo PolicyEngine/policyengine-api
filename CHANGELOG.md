@@ -1,3 +1,796 @@
+## [5.59.1] - 2026-11-27
+
+### Changed
+
+- API v1 sends its requests to the simulation service (household calculations, simulations, reports and report re-runs) through the generated `policyengine-api-simulation-client`, pinned to 0.20261127.430; the requests, and the answers API v1 gives its callers, are unchanged.
+
+
+## [5.59.0] - 2026-11-27
+
+### Removed
+
+- `parameter_values` no longer has `dynamic_id`: since revision `7f7335f0eb31` a dynamic's values are `dynamic_parameter_values` rows. Revision `1c651058fac5` drops the column with its key to `dynamics`, the single-owner check `ck_parameter_values_single_owner` and the per-dynamic index `uq_parameter_values_dynamic_parameter_start_date`, and replaces the current-law index with `uq_parameter_values_current_law_parameter_start_date` on `policy_id IS NULL`. A `parameter_values` row is now a policy's value or a current-law value.
+
+
+## [5.58.1] - 2026-11-27
+
+### Changed
+
+- API v1 no longer reads or writes `parameter_values.dynamic_id`, which no row has set since dynamics' values moved to `dynamic_parameter_values`; the table keeps the column until a later release drops it, and this release keeps serving once it does.
+
+
+## [5.58.0] - 2026-11-27
+
+### Added
+
+- API v1 serves dynamic parameters and their current-law values apart from policy parameters, US `simulation.*` included: `GET /v2/dynamic-parameters` (with `/{parameter_id}` and `/children?settable=true`), `GET /v2/dynamic-parameter-values` (with `/{value_id}`) and `GET /v2/model-catalog/dynamic-parameters`, which returns a version's whole category in one response.
+
+### Fixed
+
+- Request logs of the `/v2/model-catalog` routes record Supabase as their database read source and no write source, as the other v2 metadata reads do, instead of the sources `DB_READ_METADATA` and `DB_WRITE_METADATA` select for the `metadata` route group.
+
+
+## [5.57.2] - 2026-11-26
+
+### Changed
+
+- Model assumptions (`gov.simulation.`, US `simulation.` and UK `gov.dynamic.`) and their values are kept in their own tables, `dynamic_parameters` and `dynamic_parameter_values`. Revision `7f7335f0eb31` moves every stored version's rows there with their IDs, together with every dynamic's values, and refuses to run while a policy value names one, and a read-only step in the v2 seed workflow checks the same first. Catalog publication writes, compares, restores and prunes both tables. The parameter tree and the parameter search file, now format 2, no longer list model assumptions. Dynamics, the v1-to-v2 policy copy and the named 422s on `/v2/policies` and `/v2/dynamics` read the new tables, and every role's grants cover them. The one-time `scripts/split_v2_policy_copies.py` is removed: once its run has split the stored policy copies, it has nothing left to split.
+
+
+## [5.57.1] - 2026-11-26
+
+### Changed
+
+- UK `gov.dynamic.` parameters (in policyengine-uk 2.174.1, the yes/no switch `gov.dynamic.obr_labour_supply_assumptions`) are now model assumptions, like `gov.simulation.`: `POST /v2/policies` refuses them with 422 `dynamic_parameters`, `POST /v2/dynamics` accepts them, and the v1-to-v2 policy copy puts them in the copy's dynamic. A new command, `scripts/split_v2_policy_copies.py`, splits every stored v2 policy that sets a model assumption into a policy and a dynamic on its own catalog version, re-points its legacy policy mappings and saved policies (giving each saved policy's owner a saved dynamic with its name), and deletes the old policy once nothing names it; it only lists what it would change unless given `--apply`, and runs as a temporary database role (`docs/migration/stage-10-v2-policies.md`).
+
+
+## [5.57.0] - 2026-11-26
+
+### Added
+
+- `/v2/household-calculations` and household reports on `/v2/reports` take an optional `dynamic_id` (each report side its own), checked as economy reports check one: 404 when the request's country does not store it, and 422 `missing_parameters` for parameters the running catalog version lacks. API v1 sends a named dynamic to the simulation service, which applies it, and household calculations answer the `dynamic_id` they apply.
+
+
+## [5.56.0] - 2026-11-25
+
+### Added
+
+- Let users save named dynamics, as they save policies: `user_dynamics` holds the owner (a signed-in user or a signed-out browser), the country, a dynamic stored in that country, and a name and description. `POST /v2/user-dynamics` saves one (201), refusing an unknown dynamic (404) and another country's (400); `GET /v2/user-dynamics` lists the caller's saved dynamics, optionally for one `dynamic_id`; and `GET`, `PATCH` (rename, or repoint to another dynamic) and `DELETE` `/v2/user-dynamics/{association_id}` act on one, answering 404 for another user's. Saved dynamics are deleted with their user, move to the account at sign-in, and are listed in `dynamics` in `GET /v2/me/export` and the admin saved-items read. A dynamic that users have saved can't be deleted. API v1 doesn't copy v1 saved policies into saved dynamics, since it no longer writes v1 saved policies; the migration of existing rows creates them.
+
+
+## [5.55.0] - 2026-11-25
+
+### Removed
+
+- The v2 database no longer stores a label, description or user on reports, a trigger on report runs or budget-window runs, or cliff results on report runs. A report's name and description are on each user's saved report, each user's trigger is on their record of the run, and cliffs are each simulation run's cliff results.
+- `/v2/reports` run items and budget-window run items no longer have a `trigger` field: a run is shared between requests, and each user's trigger is on their record of it. API v1 no longer selects or writes the per-user columns of reports, report runs and budget-window runs, which a later database revision drops.
+
+
+## [5.54.1] - 2026-11-25
+
+### Changed
+
+- `/v2/reports` reads a report run's cliff impact from its two simulation runs' cliff results, never from the report run's own cliff columns, and each economy report read gives `cliffs`: how far each side's cliff calculation has got. `POST /v2/reports/{report_id}/runs` takes `include_cliffs`, which a household report or budget window refuses with 422. A simulation service that doesn't calculate cliffs per simulation run refuses `include_cliffs: true` with 422, on creates and re-runs alike.
+
+
+## [5.54.0] - 2026-11-24
+
+### Added
+
+- The v2 database can store one cliff result per simulation run, its cliff gap and cliff share, with the state of its calculation. The simulation service may start each calculation, its Modal workers may write the result, and API v1 may read it.
+
+### Changed
+
+- API v1 runs every database statement through SQLAlchemy's ORM, in its production code, scripts and tests, and rule api.data.orm-only enforces it; the few statements SQLAlchemy can't express, such as GRANT and COPY, are named exceptions. Commands, their arguments and their environment variables are unchanged.
+
+
+## [5.53.0] - 2026-11-19
+
+### Added
+
+- Store dynamics, a simulation's model assumptions, as policies are stored: once per country, catalog version and content hash, with no name or description. `POST /v2/dynamics` finds or creates one (201 or 200) from parameters under `gov.simulation`, and in the US also `simulation`, refusing other parameters and an empty dynamic with 422, and `GET /v2/dynamics/{dynamic_id}` reads one in its country. `POST /v2/policies` refuses those parameters with 422 (code `dynamic_parameters`, naming them). `/v2/simulations` and `/v2/reports` refuse a dynamic the country does not store (404) or one that sets parameters the running catalog lacks (422 `missing_parameters`). The v1-to-v2 policy copy splits a v1 policy's `gov.simulation` and US `simulation` values into a dynamic, rewriting the UK's old `labor_supply_responses` spelling, and maps each v1 policy to its policy and dynamic (`legacy_policy_mappings.dynamic_id`).
+
+
+## [5.52.2] - 2026-11-18
+
+### Changed
+
+- Document which Auth0 tenant issues each token API v1 accepts or requests in staging and production.
+
+
+## [5.52.1] - 2026-11-17
+
+### Changed
+
+- Requests to api.policyengine.org without an Authorization header, outside the Public API's public routes, are refused at the load balancer with 403 instead of reaching the Public API, which answers them with 401; the Cloud Armor runbook records the rules.
+
+
+## [5.52.0] - 2026-11-17
+
+### Added
+
+- `POST /v2/reports` takes `data_source: "local_area_dataset"` on an economy report and passes it to the simulation service, which calculates a UK-wide or nation report on the dataset its catalog gives local areas. Every report read answers its `dataset_independent_key`, `GET /v2/reports?dataset_independent_key=` finds the country's reports that share one, and a local-area report's read says `data_source` and lists the constituency and local-authority codes disclosure control withheld.
+
+
+## [5.51.0] - 2026-11-17
+
+### Added
+
+- `/v2/reports` records each user's report runs and reads a report as each user sees it. `POST /v2/reports` and `POST /v2/reports/{report_id}/runs` take an optional user credential (a bearer access token, the `PolicyEngine-Unauthenticated-User` header, or a server forwarding either); with one, the request is recorded in `user_report_run_associations` for the run it ended on, created or joined (each year's report run for a budget window), and the user's saved reports of the report take that time as `last_run_at`. Both answer the report with the run the simulation service named, which needn't be its newest, and name it as `run_id` when the report can't be read back (502) or the request can't be recorded (503); only admin users may force a re-run. `GET /v2/reports/{report_id}?run_id=` reads a chosen run; without `run_id`, a read answers the requesting user's newest recorded run, else the newest succeeded run that wasn't forced, else the newest run that wasn't forced. A report's label and description are the requesting user's saved report's, null without one; a create's `label` and `description` are optional and no longer sent to the simulation service. A saved detailed-save report's `last_run_at` is its owner's newest request, and a sign-in that merges a browser into an existing account moves the browser's run records with it.
+- Offer 2036 as a US society-wide year (US 2024 to 2036), for the PolicyEngine bundle whose SPM forecast covers 2022–2036.
+
+### Removed
+
+- `POST /v2/reports` and `POST /v2/simulations` no longer take `dataset_name`, and the Public API no longer sends it to the simulation service: a report or simulation calculates on the dataset the catalog gives its region.
+
+
+## [5.50.2] - 2026-11-17
+
+### Fixed
+
+- The release workflow's Cloud Run image cleanup no longer fails on images built on Ubuntu 26.04 runners, and it keeps the images of the 15 most recent releases again. The Cloud Run image build turns off Docker's provenance attestation, so each release pushes one image manifest instead of an image index and two manifests.
+
+
+## [5.50.1] - 2026-11-17
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.20.0.
+- A v2 metadata read that answers the generic 503 or the 500 now records one runtime event, `v2_metadata_read_failed`, naming the route, the error's class and failure category, the error classes in its cause chain, the database's SQLSTATE and whether the connection was lost, without any error message.
+
+### Fixed
+
+- Catalog publication now refreshes PostgreSQL's statistics of the catalog tables after every publication, so a new version's rows no longer leave `GET /v2/parameter-values` planned as if the version had one parameter (43 to 47 seconds on staging, 4.1 ms after `ANALYZE`); a failed refresh is reported in the publication's summary and repeated by the next one. The catalog writer role gains `MAINTAIN` on those tables.
+- The v2 privilege reconciliation now revokes a privilege a role holds on a whole table when the manifest declares it for named columns only, such as the `UPDATE` new tables' default privileges give the runtime role on `user_type_changes`, and grants those columns again, so the deploy's privilege verification passes.
+
+
+## [5.50.0] - 2026-11-16
+
+### Added
+
+- Admins invite an email address to become an author or admin, and a signed-in user with that verified Auth0 email accepts the invitation; every type change emails the user through Postmark, and `GET /v2/me` reports the latest type change until the user dismisses it.
+
+
+## [5.49.0] - 2026-11-16
+
+### Added
+
+- The detailed-save database can share identical simulations, reports and runs. `simulations` and `reports` gain optional key columns (`key_version`, `definition_key`, and on reports `dataset_independent_key`), unique on the key and its version; `simulation_runs` and `report_runs` gain a `forced` marker, false by default; partial unique indexes allow one run that hasn't failed and isn't forced per simulation, year, catalog version and package versions, and per report and package versions outside budget windows; `budget_window_runs` records its .py version, with one window run per report and version set that hasn't failed and isn't recalculated; the new `user_report_run_associations` table records each user's request for a report run, which the Public API's runtime role reads, inserts and deletes; and `reports.label`, `report_runs.trigger` and `budget_window_runs.trigger` become nullable, so `/v2/reports` answers a shared report's `label` and a shared run's `trigger` as null.
+
+
+## [5.48.0] - 2026-11-13
+
+### Added
+
+- The v2 database gains a `withheld_area_codes` table: one row per UK constituency or local authority that disclosure control withheld from a report run's local-area results, keyed by the report run and its two simulation runs. The simulation service's Modal workers may insert its rows and the Public API may read them; no route reads it yet.
+
+
+## [5.47.0] - 2026-11-13
+
+### Added
+
+- `/v2/reports` runs a report again and lists its runs, for economy reports, household reports and budget windows. `POST /v2/reports/{report_id}/runs?country_id=` (body `{"force": false}`) checks the report's country and the policies its simulations name, as a new report of its kind is checked, then has the simulation service create and start the report's new run on its default worker's versions, reusing each side's successful simulation run on those versions unless `force` is true (a household report's sides are always calculated again); it answers 201 with the report and its new run, 409 naming the run when one is pending or running, and keeps every earlier run. `GET /v2/reports/{report_id}/runs?country_id=` lists the report's runs, newest first (a budget window's budget-window runs, each with its years), each with its `country_package_version` and `policyengine_version`, beside the versions the Public API runs now, so a caller can mark a report whose newest run is on older versions as out of date. The simulation service's 409 `rerun_not_supported`, for a report it does not run again, is passed on.
+
+
+## [5.46.1] - 2026-11-13
+
+### Fixed
+
+- The economy routes now log a request they refuse with 400 or 404 (a year outside the country's years, an unknown region or other invalid setting, or a policy the country does not have) at WARNING instead of ERROR, so refused requests no longer form error groups in the telemetry error report. Every other failure is still logged at ERROR.
+- A household calculation (`POST /<country_id>/calculate` or `/calculate-full`) now answers 400, listing each problem, for a `policy` the calculation can't read, instead of a 500 after several seconds: a policy that isn't an object, a parameter not set to an object of period keys, a period key neither the US nor the UK model reads, or a value its parameter can't take, such as `null`, a list or non-numeric text for a number.
+
+
+## [5.46.0] - 2026-11-13
+
+### Added
+
+- `/v2/reports` serves household reports: `POST /v2/reports` with `kind` `household` takes a stored household, a baseline policy and an optional reform policy (null for a report of the baseline alone), and has the simulation service create the report and its household simulations (one for each policy), which calculate the household's default year with every variable the household lacks added. It answers 422 for a country without household calculations (a household-only country has them) and for a household with no default year, and 404 for a household the country does not store, before asking the simulation service. Reading or listing a household report answers it with its newest run; a read adds each simulation's calculated household once that run has succeeded, and each side's calculation error once it has failed.
+
+
+## [5.45.0] - 2026-11-13
+
+### Added
+
+- Admins can delete a signed-in user's account, saved records and Auth0 users with `DELETE /v2/admin/users/{user_id}`, as `DELETE /v2/me` deletes one's own; the only admin's own deletion is refused, and each deletion is recorded with the admin's and the user's v2 IDs.
+- `/v2/reports` serves budget windows: a report comparing a baseline and a reform in each year of a window of 1 to 75 years, ending in 2200 or earlier. `POST /v2/reports` takes `kind` `budget_window` with the first `year` and `budget_window_size`, checks it as an economy report is, and has the simulation service create it. `GET /v2/reports/{report_id}` and the report listing answer a budget window with its newest budget-window run and that run's years, each a report run with its own status and versions; once the run has succeeded, the read gives today's budget-window result, each year's budget figures and their totals, rebuilt from each year's stored rows. A saved report naming a detailed-save report must give that report's own budget window as `budget_window_years` (none for a window shorter than two years), or is refused with 400.
+
+### Changed
+
+- `DELETE /v2/me` now tries to delete the Auth0 user of every one of the account's sign-in identities before it answers 502, instead of stopping at the first failure, and its `auth0_user_deletion_failed` WARNING record now also carries `auth0_user_count` and `undeleted_auth0_user_count`. A retry still deletes only the Auth0 user of the token's own identity.
+
+
+## [5.44.0] - 2026-11-12
+
+### Added
+
+- Admins can read any signed-in v2 user's saved policies, households, simulations and reports, in every country, at `GET /v2/admin/users/{user_id}/saved-items`; each read is recorded with the admin's and the user's IDs.
+
+
+## [5.43.0] - 2026-11-12
+
+### Added
+
+- `POST /v2/reports` and `POST /v2/simulations` refuse a policy that sets parameters the running catalog version no longer has, as `POST /v2/household-calculations` does: they answer 422 with code `missing_parameters`, naming those parameters, and the simulation service is not asked, so no run starts. A report checks its baseline's policy, then its reform's. A catalog that cannot be read during the check answers 503.
+
+### Changed
+
+- The Modal workers' v2 database role may update a budget-window run's status, error message, start, completion and update times, so the workers can mark a window succeeded when its last year finishes or failed when a year fails; the simulation service's role may update the same columns except the start time, so it can fail a window at once when Modal refuses its first years' calls. Neither role may change anything else about a window run.
+
+
+## [5.42.0] - 2026-11-12
+
+### Added
+
+- Add `/v2/reports` and `/v2/simulations`: create economy reports and simulations through the simulation service, read a report with its newest run, that run's economy result and the versions the Public API runs, list up to 25 named reports, and read a simulation with its newest run. A create answers 422 when the simulation service refuses the caller's data: its 422, or its 400 with code `unknown_region`, `unknown_dataset` or `unknown_dynamic`. It answers 502 when the simulation service may have created the record but gave no usable answer: its 500, an answer lost after the request may have reached it, a proxy's 502 or 504 in its place, a 503 that cannot be read or that names only another record, any status the Public API does not expect (such as 200, 204 or 409, which the simulation service's route may answer after writing rows), or a created answer that cannot be read. For all but the last, the message asks the caller to submit again and says that this creates a second record if the first request went through. A created record that cannot be read back also answers 502, with its `report_id` or `simulation_id`. It answers 503, and the simulation service has created nothing, when the request was never sent (no connection made, no gateway token, or the simulation service not configured); when the simulation service answers a readable 503 naming no record, a 400 with any other code or none, a 400 or 422 that cannot be read, or 401, 403, 404, 405, 413 or 429, which are sent before its route runs; and when the v2 database is not configured or cannot be read for the checks. A readable 400's or 422's message gives the simulation service's code, when it has one, and its reason, but not its status. The message for any other answer gives the simulation service's status and code, as in `503 modal_call_refused`, but never its reason, since a 500's or 503's may be an exception's text; a code that isn't a fixed identifier (lower-case letters, digits and underscores, starting with a letter, at most 64 characters) is left out. A 503 for a record the service created and whose run it then failed gives that record's `report_id` or `simulation_id`. Saved reports and simulations now also take a detailed-save `report_id` or `simulation_id`, but not together with a v1 number.
+
+
+## [5.41.1] - 2026-11-12
+
+### Fixed
+
+- Fix the live staging household parity checks: the US household's `income_tax` is on its tax unit, where `/calculate` expects it, and the checks wait longer than the candidate's 300 s request timeout for `/calculate-full`.
+
+
+## [5.41.0] - 2026-11-12
+
+### Added
+
+- The admin user routes show each user's email and names from Auth0, read when an admin asks and never stored, and an email search finds users by their Auth0 email; it refuses text with `<` or `>`, and text that more than 200 Auth0 users match. The optional, read-only `AUTH0_USER_PROFILES_*` settings, which need `PUBLIC_API_AUTH_ISSUER`, configure it in staging and production.
+
+
+## [5.40.0] - 2026-11-11
+
+### Added
+
+- Add `POST /v2/household-calculations`, which calculates a stored household through the simulation service after checking the country, the household and policy, the household's default year and the policy's parameters, and `GET /v2/household-calculations/{calculation_id}`, which reads the calculation's status, result and error. `/v2/model-catalog` now says whether each catalog version offers SPM settings, as `spm`.
+
+
+## [5.39.1] - 2026-11-11
+
+### Changed
+
+- The release workflow's tests of the deployed staging and production candidates send the CI server credential, so they keep passing once the Public API requires one.
+
+
+## [5.39.0] - 2026-11-10
+
+### Added
+
+- Admins can find signed-in v2 users by email, change their types and read each change at `/v2/admin/users`; routes can require a minimum user type; and `scripts/set_v2_user_type.py` sets a user's type by email.
+
+
+## [5.38.0] - 2026-11-10
+
+### Added
+
+- Signed-in v2 users can be standard, author or admin users. `/v2/me` returns the type stored for each user, and signing in again never changes it.
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.17.1.
+
+
+## [5.37.2] - 2026-11-10
+
+### Changed
+
+- The v2 database now refuses a saved report or saved simulation that names a v2 report or simulation that doesn't exist, and won't delete a report or simulation that a saved item names.
+
+
+## [5.37.1] - 2026-11-10
+
+### Changed
+
+- Cloud Armor's policy lets requests to the metadata and calculate paths that carry a well-formed bearer token skip the per-address limits, so the Public API's own server routes aren't throttled as a few Vercel addresses; the Public API refuses any such token that isn't valid.
+
+
+## [5.37.0] - 2026-11-10
+
+### Added
+
+- The Public API has a setting, PUBLIC_API_SERVER_CREDENTIAL_REQUIRED, that refuses every request without a server credential with 401 before route matching, except GET and HEAD /health, GET /v2/openapi.json and CORS preflights. Deploys keep it switched off (0) unless the GitHub variable is 1.
+
+
+## [5.36.0] - 2026-11-10
+
+### Added
+
+- The Public API checks the Auth0 server credential a request sends in Authorization: a client-credentials token from the Public API's own Auth0 tenant (PUBLIC_API_SERVER_AUTH_ISSUER), from a client listed in PUBLIC_API_SERVER_CLIENT_IDS; signed-in users' tokens keep their own issuer. A credential that fails validation gets 401 before any route runs, while requests that send none are still served, and each request records its caller.
+- A PolicyEngine server whose credential the Public API accepts can act for a user on the signed-in user routes: it forwards the signed-in user's token in PolicyEngine-User-Authorization: Bearer, or a signed-out browser's PolicyEngine-Unauthenticated-User header, and the routes authenticate that user with the same checks as a direct request.
+
+
+## [5.35.3] - 2026-11-09
+
+### Changed
+
+- `GET /<country_id>/household/<household_id>/policy/<policy_id>` accepts only IDs written as digits: an ID with a sign, a `_` digit separator or surrounding whitespace, such as `+58725` or `5_8725`, which the route used to read as a number, now gets a 404. Its error messages print the IDs as numbers, so `0003` appears as `3`.
+- A v2 metadata request for a catalog version whose data catalog publication pruned now answers 404 instead of 503, with the same message and `Cache-Control: no-store`, and the OpenAPI document describes that 404. When the pruned version is the one the service runs, which a request without `policyengine_version` selects, it still answers 503, as does an unavailable catalog.
+
+### Fixed
+
+- A v1 household that fails to copy to v2 is now logged as `V1 household immediate copy failed` instead of `completed`, with the exception's type (`error_type`) and, for a translation failure, a fixed code naming the check that refused the household (`failure_reason`), which holds nothing from the household.
+- A household or policy ID that is not a number, such as `current-law`, `58725.0` or a quoted `"58725"`, in `GET /<country_id>/household/<household_id>/policy/<policy_id>` gets a 404 instead of a 500 (or, for an unsupported country, instead of a 400).
+- gunicorn's main process now writes an ERROR record through policyengine-observability when a signal ends a worker unexpectedly, such as an out-of-memory SIGKILL, naming the signal and the worker's process ID, so the daily telemetry error report counts worker kills. Workers that gunicorn or Cloud Run stops, or that exit with an exit code, write no such record.
+- The annual and budget-window economy routes now answer 422, naming each parameter and period that simulations can't read, for a stored policy saved before new policies' period keys and values were checked, instead of starting a job that fails or replaying its failure as a 502. Nothing is submitted and the refusal is logged at WARNING, not ERROR. Policies that pass the checks are answered as before.
+- `POST /<country_id>/calculate` and `POST /<country_id>/calculate-full` cache only successful responses, so a request after a failed calculation runs it again instead of getting the cached error for up to five minutes.
+
+
+## [5.35.2] - 2026-11-09
+
+### Changed
+
+- A v2 deploy now fails when the simulation API's database roles, policyengine_v2_simulation_service and policyengine_v2_modal_worker, are missing, as it does for every other declared role; both exist in staging and production.
+
+
+## [5.35.1] - 2026-11-09
+
+### Changed
+
+- API v2's database records each run of a simulation and of a report with the versions it used, keys every result to the run that produced it, and stores household calculation jobs for one household, one year and one policy. Result tables gain the economy output's fields that had no column.
+
+
+## [5.35.0] - 2026-11-06
+
+### Added
+
+- Catalog publication now records when it last published each v2 catalog version (`tax_benefit_model_versions.catalog_last_published_at`) and, after it commits, prunes older versions: for each country it keeps the installed PolicyEngine.py version and the two most recently published others, and deletes the current-law parameter values, parameter tree rows and parameter search file of at most two other stored versions per run, oldest first, recording when in `catalog_values_pruned_at` and reporting what it deleted, how many versions are left, and any failure, in its evidence. Publishing a pruned version again restores those rows identically from the installed packages. For a pruned version, `/v2/parameter-values`, `/v2/parameter-values/{value_id}`, `/v2/parameters/children`, `/v2/parameters/search-file`, `/v2/model-catalog/variables` and `/v2/model-catalog/parameters` return 503 with `Cache-Control: no-store`; the other metadata routes answer as before.
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.16.0.
+
+
+## [5.34.0] - 2026-11-06
+
+### Added
+
+- Added git hooks, turned on by `make install`, that run `make quality` before each `git commit` and each merge commit in every worktree of the clone, and stop the commit when the working tree holds changes the commit doesn't, when a check fails, when ruff's fixes still need staging, or when `uv` or the dev environment is missing.
+
+
+## [5.33.0] - 2026-11-06
+
+### Added
+
+- Added `make quality`, which applies ruff's fixes and then runs every quality check (`uv lock --check`, ruff, Import Linter, mypy and the quality guards); pull request CI now runs the same command in one job and fails if the fixes changed a file.
+
+### Changed
+
+- Catalog publication gives an already-stored catalog version the time-period options (`metadata_time_periods`) of the catalog it stages, instead of failing when they differ, prints a warning naming the country, the version and both lists, and reports them under `updated_time_periods` in its evidence. Every other column and table must still match.
+
+### Removed
+
+- Remove `household_options` from the `/{country}/metadata` response, added in 5.22.0. No client read it, and household and society-wide calculations will offer the same years, from `economy_options.time_period`.
+- US 2022 and 2023 are no longer offered for society-wide calculations: `economy_options.time_period` in `/us/metadata` and the v2 catalog list US 2024 to 2035, and the UK years are 2024 to 2032 in both, each defined once in `policyengine_api/economy_years.py`. A society-wide request for a year outside its country's years (an annual `time_period`, or a budget window's `start_year`) returns 400 with the code `DATASET_YEAR_UNAVAILABLE` in `errors`, even when a result for that year is stored. Household calculations are unchanged.
+
+
+## [5.32.1] - 2026-11-05
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.12.1.
+
+
+## [5.32.0] - 2026-11-05
+
+### Added
+
+- Pull requests must now cover at least 80% of the lines they change in `policyengine_api/` with the unit and integration tests together, checked by a new diff-cover job that `CI complete` needs.
+
+### Changed
+
+- Codecov now measures the unit tests on master too, from the release tests on each release commit and its merge commit, and tells unit and integration coverage apart with flags it carries forward, so most pull requests' coverage is compared with a base that measured the same tests; a failed upload on master fails the run without stopping the release.
+
+### Fixed
+
+- Reject an exception from the API v2 file-layer check that has no expires date, sets `category`, `removal` or `match`, names a module in a `database_connectors` package, or gives a path other than the one `git ls-files` lists, and say in the fix message where each layer name must sit.
+
+
+## [5.31.0] - 2026-11-05
+
+### Added
+
+- Registered a rule, checked by a new quality guard, that every `noqa` and `type: ignore` comment names its codes and gives a reason, as `# noqa: CODE  # reason`; the 29 suppressions without a reason today are listed in a baseline that may only shrink.
+- Registered a rule, checked by a new quality guard, that every test function checks something: an `assert`, `pytest.raises` or another check, directly or through a helper; the 21 tests that check nothing today are listed in a baseline that may only shrink.
+
+
+## [5.30.0] - 2026-11-05
+
+### Added
+
+- A `DELETE` on an annual economy URL, with the GET's query, removes the stored failure the GET answers from once it is at least 10 seconds old, so the next GET starts a new run, and a failed GET's 502 says when in `delete_after_seconds`.
+
+
+## [5.29.0] - 2026-11-05
+
+### Added
+
+- Check that every API v2 route and service file is named after its layer, and that v2 route modules open no session and build no SQL, services construct no SQL, connectors never open, commit, roll back or close a session, session modules do no data access, and validators, transformations and types make no session calls, in a new v2-layers quality guard. Eight v2 modules are renamed to fit (for example `fastapi_routes/v2/errors.py` is now `errors_support.py`).
+
+### Changed
+
+- Catalog publication reads regions from the Public API's checked-in reference files, one per country, instead of PolicyEngine.py's region registry. Each region takes its dataset from the certified data release and a row filter from a scoping rule: state_fips or congressional_district_geoid for US states and districts, the UK region column for UK nations, and constituency_code_oa or la_code_oa on the local-area dataset the release routes UK constituencies and local authorities to. The UK now publishes 1,016 regions, with 650 constituencies and 361 local authorities (including Ards and North Down) by ONS code and Northern Ireland as country/northern_ireland; the national regions are "United States" and "United Kingdom". US places are listed in the reference file but left out of the catalog until they can run, and the publication evidence counts them. Before it publishes a catalog version that is not stored yet, the publication command reads the HDF5 metadata of the certified datasets the filters use, from Hugging Face at their pinned revisions, and stops if a filter's column is missing; the seed workflow's publication step receives the UK data read token as HUGGING_FACE_TOKEN for this. A catalog version that is already stored keeps the regions it was published with, so region file changes take effect in the next catalog version; republishing it logs the difference in region rows instead of failing, its evidence counts the stored regions and lists the kept version under kept_regions, and every other table must still match.
+
+
+## [5.28.0] - 2026-11-05
+
+### Added
+
+- Registered a rule, checked by a new quality guard that runs deptry on `policyengine_api`, that `pyproject.toml` declares every distribution the package imports and no runtime dependency it never imports; the 16 findings today are listed in a baseline that may only shrink, and gunicorn, uvicorn and pymysql, which the application loads by name, are registered exceptions.
+
+
+## [5.27.1] - 2026-11-05
+
+### Fixed
+
+- A read-only request to the simulation service whose connection breaks is sent once more on a new connection, with timeouts of at most 10 seconds. The economy routes answer 502, not 400 or 500, when a request still gets no response, except for the check of whether a finished stored impact is out of date, which then answers from the stored impact. Each request to the simulation service, and each v1 database connect, invalidation, close and error, is recorded with its connection's socket details. The database access check's exceptions now live in rules/registry.toml, and Ruff no longer lints or formats the Alembic revisions.
+
+
+## [5.27.0] - 2026-11-05
+
+### Added
+
+- Check the v2 import architecture with Import Linter in the quality-guards CI job: v2 routes, services and data import each other in one direction only, v2 validators, transformations and types reach no database code except the table models, v2 routes import no connector or session module, types and transformations import no validators, and connectors import no other connector. Today's exceptions are listed as shrink-only baselines.
+
+
+## [5.26.0] - 2026-11-04
+
+### Added
+
+- PATCH /v2/user-policies/{id} accepts policy_id and PATCH /v2/user-households/{id} accepts household_id, so a saved policy or household can point at another v2 record in its country while keeping its ID, name and creation time. Supplied alone, the v2 reference clears the v1 reference (legacy_policy_id or legacy_household_id); supplied with it, both are stored, and the v2 reference must be the v2 copy of that v1 record when one exists. Unknown, other-country and conflicting records are refused as on creation, and saved policies maintained by the v1 saved-policy mirror still return 409.
+
+### Changed
+
+- Split the v2 catalog version selection into `catalog_selection_validation`, which loads no database code, and `catalog_selection_reads`, which holds the one catalog query, and stop the `policyengine_api.data.v2.catalog` package importing its extraction module when it loads. Importing a v2 validators, transformations or types module no longer loads SQLAlchemy unless that module imports the table models itself.
+
+
+## [5.25.0] - 2026-11-04
+
+### Added
+
+- Check that every pull request description starts with `Fixes #N` for an open issue in this repository, and start automated PolicyEngine bundle-update pull requests with that line.
+
+
+## [5.24.0] - 2026-11-04
+
+### Added
+
+- A failed economy calculation's 502 body now has `retry_after_seconds`: the longest time the Public API keeps returning the stored failure before a request starts a new run, read from the cache's own expiry of the stored failure and its lookup index, or null when no failure is stored or its lifetime cannot be read.
+
+
+## [5.23.1] - 2026-11-04
+
+### Fixed
+
+- Release runs tag each release commit with its version again. The tag step read the version from the removed `setup.py` and ignored the failure, so no tag was created after 3.34.3; it now reads `pyproject.toml`, pushes only the release tag, and fails if the version is missing or the tag already names another commit.
+
+
+## [5.23.0] - 2026-11-03
+
+### Added
+
+- Catalog publication writes a parameter search file for each catalog version it publishes into a new table, parameter_search_files, built from the installed packages' catalog: every parameter a reform can change with its path, stored label, unit, description and whether a draft can edit its current-law value (with the dates from which that changes), the stored labels of the other parameters under gov, and gov and every labelled node under it, as gzip-compressed JSON with its SHA-256. A new route, /v2/parameters/search-file, serves a version's file with a strong ETag, 304 revalidation and long-lived caching for a named version, as gzip to clients that accept it. Publication writes a file for each catalog format 2 version it publishes or runs with installed, so a version stored before catalog format 2, or stored before search files existed and not installed since, has none and returns 503 with a message naming it.
+
+### Fixed
+
+- Responses are gzip-compressed according to the qualities in Accept-Encoding instead of a search for the text "gzip": a client that refuses gzip (for example gzip;q=0) now receives an uncompressed response, and `Accept-Encoding: *` or a differently cased value such as GZIP now receives gzip, where both used to receive an uncompressed response.
+
+
+## [5.22.0] - 2026-11-03
+
+### Added
+
+- Add `household_options.time_period` to the `/{country}/metadata` response: the years offered for household calculations, in the shape of `economy_options.time_period`. The US years are the years the certified SPM forecast covers, up to the last year of the CPI-U parameter; the UK years follow the rule for the UK society-wide years. `economy_options` is unchanged.
+- A `breakdown=local_areas` result of `GET /{country_id}/economy/{policy_id}/over/{baseline_policy_id}` carries `constituency_withheld_codes` and `local_authority_withheld_codes` unchanged from the simulation API, and the SPM guide documents them: the sorted ONS codes of each level's areas that the run estimated but disclosure control withheld, `[]` when none were, and null or absent when the result doesn't report them.
+- Catalog publication writes parameter trees into a new table, parameter_tree_children, built from the installed packages' catalog records for each version: one row per node and parameter under its parent's path, with its label, its position among its siblings, its direct child counts, and whether a reform can change it. A bracket schedule is one node whose children are its brackets, labelled "Bracket 1", "Bracket 2" and so on, and labels take the form the app's v3 workspace shows, with a path without a stored label getting one made from the last part of its name. Publication writes the tree of each version it publishes, and of the installed version when an earlier release stored it with catalog format 2 but without one; its evidence lists them. Other stored versions, and an installed version stored before catalog format 2, have no tree.
+
+### Changed
+
+- The Cloud SQL migration and household mirror-event workflows install their dependencies from uv.lock and run their scripts through uv run --frozen, instead of an unlocked pip install.
+- /v2/parameters/children reads one level of the stored parameter tree with one indexed read. A bracket schedule is now listed as one node whose children are its brackets, instead of its brackets appearing beside its parent's groups under their raw names, and every child carries its label in the form the app's v3 workspace shows: the stored label with underscores as spaces and its first letter upper-cased, or one made from the last part of its name. A label PolicyEngine.py made for a bracket field or breakdown parameter without one of its own, such as "Standard deduction (Single)", is shown by the last part of its name, as v3 shows it today. reform_changeable=true lists only the children a reform can change, sorted by label, with child counts that count only those, following the rules of the tree the app's v3 workspace builds. The route now reads its query through the shared strict models, so unknown or repeated parameters, an unsupported country and a malformed policyengine_version return 422 (an unsupported country and a malformed version returned 400 before), and a catalog version without a tree returns 503 with a message naming the version.
+
+### Fixed
+
+- UK `breakdown=local_areas` results cached before the simulation API listed each level's withheld area codes (`constituency_withheld_codes` and `local_authority_withheld_codes`) are no longer served: a breakdown request's options hash now includes `breakdown_schema=2`, so the next request computes the breakdown again. Hashes and cached results of requests without a breakdown are unchanged.
+
+
+## [5.21.0] - 2026-11-03
+
+### Changed
+
+- Pull requests and deploys now fail unless the installed PolicyEngine.py version is the latest one the simulation API has published. The check no longer compares the simulation API's US and UK routes, and runs on every pull request.
+
+### Removed
+
+- API v2's `constituency_impacts` and `local_authority_impacts` tables no longer have the `x` and `y` hex-map position columns; v2 Alembic revision `e86f19a6c4da` drops them. Nothing read or wrote these tables, and the app draws its maps from its own layout files.
+
+
+## [5.20.0] - 2026-11-03
+
+### Added
+
+- Every successful v2 metadata response carries a strong ETag (a hash of its body) and a public Cache-Control lifetime: a day when the request names its catalog with policyengine_version, five minutes for the running version, and never past the UTC midnight after the request for current parameter values (current=true). A request whose If-None-Match names the ETag gets 304 with no body. These responses and their 304s carry Vary: Origin, Accept-Encoding, each value once, and browser scripts can read the ETag.
+  GET /v2/model-catalog returns only the small parts of one catalog version (model, model version, entities, basic inputs, regions, logical input datasets and economy choices, which are empty lists for a catalog without regions) and names the selected PolicyEngine.py version, so a client can request every other part for that exact version.
+  GET /v2/model-catalog/variables returns every variable of a catalog version in one response, with the catalog format 2 fields (input and hidden-input flags, module, the parameter path an adds or subtracts list comes from, enum labels, unit and definition period), and the current-law values by date of each parameter such a list comes from. GET /v2/variables pages carry the same variable fields.
+  GET /v2/model-catalog/parameters fetches up to 100 parameters of a catalog version by name in one request, each with its economy and household flags and its current-law values by date, plus the stored labels of their ancestor nodes for breadcrumbs and the requested names the version lacks. /v2/parameters pages and details carry the economy and household flags.
+  Each API process keeps the serialized /v2/model-catalog and /v2/model-catalog/variables bodies and their ETags once built (up to eight route, country and version combinations), so only the first successful request per process reads them from the database; requests arriving during that read receive its outcome.
+
+### Changed
+
+- The UK metadata's constituency and local-authority region options, and the economy region check that accepts them, read the area lists packaged with .py, without importing .py, and the Public API's own copies of those lists are removed; the region options and the regions the check accepts are unchanged.
+- Every v2 metadata route reads its query through the shared query models, so unknown or repeated parameters, a missing or unsupported country_id and a malformed policyengine_version return 422 before any read (unsupported countries and malformed versions returned 400 before, and unknown parameters were ignored). /v2/parameters accepts repeated name keys and /v2/parameter-values repeated parameter_name keys to page only those parameters.
+
+### Fixed
+
+- v2 metadata reads run in autocommit sessions on the shared pool, and each process keeps the catalog versions it has selected. A request that makes one read for a version the process has already selected, such as a page of parameters or one parameter's values, now sends two statements to the database (the pool's liveness check and the read) instead of five; each further read in a request adds one statement.
+
+
+## [5.19.1] - 2026-11-03
+
+### Changed
+
+- A failed US state economy job (`region=state/...`) now keeps its error for two minutes instead of 30 days, and the error message says when the state can be requested again; the next request after that submits a new job. Failed US national, congressional district and place jobs, UK national jobs and typed SPM failures are still kept for 30 days.
+
+
+## [5.19.0] - 2026-11-03
+
+### Added
+
+- Catalog format 2 stores the metadata the app's v3 workspace reads, taken only from PolicyEngine.py's public records: each model version's entities and basic inputs; each variable's input and hidden-input flags, module, the parameter path its adds or subtracts names, its enum values' labels, its unit and its definition period; each parameter's economy and household flags. Bracket schedules are stored as parameter nodes with their stored label. A generated revision adds the columns as nullable, so catalog versions published earlier keep them empty and are compared without them when republished. An opt-in parity test, which CI does not run, compares every new field for the US and the UK with /{country}/metadata. Each country's default dataset now comes from the installed PolicyEngine.py release's manifest; the Public API no longer fixes its own (populace_us_2024 and microcosm_uk_2024_25), and publication stops if the release names no default or gives the national region another dataset.
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.12.0.
+
+
+## [5.18.1] - 2026-11-02
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.12.0.
+
+
+## [5.18.0] - 2026-11-02
+
+### Changed
+
+- `/health` now answers 503 `{"status": "not_ready"}` until the startup warmup has finished and while the runtime configuration is invalid, and 200 `{"status": "healthy"}` after. The Cloud Run startup probe and the deployment health checks poll it instead of `/readiness-check`, and `/liveness-check` and `/readiness-check` are removed.
+
+### Removed
+
+- Removed the routes that only legacy.policyengine.org or the API documentation used: the v1 saved-policy routes (`/{country_id}/user-policy`), the user-profile routes (`/{country_id}/user-profile`), the policy search (`GET /{country_id}/policies`), the recent-simulations list (`GET /simulations`), the `GET /` landing page and `GET /specification`; `/v2/openapi.json` documents the v2 resources.
+  Stopped serving Canada (`ca`), Nigeria (`ng`) and Israel (`il`): requests for them now get the unknown-country 400 response, and `policyengine_canada`, `policyengine-ng` and `policyengine-il` are no longer installed.
+
+
+## [5.17.1] - 2026-11-02
+
+### Changed
+
+- Pull requests run the test suite in the release run's six shards, check that each test ran in exactly one, and send Codecov the six shards' coverage in one upload.
+
+
+## [5.17.0] - 2026-11-02
+
+### Added
+
+- Each release now checks, in its staging and production model-version alignment jobs, that the environment's simulation URL is served by that environment's own Simulation Entrypoint service, and fails otherwise; staging must call the staging simulation service, and production the production one.
+
+### Changed
+
+- CI no longer loads the complete installed PolicyEngine.py catalog. The cross-database integration tests publish a few parameter folders of the installed US and UK models, and a small catalog of edge-case values, and check that every value comes back from PostgreSQL unchanged.
+
+
+## [5.16.1] - 2026-10-30
+
+### Changed
+
+- Unit tests check that a household calculation without axes returns an enum variable as its member name and a string variable as a plain string.
+
+### Fixed
+
+- Creating a new policy now returns a 400 that names every period key and value in `data` that simulations cannot read: a period key must be a date (`YYYY-MM-DD`) or a date range (`YYYY-MM-DD.YYYY-MM-DD`), and a value a finite number, a boolean, null, a list, or the string `"Infinity"` or `"-Infinity"`. The same 400 also lists any paths that are not parameters; re-saving a policy identical to a stored one still returns it.
+
+
+## [5.16.0] - 2026-10-30
+
+### Added
+
+- Added `GET /v2/countries`, which lists every row of the countries table: each served country's ID and whether it supports household and society-wide calculations.
+- The Public API refuses to start when the v2 `countries` table and its country list in code name different countries, or when the table or the privilege to read it is missing. The check runs on Cloud Run and wherever a v2 runtime database is configured; when it cannot query the table, it logs why and startup continues.
+- Added a v2 `countries` table that records, for each country the Public API serves, whether it supports household and society-wide calculations. Its revision lists the US and the UK, both with both. Users' primary country and the country of every v2 household, policy and user association now reference this table instead of a fixed US-and-UK check.
+
+### Fixed
+
+- The Artifact Registry image cleanup that runs after a production deploy now fails, and logs the gcloud error for each image it could not delete, instead of reporting success when it lists or deletes nothing.
+- Release test shards no longer split, or replace the report of, a pytest run that a test starts in its own process; that made the first release run with the split test suite fail.
+
+
+## [5.15.2] - 2026-10-30
+
+### Changed
+
+- The UK metadata now offers Northern Ireland as `country/northern_ireland`, the code .py's UK region registry uses, instead of `country/ni`. Because the UK economy region check accepts the countries the metadata offers, `country/ni` now gets the same HTTP 400 as any other unknown UK region, and the Public API no longer rewrites it to `country/northern_ireland` before submitting a simulation. Requests for `country/northern_ireland`, including local-area breakdowns, are sent and cached under that code.
+- The release run upgrades the v1 Cloud SQL schema and seeds the v2 database side by side, in staging and in production, instead of one after the other; each Cloud Run candidate deploy still waits for both.
+- The release run splits its test suite across six runners and checks that each test ran exactly once, and skips lint, the quality guards, both Alembic checks and the cross-database integration tests when the release commit changes only release files and its merge run passed them; the staging deploy starts about 10 minutes sooner.
+
+### Fixed
+
+- UK economy requests now answer 400 for a region the simulation service can't resolve, such as `constituency`, `parliamentary_constituency` or `constituency/all`, with a message that names the region and the accepted forms. The annual and budget-window routes, including local-area breakdowns, check the region before they store anything or submit a simulation. Before, such a request was submitted, failed in the simulation service, and its stored result stayed `computing`. The check uses the regions the UK metadata offers, read once per process, with the simulation service's normalisation, so area names, lower-case GSS codes and bare country names keep working. Constituencies and local authorities are accepted only when the installed bundle's `regional_release_kind` is `local_area`, as in .py's UK region registry, and tests keep the constituency and local-authority lists equal to the ones packaged with .py. `country/ni` is still accepted and sent as `country/northern_ireland`. US requests are unchanged.
+- Creating a new policy now returns a 400 that lists every key in `data` that is not a parameter in the country model, such as an unknown path or a parameter group; re-saving a policy identical to a stored one still returns it. Household calculations now refuse parameter groups with their existing 400 instead of failing with a 500.
+
+
+## [5.15.1] - 2026-10-29
+
+### Changed
+
+- Unit tests check every canonical SPM case through the household routes with stand-in simulations, and two integration tests check the installed US model, so the pull request and release test suites no longer run the model for each combination of settings.
+
+
+## [5.15.0] - 2026-10-29
+
+### Added
+
+- The v2 policy routes (`GET /v2/policies/{policy_id}`, `GET /v2/policies` and `POST /v2/policies`) now return `missing_parameters` with each policy: the parameter paths it sets that the catalog of the running PolicyEngine.py version no longer has, or null when that catalog is not published. `GET /{country}/policy/{policy_id}` returns the same field, checked against the country model the Public API runs; it reads nothing from Supabase.
+
+### Changed
+
+- The live staging tests in a release run each get their own pytest worker, so the step takes about as long as the longest test instead of the tests on the busier of two workers.
+- The release run's test suite runs in its own job, beside the checks and the staging database jobs, so the staging Cloud Run deploy starts about 17 minutes sooner; the deploy still waits for the tests to pass.
+
+### Fixed
+
+- A household calculation whose axes policyengine-core cannot expand, such as an axis with no `max` or with a null or non-numeric `min`, `max` or `count`, now returns 400 instead of a 500. This covers `/calculate`, `/calculate-full` and a stored household calculated under a stored policy. Each problem is listed in `errors` with the type `household_axis`, and the message names the axis and the field.
+- Dual-write now copies a v1 policy to v2 whatever country package version it was saved under, as long as every parameter it sets exists in the running catalog. Before, every policy saved under an older release was refused, which included each `POST /{country}/policy` that matched an existing policy. A v1 policy that already has a v2 copy now returns that copy without being translated again, so writing it again after a PolicyEngine.py or country package upgrade no longer fails. Each failed policy or saved-policy copy now logs a fixed `failure_reason` next to its `failure_category`, such as `missing_parameters`.
+
+
+## [5.14.3] - 2026-10-29
+
+### Fixed
+
+- An economy request, annual or budget window, that names a policy its country does not have, such as US policy 98557 on a UK route, now returns 404 with a message such as "Policy #98557 not found." instead of a 500. When both policies are missing, the message names both. The service loads both policies before it claims the submission or submits a simulation job, so the request leaves nothing in the shared cache.
+
+
+## [5.14.2] - 2026-10-29
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.11.1.
+
+### Fixed
+
+- The changelog fragment check on pull requests accepts only fragments the release reads: the pull request must add a non-empty file directly in `changelog.d/`, named `<name>.<type>.md` with one of the types in `[tool.towncrier]`. Fragments other pull requests left on master no longer count, and the version bump and Towncrier stop at any file in `changelog.d/` they can't read instead of leaving it out.
+
+
+## [5.14.1] - 2026-10-29
+
+### Fixed
+
+- The daily telemetry error report counts a failed simulation worker or coordinator in its original exception's group. The simulation service also records each such failure as a redacted copy of class `Stage12FailureCause`, which carries the original's traceback and often its timestamp, and the report could choose either record, splitting one cause across two groups and two issues. The copy now ranks after the original exception, and is used only when the failure has no other exception.
+
+
+## [5.14.0] - 2026-10-28
+
+### Added
+
+- `GET /deployment` reports the policyengine.py version the API serves and when it went live; the candidate deploy keeps that date across redeploys of the same version.
+
+### Fixed
+
+- A society-wide (economy) calculation for a year the simulation service's model cannot project its dataset to, such as a UK year after 2032, now returns 400 with the code `DATASET_YEAR_UNAVAILABLE` and a readable message such as "UK results are available for 2024 to 2032", instead of a 502. The failure is stored and replayed as a typed error, like the SPM input errors. The UK years in the country metadata now run to the last year the installed policyengine-uk projects its dataset to (2032), instead of stopping at 2030.
+
+
+## [5.13.3] - 2026-10-27
+
+### Changed
+
+- The daily telemetry error report now identifies each stack frame in an exception's fingerprint by its function name, without leading underscores, instead of its module path and function name (fingerprint algorithm 2), so moving a function to another module no longer opens a duplicate issue. Every error group gets a new fingerprint: issues opened under algorithm 1 are no longer updated or reopened, and a group that still fails opens a new issue.
+
+
+## [5.13.2] - 2026-10-27
+
+### Fixed
+
+- Cloud SQL connections now set MySQL's `CLIENT_FOUND_ROWS` flag, so an UPDATE reports the rows it matched rather than the rows whose values changed. Without it, SQLAlchemy raised `StaleDataError` when the ORM wrote values a row already held, which failed report saves (`PATCH /<country_id>/report`) with a 500.
+
+
+## [5.13.1] - 2026-10-27
+
+### Changed
+
+- Enforced the file-length rule now that no Python file is over its limit, deleted its empty baseline, and registered it in the metric tier, the tier for a number crossing a threshold.
+
+### Fixed
+
+- The daily telemetry error issues compute the error rate only from failures on route templates, leaving out placeholder routes such as `<unmatched>`, and show n/a with the counts instead of a rate above 100% when more requests failed than were logged as completed.
+- The daily telemetry error report gives the same error groups, counts and issues for the same log records whatever order BigQuery returns them in: records that tie on preference or time are now ordered by their own values.
+
+
+## [5.13.0] - 2026-10-27
+
+### Added
+
+- A daily workflow reports the previous day's production error groups from the central telemetry logs as GitHub issues, with production and staging counts and no error messages or stack text.
+
+### Changed
+
+- Split the Cloud Run deployment script tests into files under the file-length limit, without changing any test.
+- Split the FastAPI route dependencies and the v2 catalog extractor into modules under the file-length limit, without changing behaviour, import paths or the OpenAPI documents.
+- Split the economy service and its tests into modules under the file-length limit, without changing behaviour or import paths.
+
+### Fixed
+
+- Split the report output service into modules under the file-length limit, without changing behaviour or import paths, so the file-length check passes on master again.
+
+
+## [5.12.0] - 2026-10-27
+
+### Added
+
+- Registered a rule, checked by a new quality guard, that a Python file has at most 800 lines, or 1,500 for test code; Alembic revisions are not measured, and the five files over their limit today are listed in a baseline that may only shrink.
+
+### Fixed
+
+- `PATCH /{country_id}/report` with a report ID stored under an outdated cache version now updates the current report that `GET /{country_id}/report/{id}` serves for that ID, so a recomputed report no longer stays pending.
+
+
+## [5.11.0] - 2026-10-27
+
+### Added
+
+- Registered rules, checked by a new quality guard, that every project has a committed `uv.lock` checked in pull request CI, that every install and test command uses `uv.lock` unless it is a registered exception, and that a scheduled workflow relocks `uv.lock`.
+
+
+## [5.10.2] - 2026-10-27
+
+### Changed
+
+- Added a daily workflow that relocks uv.lock, holding the PolicyEngine bundle and the packages it pins, and opens or updates a pull request with the version changes.
+
+
+## [5.10.1] - 2026-10-26
+
+### Changed
+
+- CI test jobs and the Make install and test targets install from `uv.lock` with `uv sync --frozen --extra dev` and run tests through `uv run --frozen` on Python 3.12, so tests use the same dependency versions as the Cloud Run image.
+
+
+## [5.10.0] - 2026-10-26
+
+### Added
+
+- Added an enforced rule (api.data.sqlalchemy-and-alembic-only): code connects to relational databases only through SQLAlchemy engines, connections and sessions, and changes persistent schema only through Alembic revisions. A unit test parses non-test code and fails on direct database-driver imports, driver-connection access, create_all, drop_all, table create or drop calls, Alembic operations outside migrations/, and schema-changing SQL text, allowing only the COPY step and the temporary staging tables in catalog publication staging. Application behaviour is unchanged.
+
+
+## [5.9.0] - 2026-10-26
+
+### Added
+
+- Added weighted-microdata rules to the registry, proven on the Simulation API's #767 household count: code in the package never aggregates a weight column as a value, never reads raw values from weighted microdata outside a designated module, and never reduces an unweighted label series. No current code uses microdata, so all three start enforced with no findings. A doc-only rule records that weights, values, labels and counts each allow different operations.
+
+
+## [5.8.0] - 2026-10-23
+
+### Added
+
+- The annual economy route accepts `breakdown=local_areas`, which requests the UK constituency and local-authority impacts in a run separate from the national result. It is accepted only for the UK, with region `uk` or one UK country (`country/england`, `country/scotland`, `country/wales`, `country/ni`, or `country/northern_ireland`, the code .py uses), and not with `target=cliff`; other requests return 400. The option gets its own options hash and cached result, and is sent to the simulation API only when set, so requests without it are unchanged. If the simulation API refuses a breakdown with 400 or 422, the route returns 502 with the reason instead of a generic 500. A breakdown job that fails, or that completes without `kind: "local_areas"`, returns 502; its error is kept for two minutes instead of 30 days, and after that the next request submits a new job.
+
+### Changed
+
+- With .py 6.10.0, the UK default dataset is `microcosm_uk_2024_25`: the v2 catalog extractor accepts it as the reviewed UK default, and the metadata labels it "Microcosm", as it does the US Microcosm dataset, instead of the generic "Certified dataset". When the simulation API refuses a budget-window submission with a request-validation (422) body, the error message now names each field and its problem (for example `body.window_size: Input should be less than or equal to 75`) instead of quoting the raw error list, as breakdown refusals do.
+- After the .py 6.10.0 update, UK national and country economy results (`region=uk` or `country/*`) no longer include `constituency_impact` or `local_authority_impact`, because .py runs them on a national dataset with no area codes. Clients get those impacts with a separate request that adds `breakdown=local_areas`.
+- Update the PolicyEngine bundle to 6.10.0.
+
+### Fixed
+
+- UK economy requests for Northern Ireland (`country/ni` in the Public API metadata) now send `country/northern_ireland`, the name .py's UK region registry uses, to the simulation API. The cached result keeps the `country/ni` region. The v2 catalog gives UK constituency and local-authority regions the local-area dataset .py 6.10.0 routes them to (`microcosm_uk_2024_25_dense`) and lists that dataset, instead of the national file, which has no area codes. The UK metadata now offers Ards and North Down (`N09000011`), the 11th Northern Ireland district, which the local-authority list lacked, so it lists 361 local authorities. The four unitary authorities created in April 2023 (Cumberland, Westmorland and Furness, North Yorkshire and Somerset) now have their own hex positions instead of the shared (0, 0) placeholder. The list's codes, names and positions now match .py 6.10.0's packaged 2023 list.
+
+
+## [5.7.1] - 2026-10-23
+
+### Fixed
+
+- Raised the economy result cache schema version from 3 to 4, so economy results cached while the simulation API returned decile and UK wealth decile relative changes as percentages (x100) instead of fractions are no longer served, and are recomputed on the next request. Budget-window results share this cache version, so they are recomputed too.
+
+
 ## [5.7.0] - 2026-10-22
 
 ### Removed

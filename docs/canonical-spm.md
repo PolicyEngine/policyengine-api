@@ -13,7 +13,7 @@ its existing behavior when settings are omitted and rejects explicit SPM setting
 with `SPM_SETTINGS_UNSUPPORTED`, whatever its version. A bundle whose US model
 does implement the constructor but ships no certified `measurements.spm`
 configuration fails closed with `SPM_CONFIGURATION_UNAVAILABLE`: such a
-deployment also fails `/readiness-check`, so the release checks report the
+deployment also fails `/health`, so the release checks report the
 condition rather than leaving it to individual requests. Other countries retain their
 behavior and reject US-only SPM settings.
 
@@ -42,11 +42,19 @@ years, and geography it used. This is the concrete behavior referred to elsewher
 as SPM selection and provenance.
 
 The API and simulation worker can be reviewed independently. Economy calculations
-using this API version require a worker whose `/versions` response maps the
-installed PolicyEngine.py, US, and UK versions to the same worker application and
-reports the matching `canonical-spm-v1` settings. Until such a worker is deployed,
-the API returns `SPM_CONFIGURATION_UNAVAILABLE` instead of submitting a calculation
-to an incompatible worker. [Simulation API PR 703](https://github.com/PolicyEngine/policyengine-sim-api/pull/703)
+using this API version require a worker whose `/versions` response routes the
+installed PolicyEngine.py version and reports the matching `canonical-spm-v1`
+settings for it. Until such a worker is deployed, the API returns
+`SPM_CONFIGURATION_UNAVAILABLE` instead of submitting a calculation to an
+incompatible worker.
+
+Every pull request, and every staging and production deploy, also runs
+`.github/check-policyengine-bundle-supported.sh`. It fails unless the installed
+PolicyEngine.py version is the `policyengine.latest` version that environment's
+`/versions` response reports, so the API stays on the latest bundle the
+simulation API has published. The API's economy requests name their
+PolicyEngine.py version, and the simulation API routes them by it, so the check
+doesn't compare the US and UK routes. [Simulation API PR 703](https://github.com/PolicyEngine/policyengine-sim-api/pull/703)
 implements the corresponding worker package update.
 
 The automated dependency updater changes the single `policyengine[models]`
@@ -77,7 +85,7 @@ The `spm` object accepts only these fields:
 Unknown fields and invalid selections are rejected. Only the household's
 `county_fips` input identifies a local county. Computed county, state, first county
 in state and congressional district do not identify an SPM area. The full
-canonical artifact supplies 2022–2035 measurements; no consumer CPI extrapolation
+canonical artifact supplies 2022–2036 measurements; no consumer CPI extrapolation
 or congressional-district geographic factors are introduced.
 
 `POST /us/calculate` and `/us/calculate-full` take settings beside the existing
@@ -131,7 +139,7 @@ whose measurement configuration this build cannot resolve — no certified
 configuration for a model that implements the constructor, a manifest this API
 cannot read, or an artifact that will not load — fails every US calculation with
 a configuration code, whatever the caller sent, and also fails
-`/readiness-check`: it is meant to stop a deployment rather than to be met on a
+`/health`: it is meant to stop a deployment rather than to be met on a
 request. `GET /us/metadata` still answers, reporting `spm.available` false.
 
 A country receipt this API cannot read in full is the same class of failure and
@@ -253,10 +261,11 @@ validates the one compact SPM receipt strictly before storage. Completed output
 that includes the former sibling `spm_config`, an old receipt or a rich receipt
 is rejected rather than translated. Null update fields, and output that decodes
 to null, are ignored, and `id` must be an integer. The legacy `api_version` input
-is ignored; an applied write records the installed country model version. A
-complete result from the installed country model, or a newer one, is final: an
-update that repeats it writes nothing, and one that would change it returns HTTP
-409. Top-level `spm`, even null, returns HTTP 400 `SPM_SETTINGS_UNSUPPORTED` on
+is ignored. Saving output records the installed country model version. A
+status or error update preserves the version of existing output. A complete
+result from the installed country model or a newer one is final if its SPM
+output is current. Repeating it leaves it unchanged, and a conflicting update
+returns HTTP 409. Top-level `spm`, even null, returns HTTP 400 `SPM_SETTINGS_UNSUPPORTED` on
 POST and PATCH.
 
 POST, PATCH and `GET /us/simulation/{id}` return the simulation record inside
@@ -267,8 +276,8 @@ calculation result and SPM receipts. `active_run_id` identifies a pending/runnin
 run and becomes null when
 inactive; `latest_successful_run_id` identifies the latest successful run. These
 run fields and specification metadata may be null on historical records. The
-served `/specification` documents these request and response shapes through both
-Flask and the native specification route.
+legacy `GET /specification` document, which also described these request and
+response shapes, has been removed; this section describes them.
 
 HTTP response cache identity includes the normalized selection and model/bundle
 versions, and validates certification before reading the cache. The stored
@@ -276,6 +285,13 @@ calculated-household cache uses schema version 4, includes the selection in
 identity, and stores provenance atomically with the result and its
 warnings. Missing, old, rich or mismatched canonical receipts are cache misses
 and are recalculated rather than translated.
+
+`PATCH /us/report` accepts an integer report ID and requires non-null output
+on completion, including after decoding a JSON-encoded string. An outdated ID
+writes to the current report and the successful response keeps the requested
+ID. A complete result is final unless a server-started rerun is pending or
+running. A repeat leaves the report and its runs unchanged. A conflicting
+update returns HTTP 409.
 
 ## Errors
 
@@ -323,10 +339,115 @@ HTTP 400. An omitted `spm` inherits the certified default measurement, while a
 misspelled parameter is rejected. `region` is required;
 annual requests require `time_period`, while budget-window requests require
 `start_year` and `window_size` (1–75, ending no later than 2099). Years use four
-digits. Optional fields are `version` (installed country model version) and
-`target` (`general`, or annual-only `cliff`). Omitted `spm` inherits certified
-bundle defaults. The served `/specification` generates these query declarations
-from the same typed models as the Flask parser.
+digits. An annual `time_period`, and a budget window's `start_year`, must be
+one of the country's years in `/{country}/metadata`'s
+`economy_options.time_period` (US 2024 to 2036, UK 2024 to 2032, from
+`policyengine_api/economy_years.py`). Any other year returns HTTP 400 with the
+code `DATASET_YEAR_UNAVAILABLE` in `errors`, before anything is read from the
+cache or submitted, even when a result for that year is stored. A budget
+window that starts in those years may end after them. Optional fields are `version` (installed country model version),
+`target` (`general`, or annual-only `cliff`) and the annual-only `breakdown`.
+Omitted `spm` inherits certified bundle defaults. The Flask parser's typed
+models define these query rules; the legacy `GET /specification` document
+that also declared them has been removed.
+
+`breakdown=local_areas` asks the annual route for the UK constituency and
+local-authority impacts only. It is a calculation option, so the request has
+its own options hash and its own cached result. Any other value returns HTTP
+400, and requests without `breakdown` keep their existing options hash. It is
+accepted only for the UK, with `region` exactly `uk` or one UK country
+(`country/england`, `country/scotland`, `country/wales` or
+`country/northern_ireland`), and not with `target=cliff`; other
+requests, including other spellings of those regions, return HTTP 400 before
+anything is read from the cache or submitted. The API sends `"breakdown": "local_areas"` to the simulation API,
+which computes the impacts in a run separate from the national result, and
+returns its result (`kind: "local_areas"`) like any other economy result.
+Besides `constituency_impact` and `local_authority_impact`, the result has
+`constituency_withheld_codes` and `local_authority_withheld_codes`: the ONS
+codes, sorted, of each level's areas that the run estimated but disclosure
+control withheld, which the impact lists leave out. `[]` means none were
+withheld. `null` or an absent field means the result doesn't report them, as
+in results computed before the simulation API reported them. An area the run
+never estimated, such as one with no households in the dataset, is not listed.
+The API stores and returns these fields unchanged. A breakdown's options hash
+also includes `breakdown_schema=2`, the version of the breakdown result, so a
+breakdown cached before the result reported withheld codes is not returned and
+the next request computes it again; hashes of requests without `breakdown`
+don't include it. If
+the simulation API refuses the request with HTTP 400 or 422, because the
+deployed simulation API or the .py release it routes to cannot run breakdowns,
+the route returns HTTP 502 with the simulation API's reason and stores
+nothing, so a later request tries again. A breakdown job that fails (for
+example by running out of time or memory on the local-area dataset), or that
+completes without `kind: "local_areas"`, also returns HTTP 502. Its result is
+not stored. Its error is kept for two minutes on that job's own record, so
+every request in that time gets the same error, which says when a new
+breakdown can be requested; then the record expires and the next request
+submits a new job. Other jobs' records are not changed. A failed US state job
+(`country_id` `us` with region `state/...`, or a bare state code) keeps its
+error for two minutes in the same way, with a message that says when the
+state can be requested again, so a client can retry one state of a
+nationwide report's congressional districts. Any other failed job, such as
+a national, congressional district or place job, is still stored and
+returned again for the cache lifetime of 30 days, and so is a typed SPM
+failure. A 502 for a stored failure also carries `retry_after_seconds`: the
+whole seconds, rounded up, until lookups stop finding that failure (the
+earlier of its record's expiry and its scope index's), after which the next
+request submits a new job. It is null when no failure is stored, when the
+next request would answer from a newer job (a late poll of a job that a newer
+one replaced), or when the cache cannot be read. It is the longest wait: a deploy that changes the
+versions or worker app a request resolves to starts a new run sooner. The
+502 also carries `delete_after_seconds`: the whole seconds, rounded up, until
+a `DELETE` on the same URL may remove that failure; 0 once it may, and null
+whenever `retry_after_seconds` is null. Each instance counts the 10 seconds
+on its own clock from the failure's recorded time, and the value is never
+more than 10: if the instance that recorded the failure has a clock ahead of
+the one answering, a `DELETE` sent after that wait can still get a 409 with
+the seconds left, and if it is behind, a `DELETE` is accepted sooner. Like
+`retry_after_seconds`, it assumes the next request answers from this failure:
+after a deploy that changes the versions or worker app a request resolves
+to, the `DELETE` finds nothing to remove (404) and the next GET starts a new
+run anyway.
+
+Before either economy route starts a job or replays a stored failure, it
+checks the stored reform and baseline policies
+(`policyengine_api/services/economy_policy_values.py`). Every value must pass
+the value check a new policy gets (`policyengine_api/utils/policy_data_validation.py`):
+a finite number, a boolean, null, a list, or `"Infinity"` or `"-Infinity"`,
+also for a parameter given one value without periods. Every period key must be
+one the simulation service reads: one date or a range of two, each read with
+`strptime` and `%Y-%m-%d` (so unpadded months and days pass, unlike for new
+policies), with the end no earlier than the start. Some policies saved before
+the checks for new policies hold values no simulation can read, such as
+amounts stored as text, and every job for them fails. For such a policy the route answers
+HTTP 422 with `errors` listing each refused period key or value, with its
+parameter (`name`), its `path` in the policy's data and the `policy_id`,
+starts no job, stores nothing and logs the refusal at WARNING. A stored failure
+of such a policy is answered with the same 422 instead of being replayed, and
+a job already running for it is still polled until it fails. If the policies
+can't be read before a replay, as during a database outage, the stored failure
+is replayed as before and the skipped check is logged at WARNING.
+
+`DELETE /<country_id>/economy/<policy_id>/over/<baseline_policy_id>` takes
+the GET's query parameters, parsed by the same model, and acts on the stored
+record the GET would answer from. It covers every failed job: national,
+state, congressional district, place, UK and local-area breakdown jobs, and
+typed SPM failures. It removes the record and its index entries, so the next
+GET submits a new job, only when the record is a failure recorded at least
+10 seconds earlier, and answers 204 with no body. A more recent failure gives
+409 with `delete_after_seconds`. A record that is computing or complete gives
+409 with `delete_after_seconds` null and is never removed: the record is
+removed only if it still holds the failure that was checked, so a job a GET
+submits meanwhile is left alone, and a late poll of the failed job cannot
+write the removed failure back. 404 means nothing is stored that the GET
+would answer from, so the next GET submits a new job (or answers `computing`
+while another request is submitting one). A record whose stored value cannot
+be decoded counts as nothing stored, for the DELETE as for the GET; when the
+cache cannot be reached, or a record cannot be read from it, the answer is
+500, never 404.
+Invalid query parameters give
+the GET's 400, and a request to the simulation service that gets no response
+gives 502 with only `status`, `message` and `result`.
 
 Before cache access or submission,
 the API validates the selected worker application's `canonical-spm-v1` capability

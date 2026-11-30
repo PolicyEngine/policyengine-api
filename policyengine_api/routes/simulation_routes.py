@@ -37,8 +37,8 @@ def _spm_override_response(payload: dict) -> Response | None:
 def _serialize_v1_simulation(simulation: Simulation) -> dict:
     """Project canonical ORM JSON objects onto the legacy v1 response shape."""
     response = {
-        column.name: getattr(simulation, column.name)
-        for column in Simulation.__table__.columns
+        attribute.key: getattr(simulation, attribute.key)
+        for attribute in Simulation.__mapper__.column_attrs
     }
     for field in ("output", "simulation_spec_json"):
         value = response.get(field)
@@ -214,8 +214,8 @@ def get_simulation(country_id: str, simulation_id: int) -> Response:
 def update_simulation(country_id: str) -> Response:
     """Update a simulation record with results or error.
 
-    A complete result is final: repeating it answers 200 with the record
-    unchanged, and changing it answers 409.
+    A complete result with current SPM output from the installed model or a
+    newer model is final. A repeat returns the unchanged record.
 
     Args:
         country_id (str): The country ID.
@@ -231,6 +231,9 @@ def update_simulation(country_id: str) -> Response:
     payload = request.json
     if payload is None:
         msg = "Payload missing from request"
+        raise BadRequest(msg)
+    if not isinstance(payload, dict):
+        msg = "Update payload must be a JSON object"
         raise BadRequest(msg)
     if (response := _spm_override_response(payload)) is not None:
         return response

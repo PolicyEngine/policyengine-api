@@ -11,6 +11,7 @@ from policyengine_api.dataset_display import (
     DEFAULT_DATASET_DISPLAY_LABEL,
     get_dataset_display_label,
 )
+from policyengine_api.supported_countries import SUPPORTED_COUNTRY_IDS
 
 REPO = Path(__file__).parents[1]
 GET = "GET"
@@ -19,17 +20,12 @@ UPDATE = "UPDATE"
 LIST = "LIST"
 VERSION = "3.38.1"
 CURRENT_YEAR = str(datetime.now().year)  # noqa: DTZ005  # the default year is the host's local calendar year
-COUNTRIES = ("uk", "us", "ca", "ng", "il")
-COUNTRY_PACKAGE_NAMES = (
-    "policyengine_uk",
-    "policyengine_us",
-    "policyengine_canada",
-    "policyengine_ng",
-    "policyengine_il",
-)
+# The countries the v1 routes serve: the one country list, in the
+# alphabetical order the unknown-country error lists them.
+COUNTRIES: tuple[str, ...] = tuple(sorted(SUPPORTED_COUNTRY_IDS))
+COUNTRY_PACKAGE_NAMES = tuple(f"policyengine_{country_id}" for country_id in COUNTRIES)
 BUNDLED_COUNTRY_PACKAGE_NAMES = {
-    "uk": "policyengine-uk",
-    "us": "policyengine-us",
+    country_id: f"policyengine-{country_id}" for country_id in COUNTRIES
 }
 DEFAULT_BUNDLE_DATASET_LABEL = DEFAULT_DATASET_DISPLAY_LABEL
 
@@ -194,7 +190,13 @@ POLICYENGINE_CORE_VERSION = _bundle_package_versions.get(
 ) or _resolve_distribution_version(_dist_versions, "policyengine-core", "policyengine")
 
 RUNTIME_CACHE_SCHEMA_VERSIONS = {
-    "economy_impact": 3,
+    # 4: economy results cached under 3 can hold decile.relative and the UK
+    # wealth_decile.relative as percentages (x100) instead of fractions, from
+    # the simulation API (PolicyEngine/policyengine-sim-api#827). Economy cache
+    # keys do not change when only the simulation API's code changes, so this
+    # version was raised to stop serving those results. The budget-window
+    # cache key uses the same version.
+    "economy_impact": 4,
     "report_output": 3,
 }
 # Runtime cache versions are stored in legacy VARCHAR(10) columns, and keep at
@@ -283,6 +285,21 @@ REGION_PREFIXES = {
         "local_authority/",  # UK local authorities (e.g., "local_authority/Maidstone")
     ],
 }
+
+# The UK country regions the metadata publishes, as (region name, label).
+UK_COUNTRY_REGIONS = (
+    ("country/england", "England"),
+    ("country/scotland", "Scotland"),
+    ("country/wales", "Wales"),
+    ("country/northern_ireland", "Northern Ireland"),
+)
+# The regions a UK local-area breakdown can cover, in the order messages and
+# the query description list them: the UK and each UK country the metadata
+# publishes.
+LOCAL_AREA_BREAKDOWN_REGIONS = (
+    "uk",
+    *(name for name, _label in UK_COUNTRY_REGIONS),
+)
 
 # Modal simulation API status values
 MODAL_EXECUTION_STATUS_SUBMITTED = "submitted"

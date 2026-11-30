@@ -19,6 +19,9 @@ class RouteGroupConfig:
     sim_flow: str | None = None
 
 
+# Path segments of removed routes (the liveness and readiness checks, the v1
+# saved-policy, user-profile and policy search routes) stay listed, so
+# requests that still arrive for them are labelled in the request logs.
 ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
     RouteGroupConfig(
         name="health",
@@ -27,6 +30,7 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
             "simulation-gateway-check",
             "liveness-check",
             "readiness-check",
+            "deployment",
         ),
     ),
     RouteGroupConfig(
@@ -37,8 +41,12 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
         name="metadata",
         path_segments=(
             "metadata",
+            "countries",
             "datasets",
+            "dynamic-parameter-values",
+            "dynamic-parameters",
             "economy-options",
+            "model-catalog",
             "parameter-values",
             "parameters",
             "regions",
@@ -50,7 +58,14 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
     ),
     RouteGroupConfig(
         name="policy",
-        path_segments=("policy", "policies", "user-policy", "user-policies"),
+        path_segments=(
+            "policy",
+            "policies",
+            "dynamics",
+            "user-policy",
+            "user-policies",
+            "user-dynamics",
+        ),
         db_entity="policy",
     ),
     RouteGroupConfig(
@@ -58,6 +73,7 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
         path_segments=(
             "household",
             "households",
+            "household-calculations",
             "user-household",
             "user-households",
             "calculate",
@@ -80,13 +96,13 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
     ),
     RouteGroupConfig(
         name="report",
-        path_segments=("report", "user-reports", "shared-reports"),
+        path_segments=("report", "reports", "user-reports", "shared-reports"),
         db_entity="report",
         sim_flow="report",
     ),
     RouteGroupConfig(
         name="user_profile",
-        path_segments=("user-profile", "me"),
+        path_segments=("user-profile", "me", "admin"),
         db_entity="user",
     ),
 )

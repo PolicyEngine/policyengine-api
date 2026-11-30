@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from policyengine_api.fastapi_routes.v2.user_resources import (
+from policyengine_api.fastapi_routes.v2.user_resources_support import (
     MAXIMUM_USER_WRITE_REQUEST_BYTES,
 )
 from policyengine_api.services.v2.associations.types import (
@@ -49,11 +49,19 @@ UUID_PATH_VALUE = "00000000-0000-0000-0000-000000000001"
 def _services() -> tuple[dict[str, RecordingService], dict[str, Any]]:
     services = {
         name: RecordingService()
-        for name in ("account", "policy", "household", "simulation", "report")
+        for name in (
+            "account",
+            "policy",
+            "dynamic",
+            "household",
+            "simulation",
+            "report",
+        )
     }
     factories = {
         "v2_account_service_factory": lambda: services["account"],
         "v2_user_policy_service_factory": lambda: services["policy"],
+        "v2_user_dynamic_service_factory": lambda: services["dynamic"],
         "v2_user_household_service_factory": lambda: services["household"],
         "v2_user_simulation_service_factory": lambda: services["simulation"],
         "v2_user_report_service_factory": lambda: services["report"],
@@ -66,7 +74,12 @@ def _user_write_operations() -> list[tuple[str, str]]:
     client, _flask_calls = user_route_client(**factories)
     paths = client.get("/v2/openapi.json").json()["paths"]
     operations = [
-        (method.upper(), path.replace("{association_id}", UUID_PATH_VALUE))
+        (
+            method.upper(),
+            path.replace("{association_id}", UUID_PATH_VALUE).replace(
+                "{type_change_id}", UUID_PATH_VALUE
+            ),
+        )
         for path, methods in paths.items()
         if path.startswith(("/v2/me", "/v2/user-"))
         for method in methods

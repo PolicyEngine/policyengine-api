@@ -81,12 +81,19 @@ class _FailingMetadataReader:
         raise RuntimeError(msg)
 
 
+@pytest.fixture(autouse=True)
+def default_readiness_probe_reports_ready(monkeypatch):
+    """Report ready from the default probe, which needs deployed configuration."""
+    monkeypatch.setattr(
+        "policyengine_api.fastapi_routes.dependencies.is_ready", lambda: True
+    )
+
+
 def _dependencies():
     return NativeRouteDependencies(
         readiness_probe=lambda: True,
         gateway_client_factory=_HealthySimulationGateway,
         metadata_reader_factory=_MetadataReader,
-        specification_provider=lambda: {"openapi": "3.0.0"},
     )
 
 
@@ -343,7 +350,7 @@ def test_request_logging_runs_for_fastapi_native_health_routes():
     assert log_payload["migration"]["route_impl"] == "fastapi_native"
 
 
-def test_native_readiness_logs_the_implementation_that_served_it():
+def test_native_health_logs_the_implementation_that_served_it():
     with patch("policyengine_api.migration_logging.logger") as mock_logger:
         response = TestClient(
             create_asgi_app(
@@ -351,12 +358,12 @@ def test_native_readiness_logs_the_implementation_that_served_it():
                 route_settings=_settings(health=RouteImplementation.FASTAPI_NATIVE),
                 dependencies=_dependencies(),
             )
-        ).get("/readiness-check")
+        ).get("/health")
 
     assert response.status_code == 200
     assert mock_logger.log_struct.call_count == 1
     log_payload = mock_logger.log_struct.call_args.args[0]
-    assert log_payload["path"] == "/readiness-check"
+    assert log_payload["path"] == "/health"
     assert log_payload["migration"]["route_group"] == "health"
     assert log_payload["migration"]["route_impl"] == "fastapi_native"
 
@@ -400,6 +407,73 @@ def test_v2_metadata_resource_logs_its_actual_supabase_read_source(monkeypatch):
     migration_context = mock_logger.log_struct.call_args.args[0]["migration"]
     assert migration_context["route_group"] == "metadata"
     assert migration_context["route_impl"] == "fastapi_native"
+    assert migration_context["db_write"] is None
+    assert migration_context["db_read"] == "supabase"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v2/dynamic-parameters",
+        "/v2/dynamic-parameters/children",
+        "/v2/dynamic-parameter-values",
+        "/v2/dynamic-parameter-values/00000000-0000-0000-0000-000000000001",
+    ],
+)
+def test_v2_dynamic_parameter_reads_log_their_supabase_read_source(
+    monkeypatch, path: str
+):
+    monkeypatch.setenv("DB_READ_METADATA", "invalid-unprefixed-setting")
+    monkeypatch.setenv("DB_WRITE_METADATA", "invalid-unprefixed-setting")
+
+    with patch("policyengine_api.migration_logging.logger") as mock_logger:
+        log_migration_request(
+            ServedRequest(
+                request_id="request-123",
+                method="GET",
+                path=path,
+                status_code=200,
+                started_at=None,
+                country_id="us",
+                route_impl=RouteImplementation.FASTAPI_NATIVE,
+            )
+        )
+
+    migration_context = mock_logger.log_struct.call_args.args[0]["migration"]
+    assert migration_context["route_group"] == "metadata"
+    assert migration_context["db_write"] is None
+    assert migration_context["db_read"] == "supabase"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v2/model-catalog",
+        "/v2/model-catalog/variables",
+        "/v2/model-catalog/parameters",
+        "/v2/model-catalog/dynamic-parameters",
+    ],
+)
+def test_v2_model_catalog_reads_log_their_supabase_read_source(monkeypatch, path: str):
+    """The model catalog routes read only the v2 database, as the others do."""
+    monkeypatch.setenv("DB_READ_METADATA", "invalid-unprefixed-setting")
+    monkeypatch.setenv("DB_WRITE_METADATA", "invalid-unprefixed-setting")
+
+    with patch("policyengine_api.migration_logging.logger") as mock_logger:
+        log_migration_request(
+            ServedRequest(
+                request_id="request-123",
+                method="GET",
+                path=path,
+                status_code=200,
+                started_at=None,
+                country_id="us",
+                route_impl=RouteImplementation.FASTAPI_NATIVE,
+            )
+        )
+
+    migration_context = mock_logger.log_struct.call_args.args[0]["migration"]
+    assert migration_context["route_group"] == "metadata"
     assert migration_context["db_write"] is None
     assert migration_context["db_read"] == "supabase"
 
@@ -516,6 +590,22 @@ _USER_RESOURCE_REQUESTS = (
     _UserResourceRequest("POST", "/v2/me/upgrade", "user_profile", None, "supabase"),
     _UserResourceRequest("GET", "/v2/user-simulations", "simulation", "supabase", None),
     _UserResourceRequest("POST", "/v2/user-households", "household", None, "supabase"),
+    _UserResourceRequest("GET", "/v2/user-dynamics", "policy", "supabase", None),
+    _UserResourceRequest("POST", "/v2/user-dynamics", "policy", None, "supabase"),
+    _UserResourceRequest(
+        "PATCH",
+        "/v2/user-dynamics/00000000-0000-0000-0000-000000000001",
+        "policy",
+        None,
+        "supabase",
+    ),
+    _UserResourceRequest(
+        "DELETE",
+        "/v2/user-dynamics/00000000-0000-0000-0000-000000000001",
+        "policy",
+        None,
+        "supabase",
+    ),
     _UserResourceRequest(
         "POST", "/v2/user-simulations", "simulation", None, "supabase"
     ),
@@ -540,6 +630,21 @@ _USER_RESOURCE_REQUESTS = (
         None,
         "supabase",
     ),
+    _UserResourceRequest("GET", "/v2/admin/users", "user_profile", "supabase", None),
+    _UserResourceRequest(
+        "PATCH",
+        "/v2/admin/users/00000000-0000-0000-0000-000000000001",
+        "user_profile",
+        None,
+        "supabase",
+    ),
+    _UserResourceRequest(
+        "DELETE",
+        "/v2/admin/users/00000000-0000-0000-0000-000000000001",
+        "user_profile",
+        None,
+        "supabase",
+    ),
 )
 
 
@@ -556,6 +661,8 @@ def test_signed_in_user_resources_log_supabase_sources(
 ):
     method, path, route_group, db_read, db_write = request_case
     for name in (
+        "DB_READ_POLICY",
+        "DB_WRITE_POLICY",
         "DB_READ_SIMULATION",
         "DB_WRITE_SIMULATION",
         "DB_READ_REPORT",
@@ -592,12 +699,90 @@ def test_signed_in_user_resources_log_supabase_sources(
     }
 
 
+class _SimulationResourceRequest(NamedTuple):
+    method: str
+    path: str
+    route_group: str
+    sim_flow: str | None
+    sim_compute: str | None
+
+
+_SIMULATION_RESOURCE_REQUESTS = (
+    _SimulationResourceRequest("GET", "/v2/reports", "report", None, None),
+    _SimulationResourceRequest(
+        "GET", "/v2/reports/00000000-0000-0000-0000-000000000001", "report", None, None
+    ),
+    _SimulationResourceRequest("POST", "/v2/reports", "report", "report", "v2_primary"),
+    _SimulationResourceRequest(
+        "GET",
+        "/v2/simulations/00000000-0000-0000-0000-000000000001",
+        "simulation",
+        None,
+        None,
+    ),
+    _SimulationResourceRequest(
+        "POST", "/v2/simulations", "simulation", "economy", "v2_primary"
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "request_case",
+    [
+        pytest.param(case, id=f"{case.method}-{case.path}")
+        for case in _SIMULATION_RESOURCE_REQUESTS
+    ],
+)
+def test_v2_reports_and_simulations_log_what_they_use(
+    monkeypatch, request_case: _SimulationResourceRequest
+):
+    """They read Supabase and create only through the Cloud Run simulation service.
+
+    The route groups' database, entrypoint and compute flags select none of
+    it, so an invalid flag is not read.
+    """
+    for name in (
+        "DB_READ_SIMULATION",
+        "DB_WRITE_SIMULATION",
+        "DB_READ_REPORT",
+        "DB_WRITE_REPORT",
+        "SIM_ENTRYPOINT",
+        "SIM_COMPUTE_ECONOMY",
+        "SIM_COMPUTE_REPORT",
+    ):
+        monkeypatch.setenv(name, "invalid-for-native-v2")
+
+    with patch("policyengine_api.migration_logging.logger") as mock_logger:
+        log_migration_request(
+            ServedRequest(
+                request_id="request",
+                method=request_case.method,
+                path=request_case.path,
+                status_code=200,
+                started_at=None,
+                country_id="us",
+                route_impl=RouteImplementation.FASTAPI_NATIVE,
+            )
+        )
+
+    context = mock_logger.log_struct.call_args.args[0]["migration"]
+    assert context == {
+        "route_group": request_case.route_group,
+        "route_impl": "fastapi_native",
+        "db_entity": request_case.route_group,
+        "db_write": None,
+        "db_read": "supabase",
+        "sim_flow": request_case.sim_flow,
+        "sim_entrypoint": "cloud_run_simulation_entrypoint",
+        "sim_compute": request_case.sim_compute,
+    }
+
+
 def test_native_route_failure_logs_country_and_actual_implementation():
     dependencies = NativeRouteDependencies(
         readiness_probe=lambda: True,
         gateway_client_factory=_HealthySimulationGateway,
         metadata_reader_factory=_FailingMetadataReader,
-        specification_provider=lambda: {"openapi": "3.0.0"},
     )
 
     with patch("policyengine_api.migration_logging.logger") as mock_logger:
@@ -717,3 +902,79 @@ def test_compute_routes_in_the_same_groups_keep_their_compute_labels():
     assert context["route_group"] == "simulation"
     assert context["sim_flow"] == "economy"
     assert context["sim_compute"] is not None
+
+
+def _log_household_calculation(method: str, path: str) -> dict:
+    with patch("policyengine_api.migration_logging.logger") as mock_logger:
+        log_migration_request(
+            ServedRequest(
+                request_id=f"request-{method}",
+                method=method,
+                path=path,
+                status_code=202 if method == "POST" else 200,
+                started_at=None,
+                route_impl=RouteImplementation.FASTAPI_NATIVE,
+            )
+        )
+    return mock_logger.log_struct.call_args.args[0]["migration"]
+
+
+def test_household_calculations_log_the_sources_they_use_whatever_the_flags_say(
+    monkeypatch,
+):
+    # None of these flags applies to /v2/household-calculations, so invalid
+    # values must not reach its log record.
+    monkeypatch.setenv("DB_READ_HOUSEHOLD", "invalid-for-household-calculations")
+    monkeypatch.setenv("DB_WRITE_HOUSEHOLD", "invalid-for-household-calculations")
+    monkeypatch.setenv("SIM_ENTRYPOINT", "invalid-for-household-calculations")
+    monkeypatch.setenv("SIM_COMPUTE_HOUSEHOLD", "invalid-for-household-calculations")
+
+    submitted = _log_household_calculation("POST", "/v2/household-calculations")
+    read = _log_household_calculation(
+        "GET", "/v2/household-calculations/00000000-0000-0000-0000-000000000001"
+    )
+
+    # A submission reads the household and policy from Supabase and computes
+    # on the Cloud Run simulation service's v2 household functions.
+    assert submitted == {
+        "route_group": "household",
+        "route_impl": "fastapi_native",
+        "db_entity": "household",
+        "db_write": None,
+        "db_read": "supabase",
+        "sim_flow": "household",
+        "sim_entrypoint": "cloud_run_simulation_entrypoint",
+        "sim_compute": "v2_primary",
+    }
+    # A read reads the job from Supabase and calls nothing.
+    assert read == {
+        "route_group": "household",
+        "route_impl": "fastapi_native",
+        "db_entity": "household",
+        "db_write": None,
+        "db_read": "supabase",
+        "sim_flow": None,
+        "sim_entrypoint": "cloud_run_simulation_entrypoint",
+        "sim_compute": None,
+    }
+
+
+def test_household_calculations_report_an_invalid_route_implementation(
+    monkeypatch,
+):
+    monkeypatch.setenv("ROUTE_IMPL_HOUSEHOLD", "invalid")
+
+    with patch("policyengine_api.migration_logging.logger") as mock_logger:
+        log_migration_request(
+            ServedRequest(
+                request_id="request",
+                method="POST",
+                path="/v2/household-calculations",
+                status_code=202,
+                started_at=None,
+            )
+        )
+
+    context = mock_logger.log_struct.call_args.args[0]["migration"]
+    assert context["route_group"] == "household"
+    assert "ROUTE_IMPL_HOUSEHOLD" in context["migration_flag_error"]

@@ -1,10 +1,18 @@
+import json
+from collections import Counter
 from datetime import date, datetime
+from importlib.metadata import distribution
 from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from policyengine.countries.uk.regions import (
+    area_regions_routed_to_local_release,
+    build_uk_region_registry,
+    uk_region_registry,
+)
 from policyengine_core.enums import EnumArray
 from policyengine_core.model_api import Enum
 
@@ -14,6 +22,26 @@ from policyengine_api.country import (
     _serialize_axis_result,
     get_requested_computations,
 )
+from policyengine_api.data import uk_regions as public_api_uk_regions
+from policyengine_api.economy_years import ECONOMY_YEARS, UK_ECONOMY_YEARS
+from policyengine_api.services.economic_impact_request import EconomicImpactRequest
+from policyengine_api.services.economy_service import EconomyService
+from policyengine_api.services.policy_parameter_service import PolicyParameterService
+
+RECORDED_UK_REGION_OPTIONS_PATH = (
+    Path(__file__).parents[1] / "data" / "uk_economy_region_options.json"
+)
+UK_AREA_TYPES = ("constituency", "local_authority")
+
+
+class _InstalledWheelStandIn:
+    """Stands in for an installed wheel whose files are under ``root``."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def locate_file(self, path: str) -> Path:
+        return self.root / path
 
 
 class ExampleEnum(Enum):
@@ -67,6 +95,48 @@ class TestHouseholdCalculation:
         )
 
         assert result.household["people"]["you"]["age"]["2025"] == 40
+
+    @pytest.mark.parametrize(
+        ("value_type", "calculated", "expected"),
+        [
+            (Enum, EnumArray(np.array([1]), ExampleEnum), "SECOND"),
+            (str, np.array(["second"]), "second"),
+        ],
+        ids=["enum", "str"],
+    )
+    def test__calculate_returns_enum_names_and_plain_strings_without_axes(
+        self,
+        monkeypatch,
+        value_type,
+        calculated,
+        expected,
+    ):
+        variable = SimpleNamespace(value_type=value_type)
+        simulation = SimpleNamespace(
+            calculate=lambda _variable_name, _period: calculated,
+            get_population=lambda _entity_plural: SimpleNamespace(
+                get_index=lambda _entity_id: 0
+            ),
+        )
+        system = SimpleNamespace(
+            variables={"example_category": variable},
+            get_variable=lambda _variable_name: variable,
+        )
+        country = PolicyEngineCountry.__new__(PolicyEngineCountry)
+        monkeypatch.setattr(
+            country,
+            "_create_simulation",
+            lambda _household, _reform, **_kwargs: (simulation, system),
+        )
+
+        result = country.calculate(
+            {"people": {"you": {"example_category": {"2025": None}}}},
+            None,
+        )
+
+        value = result.household["people"]["you"]["example_category"]["2025"]
+        assert value == expected
+        assert type(value) is str
 
 
 class TestAxisResults:
@@ -195,8 +265,56 @@ class TestAxisResults:
         )
 
 
+UK_DATASET_DATA_YEAR = 2024
+
+
+@pytest.mark.parametrize("country_id", ["us", "uk"])
+def test__metadata_offers_the_countrys_economy_years_in_their_order(country_id):
+    """The US years newest first, the UK years oldest first."""
+    assert COUNTRIES[country_id].metadata["economy_options"]["time_period"] == [
+        {"name": year, "label": str(year)} for year in ECONOMY_YEARS[country_id]
+    ]
+
+
+def uk_model_projected_years(data_year):
+    """Return the years policyengine-uk's own projection gives a dataset.
+
+    Projects a three-household dataset of ``data_year`` with the installed
+    model, as the simulation service's model projects the UK dataset.
+    """
+    from policyengine_uk.data.dataset_schema import UKSingleYearDataset
+    from policyengine_uk.data.economic_assumptions import extend_single_year_dataset
+    from policyengine_uk.system import system
+
+    household_ids = np.arange(1, 4)
+    dataset = UKSingleYearDataset(
+        person=pd.DataFrame(
+            {
+                "person_id": household_ids,
+                "person_benunit_id": household_ids,
+                "person_household_id": household_ids,
+                "age": [45, 30, 70],
+            }
+        ),
+        benunit=pd.DataFrame({"benunit_id": household_ids}),
+        household=pd.DataFrame(
+            {
+                "household_id": household_ids,
+                "household_weight": [2.0, 3.0, 5.0],
+                "region": "LONDON",
+                "tenure_type": "OWNED_OUTRIGHT",
+                "rent": 0.0,
+                "council_tax": 0.0,
+            }
+        ),
+        fiscal_year=data_year,
+    )
+    projected = extend_single_year_dataset(dataset, system.parameters)
+    return sorted(int(year) for year in projected.years)
+
+
 class TestUKCountryMetadata:
-    """Tests for UK country metadata, specifically local authority loading."""
+    """Tests for UK country metadata, specifically its region options."""
 
     @pytest.fixture
     def uk_country(self):
@@ -206,6 +324,22 @@ class TestUKCountryMetadata:
     def uk_regions(self, uk_country):
         return uk_country.metadata["economy_options"]["region"]
 
+    def test__uk_years_are_years_the_model_projects(self, uk_country):
+        """Every UK year offered is one the installed policyengine-uk projects to.
+
+        The simulation service refuses any other year (DATASET_YEAR_UNAVAILABLE).
+        The years are a constant (``UK_ECONOMY_YEARS``), so this fails when a
+        policyengine-uk update projects its data to fewer years.
+        """
+        years = [
+            period["name"]
+            for period in uk_country.metadata["economy_options"]["time_period"]
+        ]
+        projected_years = uk_model_projected_years(UK_DATASET_DATA_YEAR)
+
+        assert years == list(UK_ECONOMY_YEARS)
+        assert set(years) <= set(projected_years)
+
     def test__uk_metadata_contains_local_authorities(self, uk_regions):
         """Verify that local authorities are included in UK region options."""
         local_authority_regions = [
@@ -213,12 +347,109 @@ class TestUKCountryMetadata:
         ]
         assert len(local_authority_regions) > 0
 
-    def test__uk_has_360_local_authorities(self, uk_regions):
+    def test__uk_has_361_local_authorities(self, uk_regions):
         """Verify the correct number of local authorities are loaded."""
         local_authority_regions = [
             r for r in uk_regions if r.get("type") == "local_authority"
         ]
-        assert len(local_authority_regions) == 360
+        assert len(local_authority_regions) == 361
+
+    def test__ards_and_north_down_is_offered(self, uk_regions):
+        """The 11th Northern Ireland district (N09000011) is a selectable region."""
+        assert {
+            "name": "local_authority/Ards and North Down",
+            "label": "Ards and North Down",
+            "type": "local_authority",
+        } in uk_regions
+
+    def test__area_regions_equal_the_policyengine_registry(self, uk_regions):
+        """The constituency and local-authority options are .py's registry areas.
+
+        Each option's name is ``<type>/<label>`` and its label is the registry
+        label, with each type's areas sorted by label. The simulation API
+        resolves ``<type>/<label>`` to the registry code with that label.
+        """
+        registry = build_uk_region_registry(
+            include_constituencies=True, include_local_authorities=True
+        )
+        registry_areas = [
+            {"name": f"{area_type}/{label}", "label": label, "type": area_type}
+            for area_type in UK_AREA_TYPES
+            for label in sorted(
+                region.label for region in registry.get_by_type(area_type)
+            )
+        ]
+
+        offered_areas = [
+            region for region in uk_regions if region["type"] in UK_AREA_TYPES
+        ]
+
+        assert len(offered_areas) == 650 + 361
+        assert offered_areas == registry_areas
+
+    def test__area_regions_follow_the_installed_policyengine_area_lists(
+        self, uk_country, monkeypatch, tmp_path, request
+    ):
+        """The area options come from the area lists in the installed .py wheel.
+
+        A stand-in wheel lists two areas of each type, out of name order. The
+        options offer exactly those areas, sorted by name.
+        """
+        area_list_directory = tmp_path / "policyengine" / "data" / "uk_geography"
+        area_list_directory.mkdir(parents=True)
+        (area_list_directory / "constituencies_2024.csv").write_text(
+            "code,name,x,y\n"
+            "E14999998,Zeta Test Constituency,1,2\n"
+            "E14999999,Alpha Test Constituency,3,4\n",
+            encoding="utf-8",
+        )
+        (area_list_directory / "local_authorities_2023.csv").write_text(
+            "code,name,x,y\n"
+            "E06999998,Zeta Test Authority,1,2\n"
+            'E06999999,"Alpha Test Authority, City of",3,4\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(
+            "policyengine_api.data.uk_regions.distribution",
+            lambda name: (
+                _InstalledWheelStandIn(tmp_path)
+                if name == "policyengine"
+                else distribution(name)
+            ),
+        )
+        # uk_areas reads each list once per process: forget what other tests
+        # read, and forget the stand-in's lists once this test ends.
+        public_api_uk_regions.uk_areas.cache_clear()
+        request.addfinalizer(public_api_uk_regions.uk_areas.cache_clear)
+
+        area_options = [
+            region
+            for region in uk_country.build_microsimulation_options()["region"]
+            if region["type"] in UK_AREA_TYPES
+        ]
+
+        assert area_options == [
+            {
+                "name": "constituency/Alpha Test Constituency",
+                "label": "Alpha Test Constituency",
+                "type": "constituency",
+            },
+            {
+                "name": "constituency/Zeta Test Constituency",
+                "label": "Zeta Test Constituency",
+                "type": "constituency",
+            },
+            {
+                "name": "local_authority/Alpha Test Authority, City of",
+                "label": "Alpha Test Authority, City of",
+                "type": "local_authority",
+            },
+            {
+                "name": "local_authority/Zeta Test Authority",
+                "label": "Zeta Test Authority",
+                "type": "local_authority",
+            },
+        ]
 
     def test__local_authority_regions_have_correct_name_format(self, uk_regions):
         """Verify local authority region names have the correct prefix."""
@@ -262,6 +493,57 @@ class TestUKCountryMetadata:
         ]
         assert len(constituency_regions) == 650
 
+    def test__economy_requests_accept_every_offered_region(self, uk_regions):
+        """An economy request may use any region the UK metadata offers.
+
+        Each offered name passes the economy service's check against .py's UK
+        region registry, which applies the simulation service's normalisation.
+        """
+        service = EconomyService()
+        refused_regions = []
+        for offered_region in uk_regions:
+            request = EconomicImpactRequest(
+                country_id="uk",
+                policy_id=1,
+                baseline_policy_id=1,
+                region=offered_region["name"],
+                dataset="default",
+                options={},
+                api_version="test",
+            )
+            try:
+                service._validate_uk_region(request)
+            except ValueError:
+                refused_regions.append(offered_region["name"])
+
+        assert len(uk_regions) == 1016
+        assert refused_regions == []
+
+    def test__the_region_check_follows_the_same_release_kind_as_policyengine(self):
+        """Area regions resolve exactly when .py's default registry lists them.
+
+        Both read regional_release_kind from the installed bundle manifest.
+        """
+        registry_lists_areas = all(
+            uk_region_registry.get_by_type(region_type)
+            for region_type in ("constituency", "local_authority")
+        )
+
+        assert public_api_uk_regions.area_regions_resolve() == (
+            area_regions_routed_to_local_release()
+        )
+        assert public_api_uk_regions.area_regions_resolve() == registry_lists_areas
+
+    def test__the_region_check_accepts_the_policyengine_countries(self):
+        """The countries the check accepts are .py's registry countries."""
+        registry = build_uk_region_registry(
+            include_constituencies=False, include_local_authorities=False
+        )
+
+        assert public_api_uk_regions.uk_country_codes() == tuple(
+            country.code for country in registry.get_by_type("country")
+        )
+
     def test__uk_has_all_region_types(self, uk_regions):
         """Verify all expected region types are present."""
         types = {r.get("type") for r in uk_regions}
@@ -272,73 +554,27 @@ class TestUKCountryMetadata:
 
     def test__uk_metadata_is_json_serializable(self, uk_country):
         """Verify metadata does not leak filesystem paths or other non-JSON values."""
-        import json
-
         json.dumps(uk_country.metadata)
 
+    def test__region_options_equal_the_recorded_list(self, uk_regions):
+        """The region options equal the recorded list, entry by entry, in order.
 
-class TestLocalAuthoritiesDataFile:
-    """Tests for the local authorities CSV data file."""
-
-    @pytest.fixture
-    def local_authorities_df(self):
-        path = (
-            Path(__file__).parents[2]
-            / "policyengine_api"
-            / "data"
-            / "local_authorities_2021.csv"
+        The recording holds the national entry, the four countries, the 650
+        constituencies and the 361 local authorities, each with its name,
+        label and type. A change to the packaged area lists, or to how they
+        are read, must leave the offered regions as recorded.
+        """
+        recorded_regions = json.loads(
+            RECORDED_UK_REGION_OPTIONS_PATH.read_text(encoding="utf-8")
         )
-        return pd.read_csv(path)
 
-    def test__file_has_correct_columns(self, local_authorities_df):
-        """Verify the CSV has the expected columns."""
-        expected_columns = {"code", "name", "x", "y"}
-        assert expected_columns == set(local_authorities_df.columns)
-
-    def test__file_has_360_local_authorities(self, local_authorities_df):
-        """Verify the correct number of local authorities in file."""
-        assert len(local_authorities_df) == 360
-
-    def test__all_codes_are_valid_ons_codes(self, local_authorities_df):
-        """Verify all codes follow ONS local authority code patterns."""
-        for code in local_authorities_df["code"]:
-            # ONS codes start with E (England), S (Scotland), W (Wales), or N
-            # (Northern Ireland)
-            assert code[0] in ["E", "S", "W", "N"]
-
-    def test__all_names_are_non_empty(self, local_authorities_df):
-        """Verify all local authority names are non-empty."""
-        for name in local_authorities_df["name"]:
-            assert len(str(name)) > 0
-
-    def test__coordinates_are_numeric(self, local_authorities_df):
-        """Verify x and y coordinates are numeric."""
-        assert local_authorities_df["x"].dtype in ["float64", "int64"]
-        assert local_authorities_df["y"].dtype in ["float64", "int64"]
-
-    def test__english_local_authorities_have_e_prefix(self, local_authorities_df):
-        """Verify English local authorities have E prefix codes."""
-        english_las = local_authorities_df[
-            local_authorities_df["code"].str.startswith("E")
-        ]
-        # England has 296 local authorities (majority of the 360 total)
-        assert len(english_las) == 296
-
-    def test__scottish_local_authorities_have_s_prefix(self, local_authorities_df):
-        """Verify Scottish local authorities have S prefix codes."""
-        scottish_las = local_authorities_df[
-            local_authorities_df["code"].str.startswith("S")
-        ]
-        # Scotland has 32 council areas
-        assert len(scottish_las) == 32
-
-    def test__welsh_local_authorities_have_w_prefix(self, local_authorities_df):
-        """Verify Welsh local authorities have W prefix codes."""
-        welsh_las = local_authorities_df[
-            local_authorities_df["code"].str.startswith("W")
-        ]
-        # Wales has 22 principal areas
-        assert len(welsh_las) == 22
+        assert Counter(region["type"] for region in recorded_regions) == {
+            "national": 1,
+            "country": 4,
+            "constituency": 650,
+            "local_authority": 361,
+        }
+        assert uk_regions == recorded_regions
 
 
 class TestSimulationCompatibility:
@@ -383,3 +619,26 @@ class TestSimulationCompatibility:
         assert simulation.tax_benefit_system == "modern-system"
         assert simulation.reform is None
         assert simulation.situation == {"households": {"household": {}}}
+
+
+def test_loaded_model_parameter_names_are_its_leaf_parameters() -> None:
+    names = COUNTRIES["us"].parameter_names
+
+    assert "gov.dol.minimum_wage" in names
+    assert "gov.irs.credits.ctc.amount.base[0].amount" in names
+    # A node holds parameters but is not one a policy can set.
+    assert "gov.irs.credits.ctc.amount" not in names
+    # Renamed to SURVIVING_SPOUSE in a later policyengine-us release.
+    assert "gov.irs.income.bracket.thresholds.1.WIDOW" not in names
+
+
+def test_policy_parameter_service_checks_against_the_loaded_model() -> None:
+    missing = PolicyParameterService().missing_parameters(
+        "us",
+        {
+            "gov.dol.minimum_wage": {"2026-01-01.2100-12-31": 9},
+            "gov.irs.income.bracket.thresholds.1.WIDOW": {"2026": 0},
+        },
+    )
+
+    assert missing == ["gov.irs.income.bracket.thresholds.1.WIDOW"]

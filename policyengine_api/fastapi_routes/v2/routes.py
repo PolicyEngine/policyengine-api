@@ -7,11 +7,35 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Request
 from starlette.responses import JSONResponse
 
-from policyengine_api.fastapi_routes.v2.errors import V2ErrorResponse
+from policyengine_api.fastapi_routes.v2.admin_invitations.routes import (
+    build_v2_admin_invitation_router,
+)
+from policyengine_api.fastapi_routes.v2.admin_users.routes import (
+    build_v2_admin_user_router,
+)
+from policyengine_api.fastapi_routes.v2.countries.routes import (
+    build_v2_country_router,
+)
+from policyengine_api.fastapi_routes.v2.dynamics.routes import (
+    build_v2_dynamic_router,
+)
+from policyengine_api.fastapi_routes.v2.errors_support import V2ErrorResponse
+from policyengine_api.fastapi_routes.v2.household_calculations.routes import (
+    build_v2_household_calculation_router,
+)
 from policyengine_api.fastapi_routes.v2.households.routes import (
     build_v2_household_router,
 )
 from policyengine_api.fastapi_routes.v2.me.routes import build_v2_me_router
+from policyengine_api.fastapi_routes.v2.me.user_type_routes import (
+    build_v2_me_user_type_router,
+)
+from policyengine_api.fastapi_routes.v2.metadata.catalog_routes import (
+    build_v2_model_catalog_router,
+)
+from policyengine_api.fastapi_routes.v2.metadata.dynamic_parameter_routes import (
+    build_v2_dynamic_parameter_router,
+)
 from policyengine_api.fastapi_routes.v2.metadata.geography_routes import (
     build_v2_metadata_geography_router,
 )
@@ -22,6 +46,13 @@ from policyengine_api.fastapi_routes.v2.metadata.parameter_routes import (
     build_v2_metadata_parameter_router,
 )
 from policyengine_api.fastapi_routes.v2.policies.routes import build_v2_policy_router
+from policyengine_api.fastapi_routes.v2.reports.routes import build_v2_report_router
+from policyengine_api.fastapi_routes.v2.simulations.routes import (
+    build_v2_simulation_router,
+)
+from policyengine_api.fastapi_routes.v2.user_dynamics.routes import (
+    build_v2_user_dynamic_router,
+)
 from policyengine_api.fastapi_routes.v2.user_households.routes import (
     build_v2_user_household_router,
 )
@@ -46,16 +77,27 @@ def build_v2_router(
     """Build isolated resource routes without loading v2 configuration."""
     router = APIRouter()
     router.include_router(build_v2_me_router(dependencies))
+    router.include_router(build_v2_me_user_type_router(dependencies))
+    router.include_router(build_v2_admin_user_router(dependencies))
+    router.include_router(build_v2_admin_invitation_router(dependencies))
     router.include_router(build_v2_user_report_router(dependencies))
     router.include_router(build_v2_shared_report_router(dependencies))
     router.include_router(build_v2_user_simulation_router(dependencies))
     router.include_router(build_v2_user_household_router(dependencies))
     router.include_router(build_v2_user_policy_router(dependencies))
+    router.include_router(build_v2_user_dynamic_router(dependencies))
     router.include_router(build_v2_household_router(dependencies))
+    router.include_router(build_v2_household_calculation_router(dependencies))
     router.include_router(build_v2_policy_router(dependencies))
+    router.include_router(build_v2_dynamic_router(dependencies))
+    router.include_router(build_v2_report_router(dependencies))
+    router.include_router(build_v2_simulation_router(dependencies))
+    router.include_router(build_v2_country_router(dependencies))
     router.include_router(build_v2_metadata_model_router(dependencies))
     router.include_router(build_v2_metadata_parameter_router(dependencies))
+    router.include_router(build_v2_dynamic_parameter_router(dependencies))
     router.include_router(build_v2_metadata_geography_router(dependencies))
+    router.include_router(build_v2_model_catalog_router(dependencies))
 
     @router.get(
         "/v2/openapi.json",

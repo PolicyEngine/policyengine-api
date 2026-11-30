@@ -7,11 +7,15 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Container, Iterable
     from uuid import UUID
 
-    from policyengine_api.data.v2.catalog.catalog_selection import SelectedCatalog
+    from policyengine_api.data.v2.catalog.catalog_selection_validation import (
+        SelectedCatalog,
+    )
     from policyengine_api.data.v2.models import LegacyPolicyMapping
     from policyengine_api.services.v2.policies.types import (
+        LegacyPolicyTranslationReason,
         PolicyCreationInput,
         ResolvedPolicyCreationInput,
     )
@@ -42,7 +46,109 @@ class LegacyPolicyMappingIntegrityError(RuntimeError):
 
 
 class LegacyPolicyTranslationError(ValueError):
-    """Raised when committed v1 content cannot be interpreted exactly."""
+    """Raised when committed v1 content cannot be interpreted exactly.
+
+    ``reason`` is a fixed code that copy failure logs record; the message is
+    never logged.
+    """
+
+    def __init__(self, message: str, *, reason: LegacyPolicyTranslationReason) -> None:
+        """Keep the message for debugging and the fixed reason for logs."""
+        super().__init__(message)
+        self.reason = reason
+
+
+class PolicySetsDynamicParametersError(ValueError):
+    """Raised when a policy sets parameters only a dynamic may hold.
+
+    These are the model's assumptions, every parameter under
+    ``gov.simulation.`` plus the US's ``simulation.`` and the UK's
+    ``gov.dynamic.`` (``policyengine_api.dynamic_parameters``), sent as a
+    dynamic through
+    ``POST /v2/dynamics``. ``parameter_names`` lists them, sorted.
+    """
+
+    def __init__(self, parameter_names: tuple[str, ...]) -> None:
+        """Name each parameter the policy may not set."""
+        self.parameter_names = parameter_names
+        super().__init__(parameter_names)
+
+    def __str__(self) -> str:
+        """Say which parameters to send as a dynamic, and where."""
+        return (
+            "A policy cannot set the model's assumptions, the parameters under "
+            "gov.simulation (plus simulation in the US and gov.dynamic in the "
+            "UK): send them as a dynamic through POST /v2/dynamics. This policy "
+            "sets: " + ", ".join(self.parameter_names)
+        )
+
+
+def refuse_dynamic_parameters(dynamic_parameter_names: Iterable[str]) -> None:
+    """Raise PolicySetsDynamicParametersError when the policy sets model assumptions.
+
+    ``dynamic_parameter_names`` names the requested parameters found among the
+    catalog version's dynamic parameters rather than its policy parameters.
+    """
+    names = tuple(sorted(set(dynamic_parameter_names)))
+    if names:
+        raise PolicySetsDynamicParametersError(names)
+
+
+class PolicyParametersMissingError(ValueError):
+    """Raised when a policy sets parameters the running catalog version lacks.
+
+    A calculation refuses such a policy before anything runs, rather than
+    calculate it without those values; ``missing_parameters`` lists them,
+    sorted.
+    """
+
+    def __init__(self, policy_id: UUID, missing_parameters: tuple[str, ...]) -> None:
+        """Name the policy and the parameters it sets that are missing."""
+        self.policy_id = policy_id
+        self.missing_parameters = missing_parameters
+        # The arguments, in order, so copy and pickle can rebuild the error.
+        super().__init__(policy_id, missing_parameters)
+
+    def __str__(self) -> str:
+        """Name the policy and each missing parameter."""
+        return (
+            f"Policy {self.policy_id} sets parameters the running catalog "
+            f"version does not have: {', '.join(self.missing_parameters)}"
+        )
+
+
+def require_policy_parameters_present(
+    policy_id: UUID, missing_parameters: tuple[str, ...] | None
+) -> None:
+    """Raise PolicyParametersMissingError when the policy sets missing parameters.
+
+    ``missing_parameters`` is a checked policy's (``CheckedPolicyRead``): None
+    when the running PolicyEngine.py version has no published catalog for the
+    country, so nothing could be checked, which passes.
+    """
+    if missing_parameters:
+        raise PolicyParametersMissingError(policy_id, missing_parameters)
+
+
+def parameters_missing_from_model(
+    policy_parameter_names: Iterable[str],
+    model_parameter_names: Container[str],
+) -> tuple[str, ...]:
+    """Return the parameter paths a policy sets that the model does not have.
+
+    Each absent path appears once, in sorted order; an empty tuple means every
+    path exists. The v2 copy of a v1 policy is refused when it is not empty, and
+    the policy routes report it as a policy's ``missing_parameters``.
+    """
+    return tuple(
+        sorted(
+            {
+                name
+                for name in policy_parameter_names
+                if name not in model_parameter_names
+            }
+        )
+    )
 
 
 def require_json_value(
@@ -137,12 +243,12 @@ def verify_legacy_policy_mapping(
     mapping: LegacyPolicyMapping,
     *,
     source_policy_hash: str,
-    expected_policy_id: UUID | None = None,
 ) -> None:
-    """Validate an existing mapping without performing SQL."""
+    """Require an existing mapping to come from the same v1 content, without SQL.
+
+    v1 policies never change, so a mapping with the same source hash is the
+    copy whichever catalog version translated it.
+    """
     if mapping.source_policy_hash != source_policy_hash:
         msg = "legacy policy identity was presented with a different source hash"
-        raise LegacyPolicyMappingIntegrityError(msg)
-    if expected_policy_id is not None and mapping.policy_id != expected_policy_id:
-        msg = "legacy policy mapping does not match translated immutable content"
         raise LegacyPolicyMappingIntegrityError(msg)

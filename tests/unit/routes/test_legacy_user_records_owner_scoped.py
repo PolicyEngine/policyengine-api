@@ -35,6 +35,7 @@ from policyengine_api.data.v1_models import (
     UserPolicyMirrorEvent,
     UserProfile,
 )
+from policyengine_api.libs.server_credentials import CallerKind, RequestCaller
 from policyengine_api.libs.user_auth import UNAUTHENTICATED_USER_HEADER
 from policyengine_api.migration_flags import (
     RouteImplementation,
@@ -71,8 +72,8 @@ SEEDED_SECRETS = (
 
 
 class _HealthyGateway:
-    def check_health(self) -> None:
-        return None
+    def health_check(self) -> bool:
+        return True
 
 
 class _MetadataReader:
@@ -184,17 +185,23 @@ def asgi_client(mock_v2_runtime_settings):
         flask_app,
         route_settings=RouteImplementationSettings(
             health=RouteImplementation.FASTAPI_NATIVE,
-            specification=RouteImplementation.FASTAPI_NATIVE,
+            specification=RouteImplementation.FLASK_FALLBACK,
             metadata=RouteImplementation.FASTAPI_NATIVE,
         ),
         dependencies=NativeRouteDependencies(
             readiness_probe=lambda: True,
             gateway_client_factory=_HealthyGateway,
             metadata_reader_factory=_MetadataReader,
-            specification_provider=lambda: {"openapi": "3.0.0"},
         ),
     )
-    with TestClient(app) as client:
+    # Exercise routing for bearer requests that pass credential verification.
+    with (
+        TestClient(app) as client,
+        patch(
+            "policyengine_api.request_caller._identify",
+            return_value=RequestCaller(CallerKind.SERVER, client_id="test-client"),
+        ),
+    ):
         yield client
 
 

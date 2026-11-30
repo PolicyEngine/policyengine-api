@@ -10,15 +10,20 @@ def test_app_v2_workflow_contract_registry_is_complete():
     assert {workflow.name for workflow in APP_V2_WORKFLOW_CONTRACTS} == {
         "policy_save_search",
         "policy_resources_v2",
+        "dynamic_resources_v2",
         "user_policy_associations_v2",
+        "user_dynamic_associations_v2",
         "household_save_read",
         "household_resources_v2",
+        "household_calculations_v2",
         "user_household_associations_v2",
         "user_simulation_associations_v2",
         "user_report_associations_v2",
         "user_account_v2",
         "household_calculate",
         "region_selection",
+        "country_selection_v2",
+        "detailed_save_reports_v2",
         "metadata_resources_v2_preview",
         "simulation_submit_poll",
         "report_create_poll",
@@ -30,10 +35,15 @@ def test_app_v2_workflow_contract_registry_is_complete():
             "typed_v2_resources"
             if workflow.name
             in {
+                "country_selection_v2",
+                "detailed_save_reports_v2",
                 "metadata_resources_v2_preview",
                 "policy_resources_v2",
+                "dynamic_resources_v2",
                 "user_policy_associations_v2",
+                "user_dynamic_associations_v2",
                 "household_resources_v2",
+                "household_calculations_v2",
                 "user_household_associations_v2",
                 "user_simulation_associations_v2",
                 "user_report_associations_v2",
@@ -87,7 +97,7 @@ def test_user_routes_record_signed_in_and_signed_out_contracts() -> None:
         if headers == ("PolicyEngine-Unauthenticated-User",)
     }
 
-    for resource in ("policies", "households", "simulations", "reports"):
+    for resource in ("policies", "dynamics", "households", "simulations", "reports"):
         collection = f"/v2/user-{resource}"
         detail = f"{collection}/{{association_id}}"
         assert {
@@ -110,6 +120,25 @@ def test_user_routes_record_signed_in_and_signed_out_contracts() -> None:
     assert not any(
         "/v2/me/imports" in path for _method, path, _headers in user_requests
     )
+    # Only a signed-in user accepts an invitation or dismisses a type change.
+    for method, path in (
+        ("POST", "/v2/me/invitations/accept"),
+        ("POST", "/v2/me/type-changes/{type_change_id}/dismiss"),
+    ):
+        assert (method, path, ("Authorization",)) in user_requests
+        assert (method, path) not in signed_out
+
+
+def test_reading_the_account_reports_the_latest_type_change() -> None:
+    reads = [
+        request
+        for request in APP_V2_ROUTE_CONTRACTS
+        if request.method == "GET" and request.path.split("?", 1)[0] == "/v2/me"
+    ]
+
+    assert reads
+    for request in reads:
+        assert "result.latest_type_change" in request.stable_response_fields
 
 
 def test_shared_reports_are_read_without_a_credential() -> None:

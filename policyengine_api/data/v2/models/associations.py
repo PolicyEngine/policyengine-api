@@ -1,8 +1,10 @@
-"""Canonical SQLModel tables linking v2 users to their saved records.
+"""Canonical SQLModel tables linking v2 users to their saved records and requests.
 
-Every association names its target through a nullable v2 reference, a
-nullable country-scoped v1 (legacy) reference, or both; a database check
-requires at least one.
+Every saved-item association names its target through a nullable v2
+reference, a nullable country-scoped v1 (legacy) reference, or both; a
+database check requires at least one. A saved dynamic names its v2 dynamic
+alone, since v1 has no dynamics, and so does a user's record of a report run
+they asked for.
 
 The simulation and report associations still carry the pre-Stage 12A
 ``country`` and ``label`` columns. Nothing reads or writes them; they stay
@@ -18,9 +20,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlmodel import Field, Relationship
 
-from policyengine_api.data.v2.models.base import TimestampedModel
+from policyengine_api.data.v2.models.base import (
+    IdentifiedModel,
+    TimestampedModel,
+    enum_type,
+)
 from policyengine_api.data.v2.models.households import Household
-from policyengine_api.data.v2.models.policies import Policy
+from policyengine_api.data.v2.models.policies import Dynamic, Policy
+from policyengine_api.data.v2.models.reports import ReportRunTrigger
 from policyengine_api.data.v2.models.users import User
 from policyengine_api.utils.budget_window import BUDGET_WINDOW_MAX_YEARS
 
@@ -50,10 +57,6 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
             "id",
             "country_id",
             name="uq_user_household_associations_id_country",
-        ),
-        sa.CheckConstraint(
-            "country_id IN ('us', 'uk')",
-            name="ck_user_household_associations_country",
         ),
         sa.CheckConstraint(
             "household_id IS NOT NULL OR legacy_household_id IS NOT NULL",
@@ -91,7 +94,11 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
     )
     household_id: UUID | None = Field(default=None, index=True)
     legacy_household_id: int | None = Field(default=None, sa_type=sa.BigInteger)
-    country_id: str = Field(max_length=2)
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
 
@@ -112,10 +119,6 @@ class UserPolicy(TimestampedModel, table=True):
             "id",
             "country_id",
             name="uq_user_policies_id_country",
-        ),
-        sa.CheckConstraint(
-            "country_id IN ('us', 'uk')",
-            name="ck_user_policies_country",
         ),
         sa.CheckConstraint(
             "policy_id IS NOT NULL OR legacy_policy_id IS NOT NULL",
@@ -157,7 +160,11 @@ class UserPolicy(TimestampedModel, table=True):
     )
     policy_id: UUID | None = Field(default=None, index=True)
     legacy_policy_id: int | None = Field(default=None, sa_type=sa.BigInteger)
-    country_id: str = Field(max_length=2)
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
     baseline: str | None = Field(default=None, max_length=16)
@@ -171,11 +178,68 @@ class UserPolicy(TimestampedModel, table=True):
     )
 
 
-class UserSimulationAssociation(TimestampedModel, table=True):
-    """A user's saved v1 simulation; ``simulation_id`` is a logical reference.
+class UserDynamic(TimestampedModel, table=True):
+    """A user's saved, named link to a dynamic in the same country.
 
-    Simulations are owned by the Simulation Entrypoint, so the v2 reference
-    deliberately has no cross-service foreign key.
+    Built like ``user_policies`` without its v1 reference: a dynamic holds a
+    report's model assumptions with no name, and a user's saved dynamic names
+    it. Deleted with the user; a dynamic that users have saved cannot be
+    deleted.
+    """
+
+    __tablename__ = "user_dynamics"
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "id",
+            "country_id",
+            name="uq_user_dynamics_id_country",
+        ),
+        sa.ForeignKeyConstraint(
+            ["dynamic_id", "country_id"],
+            ["dynamics.id", "dynamics.country_id"],
+            name="fk_user_dynamics_dynamic_country",
+            ondelete="RESTRICT",
+        ),
+        sa.Index(
+            "ix_user_dynamics_country_user_created_id",
+            "country_id",
+            "user_id",
+            "created_at",
+            "id",
+        ),
+        # Also serves the key's check when a dynamic is deleted.
+        sa.Index(
+            "ix_user_dynamics_country_dynamic",
+            "country_id",
+            "dynamic_id",
+        ),
+    )
+
+    user_id: UUID = Field(
+        foreign_key="users.id",
+        ondelete="CASCADE",
+        index=True,
+    )
+    dynamic_id: UUID
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, sa_type=sa.Text)
+
+    user: User = Relationship(back_populates="dynamic_associations")
+    dynamic: Dynamic = Relationship(back_populates="user_associations")
+
+
+class UserSimulationAssociation(TimestampedModel, table=True):
+    """A user's saved simulation, named by its v2 or v1 simulation or both.
+
+    ``simulation_id`` is a foreign key to ``simulations`` with ``RESTRICT``,
+    although the simulation service writes that table: the database refuses
+    a saved simulation that names a missing simulation, and a simulation a
+    saved one names can't be deleted.
     """
 
     __tablename__ = "user_simulation_associations"
@@ -184,10 +248,6 @@ class UserSimulationAssociation(TimestampedModel, table=True):
             "id",
             "country_id",
             name="uq_user_simulation_associations_id_country",
-        ),
-        sa.CheckConstraint(
-            "country_id IN ('us', 'uk')",
-            name="ck_user_simulation_associations_country",
         ),
         sa.CheckConstraint(
             "simulation_id IS NOT NULL OR legacy_simulation_id IS NOT NULL",
@@ -212,9 +272,18 @@ class UserSimulationAssociation(TimestampedModel, table=True):
         ondelete="CASCADE",
         index=True,
     )
-    simulation_id: UUID | None = Field(default=None, index=True)
+    simulation_id: UUID | None = Field(
+        default=None,
+        foreign_key="simulations.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
     legacy_simulation_id: int | None = Field(default=None, sa_type=sa.BigInteger)
-    country_id: str = Field(max_length=2)
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
     # Retired; see the module docstring.
@@ -225,11 +294,14 @@ class UserSimulationAssociation(TimestampedModel, table=True):
 
 
 class UserReportAssociation(TimestampedModel, table=True):
-    """A user's saved v1 report; ``report_id`` is a logical reference.
+    """A user's saved report, named by its v2 or v1 report or both.
 
-    ``legacy_report_id`` is the requested v1 report output identifier. The
-    optional ``user_policy_id`` links a v3 report to the same owner's saved
-    reform and is cleared when that reform is deleted.
+    ``report_id`` is a foreign key to ``reports`` with ``RESTRICT``, although
+    the simulation service writes that table: the database refuses a saved
+    report that names a missing report, and a report a saved one names can't
+    be deleted. ``legacy_report_id`` is the requested v1 report output
+    identifier. The optional ``user_policy_id`` links a v3 report to the same
+    owner's saved reform and is cleared when that reform is deleted.
     """
 
     __tablename__ = "user_report_associations"
@@ -238,10 +310,6 @@ class UserReportAssociation(TimestampedModel, table=True):
             "id",
             "country_id",
             name="uq_user_report_associations_id_country",
-        ),
-        sa.CheckConstraint(
-            "country_id IN ('us', 'uk')",
-            name="ck_user_report_associations_country",
         ),
         sa.CheckConstraint(
             "report_id IS NOT NULL OR legacy_report_id IS NOT NULL",
@@ -271,9 +339,18 @@ class UserReportAssociation(TimestampedModel, table=True):
         ondelete="CASCADE",
         index=True,
     )
-    report_id: UUID | None = Field(default=None, index=True)
+    report_id: UUID | None = Field(
+        default=None,
+        foreign_key="reports.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
     legacy_report_id: int | None = Field(default=None, sa_type=sa.BigInteger)
-    country_id: str = Field(max_length=2)
+    country_id: str = Field(
+        max_length=2,
+        foreign_key="countries.id",
+        ondelete="RESTRICT",
+    )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
     user_policy_id: UUID | None = Field(
@@ -304,3 +381,46 @@ class UserReportAssociation(TimestampedModel, table=True):
     label: str | None = Field(default=None, max_length=255)
 
     user: User = Relationship(back_populates="report_associations")
+
+
+# A user asks for a report run by creating the report or by running it again;
+# a system re-run is nobody's request.
+_USER_REQUEST_TRIGGERS_SQL = ", ".join(
+    f"'{trigger.value}'"
+    for trigger in (ReportRunTrigger.INITIAL, ReportRunTrigger.MANUAL)
+)
+
+
+class UserReportRunAssociation(IdentifiedModel, table=True):
+    """A user's request for a report run: the run they asked for, and when.
+
+    The Public API records one each time a user creates a report (``trigger``
+    ``initial``) or runs it again (``manual``), naming the run the simulation
+    service created or joined, so users who ask for the same report share its
+    run and each have a record of it, once per run. ``requested_at`` is when
+    the user asked, the time the user sees. Deleted with the user;
+    ``report_run_id`` is a foreign key to ``report_runs`` with ``RESTRICT``,
+    so a run a user asked for can't be deleted.
+    """
+
+    __tablename__ = "user_report_run_associations"
+    __table_args__ = (
+        sa.UniqueConstraint("user_id", "report_run_id"),
+        sa.CheckConstraint(
+            f"trigger IN ({_USER_REQUEST_TRIGGERS_SQL})",
+            name="ck_user_report_run_associations_trigger",
+        ),
+    )
+
+    user_id: UUID = Field(foreign_key="users.id", ondelete="CASCADE")
+    report_run_id: UUID = Field(
+        foreign_key="report_runs.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
+    requested_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    trigger: ReportRunTrigger = Field(
+        sa_type=enum_type(ReportRunTrigger, "v2_report_run_trigger"),
+    )
+
+    user: User = Relationship(back_populates="report_run_associations")

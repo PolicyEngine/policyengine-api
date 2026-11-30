@@ -52,6 +52,12 @@ therefore built in:
   re-import that runs without cpu-boost (and CPU-throttled at idle), recycling risks
   correlated zero-ready-worker windows; it needs its own qualification before adoption.
 - Candidate deploys set `--cpu-boost` to shorten the import (instance startup only).
+- `start.sh` also loads the gunicorn settings module `policyengine_api.gunicorn_config`
+  (`--config python:policyengine_api.gunicorn_config`). Its hooks, in
+  `policyengine_api/gunicorn_worker_exits.py`, make the master write an ERROR record
+  through policyengine-observability when a signal ends a worker unexpectedly, such as
+  the kernel's out-of-memory SIGKILL, so the daily telemetry error report sees worker
+  kills. See "Worker exits" in `docs/engineering/skills/observability.md`.
 
 ## Runtime shape and scaling (from the Stage 2 qualification)
 
@@ -70,14 +76,16 @@ Values measured and justified in
   gcloud inherits unspecified template fields (a mid-campaign CI deploy once shipped an
   inherited test concurrency), and `--concurrency default` resolves to the *platform*
   default (640), not the historical 80.
-- **`--startup-probe httpGet.path=/readiness-check` — pinned on every deploy.**
+- **`--startup-probe httpGet.path=/health` — pinned on every deploy.**
   Cloud Run's default is a *TCP* probe, which passes the instant gunicorn's master
   binds the port, long before a worker finishes importing (the import runs
   post-fork; `--preload` is deliberately unset). Cloud Run therefore treated a
   booting instance as "started" and routed live traffic onto it, where requests
   queued until the 300s timeout — the "no available instance" 500s and 504s seen on
-  scale-out bursts. Probing `/readiness-check` over HTTP makes Cloud Run withhold
-  traffic until the app can actually serve.
+  scale-out bursts. Probing `/health` over HTTP makes Cloud Run withhold
+  traffic until the app can actually serve. (The probe used `/readiness-check`
+  until that route and `/liveness-check` were removed; `/health` now has the
+  readiness behaviour.)
 
   **Sizing it is constrained by measured boot times.** Boot-to-ready across 48
   boots over 7 days (2026-07-14→21), measured from each instance's
@@ -115,14 +123,14 @@ Values measured and justified in
   **Startup warmup — why readiness depends on more than the import.** Building the
   tax-benefit systems at import does not compile the per-simulation machinery
   (parameter-tree materialisation, the formula graph). The **first** calculate on a
-  fresh worker paid that cost — measured at ~121s — and `/readiness-check` returned
+  fresh worker paid that cost — measured at ~121s — and the readiness check returned
   200 before it, so the probe (and health checks, and smoke tests) saw a "ready"
   instance whose first real request still took two minutes.
   `policyengine_api.warmup.run_startup_warmup` now runs a throwaway calculate per
   country (default US; override with `POLICYENGINE_API_WARMUP_COUNTRIES`, disable
   with `POLICYENGINE_API_STARTUP_WARMUP=0`) from `asgi.py` before the worker serves,
-  and `/readiness-check` returns 503 until it completes
-  (`policyengine_api.readiness`). Verified locally: after the warmup a cold
+  and `/health` returns 503 until it completes, or while the runtime
+  configuration is invalid (`policyengine_api.readiness`). Verified locally: after the warmup a cold
   test-payload calculate drops from ~121s to ~10s. This is the fix for the note that
   used to live here — deferring the build lazily relocated the cost onto the first
   request, where readiness lied; warming it at startup pays the cost off the request
@@ -208,11 +216,11 @@ Consequences to keep in mind:
 
 - An instance is "started" when its port is bound, before the application can
   answer. The HTTP startup probe prevents Cloud Run from routing requests to
-  that instance until `/readiness-check` succeeds.
-- **Cold-start and readiness measurements must be taken from `/readiness-check` turning
+  that instance until `/health` succeeds.
+- **Cold-start and readiness measurements must be taken from `/health` turning
   healthy**, not from instance start or port bind — the bind time is no longer meaningful.
 - Readiness in CI is governed by `.github/scripts/health_check.sh` polling
-  `/readiness-check` (defaults: 900s budget, 5s interval, 15s per-request `--max-time`;
+  `/health` (defaults: 900s budget, 5s interval, 15s per-request `--max-time`;
   all env-overridable).
 
 ## Automated revision promotion and rollback
@@ -259,6 +267,105 @@ not block a direct-Modal deployment. The legacy `SIMULATION_API_URL` secret is
 intentionally unsupported: its value is opaque, cannot be audited, and must
 not silently choose a deployment upstream.
 
+Each environment calls its own Simulation Entrypoint. The `staging` secret
+holds the stable URL of the `policyengine-simulation-entry-staging` Cloud Run
+service, which calls the staging Modal environment; the `production` secret
+holds `https://simulation.api.policyengine.org`, served by
+`policyengine-simulation-entry`. In each release, the staging and production
+model-version alignment jobs first run
+`.github/scripts/check_simulation_entrypoint_environment.sh`. It reads the
+`x-policyengine-simulation-revision` header from the selected URL's `/health`
+response and fails the release unless the revision belongs to that
+environment's service, so a release whose `staging` secret points at
+production, or the reverse, stops before it deploys. Staging's live simulation
+tests therefore run against the staging simulation service and staging Modal
+workers. The old gateway is one shared Modal app that reports no environment,
+so `old_gateway_direct` is not checked.
+
+## Auth0 tenants and tokens
+
+Four Auth0 tenants issue the tokens API v1 accepts or requests. Each
+environment signs users in through one tenant and gives PolicyEngine's servers
+their tokens from another (decisions 1.1 · 5 and 6.1 · 1). User sign-in stays
+on `policyengine` and `policyengine-dev`; it doesn't move to API v1's own
+tenants. The settings named
+below hold the live values. This section records them as of 2026-11-18,
+because the repository alone can't show which tenant issues what.
+
+| Tenant | Used by | What it issues | Issuer (`iss`) |
+| --- | --- | --- | --- |
+| `policyengine` | Production, and Simulation API tokens for both environments | Signed-in users' tokens for app v3; Management API tokens for API v1; Simulation API tokens; Household API tokens for partner clients and the developer portal, which API v1 doesn't accept | `https://auth.policyengine.org/` for user sign-in, `https://policyengine.uk.auth0.com/` for the rest |
+| `policyengine-dev` | Staging, app v3 previews and local development | Signed-in users' tokens, the staging test user's tokens, and Management API tokens for API v1 | `https://policyengine-dev.uk.auth0.com/` |
+| `policyengine-api` | Production | Client-credentials tokens for API v1's production server clients | `https://policyengine-api.uk.auth0.com/` |
+| `policyengine-api-staging` | Staging | Client-credentials tokens for API v1's staging server clients | `https://policyengine-api-staging.uk.auth0.com/` |
+
+A token's issuer is the address it was requested from, so `policyengine` has
+two: its custom domain and its own `*.auth0.com` domain. Only `policyengine`
+has a custom domain.
+
+### Tokens in each environment
+
+| Token | Requested by | Production tenant and audience | Staging tenant and audience | Settings |
+| --- | --- | --- | --- | --- |
+| Signed-in user, sent to API v1 | App v3; a PolicyEngine server may forward it in `PolicyEngine-User-Authorization` | `policyengine` through `auth.policyengine.org`, `https://api.policyengine.org/` | `policyengine-dev`, `https://staging-api.policyengine.org/` | `PUBLIC_API_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE` |
+| Server, sent to API v1 | PolicyEngine's servers | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE`, `PUBLIC_API_SERVER_CLIENT_IDS` |
+| CI server, sent to API v1 | Deployed-API test jobs in `push.yml` | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `CI_SERVER_AUTH0_*` |
+| CI test user, sent to API v1 | Staging live tests, by the password-realm grant on the `policyengine-staging-ci` connection | None | `policyengine-dev`, `https://staging-api.policyengine.org/` | `STAGING_AUTH0_TEST_*` |
+| Simulation API, sent by API v1 | API v1 | `policyengine`, `https://simulation-api.policyengine.org` | `policyengine`, `https://simulation-api.policyengine.org` | `GATEWAY_AUTH_*` |
+| Management API, to delete Auth0 users (`delete:users`) | API v1 | `policyengine`, `https://policyengine.uk.auth0.com/api/v2/` | None | `AUTH0_MANAGEMENT_*` |
+| Management API, to read users' profiles (`read:users`) | API v1 | `policyengine`, `https://policyengine.uk.auth0.com/api/v2/` | `policyengine-dev`, `https://policyengine-dev.uk.auth0.com/api/v2/` | `AUTH0_USER_PROFILES_*` |
+
+### How API v1 tells the tenants apart
+
+- API v1 verifies a bearer token with the signing keys, issuer and audience of
+  the issuer the token names, and refuses any other issuer.
+- From `PUBLIC_API_AUTH_ISSUER` it accepts signed-in users' tokens only. A
+  client-credentials token from that issuer is refused, even when its client
+  ID is in `PUBLIC_API_SERVER_CLIENT_IDS`.
+- From `PUBLIC_API_SERVER_AUTH_ISSUER` it accepts only client-credentials
+  tokens of clients in `PUBLIC_API_SERVER_CLIENT_IDS`.
+- Deploy validation requires the two issuers to differ.
+- Staging and production differ in both issuer and audience, so a token from
+  one environment is refused in the other.
+- `policyengine-api` and `policyengine-api-staging` refuse user access to their
+  API definitions (`deny_all`) and have no sign-in connections.
+- `policyengine` grants no client access to `https://api.policyengine.org/`, so
+  it issues no client-credentials token for API v1.
+
+Don't change `PUBLIC_API_AUTH_ISSUER` in an environment where users have signed
+in: accounts are keyed by issuer and subject, so every user would get a new,
+empty account (see "Settings" in
+[`stage-12a-user-login.md`](stage-12a-user-login.md#settings)).
+
+### Where the settings come from
+
+| Provider | Settings |
+| --- | --- |
+| GitHub `staging` and `production` environment variables | `PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_SERVER_CLIENT_IDS`, `CI_SERVER_AUTH0_DOMAIN`, `CI_SERVER_AUTH0_CLIENT_ID`, `CI_SERVER_AUTH0_AUDIENCE`, `AUTH0_USER_PROFILES_DOMAIN`, `AUTH0_USER_PROFILES_CLIENT_ID` |
+| GitHub `production` environment variables | `AUTH0_MANAGEMENT_DOMAIN`, `AUTH0_MANAGEMENT_CLIENT_ID` |
+| GitHub `staging` environment variables | `STAGING_AUTH0_TEST_DOMAIN`, `STAGING_AUTH0_TEST_AUDIENCE`, `STAGING_AUTH0_TEST_REALM` |
+| GitHub environment secrets | `CI_SERVER_AUTH0_CLIENT_SECRET`, and in `staging`, `STAGING_AUTH0_TEST_CLIENT_ID`, `STAGING_AUTH0_TEST_CLIENT_SECRET`, `STAGING_AUTH0_TEST_USERNAME`, `STAGING_AUTH0_TEST_PASSWORD` |
+| GitHub environment secrets naming Secret Manager versions | `AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE`, `AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE` |
+| GitHub organization secrets, shared by both environments | `GATEWAY_AUTH_ISSUER`, `GATEWAY_AUTH_AUDIENCE`, `GATEWAY_AUTH_CLIENT_ID`, and `GATEWAY_AUTH_CLIENT_SECRET_RESOURCE`, which names a Secret Manager version |
+
+To compare this section with what is deployed:
+
+```bash
+# The GitHub settings of one environment
+gh variable list --repo PolicyEngine/policyengine-api --env production
+
+# The issuers and audiences on the service's latest revision
+gcloud run services describe policyengine-api \
+  --project policyengine-api --region us-central1 --format=json \
+  | jq -r '.spec.template.spec.containers[0].env[]
+      | select(.name | test("^(PUBLIC_API_(AUTH_ISSUER|AUTH_AUDIENCE|SERVER_AUTH_ISSUER)|GATEWAY_AUTH_(ISSUER|AUDIENCE))$"))
+      | "\(.name)=\(.value)"'
+
+# The issuer a tenant publishes
+curl -s https://policyengine-api.uk.auth0.com/.well-known/openid-configuration \
+  | jq -r .issuer
+```
+
 ## IAM and bootstrap constraints
 
 - The GitHub deploy service account holds `roles/run.developer`: it can deploy to
@@ -299,7 +406,7 @@ gcloud run services get-iam-policy policyengine-api-staging \
   --project policyengine-api --region us-central1
 
 # Readiness
-curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/readiness-check"
+curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/health"
 ```
 
 ## Public load-balancer routing
@@ -313,7 +420,7 @@ complete URL map before and after any intended routing change because
 gcloud compute url-maps describe lb-api --project policyengine-api \
   --format='yaml(defaultService,defaultRouteAction,pathMatchers)'
 curl -s -o /dev/null -w '%{http_code}\n' \
-  https://api.policyengine.org/readiness-check
+  https://api.policyengine.org/health
 ```
 
 Application rollback restores the previously serving Cloud Run revision. It

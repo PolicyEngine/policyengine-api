@@ -27,8 +27,8 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
     """Project mapped report state onto the historical v1 response shape."""
     report_output = view.report_output
     result = {
-        column.name: getattr(report_output, column.name)
-        for column in ReportOutput.__table__.columns
+        attribute.key: getattr(report_output, attribute.key)
+        for attribute in ReportOutput.__mapper__.column_attrs
     }
     if view.response_id is not None:
         result["id"] = view.response_id
@@ -140,6 +140,9 @@ def create_report_output(country_id: str) -> Response:
 def get_report_output(country_id: str, report_id: int) -> Response:
     """Get a report output record by ID.
 
+    An ID stored under an outdated cache version serves the current report for
+    the same simulations and year, under the requested ID.
+
     The response result may include requested_at, started_at, and finished_at
     values projected from the selected report_output_runs row. Those fields are
     base report execution metadata, not user-specific user-report association
@@ -169,13 +172,34 @@ def get_report_output(country_id: str, report_id: int) -> Response:
     )
 
 
+def _require_report_update(report_id: object, status: object, output: object) -> None:
+    """Raise BadRequest for the first invalid field of a report update."""
+    if isinstance(report_id, bool) or not isinstance(report_id, int):
+        msg = "id must be an integer"
+        raise BadRequest(msg)
+
+    if status is not None and status not in [
+        "pending",
+        "running",
+        "complete",
+        "error",
+    ]:
+        msg = "status must be 'pending', 'running', 'complete', or 'error'"
+        raise BadRequest(msg)
+
+    if status == "complete" and output is None:
+        msg = "output is required when status is 'complete'"
+        raise BadRequest(msg)
+
+
 @report_output_bp.route("/<country_id>/report", methods=["PATCH"])
 @validate_country
 def update_report_output(country_id: str) -> Response:
     """Update a report output record with results or error.
 
-    A complete result under the current cache version is final: repeating it
-    answers 200 with the record unchanged, and changing it answers 409.
+    An ID stored under an outdated cache version updates the current report that
+    GET serves for that ID, and the response keeps the requested ID.
+    A complete result is final unless a server-started rerun is active.
 
     Args:
         country_id (str): The country ID.
@@ -192,6 +216,9 @@ def update_report_output(country_id: str) -> Response:
     if payload is None:
         msg = "Payload missing from request"
         raise BadRequest(msg)
+    if not isinstance(payload, dict):
+        msg = "Update payload must be a JSON object"
+        raise BadRequest(msg)
 
     # Extract optional fields
     status = payload.get("status")
@@ -200,24 +227,7 @@ def update_report_output(country_id: str) -> Response:
     error_message = payload.get("error_message")
     logger.debug("Updating report #%s for country %s", report_id, country_id)
 
-    if isinstance(report_id, bool) or not isinstance(report_id, int):
-        msg = "id must be an integer"
-        raise BadRequest(msg)
-
-    # Validate status if provided
-    if status is not None and status not in [
-        "pending",
-        "running",
-        "complete",
-        "error",
-    ]:
-        msg = "status must be 'pending', 'running', 'complete', or 'error'"
-        raise BadRequest(msg)
-
-    # Validate that complete status has output
-    if status == "complete" and output is None:
-        msg = "output is required when status is 'complete'"
-        raise BadRequest(msg)
+    _require_report_update(report_id, status, output)
 
     try:
         view = _require_updated_report_output(
@@ -247,11 +257,6 @@ def update_report_output(country_id: str) -> Response:
         msg = f"Report #{report_id} not found."
         raise NotFound(msg) from None
     except ReportOutputAlreadyCompleteError as error:
-        current_app.logger.warning(
-            "Refused to change complete report #%s for country %s",
-            report_id,
-            country_id,
-        )
         raise Conflict(str(error)) from None
     except HTTPException:
         # Let explicit client-error responses (BadRequest/NotFound/etc.) pass
