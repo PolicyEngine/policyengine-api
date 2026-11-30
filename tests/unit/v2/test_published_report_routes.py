@@ -9,6 +9,7 @@ credential, by its saved report's ID.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -26,6 +27,7 @@ from policyengine_api.services.v2.published_reports.types import (
     OutputBlock,
     PublicationRead,
     PublicationVersionRead,
+    PublishedImageSummary,
     PublishedReportRead,
     PublishedSavedReportRead,
 )
@@ -110,9 +112,12 @@ def _publication() -> PublicationRead:
         versions=(VERSION,),
         published_at=PUBLISHED_AT,
         updated_at=PUBLISHED_AT + timedelta(hours=1),
+        image=None,
     )
 
 
+IMAGE = PublishedImageSummary(media_type="image/png", sha256="a" * 64)
+EXPECTED_IMAGE = {"media_type": "image/png", "sha256": "a" * 64}
 EXPECTED_PUBLICATION = {
     "user_report_id": str(USER_REPORT_ID),
     "country_id": "us",
@@ -124,6 +129,7 @@ EXPECTED_PUBLICATION = {
     "versions": [EXPECTED_VERSION],
     "published_at": "2026-11-28T09:00:00Z",
     "updated_at": "2026-11-28T10:00:00Z",
+    "image": None,
 }
 
 
@@ -151,6 +157,7 @@ def _published_report() -> PublishedReportRead:
         report=report_read(
             label="Expanded child tax credit", run=report_run_read(id=RUN_ID)
         ),
+        image=IMAGE,
     )
 
 
@@ -486,6 +493,7 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
                 "published_at": "2026-11-28T09:00:00Z",
                 "updated_at": "2026-11-28T10:00:00Z",
                 "report": _report_as_its_route_answers(published),
+                "image": EXPECTED_IMAGE,
             }
         },
     }
@@ -625,3 +633,13 @@ def test_openapi_shows_no_edit_field_as_nullable() -> None:
         alternatives = field.get("anyOf", [field])
         assert {"type": "null"} not in alternatives, name
     assert schemas["PublicationPatchRequest"]["minProperties"] == 1
+
+
+def test_the_owner_read_names_the_card_image() -> None:
+    publications = RecordingService(replace(_publication(), image=IMAGE))
+    client, _publications, _user_types = _client(publications)
+
+    response = client.get(f"{PUBLICATION_PATH}?country_id=us")
+
+    assert response.status_code == 200
+    assert response.json()["result"]["item"]["image"] == EXPECTED_IMAGE

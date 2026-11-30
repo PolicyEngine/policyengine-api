@@ -43,6 +43,8 @@ from policyengine_api.services.v2.published_reports.types import (
     PublicationCreateInput,
     PublicationUpdateInput,
     PublicationVersionInput,
+    PublishedImageSummary,
+    PublishedImageUpload,
 )
 from policyengine_api.services.v2.stored_reports.database_session import (
     StoredReportDatabaseSession,
@@ -756,3 +758,73 @@ def test_a_card_image_needs_a_published_page(
             sha256=hashlib.sha256(PNG_BYTES).hexdigest(),
             data=PNG_BYTES,
         )
+
+
+def test_an_author_uploads_replaces_and_removes_the_card_image(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    jpeg_bytes = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+    uploaded = service.put_publication_image(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
+    )
+    replaced = service.put_publication_image(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        image=PublishedImageUpload(declared_media_type="image/jpeg", data=jpeg_bytes),
+    )
+    stored = service.get_published_report_image(
+        country_id="us", user_report_id=user_report_id
+    )
+    page = service.get_published_report(country_id="us", user_report_id=user_report_id)
+    owner_read = service.get_publication(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+    service.remove_publication_image(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+
+    assert uploaded.sha256 == hashlib.sha256(PNG_BYTES).hexdigest()
+    assert (replaced.media_type, replaced.size_bytes) == ("image/jpeg", len(jpeg_bytes))
+    assert (stored.media_type, stored.data) == ("image/jpeg", jpeg_bytes)
+    expected = PublishedImageSummary(
+        media_type="image/jpeg", sha256=hashlib.sha256(jpeg_bytes).hexdigest()
+    )
+    assert page.image == expected
+    assert owner_read.image == expected
+    assert owner_read.updated_at == replaced.updated_at
+    assert _card_image_count(owner_sessions, user_report_id) == 0
+    assert _row_counts(owner_sessions, user_report_id) == (1, 1)
+
+
+def test_card_image_writes_lock_the_page(
+    runtime_sessions: sessionmaker[Session], published: dict[str, Any]
+) -> None:
+    """An upload and a removal lock the page, so neither runs on a withdrawn page."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+
+    with recorded_statements(runtime_sessions) as upload_statements:
+        service.put_publication_image(
+            principal=principal,
+            country_id="us",
+            user_report_id=user_report_id,
+            image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
+        )
+    with recorded_statements(runtime_sessions) as removal_statements:
+        service.remove_publication_image(
+            principal=principal, country_id="us", user_report_id=user_report_id
+        )
+
+    assert _locks(upload_statements, "published_reports")
+    assert _locks(removal_statements, "published_reports")
