@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -18,6 +19,9 @@ from policyengine_api.data.v2.catalog.catalog_selection_validation import (
 )
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
+from policyengine_api.fastapi_routes.v2.policies.request_models import (
+    MAXIMUM_POLICY_REQUEST_BYTES,
+)
 from policyengine_api.migration_flags import (
     RouteImplementation,
     RouteImplementationSettings,
@@ -35,6 +39,7 @@ from policyengine_api.services.v2.policies.validators import (
     PolicyNotFoundError,
     PolicySetsDynamicParametersError,
 )
+from tests.unit.v2.parameter_value_request_items import dated_value_items
 
 POLICY_ID = UUID("00000000-0000-0000-0000-000000000010")
 MODEL_ID = UUID("00000000-0000-0000-0000-000000000020")
@@ -231,18 +236,11 @@ def test_create_rejects_unknown_duplicate_and_oversized_input_before_service() -
         "/v2/policies?country_id=us&country_id=uk",
         json=_body(),
     )
+    # One value more than a policy may hold, in a body under 1 MiB: the count
+    # refuses it (422), not the request-size check (413).
     excessive_values = client.post(
         "/v2/policies?country_id=us",
-        json=_body(
-            parameter_values=[
-                {
-                    "parameter_id": str(uuid4()),
-                    "value": index,
-                    "start_date": "2026-01-01T00:00:00Z",
-                }
-                for index in range(1_001)
-            ]
-        ),
+        json=_body(parameter_values=dated_value_items(5_001)),
     )
     oversized = client.post(
         "/v2/policies?country_id=us",
@@ -260,6 +258,24 @@ def test_create_rejects_unknown_duplicate_and_oversized_input_before_service() -
     assert oversized.status_code == 413
     assert oversized.json()["status"] == "error"
     assert service.calls == []
+
+
+def test_create_accepts_as_many_values_as_a_policy_may_hold_under_1_mib() -> None:
+    service = FakePolicyService()
+    client, _flask_calls = _client(service)
+    content = json.dumps(_body(parameter_values=dated_value_items(5_000))).encode()
+
+    created = client.post(
+        "/v2/policies?country_id=us",
+        content=content,
+        headers={"content-type": "application/json"},
+    )
+
+    assert len(content) < MAXIMUM_POLICY_REQUEST_BYTES
+    assert created.status_code == 201
+    [(operation, command)] = service.calls
+    assert operation == "create_policy"
+    assert len(command.parameter_values) == 5_000
 
 
 def test_detail_is_country_scoped_and_returns_typed_not_found() -> None:
@@ -466,7 +482,7 @@ def test_openapi_publishes_request_query_response_and_error_contracts() -> None:
     request_schema = schema["components"]["schemas"][request_ref.rsplit("/", 1)[-1]]
     assert request_schema["additionalProperties"] is False
     parameter_values = request_schema["properties"]["parameter_values"]
-    assert parameter_values["maxItems"] == 1000
+    assert parameter_values["maxItems"] == 5_000
     item_schema = schema["components"]["schemas"]["PolicyItem"]
     assert set(item_schema["required"]) == {
         "id",
