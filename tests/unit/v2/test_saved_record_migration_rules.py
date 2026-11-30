@@ -629,3 +629,44 @@ def test_the_comparison_document_lists_each_report_s_two_results() -> None:
             }
         ],
     }
+
+
+# A run of some kinds only (--kind).
+
+
+def test_the_check_covers_only_the_kinds_the_run_took() -> None:
+    check = closing_check(
+        {
+            SavedRecordKind.SAVED_REFORM: {FIRST_ROW},
+            SavedRecordKind.SAVED_HOUSEHOLD: set(),
+        },
+        [_result(FIRST_ROW, RowOutcome.MIGRATED)],
+    )
+
+    assert [remaining.kind for remaining in check.remaining] == [
+        SavedRecordKind.SAVED_REFORM,
+        SavedRecordKind.SAVED_HOUSEHOLD,
+    ]
+    assert check.passed
+
+
+def test_the_document_names_its_kinds_and_says_the_comparison_wasnt_run() -> None:
+    kinds = (SavedRecordKind.SAVED_REFORM, SavedRecordKind.SAVED_HOUSEHOLD)
+    run = MigrationRun(
+        options=MigrationOptions(apply=True, kinds=kinds),
+        policyengine_version="6.20.0",
+        results=(),
+        closing_check=closing_check({kind: set() for kind in kinds}, ()),
+    )
+
+    document = migration_document(run)
+
+    assert document["kinds"] == ["saved_reform", "saved_household"]
+    assert list(document["counts"]) == ["saved_reform", "saved_household"]
+    assert list(document["closing_check"]["remaining"]) == [
+        "saved_reform",
+        "saved_household",
+    ]
+    assert document["sample_comparison"] == (
+        "not run: run the command with --compare-sample N for it"
+    )

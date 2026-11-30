@@ -139,6 +139,25 @@ def test_both_countries_are_migrated_unless_one_is_named() -> None:
     assert factory.migrator.options[0].country_ids == ("uk", "us")
 
 
+def test_kinds_named_are_migrated_in_the_order_rows_are_taken() -> None:
+    factory = RecordingFactory(FakeMigrator())
+
+    _run(["--kind", "saved_household", "--kind", "saved_reform"], factory)
+
+    assert factory.migrator.options[0].kinds == (
+        SavedRecordKind.SAVED_REFORM,
+        SavedRecordKind.SAVED_HOUSEHOLD,
+    )
+
+
+def test_every_kind_is_migrated_unless_one_is_named() -> None:
+    factory = RecordingFactory(FakeMigrator())
+
+    _run([], factory)
+
+    assert factory.migrator.options[0].kinds == tuple(SavedRecordKind)
+
+
 def test_rows_left_behind_make_the_command_exit_1(capsys) -> None:
     factory = RecordingFactory(FakeMigrator(remaining={SAVED_ROW}))
 
@@ -156,6 +175,7 @@ def test_rows_left_behind_make_the_command_exit_1(capsys) -> None:
         ["--limit", "many"],
         ["--country", "ca"],
         ["--user-id", "not-a-uuid"],
+        ["--kind", "saved_policy"],
         ["--apply"],
     ],
 )
@@ -190,6 +210,7 @@ def test_a_sample_comparison_reads_only_and_migrates_nothing(capsys) -> None:
         ["--compare-sample", "5", "--drop-missing-parameters"],
         ["--compare-sample", "5", "--limit", "3"],
         ["--compare-sample", "5", "--user-id", str(FIRST_USER)],
+        ["--compare-sample", "5", "--kind", "saved_report"],
     ],
 )
 def test_a_sample_comparison_takes_no_migration_flag(arguments) -> None:

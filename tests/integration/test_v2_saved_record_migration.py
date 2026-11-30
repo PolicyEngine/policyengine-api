@@ -975,6 +975,42 @@ def test_the_limit_leaves_rows_the_closing_check_counts(
     assert not run.closing_check.passed
 
 
+def test_a_run_of_some_kinds_leaves_the_others_alone(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    saved_reform = _save(
+        v2_owner_sessions,
+        UserPolicy,
+        user_id=stored_rows.first_user,
+        legacy_policy_id=CTC_REFORM,
+    )
+    saved_report = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=ECONOMY_REPORT,
+    )
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    run = _migrate(
+        service,
+        stored_rows,
+        kinds=(SavedRecordKind.SAVED_REFORM, SavedRecordKind.SAVED_HOUSEHOLD),
+    )
+
+    assert [result.row_id for result in run.results] == [saved_reform]
+    assert (
+        _row(v2_owner_sessions, UserReportAssociation, saved_report).report_id is None
+    )
+    assert simulation_service.definitions == []
+    assert [item.kind for item in run.closing_check.remaining] == [
+        SavedRecordKind.SAVED_REFORM,
+        SavedRecordKind.SAVED_HOUSEHOLD,
+    ]
+    assert run.closing_check.passed
+
+
 # The sample comparison of migrated reports' results with API v1's.
 
 RUN_VERSIONS = {"country_package_version": "2.2.2", "policyengine_version": "6.20.0"}
