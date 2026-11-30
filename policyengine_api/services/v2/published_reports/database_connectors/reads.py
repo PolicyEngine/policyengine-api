@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlmodel import Session, col
 
 from policyengine_api.data.v2.models import (
@@ -15,6 +15,9 @@ from policyengine_api.data.v2.models import (
     Report,
     ReportRun,
     UserReportAssociation,
+)
+from policyengine_api.services.v2.published_reports.types import (
+    PublishedReportCardRow,
 )
 
 if TYPE_CHECKING:
@@ -185,3 +188,70 @@ def read_published_image_row(
             col(UserReportAssociation.country_id) == country_id,
         )
     )
+
+
+def read_published_report_card_rows(
+    session: Session, *, country_id: str, offset: int, limit: int
+) -> list[PublishedReportCardRow]:
+    """Return a page of the country's published reports as listing cards.
+
+    The newest report data comes first: each page's newest version's
+    ``created_at``, then its ID, so pages with the same date keep one order.
+    Each card's columns are read, never a page's content or its image's
+    bytes. ``limit`` cards at most.
+    """
+    newest_versions = (
+        select(
+            col(PublishedReportVersion.user_report_id).label("user_report_id"),
+            func.max(col(PublishedReportVersion.created_at)).label(
+                "report_data_last_modified"
+            ),
+        )
+        .group_by(col(PublishedReportVersion.user_report_id))
+        .subquery()
+    )
+    rows = session.execute(
+        select(
+            col(PublishedReport.user_report_id),
+            col(UserReportAssociation.name),
+            col(PublishedReport.summary),
+            col(PublishedReport.author_ids),
+            col(PublishedReport.tags),
+            newest_versions.c.report_data_last_modified,
+            col(PublishedReportImage.media_type),
+            col(PublishedReportImage.sha256),
+        )
+        .join(
+            UserReportAssociation,
+            col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
+        )
+        .join(
+            newest_versions,
+            newest_versions.c.user_report_id == col(PublishedReport.user_report_id),
+        )
+        .outerjoin(
+            PublishedReportImage,
+            col(PublishedReportImage.user_report_id)
+            == col(PublishedReport.user_report_id),
+        )
+        .where(col(UserReportAssociation.country_id) == country_id)
+        .order_by(
+            newest_versions.c.report_data_last_modified.desc(),
+            col(PublishedReport.user_report_id).desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return [
+        PublishedReportCardRow(
+            user_report_id=row[0],
+            title=row[1],
+            summary=row[2],
+            author_ids=list(row[3]),
+            tags=list(row[4]),
+            report_data_last_modified=row[5],
+            image_media_type=row[6],
+            image_sha256=row[7],
+        )
+        for row in rows
+    ]

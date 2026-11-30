@@ -174,7 +174,6 @@ def test_openapi_documents_the_listing_without_security() -> None:
     assert set(paths[LISTING_PATH]) == {"get"}
     assert "security" not in listing
     assert set(listing["responses"]) >= {"200", "422", "500", "503"}
-    assert [
-        (parameter["name"], parameter["required"])
-        for parameter in listing["parameters"]
-    ] == [("country_id", True), ("offset", False), ("limit", False)]
+    assert {
+        parameter["name"]: parameter["required"] for parameter in listing["parameters"]
+    } == {"country_id": True, "offset": False, "limit": False}

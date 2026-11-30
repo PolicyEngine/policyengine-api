@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.published_reports.types import (
         PublicationRead,
         PublishedImageRead,
+        PublishedReportPage,
         PublishedReportRead,
     )
 
@@ -199,6 +200,53 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
         )
 
 
+class PublishedReportCardItem(StrictPublishedReportAPIModel):
+    """A published report as the research page's listing shows it, as a card.
+
+    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
+    report's name. ``report_data_last_modified`` is when the page last moved
+    to a newer run; an edit of its text or card image doesn't change it.
+    ``image`` names the card image (``GET /v2/published-reports/{id}/image``),
+    or is null when the page has none.
+    """
+
+    id: UUID
+    country_id: CountryId
+    title: str | None
+    summary: str
+    author_ids: list[str]
+    tags: list[str]
+    report_data_last_modified: datetime
+    image: PublishedImageItem | None
+
+
+class PublishedReportPageResult(StrictPublishedReportAPIModel):
+    """One page of a country's published reports, newest report data first.
+
+    ``offset`` and ``limit`` echo the request; when ``has_more`` is true, ask
+    for the next page with ``offset + limit``.
+    """
+
+    items: list[PublishedReportCardItem]
+    offset: int
+    limit: int
+    has_more: bool
+
+    @classmethod
+    def from_page(cls, page: PublishedReportPage) -> PublishedReportPageResult:
+        """Build the response page from the service's page."""
+        return cls.model_validate(
+            {
+                "items": [
+                    PublishedReportCardItem.model_validate(card) for card in page.items
+                ],
+                "offset": page.offset,
+                "limit": page.limit,
+                "has_more": page.has_more,
+            }
+        )
+
+
 ResultT = TypeVar("ResultT")
 
 
@@ -244,3 +292,9 @@ class PublicationImageDetailResponse(
     PublishedReportSuccessResponse[PublicationImageDetailResult]
 ):
     """Success response holding the stored card image."""
+
+
+class PublishedReportPageResponse(
+    PublishedReportSuccessResponse[PublishedReportPageResult]
+):
+    """Success response holding a page of published reports as cards."""

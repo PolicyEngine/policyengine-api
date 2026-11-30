@@ -18,6 +18,8 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedImageFile,
     PublishedImageRead,
     PublishedImageSummary,
+    PublishedReportCardRead,
+    PublishedReportPage,
     PublishedReportRead,
     PublishedRun,
     PublishedSavedReportRead,
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.published_reports.types import (
         PublicationFields,
         PublicationUpdateInput,
+        PublishedReportCardRow,
         ShownVersions,
     )
     from policyengine_api.services.v2.stored_reports.types import (
@@ -214,4 +217,39 @@ def published_report_read(
         updated_at=page.updated_at,
         report=replace(report, label=title, description=None),
         image=page.image,
+    )
+
+
+def published_report_page(
+    rows: Sequence[PublishedReportCardRow],
+    *,
+    country_id: str,
+    offset: int,
+    limit: int,
+) -> PublishedReportPage:
+    """Return a page of listing cards from up to ``limit + 1`` rows.
+
+    A row beyond ``limit`` says that more follow; it isn't a card.
+    """
+    return PublishedReportPage(
+        items=tuple(
+            PublishedReportCardRead(
+                id=row.user_report_id,
+                country_id=country_id,
+                title=row.title,
+                summary=row.summary,
+                author_ids=row.author_ids,
+                tags=row.tags,
+                report_data_last_modified=_aware(row.report_data_last_modified),
+                image=published_image_summary(
+                    None
+                    if row.image_media_type is None or row.image_sha256 is None
+                    else (row.image_media_type, row.image_sha256)
+                ),
+            )
+            for row in rows[:limit]
+        ),
+        offset=offset,
+        limit=limit,
+        has_more=len(rows) > limit,
     )

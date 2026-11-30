@@ -61,6 +61,7 @@ from policyengine_api.services.v2.published_reports.transformations import (
     published_image_file,
     published_image_read,
     published_image_summary,
+    published_report_page,
     published_report_read,
     published_run,
     published_saved_report_read,
@@ -121,6 +122,7 @@ if TYPE_CHECKING:
         PublishedImageRead,
         PublishedImageSummary,
         PublishedImageUpload,
+        PublishedReportPage,
         PublishedReportRead,
         PublishedReportReader,
         PublishedRun,
@@ -550,6 +552,24 @@ class V2PublishedReportService:
                 ),
             )
             update_publication(session, publication, values={}, updated_at=utc_now())
+
+    def list_published_reports(
+        self, *, country_id: str, offset: int, limit: int
+    ) -> PublishedReportPage:
+        """Return a page of the country's published reports as listing cards.
+
+        Anyone reads it, with no credential: newest report data first, each
+        card's title, summary, authors, tags, report data date and card
+        image, and nothing of the owner's. Raise PublishedReportStorageError
+        when the database can't be read.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            rows = publication_reads.read_published_report_card_rows(
+                session, country_id=country_id, offset=offset, limit=limit + 1
+            )
+        return published_report_page(
+            rows, country_id=country_id, offset=offset, limit=limit
+        )
 
     def get_published_report_image(
         self, *, country_id: str, user_report_id: UUID

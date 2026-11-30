@@ -52,6 +52,7 @@ if TYPE_CHECKING:
         PublishedImageFile,
         PublishedImageRead,
         PublishedImageUpload,
+        PublishedReportPage,
         PublishedReportRead,
     )
     from policyengine_api.services.v2.simulation_service.types import (
@@ -424,6 +425,12 @@ class V2PublishedReportResourceService(Protocol):
         self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
     ) -> None:
         """Delete the card image of the principal's published report."""
+        ...
+
+    def list_published_reports(
+        self, *, country_id: str, offset: int, limit: int
+    ) -> PublishedReportPage:
+        """Return a page of the country's published reports as listing cards."""
         ...
 
     def get_published_report_image(

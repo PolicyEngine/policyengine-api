@@ -374,6 +374,60 @@ class PublishedReportRead:
     image: PublishedImageSummary | None
 
 
+@dataclass(frozen=True)
+class PublishedReportCardRow:
+    """A published report's listing card as the database holds it.
+
+    ``title`` is the saved report's name, ``report_data_last_modified`` the
+    newest version's ``created_at``, and ``image_media_type`` and
+    ``image_sha256`` the card image's, both None without one.
+    """
+
+    user_report_id: UUID
+    title: str | None
+    summary: str
+    author_ids: list[str]
+    tags: list[str]
+    report_data_last_modified: datetime
+    image_media_type: str | None
+    image_sha256: str | None
+
+
+@dataclass(frozen=True)
+class PublishedReportCardRead:
+    """A published report as the research page's listing shows it, as a card.
+
+    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
+    report's name. ``report_data_last_modified`` is when the page last moved
+    to a newer run, its newest version's ``created_at``: an edit of the
+    page's text or card image doesn't change it. ``image`` names the card
+    image, or is None when the page has none. Nothing of the owner's is in
+    it.
+    """
+
+    id: UUID
+    country_id: str
+    title: str | None
+    summary: str
+    author_ids: list[str]
+    tags: list[str]
+    report_data_last_modified: datetime
+    image: PublishedImageSummary | None
+
+
+@dataclass(frozen=True)
+class PublishedReportPage:
+    """One page of a country's listing, newest report data first.
+
+    ``has_more`` says whether more cards follow.
+    """
+
+    items: tuple[PublishedReportCardRead, ...]
+    offset: int
+    limit: int
+    has_more: bool
+
+
 class PublishedReportReader(Protocol):
     """Read a report with one of its runs, as ``GET /v2/reports/{id}`` does."""
 
