@@ -1,3 +1,14 @@
+## [5.62.0] - 2026-11-30
+
+### Added
+
+- Anyone can list a country's published reports as the research page's cards at `GET /v2/published-reports` (title, summary, authors, tags, `report_data_last_modified` and the card image); authors and admins can upload and remove a published report's card image (`PUT` and `DELETE /v2/user-reports/{id}/publication/image`; PNG, JPEG or WebP, at most 1 MiB), which anyone reads at `GET /v2/published-reports/{id}/image`.
+
+### Changed
+
+- API v2 policies and dynamics now hold up to 5,000 dated values, up from 1,000, so the dual-write copy and the migration accept the largest real v1 policy (2,638 values).
+
+
 ## [5.61.0] - 2026-11-30
 
 ### Added
