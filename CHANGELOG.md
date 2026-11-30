@@ -1,3 +1,10 @@
+## [5.60.0] - 2026-11-30
+
+### Added
+
+- Authors and admins can publish one of their saved reports as a public, read-only page (`POST /v2/user-reports/{id}/publication`), edit it, move it to a newer succeeded run as a new version, and withdraw it; anyone reads a published report, with no credential, at `GET /v2/published-reports/{id}`.
+
+
 ## [5.59.1] - 2026-11-27
 
 ### Changed
