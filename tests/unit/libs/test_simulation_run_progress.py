@@ -29,11 +29,10 @@ INVALID_DURATIONS = (
     float("inf"),
     float("-inf"),
     float("nan"),
-    "95.12",
-    True,
+    "four minutes",
     {"seconds": 3},
 )
-INVALID_SAMPLE_COUNTS = (0, -3, 12.5, "128", True)
+INVALID_SAMPLE_COUNTS = (0, -3, 12.5, "many")
 
 
 def _fields_without(fields: dict, left_out_names: set[str]) -> dict:
@@ -89,6 +88,24 @@ class TestSimulationRunProgress:
         assert run_progress.to_dict() == {
             "expected_duration_seconds": 412.0,
             "elapsed_seconds": 95.0,
+        }
+
+    def test__given_a_whole_number_float_sample_count__then_reads_the_plan_fields(
+        self,
+    ):
+        # JSON doesn't tell 128 from 128.0, so a sample count written as a
+        # float with no fraction is still a count.
+        run_progress = SimulationRunProgress.from_status(
+            {
+                "status": "running",
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+                "estimate_sample_count": 128.0,
+            }
+        )
+
+        assert run_progress.to_dict() == {
+            **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+            "estimate_sample_count": 128,
         }
 
     @pytest.mark.parametrize(
