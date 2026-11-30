@@ -11,7 +11,7 @@ import re
 from policyengine_api.constants import REPO
 from tests.unit.v2.test_alembic_v2_revisions import (
     INLINE_HOUSEHOLD_JOBS_REVISION,
-    PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
+    PUBLISHED_REPORTS_REVISION,
 )
 
 # A table, column or constraint name as an operation's argument, through
@@ -45,7 +45,7 @@ def test_inline_household_jobs_revision_is_generated_with_no_corrections() -> No
         "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
         f"--rev-id {INLINE_HOUSEHOLD_JOBS_REVISION}"
     ) in revision
-    parent = PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
+    parent = PUBLISHED_REPORTS_REVISION
     assert re.search(
         rf"""down_revision: Union\[str, None\] = ["']{parent}["']""", revision
     )

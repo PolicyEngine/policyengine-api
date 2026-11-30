@@ -1,6 +1,6 @@
 """Check the inline household jobs revision against disposable Postgres.
 
-Revision b2d498bf5fa3, on the parameter values revision 1c651058fac5, lets a
+Revision b2d498bf5fa3, on the published reports revision 8c867f67f87f, lets a
 ``household_jobs`` row hold a calculation of a household that isn't stored,
 as a ``/calculate`` caller's calculation is: ``household_id`` becomes
 nullable, and the row keeps the situation and the parameter values it was
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
     from tests.integration.conftest import ManagedV2Roles
 
-PARAMETER_VALUES_REVISION = "1c651058fac5"
+PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
 INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
 ONE_HOUSEHOLD_SOURCE_CHECK = "ck_household_jobs_one_household_source"
 SITUATION_OBJECT_CHECK = "ck_household_jobs_household_situation_object"
@@ -210,14 +210,14 @@ def test_the_revision_changes_only_household_jobs(
     The downgrade gives back exactly the parent's schema.
     """
     config = alembic_v2_config()
-    command.downgrade(config, PARAMETER_VALUES_REVISION)
+    command.downgrade(config, PUBLISHED_REPORTS_REVISION)
     parent_shape = _schema_shape(sessions)
 
     command.upgrade(config, INLINE_HOUSEHOLD_JOBS_REVISION)
 
     assert _schema_shape(sessions) == _expected_after_the_revision(parent_shape)
 
-    command.downgrade(config, PARAMETER_VALUES_REVISION)
+    command.downgrade(config, PUBLISHED_REPORTS_REVISION)
 
     assert _schema_shape(sessions) == parent_shape
 
@@ -442,7 +442,7 @@ def test_the_downgrade_refuses_while_a_job_has_no_household_id(
         session.commit()
     try:
         with pytest.raises(IntegrityError, match="household_id"):
-            command.downgrade(config, PARAMETER_VALUES_REVISION)
+            command.downgrade(config, PUBLISHED_REPORTS_REVISION)
 
         assert current_revision(sessions) == INLINE_HOUSEHOLD_JOBS_REVISION
         with sessions() as session:
@@ -458,6 +458,6 @@ def test_the_downgrade_refuses_while_a_job_has_no_household_id(
             delete_public_api_rows(session, rows)
             session.commit()
 
-    command.downgrade(config, PARAMETER_VALUES_REVISION)
+    command.downgrade(config, PUBLISHED_REPORTS_REVISION)
 
-    assert current_revision(sessions) == PARAMETER_VALUES_REVISION
+    assert current_revision(sessions) == PUBLISHED_REPORTS_REVISION
