@@ -28,6 +28,7 @@ from pydantic import (
 
 from policyengine_api.data.v2.models.published_reports import (
     MAXIMUM_PUBLISHED_SUMMARY_LENGTH,
+    PublishedImageMediaType,
 )
 from policyengine_api.query_parameters import ResourceId
 
@@ -254,11 +255,67 @@ class PublicationVersionRead:
 
 
 @dataclass(frozen=True)
+class PublishedImageUpload:
+    """A card image as its author sends it: the declared media type and the bytes.
+
+    ``declared_media_type`` is the request's ``Content-Type``, None when it
+    sent none; the bytes decide the image's type, and it must agree.
+    """
+
+    declared_media_type: str | None
+    data: bytes
+
+
+@dataclass(frozen=True)
+class PublishedImageSummaryRow:
+    """A card image's type and SHA-256 as the database holds them, without its bytes."""
+
+    media_type: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class PublishedImageSummary:
+    """A published report's card image as its reads name it: its type and SHA-256.
+
+    ``sha256`` is the SHA-256 of the image's bytes in lower-case hexadecimal,
+    the image's ETag.
+    """
+
+    media_type: PublishedImageMediaType
+    sha256: str
+
+
+@dataclass(frozen=True)
+class PublishedImageRead:
+    """A published report's card image as its author stored it.
+
+    ``size_bytes`` is the image's size, and ``updated_at`` when it was
+    stored, which is also when its page last changed.
+    """
+
+    media_type: PublishedImageMediaType
+    sha256: str
+    size_bytes: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class PublishedImageFile:
+    """A published report's card image as anyone reads it, with its bytes."""
+
+    media_type: PublishedImageMediaType
+    sha256: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class PublicationRead:
     """A published report as its owner reads it, with every version, newest first.
 
     ``published_at`` is when it was first published, and ``updated_at`` when
-    any of it last changed.
+    any of it last changed, its card image included. ``image`` names the
+    card image, or is None when the page has none.
     """
 
     user_report_id: UUID
@@ -271,6 +328,7 @@ class PublicationRead:
     versions: tuple[PublicationVersionRead, ...]
     published_at: datetime
     updated_at: datetime
+    image: PublishedImageSummary | None
 
 
 @dataclass(frozen=True)
@@ -305,6 +363,7 @@ class PublishedReportRead:
     the report with that version's run, labelled with the title.
     ``versions`` lists the versions a reader may open, newest first: every
     version while the author shows past versions, else only the newest.
+    ``image`` names the page's card image, or is None when it has none.
     """
 
     id: UUID
@@ -321,6 +380,61 @@ class PublishedReportRead:
     published_at: datetime
     updated_at: datetime
     report: StoredReportRead
+    image: PublishedImageSummary | None
+
+
+@dataclass(frozen=True)
+class PublishedReportCardRow:
+    """A published report's listing card as the database holds it.
+
+    ``title`` is the saved report's name, ``report_data_last_modified`` the
+    newest version's ``created_at``, and ``image_media_type`` and
+    ``image_sha256`` the card image's, both None without one.
+    """
+
+    user_report_id: UUID
+    title: str | None
+    summary: str
+    author_ids: list[str]
+    tags: list[str]
+    report_data_last_modified: datetime
+    image_media_type: str | None
+    image_sha256: str | None
+
+
+@dataclass(frozen=True)
+class PublishedReportCardRead:
+    """A published report as the research page's listing shows it, as a card.
+
+    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
+    report's name. ``report_data_last_modified`` is when the page last moved
+    to a newer run, its newest version's ``created_at``: an edit of the
+    page's text or card image doesn't change it. ``image`` names the card
+    image, or is None when the page has none. Nothing of the owner's is in
+    it.
+    """
+
+    id: UUID
+    country_id: str
+    title: str | None
+    summary: str
+    author_ids: list[str]
+    tags: list[str]
+    report_data_last_modified: datetime
+    image: PublishedImageSummary | None
+
+
+@dataclass(frozen=True)
+class PublishedReportPage:
+    """One page of a country's listing, newest report data first.
+
+    ``has_more`` says whether more cards follow.
+    """
+
+    items: tuple[PublishedReportCardRead, ...]
+    offset: int
+    limit: int
+    has_more: bool
 
 
 class PublishedReportReader(Protocol):

@@ -30,7 +30,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import HouseholdJob, Policy
-from tests.fixtures.database_sessions import act_as, schema_inspector
+from policyengine_api.data.v2.privileges import declared_privileges
+from tests.fixtures.database_sessions import (
+    act_as,
+    grant_declared_v2_privileges,
+    schema_inspector,
+)
 from tests.fixtures.integration.alembic_v2 import alembic_v2_config
 from tests.integration.alembic_version_rows import current_revision
 from tests.integration.simulation_rows import (
@@ -142,13 +147,24 @@ def _expected_after_the_revision(
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
+    managed_v2_roles: ManagedV2Roles,
+    disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
-    """Yield the owner's Session factories, leaving the database at the API v2 head."""
+    """Yield the owner's Session factories, leaving the database at the API v2 head.
+
+    A downgrade below a later revision drops what that revision created, and
+    the upgrade back creates it afresh, without the roles' grants, so they
+    are granted again.
+    """
     command.upgrade(alembic_v2_config(), "head")
     try:
         yield v2_owner_sessions
     finally:
         command.upgrade(alembic_v2_config(), "head")
+        grant_declared_v2_privileges(
+            disposable_v2_database_url,
+            declared_privileges(managed_v2_roles.deployment_environment),
+        )
 
 
 @pytest.fixture
@@ -433,7 +449,9 @@ def test_the_downgrade_refuses_while_a_job_has_no_household_id(
     Once the job is deleted, the downgrade goes through.
     """
     config = alembic_v2_config()
-    command.upgrade(config, INLINE_HOUSEHOLD_JOBS_REVISION)
+    # The fixture leaves the database at the head, which a later revision may
+    # sit above, so the test first moves it down to this revision.
+    command.downgrade(config, INLINE_HOUSEHOLD_JOBS_REVISION)
     with sessions() as session:
         rows = insert_public_api_rows(session)
         job_id = _add_job(

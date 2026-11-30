@@ -28,6 +28,7 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
+        "published_report_images",
         "published_report_versions",
         "published_reports",
         "labor_supply_decile_responses",
@@ -94,16 +95,20 @@ PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
 # parent of the inline household jobs revision.
 PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
 # The inline household jobs revision, on the published reports revision: a
-# household job may hold a household sent in the request.
+# household job may hold a household sent in the request. It is the parent
+# of the published report images revision.
 INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
+# The published report images revision, on the inline household jobs revision.
+PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == INLINE_HOUSEHOLD_JOBS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORT_IMAGES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        PUBLISHED_REPORT_IMAGES_REVISION,
         INLINE_HOUSEHOLD_JOBS_REVISION,
         PUBLISHED_REPORTS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
@@ -1336,3 +1341,53 @@ def test_published_reports_revision_is_generated_with_one_documented_correction(
         assert "op.alter_column(" not in body
     assert "op.drop_table(" not in upgrade
     assert "op.create_table(" not in downgrade
+
+
+def test_published_report_images_revision_is_generated_as_is() -> None:
+    """The card images revision adds one table and nothing else.
+
+    It is generated on the inline household jobs revision with no correction: it
+    creates ``published_report_images`` with its key to ``published_reports``
+    and its three checks, writes no data, and its downgrade drops the table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == INLINE_HOUSEHOLD_JOBS_REVISION
+    ]
+    assert [child.revision for child in children] == [PUBLISHED_REPORT_IMAGES_REVISION]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "The operations are exactly as generated." in " ".join(revision.split())
+    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
+        "published_report_images"
+    ]
+    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
+        "published_report_images"
+    ]
+    assert "ondelete='CASCADE'" in upgrade
+    assert re.findall(r"name=op\.f\('(ck_\w+)'\)", upgrade) == [
+        "ck_published_report_images_sha256",
+        "ck_published_report_images_media_type",
+        "ck_published_report_images_size",
+    ]
+    for body in (upgrade, downgrade):
+        for operation in (
+            "op.execute(",
+            "op.bulk_insert(",
+            "op.alter_column(",
+            "op.add_column(",
+            "op.create_index(",
+            "op.create_unique_constraint(",
+            "op.drop_constraint(",
+        ):
+            assert operation not in body, operation

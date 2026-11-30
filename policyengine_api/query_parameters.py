@@ -497,6 +497,10 @@ class ReportDetailQuery(CountryQuery):
     )
 
 
+class PublishedReportCollectionQuery(CountryQuery, PaginationQuery):
+    """Query contract for a page of a country's published reports, as cards."""
+
+
 class PublishedReportQuery(CountryQuery):
     """Query contract for reading a published report in a country.
 

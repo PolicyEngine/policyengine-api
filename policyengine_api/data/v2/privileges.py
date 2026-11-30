@@ -386,6 +386,9 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # newer run, never changed, and deleted when the page is withdrawn.
     "published_reports": _access(runtime=READ_WRITE),
     "published_report_versions": _access(runtime=READ_INSERT_DELETE),
+    # Each published report's card image, which API v1 adds, replaces and
+    # removes as the author uploads it, and which goes with its page.
+    "published_report_images": _access(runtime=READ_WRITE),
     "users": _access(runtime=READ_WRITE),
     # Each change of a signed-in user's type, recorded by the admin routes,
     # invitations and the type script. Afterwards only the time the user

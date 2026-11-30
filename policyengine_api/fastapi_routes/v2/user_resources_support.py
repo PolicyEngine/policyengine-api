@@ -32,6 +32,10 @@ from policyengine_api.services.v2.identity.validators import (
 from policyengine_api.services.v2.legacy_refs.validators import (
     LegacyReferenceNotFoundError,
 )
+from policyengine_api.services.v2.published_reports.validators import (
+    PublishedImageTooLargeError,
+    UnsupportedPublishedImageError,
+)
 from policyengine_api.services.v2.user_accounts.validators import (
     AccountDeletionUnavailableError,
     AccountEditRequiresSignInError,
@@ -229,6 +233,10 @@ USER_RESOURCE_FAILURES: tuple[UserResourceFailure, ...] = (
     UserResourceFailure((InvitationUnavailableError,), 410, coded=True),
     UserResourceFailure((InvitationEmailUnavailableError,), 503, coded=True),
     UserResourceFailure((AssociationReferenceConflictError,), 400),
+    # A published report's card image that is too large, or not a PNG, JPEG or
+    # WebP image of the type its upload declares.
+    UserResourceFailure((PublishedImageTooLargeError,), 413),
+    UserResourceFailure((UnsupportedPublishedImageError,), 415),
     UserResourceFailure(
         (
             LegacyReferenceNotFoundError,

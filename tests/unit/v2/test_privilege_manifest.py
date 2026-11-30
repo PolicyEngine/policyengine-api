@@ -632,3 +632,17 @@ def test_api_v1_publishes_saved_reports_and_never_rewrites_a_version() -> None:
         if role != RUNTIME_ROLE:
             assert tables["published_reports"] == NO_ACCESS, role
             assert tables["published_report_versions"] == NO_ACCESS, role
+
+
+def test_api_v1_stores_published_reports_card_images() -> None:
+    """API v1 adds, replaces and removes a published report's card image.
+
+    The image is deleted with its page through its foreign key, and also by
+    API v1 when the author removes it. No other role reads it.
+    """
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["published_report_images"] == READ_WRITE
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["published_report_images"] == NO_ACCESS, role

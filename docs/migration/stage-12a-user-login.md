@@ -621,7 +621,11 @@ report the saved report names. Every route takes `country_id`.
 | `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null. |
 | `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
 | `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its versions. 204. |
+| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2). |
 | `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `version_id` to read an earlier version. |
+| `PUT /v2/user-reports/{id}/publication/image` | The owner, author or admin | Uploads the page's card image as the raw body (D6 · 2), replacing any. 200. |
+| `DELETE /v2/user-reports/{id}/publication/image` | The owner, author or admin | Removes the card image. 204, or 404 when there is none. |
+| `GET /v2/published-reports/{id}/image` | Anyone, no credential | The card image. |
 
 - **Runs:** a version names one run: a report run of an economy or household
   report, or a budget-window run of a budget window. It must have succeeded
@@ -660,9 +664,36 @@ report the saved report names. Every route takes `country_id`.
   page's title),
   is refused (409) until the page is withdrawn. A run a page has shown can't
   be deleted.
+- **The listing** (D6 · 2) is for the website's research page
+  (`policyengine.org/{country}/research`), which lists published reports
+  among its posts. Each card has `id` (the saved report's ID, the page's
+  link), `title` (the saved report's name), `summary`, `author_ids`, `tags`,
+  `report_data_last_modified` and `image`. `report_data_last_modified` is
+  when the page last moved to a newer run, its newest version's date; an
+  edit of its text or card image changes the page reads' `updated_at`, not
+  it. The newest report data comes first, and the page is the shared
+  `items`, `offset`, `limit` (100 by default, at most 500) and `has_more`.
+  A card names nothing of the owner's, and the listing reads neither a
+  page's content nor its image's bytes.
+- **Card images** (`published_report_images`, D6 · 2): a page has at most
+  one, which the research page's listing card shows. It is a PNG, JPEG or
+  WebP of at most 1 MiB (413 above), recognised by its first bytes, which
+  the request's `Content-Type` must name (415 otherwise); never SVG, which
+  can carry scripts. Uploading or removing it sets the page's `updated_at`,
+  and withdrawing the page, deleting its saved report or deleting the
+  owner's account deletes it. The owner's read and the public read give
+  `image`: its `media_type` and `sha256`, or null. The image read's ETag is
+  the SHA-256, `Cache-Control` is `public, max-age=300`, a matching
+  `If-None-Match` gets 304 without the image's bytes being read, and
+  `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
+  from treating it as anything but an image. Images are sent without gzip,
+  since PNG, JPEG and WebP are compressed already; replacing or removing an
+  image doesn't read the stored bytes either.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
-  row, and a page's edit, move and withdrawal lock the page's, so each waits
-  for another write of the same row to finish.
+  row, and a page's edit, move and withdrawal, and its card image's upload
+  and removal, lock the page's, so each waits for another write of the same
+  row to finish.
 - **Not yet in the export:** `GET /v2/me/export` and admins' saved-items read
   don't include published pages.
 

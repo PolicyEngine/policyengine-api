@@ -22,13 +22,7 @@ from starlette.responses import JSONResponse, Response
 
 from policyengine_api.data.v2.models import UserType
 from policyengine_api.data.v2.settings import V2ConfigurationError
-from policyengine_api.fastapi_routes.dependencies import (
-    NativeRouteDependencies,
-    V2PublishedReportResourceService,
-    V2UserTypeResourceService,
-    _default_v2_published_report_service_factory,
-    _default_v2_user_type_service_factory,
-)
+from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorMapping,
@@ -47,6 +41,11 @@ from policyengine_api.fastapi_routes.v2.published_reports.response_models import
     PublishedReportDetailResult,
     PublishedReportItem,
 )
+from policyengine_api.fastapi_routes.v2.published_reports.service_support import (
+    CountryQueryDependency,
+    published_report_service_factory,
+    user_type_service_factory,
+)
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
     simulation_resource_operation,
 )
@@ -58,7 +57,7 @@ from policyengine_api.fastapi_routes.v2.user_resources_support import (
 from policyengine_api.fastapi_routes.v2.user_type_support import (
     minimum_user_type_dependency,
 )
-from policyengine_api.query_parameters import CountryQuery, PublishedReportQuery
+from policyengine_api.query_parameters import PublishedReportQuery
 from policyengine_api.services.v2.identity.types import AccountPrincipal
 from policyengine_api.services.v2.published_reports.types import (
     PublicationRead,
@@ -209,28 +208,9 @@ PUBLISHED_REPORT_ERROR_MAPPINGS = (
     ),
 )
 
-CountryQueryDependency = Annotated[
-    CountryQuery, Depends(query_dependency(CountryQuery))
-]
 PublishedReportQueryDependency = Annotated[
     PublishedReportQuery, Depends(query_dependency(PublishedReportQuery))
 ]
-
-
-def _service_factory(
-    dependencies: NativeRouteDependencies,
-) -> Callable[[], V2PublishedReportResourceService]:
-    if dependencies.v2_published_report_service_factory is not None:
-        return dependencies.v2_published_report_service_factory
-    return _default_v2_published_report_service_factory
-
-
-def _user_type_service_factory(
-    dependencies: NativeRouteDependencies,
-) -> Callable[[], V2UserTypeResourceService]:
-    if dependencies.v2_user_type_service_factory is not None:
-        return dependencies.v2_user_type_service_factory
-    return _default_v2_user_type_service_factory
 
 
 def _publication_answer(
@@ -256,7 +236,7 @@ def build_v2_user_report_publication_router(
     """
     require_user = dependencies.require_user
     require_author = minimum_user_type_dependency(
-        require_user, _user_type_service_factory(dependencies), UserType.AUTHOR
+        require_user, user_type_service_factory(dependencies), UserType.AUTHOR
     )
     router = APIRouter(
         prefix="/v2",
@@ -266,7 +246,7 @@ def build_v2_user_report_publication_router(
             Depends(enforce_publication_request_size),
         ],
     )
-    service_factory = _service_factory(dependencies)
+    service_factory = published_report_service_factory(dependencies)
     path = "/user-reports/{association_id}/publication"
 
     @router.post(
@@ -371,8 +351,8 @@ def build_v2_user_report_publication_router(
         description=(
             "Any owner, whatever their type, so an author who was demoted can "
             "still withdraw it. Deletes the published report with its "
-            "versions; its public read answers 404 from then on. The saved "
-            "report stays."
+            "versions and card image; its public read answers 404 from then "
+            "on. The saved report stays."
         ),
     )
     def withdraw_publication(
@@ -429,7 +409,7 @@ def build_v2_published_report_router(
 ) -> APIRouter:
     """Build the credential-free read of a published report."""
     router = APIRouter(prefix="/v2", responses=PUBLISHED_REPORT_ERROR_RESPONSES)
-    service_factory = _service_factory(dependencies)
+    service_factory = published_report_service_factory(dependencies)
 
     @router.get(
         "/published-reports/{user_report_id}",

@@ -1,15 +1,20 @@
 """Checks and typed errors for publishing saved reports and reading them publicly.
 
 The owner's errors extend the saved-item errors the user routes answer: not
-found is 404 and a conflict with stored state 409. The public read's are its
-own.
+found is 404 and a conflict with stored state 409. The public reads' are their
+own. A card image is a PNG, JPEG or WebP image of at most 1 MiB, recognised by
+its first bytes, which must agree with the media type its upload declares.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from policyengine_api.data.v2.models import ReportRunStatus
+from policyengine_api.data.v2.models.published_reports import (
+    MAXIMUM_PUBLISHED_IMAGE_BYTES,
+    PublishedImageMediaType,
+)
 from policyengine_api.services.v2.associations.validators import (
     AssociationConflictError,
     AssociationNotFoundError,
@@ -27,7 +32,20 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.published_reports.types import (
         PublicationVersionRead,
+        PublishedImageSummaryRow,
+        PublishedImageUpload,
     )
+
+# A card image as a read returns it: its type and SHA-256, or with its bytes.
+ImageT = TypeVar("ImageT")
+
+# The first bytes of each card image type: a PNG's eight-byte signature, a
+# JPEG's start-of-image marker and the first byte of its next marker, and a
+# WebP's RIFF container, whose form type follows its four-byte size.
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_JPEG_SIGNATURE = b"\xff\xd8\xff"
+_RIFF_SIGNATURE = b"RIFF"
+_WEBP_FORM_TYPE = b"WEBP"
 
 
 class PublicationNotFoundError(AssociationNotFoundError):
@@ -60,6 +78,22 @@ class PublishedReportNotFoundError(LookupError):
 
 class PublishedVersionNotFoundError(LookupError):
     """The published report has no version with this ID that readers may open (404)."""
+
+
+class PublicationImageNotFoundError(AssociationNotFoundError):
+    """The owner's published report has no card image to remove (404)."""
+
+
+class PublishedImageNotFoundError(LookupError):
+    """No published report has this ID in this country with a card image (404)."""
+
+
+class UnsupportedPublishedImageError(ValueError):
+    """The card image isn't a PNG, JPEG or WebP image of the type declared (415)."""
+
+
+class PublishedImageTooLargeError(ValueError):
+    """The card image is larger than 1 MiB (413)."""
 
 
 class PublishedReportStorageError(RuntimeError):
@@ -201,3 +235,65 @@ def require_readable_version(
             return version
     msg = f"The published report has no version {version_id} that readers may open"
     raise PublishedVersionNotFoundError(msg)
+
+
+def image_media_type(data: bytes) -> PublishedImageMediaType | None:
+    """Return the card image type ``data``'s first bytes show, or None.
+
+    PNG, JPEG and WebP are the only types; anything else, SVG among them,
+    is None.
+    """
+    if data.startswith(_PNG_SIGNATURE):
+        return "image/png"
+    if data.startswith(_JPEG_SIGNATURE):
+        return "image/jpeg"
+    if data.startswith(_RIFF_SIGNATURE) and data[8:12] == _WEBP_FORM_TYPE:
+        return "image/webp"
+    return None
+
+
+def declared_media_type(content_type: str | None) -> str | None:
+    """Return a Content-Type's media type in lower case, without its parameters."""
+    if content_type is None:
+        return None
+    return content_type.split(";", 1)[0].strip().lower() or None
+
+
+def require_card_image(image: PublishedImageUpload) -> PublishedImageMediaType:
+    """Return an uploaded card image's media type, as its first bytes show it.
+
+    Raise PublishedImageTooLargeError above 1 MiB, and
+    UnsupportedPublishedImageError unless it is a PNG, JPEG or WebP image
+    whose type the upload's Content-Type declares.
+    """
+    if len(image.data) > MAXIMUM_PUBLISHED_IMAGE_BYTES:
+        msg = "A card image may be at most 1 MiB"
+        raise PublishedImageTooLargeError(msg)
+    media_type = image_media_type(image.data)
+    if media_type is None:
+        msg = "A card image must be a PNG, JPEG or WebP image"
+        raise UnsupportedPublishedImageError(msg)
+    if declared_media_type(image.declared_media_type) != media_type:
+        msg = f"This card image is {media_type}; send it with Content-Type {media_type}"
+        raise UnsupportedPublishedImageError(msg)
+    return media_type
+
+
+def require_publication_image(
+    image: PublishedImageSummaryRow | None, *, user_report_id: UUID
+) -> PublishedImageSummaryRow:
+    """Return the published report's card image, or raise not found for its owner."""
+    if image is None:
+        msg = f"Published report {user_report_id} has no card image"
+        raise PublicationImageNotFoundError(msg)
+    return image
+
+
+def require_published_image(
+    image: ImageT | None, *, user_report_id: UUID, country_id: str
+) -> ImageT:
+    """Return a published report's card image, or raise not found for anyone."""
+    if image is None:
+        msg = f"No published report {user_report_id} in {country_id} has a card image"
+        raise PublishedImageNotFoundError(msg)
+    return image
