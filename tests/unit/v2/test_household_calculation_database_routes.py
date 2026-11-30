@@ -722,13 +722,56 @@ def test_an_inline_policy_setting_parameters_the_running_catalog_lacks_is_refuse
     assert simulation.submissions == []
 
 
+def test_an_inline_value_keyed_by_months_of_the_year_is_sent_unchanged(
+    client_with_simulation_client, stored, simulation_recorder
+) -> None:
+    household = {
+        "people": {
+            "you": {
+                "age": 40,
+                "employment_income": {"2026-01": 4_000, "2026-02": 4_000.5},
+            }
+        },
+        "spm_units": {
+            "your spm unit": {
+                "members": ["you"],
+                "snap": {"2026-01": None, "2026-02": None},
+            }
+        },
+        "households": {
+            "your household": {"members": ["you"], "household_net_income": None}
+        },
+    }
+
+    response = client_with_simulation_client.post(
+        CALCULATIONS, json=_inline_body(household=household)
+    )
+
+    assert response.status_code == 202
+    (request,) = simulation_recorder.requests
+    sent = json.loads(request.content)["household"]
+    assert sent == household
+    assert list(sent["people"]["you"]["employment_income"]) == ["2026-01", "2026-02"]
+
+
+def _with_income(income: object) -> dict[str, object]:
+    """Return the inline household with the person's income given as ``income``."""
+    return {
+        **INLINE_HOUSEHOLD,
+        "people": {"you": {"age": 40, "employment_income": income}},
+    }
+
+
+INCOME_LOCATION = "household.people.you.employment_income"
+
+
 @pytest.mark.parametrize(
     ("household", "location"),
     [
         pytest.param(
             {**INLINE_HOUSEHOLD, "people": {"you": {"age": {"2026": 40}}}},
             "household.people.you.age",
-            id="a person's input",
+            id="a person's input by year",
         ),
         pytest.param(
             {
@@ -741,11 +784,30 @@ def test_an_inline_policy_setting_parameters_the_running_catalog_lacks_is_refuse
                 },
             },
             "household.households.your household.household_net_income",
-            id="a group's requested output",
+            id="a group's requested output by year",
         ),
+        pytest.param(
+            _with_income({"2027-01": 4_000}),
+            INCOME_LOCATION,
+            id="months of another year",
+        ),
+        pytest.param(
+            _with_income({"2026": 48_000, "2026-01": 4_000}),
+            INCOME_LOCATION,
+            id="the year and a month",
+        ),
+        pytest.param(
+            _with_income({"month:2026-01:1": 4_000}),
+            INCOME_LOCATION,
+            id="a month written another way",
+        ),
+        pytest.param(
+            _with_income({"2026-13": 4_000}), INCOME_LOCATION, id="no such month"
+        ),
+        pytest.param(_with_income({}), INCOME_LOCATION, id="no period"),
     ],
 )
-def test_an_inline_value_given_by_period_is_refused(
+def test_an_inline_value_given_by_another_period_is_refused(
     client, stored, simulation, household, location
 ) -> None:
     response = client.post(CALCULATIONS, json=_inline_body(household=household))
@@ -754,9 +816,10 @@ def test_an_inline_value_given_by_period_is_refused(
     assert response.json() == {
         "status": "error",
         "message": (
-            f"{location} is given by period. An inline household gives one "
-            f"plain value for each variable, calculated for the request's year, "
-            f"{INLINE_YEAR}."
+            f"{location} is given by period. An inline household gives each "
+            "variable one plain value for the request's year, "
+            f"{INLINE_YEAR}, or values by month of that year, keyed like "
+            f"{INLINE_YEAR}-01."
         ),
     }
     assert simulation.submissions == []
