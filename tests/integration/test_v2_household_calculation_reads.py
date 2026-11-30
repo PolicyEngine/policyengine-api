@@ -91,6 +91,7 @@ class StoredJobs:
     pending: UUID
     with_dynamic: UUID
     dynamic_id: UUID
+    sent_household: UUID
 
 
 def _insert_job(
@@ -100,18 +101,21 @@ def _insert_job(
     status: str,
     **columns: object,
 ) -> None:
+    """Insert a US job of the stored household; ``columns`` add or replace columns."""
     add_row(
         session,
         HouseholdJob,
-        id=job_id,
-        country="us",
-        household_id=rows.household_id,
-        year=2026,
-        request_data={},
-        tax_benefit_model_version_id=rows.version_id,
-        status=status,
-        **RUN_VERSIONS,
-        **columns,
+        **{
+            "id": job_id,
+            "country": "us",
+            "household_id": rows.household_id,
+            "year": 2026,
+            "request_data": {},
+            "tax_benefit_model_version_id": rows.version_id,
+            "status": status,
+            **RUN_VERSIONS,
+            **columns,
+        },
     )
 
 
@@ -135,6 +139,7 @@ def stored_jobs(
             pending=uuid4(),
             with_dynamic=uuid4(),
             dynamic_id=uuid4(),
+            sent_household=uuid4(),
         )
         add_row(
             session,
@@ -176,6 +181,18 @@ def stored_jobs(
         _insert_job(
             session, rows, jobs.with_dynamic, "pending", dynamic_id=jobs.dynamic_id
         )
+        # A household sent in the request: the job holds it, and names no
+        # stored household.
+        _insert_job(
+            session,
+            rows,
+            jobs.sent_household,
+            "succeeded",
+            household_id=None,
+            household_situation={"people": {"you": {"age": {"2026": 40}}}},
+            result=succeeded_document(),
+            completed_at=COMPLETED_AT,
+        )
     try:
         yield jobs
     finally:
@@ -184,6 +201,9 @@ def stored_jobs(
                 delete(HouseholdJob).where(
                     col(HouseholdJob.household_id) == rows.household_id
                 )
+            )
+            session.execute(
+                delete(HouseholdJob).where(col(HouseholdJob.id) == jobs.sent_household)
             )
             session.execute(delete(Dynamic).where(col(Dynamic.id) == jobs.dynamic_id))
             delete_public_api_rows(session, rows)
@@ -283,3 +303,15 @@ def test_the_runtime_role_reads_the_dynamic_a_calculation_names(
 
     assert calculation.dynamic_id == stored_jobs.dynamic_id
     assert calculation.policy_id is None
+
+
+def test_the_runtime_role_reads_a_calculation_of_a_household_sent_in_the_request(
+    stored_jobs, runtime_service
+) -> None:
+    calculation = runtime_service.get_calculation(stored_jobs.sent_household)
+
+    assert calculation.household_id is None
+    assert calculation.policy_id is None
+    assert calculation.status == "succeeded"
+    assert calculation.result is not None
+    assert json.dumps(calculation.result.household) == json.dumps(CALCULATED_HOUSEHOLD)

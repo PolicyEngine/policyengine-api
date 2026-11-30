@@ -415,6 +415,19 @@ def test_a_calculation_naming_a_dynamic_reads_it_back(client, service) -> None:
     assert (item["policy_id"], item["dynamic_id"]) == (None, str(DYNAMIC_ID))
 
 
+def test_a_calculation_of_a_household_that_is_not_stored_reads_back_no_ids(
+    client, service
+) -> None:
+    """A job holding the situation it was given names no stored household or policy."""
+    service.read_answer = _read(household_id=None, policy_id=None)
+
+    response = client.get(f"{CALCULATIONS}/{JOB_ID}")
+
+    assert response.status_code == 200
+    item = response.json()["result"]["item"]
+    assert (item["household_id"], item["policy_id"]) == (None, None)
+
+
 def test_a_failed_calculation_reads_back_its_error(client, service) -> None:
     service.read_answer = _read(
         status="failed",
