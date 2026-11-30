@@ -85,48 +85,17 @@ def _omit_spm_default(schema: dict[str, Any]) -> None:
     schema.pop("default", None)
 
 
-def _limited_axis_groups(
-    axes: list[list[HouseholdCalculationAxis]] | None,
-) -> list[list[HouseholdCalculationAxis]] | None:
-    """Return the axes, or raise ValueError for uneven groups or too many points."""
-    if axes is None:
-        return None
-    for group in axes:
-        if len({axis.count for axis in group}) != 1:
-            msg = "the axes of one group must share one point count"
-            raise ValueError(msg)
-    if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
-        msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
-        raise ValueError(msg)
-    return axes
+class HouseholdCalculationOptions(StrictCalculationModel):
+    """The options a calculation of either household form takes.
 
-
-def _spm_object(value: object) -> object:
-    """Return ``spm`` as given, or raise ValueError for an explicit null."""
-    if value is None:
-        msg = "spm must be an object when supplied"
-        raise ValueError(msg)
-    return value
-
-
-class HouseholdCalculationInput(StrictCalculationModel):
-    """A stored household to calculate under a stored policy, or current law.
-
-    ``dynamic_id`` names a stored dynamic, whose model assumptions apply
-    too; none means no assumptions beyond the model's defaults. The
-    calculation's year is the household's default year, the year its
-    values name. ``axes`` vary inputs across points: the axes of one group
-    vary together, so they share one point count, and the groups form a grid
-    of at most 10,000 points. ``add_missing_variables`` adds every yearly,
-    monthly and eternal variable the household lacks, as ``/calculate-full``
-    does. ``spm`` selects the SPM forecast scenario and geography for this
+    ``axes`` vary inputs across points: the axes of one group vary together,
+    so they share one point count, and the groups form a grid of at most
+    10,000 points. ``add_missing_variables`` adds every yearly, monthly and
+    eternal variable the household lacks, as ``/calculate-full`` does.
+    ``spm`` selects the SPM forecast scenario and geography for this
     calculation; omit it, rather than sending null, to send no settings.
     """
 
-    country_id: CountryId
-    household_id: UUID
-    policy_id: UUID | None = None
-    dynamic_id: UUID | None = None
     axes: Annotated[list[AxisGroup], Field(max_length=MAXIMUM_AXIS_GROUPS)] | None = (
         None
     )
@@ -141,16 +110,43 @@ class HouseholdCalculationInput(StrictCalculationModel):
         cls, axes: list[list[HouseholdCalculationAxis]] | None
     ) -> list[list[HouseholdCalculationAxis]] | None:
         """Refuse groups of uneven point counts and grids of too many points."""
-        return _limited_axis_groups(axes)
+        if axes is None:
+            return None
+        for group in axes:
+            if len({axis.count for axis in group}) != 1:
+                msg = "the axes of one group must share one point count"
+                raise ValueError(msg)
+        if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
+            msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+            raise ValueError(msg)
+        return axes
 
     @field_validator("spm", mode="before")
     @classmethod
     def require_spm_object(cls, value: object) -> object:
         """Refuse an explicit null ``spm``; omit the field to send no settings."""
-        return _spm_object(value)
+        if value is None:
+            msg = "spm must be an object when supplied"
+            raise ValueError(msg)
+        return value
 
 
-class InlineHouseholdCalculationInput(StrictCalculationModel):
+class HouseholdCalculationInput(HouseholdCalculationOptions):
+    """A stored household to calculate under a stored policy, or current law.
+
+    ``dynamic_id`` names a stored dynamic, whose model assumptions apply
+    too; none means no assumptions beyond the model's defaults. The
+    calculation's year is the household's default year, the year its
+    values name. The options are ``HouseholdCalculationOptions``.
+    """
+
+    country_id: CountryId
+    household_id: UUID
+    policy_id: UUID | None = None
+    dynamic_id: UUID | None = None
+
+
+class InlineHouseholdCalculationInput(HouseholdCalculationOptions):
     """A household given in the request, to calculate under the values given with it.
 
     ``household`` is the situation ``/calculate`` takes, without axes: its
@@ -160,36 +156,15 @@ class InlineHouseholdCalculationInput(StrictCalculationModel):
     that year's, and it is the period of axes without one and of the
     variables ``add_missing_variables`` adds. ``policy`` gives each
     parameter's values by period, as ``/calculate``'s policy does; without
-    it the household is calculated under current law. ``axes``,
-    ``add_missing_variables`` and ``spm`` are as for a stored household.
-    Neither the household nor the policy is stored.
+    it the household is calculated under current law. The options are
+    ``HouseholdCalculationOptions``, as for a stored household. Neither the
+    household nor the policy is stored.
     """
 
     country_id: CountryId
     year: InlineCalculationYear
     household: dict[str, JsonValue]
     policy: dict[str, dict[str, JsonValue]] | None = None
-    axes: Annotated[list[AxisGroup], Field(max_length=MAXIMUM_AXIS_GROUPS)] | None = (
-        None
-    )
-    add_missing_variables: bool = False
-    spm: SPMSelection | SkipJsonSchema[None] = Field(
-        default=None, json_schema_extra=_omit_spm_default
-    )
-
-    @field_validator("axes")
-    @classmethod
-    def limit_axis_points(
-        cls, axes: list[list[HouseholdCalculationAxis]] | None
-    ) -> list[list[HouseholdCalculationAxis]] | None:
-        """Refuse groups of uneven point counts and grids of too many points."""
-        return _limited_axis_groups(axes)
-
-    @field_validator("spm", mode="before")
-    @classmethod
-    def require_spm_object(cls, value: object) -> object:
-        """Refuse an explicit null ``spm``; omit the field to send no settings."""
-        return _spm_object(value)
 
 
 # What a submission calculates: a stored household, or one given in the
@@ -388,7 +363,7 @@ class HouseholdSource(Protocol):
 
 
 class PolicySource(Protocol):
-    """Stored policies (``V2PolicyService``)."""
+    """Stored policies, and the running catalog's parameters (``V2PolicyService``)."""
 
     def get_policy(self, *, country_id: str, policy_id: UUID) -> CheckedPolicyRead:
         """Return one policy of this country, checked against the running catalog.

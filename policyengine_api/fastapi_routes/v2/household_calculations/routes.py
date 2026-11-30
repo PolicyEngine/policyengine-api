@@ -49,6 +49,7 @@ from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationResultUnreadableError,
     HouseholdCalculationStorageError,
     HouseholdCalculationYearError,
+    InlinePolicyParametersMissingError,
 )
 from policyengine_api.services.v2.households.validators import HouseholdNotFoundError
 from policyengine_api.services.v2.policies.validators import (
@@ -154,7 +155,10 @@ def build_v2_household_calculation_router(
                 calculation = service_factory().submit_calculation(
                     body.to_service_input()
                 )
-            except PolicyParametersMissingError as error:
+            except (
+                PolicyParametersMissingError,
+                InlinePolicyParametersMissingError,
+            ) as error:
                 return v2_missing_parameters_response(
                     str(error), error.missing_parameters
                 )

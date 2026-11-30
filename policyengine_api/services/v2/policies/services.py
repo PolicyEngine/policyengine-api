@@ -214,6 +214,26 @@ def read_policy_page(
     return policy_page(rows, values, offset=offset, limit=limit)
 
 
+def _running_model_version_id(
+    session: Session, *, country_id: str, running_policyengine_version: str
+) -> UUID | None:
+    """Return the running catalog's model version, which parameters are checked against.
+
+    Return None when the running PolicyEngine.py version has no published
+    catalog for the country, since nothing can be checked. A catalog that
+    cannot be queried raises, as any other read would.
+    """
+    try:
+        selected = read_policy_catalog(
+            session,
+            country_id,
+            running_policyengine_version=running_policyengine_version,
+        )
+    except MetadataCatalogNotPublishedError:
+        return None
+    return selected.model_version.id
+
+
 def with_missing_parameters(
     session: Session,
     policies: tuple[PolicyRead, ...],
@@ -227,15 +247,13 @@ def with_missing_parameters(
     version has no published catalog for the country, since nothing can be
     checked. A catalog that cannot be queried raises, as any other read would.
     """
-    try:
-        selected = read_policy_catalog(
-            session,
-            country_id,
-            running_policyengine_version=running_policyengine_version,
-        )
-    except MetadataCatalogNotPublishedError:
+    running_model_version_id = _running_model_version_id(
+        session,
+        country_id=country_id,
+        running_policyengine_version=running_policyengine_version,
+    )
+    if running_model_version_id is None:
         return tuple(checked_policy_read(policy, None) for policy in policies)
-    running_model_version_id = selected.model_version.id
     names_to_check = {
         value.parameter_name
         for policy in policies
@@ -274,15 +292,13 @@ def parameters_missing_from_running_catalog(
     checked. A catalog that cannot be queried raises, as any other read
     would.
     """
-    try:
-        selected = read_policy_catalog(
-            session,
-            country_id,
-            running_policyengine_version=running_policyengine_version,
-        )
-    except MetadataCatalogNotPublishedError:
+    model_version_id = _running_model_version_id(
+        session,
+        country_id=country_id,
+        running_policyengine_version=running_policyengine_version,
+    )
+    if model_version_id is None:
         return None
-    model_version_id = selected.model_version.id
     requested_names = set(parameter_names)
     policy_parameters = read_parameters_by_name(
         session, model_version_id=model_version_id, names=requested_names

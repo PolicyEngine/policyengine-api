@@ -227,12 +227,22 @@ def _default_v2_household_calculation_service_factory() -> (
     from policyengine_api.services.v2.household_calculations.services import (
         V2HouseholdCalculationService,
     )
+    from policyengine_api.services.v2.policies.database_session import (
+        PolicyDatabaseSession,
+    )
+    from policyengine_api.services.v2.policies.services import V2PolicyService
 
     return V2HouseholdCalculationService(
         sources=HouseholdCalculationSources(
             countries=_default_v2_country_service_factory(),
             households=_default_v2_household_service_factory(),
-            policies=_default_v2_policy_service_factory(),
+            # The policy service itself, not the policy routes' protocol: a
+            # calculation also checks parameter values given in the request
+            # against the running catalog, which no policy route does.
+            policies=V2PolicyService(
+                PolicyDatabaseSession(get_v2_session_factory()),
+                running_policyengine_version=_running_policyengine_version(),
+            ),
             dynamics=_default_v2_dynamic_service_factory(),
         ),
         database_session=HouseholdCalculationDatabaseSession(get_v2_session_factory()),

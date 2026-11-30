@@ -72,7 +72,7 @@ from tests.fixtures.household_calculation_documents import JOB_ID
 from tests.unit.v2.household_calculation_support import FakeSimulation
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
@@ -219,19 +219,48 @@ def stored(sessions) -> dict[str, object]:
     return {name: row.id for name, row in rows.items()}
 
 
-def _sources(sessions: sessionmaker[Session]) -> HouseholdCalculationSources:
-    """Read the countries, households, policies and dynamics from ``sessions``."""
+def _sources(
+    sessions: sessionmaker[Session], *, running_version: str = RUNNING_VERSION
+) -> HouseholdCalculationSources:
+    """Read the countries, households, policies and dynamics from ``sessions``.
+
+    ``running_version`` is the .py version whose catalog the policy and
+    dynamic checks select.
+    """
     return HouseholdCalculationSources(
         countries=V2CountryService(CountryDatabaseSession(sessions)),
         households=V2HouseholdService(HouseholdDatabaseSession(sessions)),
         policies=V2PolicyService(
             PolicyDatabaseSession(sessions),
-            running_policyengine_version=RUNNING_VERSION,
+            running_policyengine_version=running_version,
         ),
         dynamics=V2DynamicService(
             DynamicDatabaseSession(sessions),
-            running_policyengine_version=RUNNING_VERSION,
+            running_policyengine_version=running_version,
         ),
+    )
+
+
+def _route_client(
+    service_factory: Callable[[], V2HouseholdCalculationService],
+) -> TestClient:
+    """Serve the routes with this household calculation service."""
+    dependencies = NativeRouteDependencies(
+        readiness_probe=lambda: True,
+        gateway_client_factory=lambda: None,
+        metadata_reader_factory=lambda: None,
+        v2_household_calculation_service_factory=service_factory,
+    )
+    settings = RouteImplementationSettings(
+        health=RouteImplementation.FLASK_FALLBACK,
+        specification=RouteImplementation.FLASK_FALLBACK,
+        metadata=RouteImplementation.FLASK_FALLBACK,
+    )
+    return TestClient(
+        create_asgi_app(
+            Flask(__name__), dependencies=dependencies, route_settings=settings
+        ),
+        raise_server_exceptions=False,
     )
 
 
@@ -249,23 +278,7 @@ def client(sessions, simulation) -> TestClient:
             simulation_factory=lambda: simulation,
         )
 
-    dependencies = NativeRouteDependencies(
-        readiness_probe=lambda: True,
-        gateway_client_factory=lambda: None,
-        metadata_reader_factory=lambda: None,
-        v2_household_calculation_service_factory=service,
-    )
-    settings = RouteImplementationSettings(
-        health=RouteImplementation.FLASK_FALLBACK,
-        specification=RouteImplementation.FLASK_FALLBACK,
-        metadata=RouteImplementation.FLASK_FALLBACK,
-    )
-    return TestClient(
-        create_asgi_app(
-            Flask(__name__), dependencies=dependencies, route_settings=settings
-        ),
-        raise_server_exceptions=False,
-    )
+    return _route_client(service)
 
 
 def _body(stored, policy: str | None) -> dict[str, object]:
@@ -440,23 +453,7 @@ def client_with_simulation_client(sessions, simulation_recorder) -> TestClient:
             ),
         )
 
-    dependencies = NativeRouteDependencies(
-        readiness_probe=lambda: True,
-        gateway_client_factory=lambda: None,
-        metadata_reader_factory=lambda: None,
-        v2_household_calculation_service_factory=service,
-    )
-    settings = RouteImplementationSettings(
-        health=RouteImplementation.FLASK_FALLBACK,
-        specification=RouteImplementation.FLASK_FALLBACK,
-        metadata=RouteImplementation.FLASK_FALLBACK,
-    )
-    return TestClient(
-        create_asgi_app(
-            Flask(__name__), dependencies=dependencies, route_settings=settings
-        ),
-        raise_server_exceptions=False,
-    )
+    return _route_client(service)
 
 
 def test_the_submission_carries_the_request_and_callers_observability_ids(
@@ -844,3 +841,60 @@ def test_an_inline_axis_in_the_year_is_submitted(
     (sent,) = simulation.submissions
     assert sent.year == INLINE_YEAR
     assert sent.household == INLINE_HOUSEHOLD
+
+
+def test_an_inline_policy_passes_when_the_running_version_has_no_catalog(
+    sessions, stored, simulation
+) -> None:
+    def service() -> V2HouseholdCalculationService:
+        return V2HouseholdCalculationService(
+            sources=_sources(sessions, running_version="9.9.9"),
+            database_session=HouseholdCalculationDatabaseSession(sessions),
+            simulation_factory=lambda: simulation,
+        )
+
+    response = _route_client(service).post(
+        CALCULATIONS,
+        json=_inline_body(policy={REMOVED_PARAMETER: {WHOLE_PERIOD: 0.1}}),
+    )
+
+    assert response.status_code == 202
+    (sent,) = simulation.submissions
+    assert sent.policy == {REMOVED_PARAMETER: {WHOLE_PERIOD: 0.1}}
+
+
+def test_an_inline_household_in_a_country_without_household_calculations_is_refused(
+    sessions, client, stored, simulation
+) -> None:
+    with sessions.begin() as session:
+        country = session.get(Country, "us")
+        # Society-wide reports need household calculations, so both go.
+        country.society_wide_enabled = False
+        country.household_enabled = False
+
+    response = client.post(CALCULATIONS, json=_inline_body())
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": "Household calculations are not available for country us.",
+    }
+    assert simulation.submissions == []
+
+
+def test_an_inline_policy_whose_catalog_cannot_be_queried_answers_503(
+    sessions, client, stored, simulation
+) -> None:
+    with sessions.begin() as session:
+        drop_tables(session, TaxBenefitModelVersion)
+
+    response = client.post(
+        CALCULATIONS, json=_inline_body(policy={KEPT_PARAMETER: {WHOLE_PERIOD: 0.3}})
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "message": "V2 household calculation storage is unavailable",
+    }
+    assert simulation.submissions == []

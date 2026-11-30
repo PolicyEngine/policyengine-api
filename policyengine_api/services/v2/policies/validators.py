@@ -99,13 +99,10 @@ class PolicyParametersMissingError(ValueError):
 
     A calculation refuses such a policy before anything runs, rather than
     calculate it without those values; ``missing_parameters`` lists them,
-    sorted. ``policy_id`` is None for parameter values given in the request
-    rather than stored.
+    sorted.
     """
 
-    def __init__(
-        self, policy_id: UUID | None, missing_parameters: tuple[str, ...]
-    ) -> None:
+    def __init__(self, policy_id: UUID, missing_parameters: tuple[str, ...]) -> None:
         """Name the policy and the parameters it sets that are missing."""
         self.policy_id = policy_id
         self.missing_parameters = missing_parameters
@@ -114,10 +111,9 @@ class PolicyParametersMissingError(ValueError):
 
     def __str__(self) -> str:
         """Name the policy and each missing parameter."""
-        policy = "The policy" if self.policy_id is None else f"Policy {self.policy_id}"
         return (
-            f"{policy} sets parameters the running catalog version does not "
-            f"have: {', '.join(self.missing_parameters)}"
+            f"Policy {self.policy_id} sets parameters the running catalog "
+            f"version does not have: {', '.join(self.missing_parameters)}"
         )
 
 

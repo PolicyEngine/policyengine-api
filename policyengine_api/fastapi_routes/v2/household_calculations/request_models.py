@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal, TypeVar
 
-from pydantic import Discriminator, Tag
+from pydantic import BaseModel, Discriminator, Tag
 
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationInput,
     InlineHouseholdCalculationInput,
 )
 
-STORED_FORM = "stored"
-INLINE_FORM = "inline"
+ServiceInputT = TypeVar("ServiceInputT", bound=BaseModel)
+RequestForm = Literal["stored", "inline"]
+STORED_FORM: RequestForm = "stored"
+INLINE_FORM: RequestForm = "inline"
+
+
+def _service_input(
+    request: BaseModel, service_input_type: type[ServiceInputT]
+) -> ServiceInputT:
+    """Return the request as the calculation service's input, unset fields left out."""
+    return service_input_type.model_validate(
+        request.model_dump(mode="python", exclude_unset=True)
+    )
 
 
 class HouseholdCalculationRequest(HouseholdCalculationInput):
@@ -32,9 +43,7 @@ class HouseholdCalculationRequest(HouseholdCalculationInput):
 
     def to_service_input(self) -> HouseholdCalculationInput:
         """Convert the request to the calculation service's input."""
-        return HouseholdCalculationInput.model_validate(
-            self.model_dump(mode="python", exclude_unset=True)
-        )
+        return _service_input(self, HouseholdCalculationInput)
 
 
 class InlineHouseholdCalculationRequest(InlineHouseholdCalculationInput):
@@ -57,12 +66,10 @@ class InlineHouseholdCalculationRequest(InlineHouseholdCalculationInput):
 
     def to_service_input(self) -> InlineHouseholdCalculationInput:
         """Convert the request to the calculation service's input."""
-        return InlineHouseholdCalculationInput.model_validate(
-            self.model_dump(mode="python", exclude_unset=True)
-        )
+        return _service_input(self, InlineHouseholdCalculationInput)
 
 
-def _request_form(body: object) -> str | None:
+def _request_form(body: object) -> RequestForm | None:
     """Tell the two request forms apart by the household field the body names.
 
     A body naming ``household`` gives its household; any other names a

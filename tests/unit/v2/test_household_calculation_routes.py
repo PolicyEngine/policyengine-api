@@ -286,6 +286,17 @@ def _inline_body(**changes: object) -> dict[str, object]:
         ),
         pytest.param(_inline_body(spm=None), id="null-spm"),
         pytest.param(_inline_body(unknown=1), id="unknown-field"),
+        pytest.param(
+            _inline_body(
+                axes=[
+                    [
+                        {"name": "a", "count": 2, "min": 0, "max": 1},
+                        {"name": "b", "count": 3, "min": 0, "max": 1},
+                    ]
+                ]
+            ),
+            id="uneven-axes",
+        ),
     ],
 )
 def test_a_malformed_inline_request_is_refused_before_anything_is_read(

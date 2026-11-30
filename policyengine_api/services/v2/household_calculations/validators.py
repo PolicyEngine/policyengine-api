@@ -46,6 +46,28 @@ class HouseholdCalculationInputError(ValueError):
     """
 
 
+class InlinePolicyParametersMissingError(ValueError):
+    """Parameter values given in the request set parameters the catalog lacks.
+
+    The running catalog version has them neither as policy nor as dynamic
+    parameters. A calculation refuses them before anything runs, as it
+    refuses such a stored policy; ``missing_parameters`` lists them, sorted.
+    """
+
+    def __init__(self, missing_parameters: tuple[str, ...]) -> None:
+        """Name the parameters the values set that are missing."""
+        self.missing_parameters = missing_parameters
+        # The arguments, in order, so copy and pickle can rebuild the error.
+        super().__init__(missing_parameters)
+
+    def __str__(self) -> str:
+        """Name each missing parameter."""
+        return (
+            "The policy sets parameters the running catalog version does not "
+            f"have: {', '.join(self.missing_parameters)}"
+        )
+
+
 class HouseholdCalculationNotFoundError(LookupError):
     """household_jobs has no job with this ID."""
 
@@ -118,6 +140,19 @@ def require_plain_household_values(
                         f"for the request's year, {year}."
                     )
                     raise HouseholdCalculationInputError(msg)
+
+
+def require_inline_policy_parameters_present(
+    missing_parameters: tuple[str, ...] | None,
+) -> None:
+    """Raise InlinePolicyParametersMissingError when the values set missing parameters.
+
+    ``missing_parameters`` is None when the running .py version has no
+    published catalog for the country, so nothing could be checked, which
+    passes, as it does for a stored policy.
+    """
+    if missing_parameters:
+        raise InlinePolicyParametersMissingError(missing_parameters)
 
 
 def require_axes_in_year(

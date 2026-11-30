@@ -1,11 +1,12 @@
-"""Calculate stored households through the simulation service, and read the results.
+"""Calculate households through the simulation service, and read the results.
 
-Submitting a calculation checks, in order, that the country's ``countries``
-row allows household calculations (a household-only country does), that the
-stored household and policy exist in that country, through the same
-services as ``/v2/households`` and ``/v2/policies`` (so one of another
-country, or none, is not found), that the household has a default year, and
-that the policy sets no parameter the running catalog version lacks. A
+Submitting a stored household's calculation checks, in order, that the
+country's ``countries`` row allows household calculations (a household-only
+country does), that the stored household and policy exist in that country,
+through the same services as ``/v2/households`` and ``/v2/policies`` (so one
+of another country, or none, is not found), that the household has a
+default year, and that the policy sets no parameter the running catalog
+version lacks. A
 dynamic the calculation names is then checked as an economy simulation's
 is, by ``simulation_service.services.require_runnable_dynamics`` through the
 same service as ``/v2/dynamics``: stored in the country, and setting no
@@ -57,11 +58,11 @@ from policyengine_api.services.v2.household_calculations.validators import (
     require_axes_in_year,
     require_default_year,
     require_household_country,
+    require_inline_policy_parameters_present,
     require_plain_household_values,
     stored_household_outcome,
 )
 from policyengine_api.services.v2.policies.validators import (
-    PolicyParametersMissingError,
     require_policy_parameters_present,
 )
 from policyengine_api.services.v2.simulation_service.validators import (
@@ -138,10 +139,10 @@ class V2HouseholdCalculationService:
         DynamicNotFoundError or DynamicParametersMissingError, in that
         order, before anything is sent. For a household given in the
         request, raise HouseholdCalculationInputError,
-        HouseholdCalculationCountryError or PolicyParametersMissingError,
-        in that order. Raise HouseholdCalculationStorageError when the
-        database cannot be read, and the simulation service's errors when it
-        refuses the calculation.
+        HouseholdCalculationCountryError or
+        InlinePolicyParametersMissingError, in that order. Raise
+        HouseholdCalculationStorageError when the database cannot be read,
+        and the simulation service's errors when it refuses the calculation.
         """
         if isinstance(calculation, InlineHouseholdCalculationInput):
             return self._submit_inline_calculation(calculation)
@@ -163,8 +164,7 @@ class V2HouseholdCalculationService:
                     parameter_names=tuple(calculation.policy or ()),
                 )
             )
-        if missing_parameters:
-            raise PolicyParametersMissingError(None, missing_parameters)
+        require_inline_policy_parameters_present(missing_parameters)
         accepted = self._simulation_factory().submit(calculation)
         return household_calculation_submitted(
             calculation, accepted, year=calculation.year

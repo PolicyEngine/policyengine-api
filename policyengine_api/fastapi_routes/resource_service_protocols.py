@@ -13,7 +13,7 @@ from policyengine_api.fastapi_routes.saved_item_service_protocols import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Sequence
     from uuid import UUID
 
     from policyengine_api.data.v2.models import UserType
@@ -130,16 +130,6 @@ class V2PolicyResourceService(Protocol):
         """
         ...
 
-    def parameters_missing_from_running_catalog(
-        self, *, country_id: str, parameter_names: Collection[str]
-    ) -> tuple[str, ...] | None:
-        """Return the named parameters the running catalog version lacks, sorted.
-
-        A name is present as a policy or a dynamic parameter. Return None when
-        the running .py version has no published catalog for the country.
-        """
-        ...
-
     def list_policies(
         self,
         *,
@@ -219,9 +209,11 @@ class V2HouseholdCalculationResourceService(Protocol):
         household without a default year, ``HouseholdCalculationInputError``
         for a household given in the request that breaks a rule of that
         form, ``PolicyParametersMissingError``
-        (``DynamicParametersMissingError`` for a dynamic) for one setting
-        parameters the running catalog version lacks, and the simulation
-        service errors when it refuses the calculation.
+        (``DynamicParametersMissingError`` for a dynamic,
+        ``InlinePolicyParametersMissingError`` for parameter values given in
+        the request) for one setting parameters the running catalog version
+        lacks, and the simulation service errors when it refuses the
+        calculation.
         """
         ...
 
