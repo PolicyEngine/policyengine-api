@@ -85,16 +85,21 @@ USER_DYNAMICS_REVISION = "d417fe8b1b17"
 # The dynamic parameter tables revision, on the user dynamics revision, and
 # parent of the parameter values dynamic_id drop.
 DYNAMIC_PARAMETER_TABLES_REVISION = "7f7335f0eb31"
-# The parameter values dynamic_id drop, on the dynamic parameter tables revision.
+# The parameter values dynamic_id drop, on the dynamic parameter tables
+# revision, and parent of the inline household jobs revision.
 PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
+# The inline household jobs revision, on the parameter values dynamic_id drop:
+# a household job may hold a household sent in the request.
+INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == INLINE_HOUSEHOLD_JOBS_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        INLINE_HOUSEHOLD_JOBS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
         DYNAMIC_PARAMETER_TABLES_REVISION,
         USER_DYNAMICS_REVISION,

@@ -142,7 +142,7 @@ def _expected_after_the_revision(
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
 ) -> Iterator[sessionmaker[Session]]:
-    """Yield the owner's Session factories; leave the database at the v2 head."""
+    """Yield the owner's Session factories, leaving the database at the API v2 head."""
     command.upgrade(alembic_v2_config(), "head")
     try:
         yield v2_owner_sessions
@@ -388,6 +388,39 @@ def test_the_simulation_service_writes_an_inline_job_that_api_v1_reads(
     ).one()
 
     assert tuple(stored) == (SITUATION, PARAMETER_VALUES)
+
+
+def test_the_modal_worker_deletes_a_finished_job_of_a_sent_household(
+    session: Session,
+    public_api_rows: PublicApiRows,
+    managed_v2_roles: ManagedV2Roles,
+) -> None:
+    """A simulation service deploy that changes versions deletes such jobs.
+
+    It runs as the Modal worker role, whose statement names only jobs with no
+    household ID.
+    """
+    job_id = _add_job(
+        session,
+        public_api_rows,
+        household_id=None,
+        household_situation=SITUATION,
+        status="succeeded",
+        completed_at=sa.func.now(),
+    )
+    act_as(session, managed_v2_roles.modal_worker)
+
+    deleted = session.execute(
+        delete(HouseholdJob)
+        .where(
+            col(HouseholdJob.id) == job_id,
+            col(HouseholdJob.household_id).is_(None),
+            col(HouseholdJob.status).in_(["succeeded", "failed"]),
+        )
+        .returning(col(HouseholdJob.id))
+    ).scalars()
+
+    assert list(deleted) == [job_id]
 
 
 def test_the_downgrade_refuses_while_a_job_has_no_household_id(
