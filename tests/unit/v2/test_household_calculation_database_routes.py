@@ -805,6 +805,16 @@ INCOME_LOCATION = "household.people.you.employment_income"
             _with_income({"2026-13": 4_000}), INCOME_LOCATION, id="no such month"
         ),
         pytest.param(_with_income({}), INCOME_LOCATION, id="no period"),
+        pytest.param(
+            _with_income({"2026-01": {"2025": 4_000}}),
+            INCOME_LOCATION,
+            id="a month's value by another period",
+        ),
+        pytest.param(
+            _with_income({"2026-01": 4_000, "2026-02": {}}),
+            INCOME_LOCATION,
+            id="a month's value with no period",
+        ),
     ],
 )
 def test_an_inline_value_given_by_another_period_is_refused(
@@ -816,10 +826,10 @@ def test_an_inline_value_given_by_another_period_is_refused(
     assert response.json() == {
         "status": "error",
         "message": (
-            f"{location} is given by period. An inline household gives each "
-            "variable one plain value for the request's year, "
-            f"{INLINE_YEAR}, or values by month of that year, keyed like "
-            f"{INLINE_YEAR}-01."
+            f"{location} is neither one plain value nor values by month of "
+            f"{INLINE_YEAR}. An inline household gives each variable one plain "
+            f"value for the request's year, {INLINE_YEAR}, or one plain value "
+            f"for each month of that year it names, keyed like {INLINE_YEAR}-01."
         ),
     }
     assert simulation.submissions == []
