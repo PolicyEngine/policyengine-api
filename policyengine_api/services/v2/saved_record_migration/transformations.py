@@ -1,9 +1,8 @@
 """Conversions the one-time saved-record migration makes (D4 · 1).
 
-They read saved records' rows into pending records, keep a v1 policy's
-parameters that the running catalog still has, build the detailed-save
-report definition, and work out the closing check and the command's JSON
-document.
+They read saved records' rows into pending records, keep an API v1 policy's
+parameters that the running catalog still has, build the API v2 report
+definition, and work out the closing check and the command's JSON document.
 """
 
 from __future__ import annotations
@@ -13,9 +12,9 @@ from collections import Counter
 from typing import TYPE_CHECKING
 
 from policyengine_api.services.v2.saved_record_migration.types import (
+    ApiV2ReportDefinition,
+    ApiV2ReportKind,
     ClosingCheck,
-    DetailedSaveReportDefinition,
-    DetailedSaveReportKind,
     PendingSavedRecord,
     RemainingV1References,
     RowOutcome,
@@ -45,7 +44,7 @@ if TYPE_CHECKING:
 
 # A saved report's window of one year is the report itself.
 _SHORTEST_BUDGET_WINDOW = 2
-# Outcomes that leave a row on its v1 reference, by the count they go to.
+# Outcomes that leave a row on its API v1 reference, by the count they go to.
 _LEFT_OUTCOMES = {
     RowOutcome.MISSING_PARAMETERS: "missing_parameters",
     RowOutcome.EVERY_PARAMETER_MISSING: "every_parameter_missing",
@@ -55,9 +54,9 @@ _LEFT_OUTCOMES = {
 
 
 def pending_saved_reform(row: UserPolicy) -> PendingSavedRecord:
-    """Read a saved reform holding only its v1 policy."""
+    """Read a saved reform holding only its API v1 policy."""
     if row.legacy_policy_id is None:
-        msg = "a pending saved reform holds a v1 policy"
+        msg = "a pending saved reform holds an API v1 policy"
         raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_REFORM,
@@ -71,9 +70,9 @@ def pending_saved_reform(row: UserPolicy) -> PendingSavedRecord:
 
 
 def pending_saved_report(row: UserReportAssociation) -> PendingSavedRecord:
-    """Read a saved report holding only its v1 report output."""
+    """Read a saved report holding only its API v1 report output."""
     if row.legacy_report_id is None:
-        msg = "a pending saved report holds a v1 report"
+        msg = "a pending saved report holds an API v1 report"
         raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_REPORT,
@@ -88,9 +87,9 @@ def pending_saved_report(row: UserReportAssociation) -> PendingSavedRecord:
 
 
 def pending_saved_household(row: UserHouseholdAssociation) -> PendingSavedRecord:
-    """Read a saved household holding only its v1 household."""
+    """Read a saved household holding only its API v1 household."""
     if row.legacy_household_id is None:
-        msg = "a pending saved household holds a v1 household"
+        msg = "a pending saved household holds an API v1 household"
         raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_HOUSEHOLD,
@@ -104,9 +103,9 @@ def pending_saved_household(row: UserHouseholdAssociation) -> PendingSavedRecord
 
 
 def pending_saved_simulation(row: UserSimulationAssociation) -> PendingSavedRecord:
-    """Read a saved simulation holding only its v1 simulation."""
+    """Read a saved simulation holding only its API v1 simulation."""
     if row.legacy_simulation_id is None:
-        msg = "a pending saved simulation holds a v1 simulation"
+        msg = "a pending saved simulation holds an API v1 simulation"
         raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_SIMULATION,
@@ -125,7 +124,7 @@ def kept_policy_snapshot(
     *,
     missing: Collection[str],
 ) -> LegacyPolicySnapshot:
-    """Return the v1 policy without the parameters the running catalog lacks.
+    """Return the API v1 policy without the parameters the running catalog lacks.
 
     ``split`` is the snapshot's split, whose names are the parameters'
     current ones (the UK's old labour-supply spelling rewritten), and
@@ -140,7 +139,7 @@ def kept_policy_snapshot(
     return snapshot.model_copy(update={"policy_json": kept})
 
 
-def detailed_save_report_definition(  # noqa: PLR0913  # the v1 definition, then each part the copies give
+def api_v2_report_definition(  # noqa: PLR0913  # the API v1 definition, then each part the copies give
     definition: V1ReportDefinition,
     *,
     baseline: PolicySide,
@@ -148,7 +147,7 @@ def detailed_save_report_definition(  # noqa: PLR0913  # the v1 definition, then
     region_code: str | None,
     household_id: UUID | None,
     budget_window_years: int | None,
-) -> DetailedSaveReportDefinition:
+) -> ApiV2ReportDefinition:
     """Return the report the simulation service is asked to find or create.
 
     A household report names its household and calculates the household's
@@ -156,9 +155,9 @@ def detailed_save_report_definition(  # noqa: PLR0913  # the v1 definition, then
     window when the saved report kept a window of two or more years.
     """
     if definition.kind is V1ReportKind.HOUSEHOLD:
-        return DetailedSaveReportDefinition(
+        return ApiV2ReportDefinition(
             country_id=definition.country_id,
-            kind=DetailedSaveReportKind.HOUSEHOLD,
+            kind=ApiV2ReportKind.HOUSEHOLD,
             baseline=baseline,
             reform=reform,
             year=None,
@@ -170,13 +169,9 @@ def detailed_save_report_definition(  # noqa: PLR0913  # the v1 definition, then
         budget_window_years is not None
         and budget_window_years >= _SHORTEST_BUDGET_WINDOW
     )
-    return DetailedSaveReportDefinition(
+    return ApiV2ReportDefinition(
         country_id=definition.country_id,
-        kind=(
-            DetailedSaveReportKind.BUDGET_WINDOW
-            if is_window
-            else DetailedSaveReportKind.ECONOMY
-        ),
+        kind=(ApiV2ReportKind.BUDGET_WINDOW if is_window else ApiV2ReportKind.ECONOMY),
         baseline=baseline,
         reform=reform,
         year=definition.year,
@@ -190,9 +185,9 @@ def closing_check(
     remaining: Mapping[SavedRecordKind, Collection[UUID]],
     results: Sequence[SavedRecordResult],
 ) -> ClosingCheck:
-    """Count the rows still holding only a v1 reference by what the run did.
+    """Count the rows still holding only an API v1 reference by what the run did.
 
-    ``remaining`` holds, for each kind, the rows holding only a v1 reference
+    ``remaining`` holds, for each kind, the rows holding only an API v1 reference
     when the run ended. A row the run migrated, or in a dry run would
     migrate, isn't counted. Any other row is counted by its outcome, and one
     the run has no result for as not attempted. The check passes when
@@ -234,7 +229,7 @@ def _result_document(result: SavedRecordResult) -> dict[str, object]:
         "country_id": result.country_id,
         "legacy_id": result.legacy_id,
         "outcome": result.outcome.value,
-        "detailed_save_id": _optional_text(result.detailed_save_id),
+        "api_v2_id": _optional_text(result.api_v2_id),
         "saved_dynamic_id": _optional_text(result.saved_dynamic_id),
         "missing_parameters": list(result.missing_parameters),
         "dropped_parameters": list(result.dropped_parameters),
@@ -250,7 +245,7 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
     """Return the run as the JSON document the command prints.
 
     It holds the options, counts of each kind's rows by outcome, every row's
-    result (a rollback clears the detailed-save reference of the rows it
+    result (a rollback clears the API v2 reference of the rows it
     lists as migrated), and the closing check.
     """
     counts: dict[str, dict[str, int]] = {kind.value: {} for kind in SavedRecordKind}
@@ -286,10 +281,10 @@ def migration_document(run: MigrationRun) -> dict[str, object]:
     }
 
 
-def v1_budgetary_impact(output: object) -> float | None:
-    """Return the budgetary impact a v1 economy report output stored, if any.
+def api_v1_budgetary_impact(output: object) -> float | None:
+    """Return the budgetary impact an API v1 economy report output stored, if any.
 
-    v1 stored the result as JSON, in some older rows as a JSON string; a
+    API v1 stored the result as JSON, in some older rows as a JSON string; a
     budget-window or household output, or none, has no single figure.
     """
     if isinstance(output, str):
@@ -307,15 +302,15 @@ def v1_budgetary_impact(output: object) -> float | None:
 
 
 def relative_difference(
-    v1_value: float | None, detailed_save_value: float | None
+    v1_value: float | None, api_v2_value: float | None
 ) -> float | None:
-    """Return the detailed-save value's difference from v1's, as a fraction of v1's.
+    """Return the API v2 value's difference from API v1's, as a fraction of API v1's.
 
-    None without both values, or when v1's is zero.
+    None without both values, or when API v1's is zero.
     """
-    if v1_value is None or detailed_save_value is None or v1_value == 0:
+    if v1_value is None or api_v2_value is None or v1_value == 0:
         return None
-    return (detailed_save_value - v1_value) / abs(v1_value)
+    return (api_v2_value - v1_value) / abs(v1_value)
 
 
 def sample_comparison_document(comparison: SampleComparison) -> dict[str, object]:
@@ -330,12 +325,10 @@ def sample_comparison_document(comparison: SampleComparison) -> dict[str, object
                 "legacy_report_id": item.legacy_report_id,
                 "report_id": str(item.report_id),
                 "report_run_id": str(item.report_run_id),
-                "v1_budgetary_impact": item.v1_budgetary_impact,
-                "v1_country_package_version": item.v1_country_package_version,
-                "detailed_save_budgetary_impact": (item.detailed_save_budgetary_impact),
-                "detailed_save_country_package_version": (
-                    item.detailed_save_country_package_version
-                ),
+                "api_v1_budgetary_impact": item.api_v1_budgetary_impact,
+                "api_v1_country_package_version": item.api_v1_country_package_version,
+                "api_v2_budgetary_impact": (item.api_v2_budgetary_impact),
+                "api_v2_country_package_version": (item.api_v2_country_package_version),
                 "relative_difference": item.relative_difference,
                 "note": item.note,
             }

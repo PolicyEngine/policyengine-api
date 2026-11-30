@@ -1,8 +1,8 @@
 """The one-time migration's rules that need no database (D4 · 1).
 
-They rebuild a v1 report's definition from its v1 rows, translate a v1 region
-into a catalog region code, keep only the parameters a running catalog still
-has, build the detailed-save report definition, and work out the closing
+They rebuild an API v1 report's definition from its API v1 rows, translate
+an API v1 region into a catalog region code, keep only the parameters a
+running catalog still has, build the API v2 report definition, and work out the closing
 check and the command's JSON document.
 """
 
@@ -19,15 +19,15 @@ from policyengine_api.data.v2.catalog.region_references import (
 from policyengine_api.services.v2.policies.transformations import split_legacy_policy
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.transformations import (
+    api_v2_report_definition,
     closing_check,
-    detailed_save_report_definition,
     kept_policy_snapshot,
     migration_document,
     relative_difference,
     sample_comparison_document,
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
-    DetailedSaveReportKind,
+    ApiV2ReportKind,
     FailureReason,
     MigrationOptions,
     MigrationRun,
@@ -128,7 +128,7 @@ def _remaining(**rows_by_kind: set[UUID]) -> dict[SavedRecordKind, set[UUID]]:
     return remaining
 
 
-# A v1 report's definition, from its report output and simulations.
+# An API v1 report's definition, from its report output and simulations.
 
 
 def test_an_economy_comparison_compares_simulation_one_with_simulation_two() -> None:
@@ -252,7 +252,7 @@ def test_a_v1_report_that_cant_be_rebuilt_is_refused(
     assert refusal.value.reason is FailureReason.V1_REPORT_UNREADABLE
 
 
-# v1 regions, as catalog region codes.
+# API v1 regions, as catalog region codes.
 
 
 @pytest.mark.parametrize(
@@ -342,7 +342,7 @@ def test_kept_uk_parameters_take_their_current_spelling() -> None:
     assert kept.policy_json == {UK_INCOME_ELASTICITY: {"2026-01-01.2100-12-31": 0.2}}
 
 
-# The detailed-save report definition.
+# The API v2 report definition.
 
 
 def _v1_definition(
@@ -366,7 +366,7 @@ def test_an_economy_report_without_a_window_is_an_economy_report(
 ) -> None:
     reform = PolicySide(policy_id=POLICY_ID, dynamic_id=DYNAMIC_ID)
 
-    definition = detailed_save_report_definition(
+    definition = api_v2_report_definition(
         _v1_definition(),
         baseline=PolicySide(policy_id=None, dynamic_id=None),
         reform=reform,
@@ -375,7 +375,7 @@ def test_an_economy_report_without_a_window_is_an_economy_report(
         budget_window_years=budget_window_years,
     )
 
-    assert definition.kind is DetailedSaveReportKind.ECONOMY
+    assert definition.kind is ApiV2ReportKind.ECONOMY
     assert definition.year == 2026
     assert definition.region_code == "state/ca"
     assert definition.budget_window_size is None
@@ -384,7 +384,7 @@ def test_an_economy_report_without_a_window_is_an_economy_report(
 
 
 def test_a_saved_window_of_two_or_more_years_makes_a_budget_window() -> None:
-    definition = detailed_save_report_definition(
+    definition = api_v2_report_definition(
         _v1_definition(),
         baseline=PolicySide(policy_id=None, dynamic_id=None),
         reform=PolicySide(policy_id=POLICY_ID, dynamic_id=None),
@@ -393,13 +393,13 @@ def test_a_saved_window_of_two_or_more_years_makes_a_budget_window() -> None:
         budget_window_years=10,
     )
 
-    assert definition.kind is DetailedSaveReportKind.BUDGET_WINDOW
+    assert definition.kind is ApiV2ReportKind.BUDGET_WINDOW
     assert definition.budget_window_size == 10
     assert definition.year == 2026
 
 
 def test_a_household_report_names_its_household_and_no_year_or_region() -> None:
-    definition = detailed_save_report_definition(
+    definition = api_v2_report_definition(
         _v1_definition(V1ReportKind.HOUSEHOLD, reform_policy_id=None),
         baseline=PolicySide(policy_id=POLICY_ID, dynamic_id=None),
         reform=None,
@@ -408,7 +408,7 @@ def test_a_household_report_names_its_household_and_no_year_or_region() -> None:
         budget_window_years=None,
     )
 
-    assert definition.kind is DetailedSaveReportKind.HOUSEHOLD
+    assert definition.kind is ApiV2ReportKind.HOUSEHOLD
     assert definition.household_id == HOUSEHOLD_ID
     assert definition.reform is None
     assert definition.year is None
@@ -497,7 +497,7 @@ def test_the_document_lists_every_row_its_counts_and_the_check() -> None:
         _result(
             FIRST_ROW,
             RowOutcome.MIGRATED,
-            detailed_save_id=POLICY_ID,
+            api_v2_id=POLICY_ID,
             saved_dynamic_id=DYNAMIC_ID,
             dropped_parameters=(REMOVED_PARAMETER,),
         ),
@@ -533,7 +533,7 @@ def test_the_document_lists_every_row_its_counts_and_the_check() -> None:
         "country_id": "us",
         "legacy_id": 55,
         "outcome": "migrated",
-        "detailed_save_id": str(POLICY_ID),
+        "api_v2_id": str(POLICY_ID),
         "saved_dynamic_id": str(DYNAMIC_ID),
         "missing_parameters": [],
         "dropped_parameters": [REMOVED_PARAMETER],
@@ -562,11 +562,11 @@ def test_a_dry_run_document_says_so() -> None:
     assert document["rows"] == []
 
 
-# The sample comparison of migrated reports' results with v1's.
+# The sample comparison of migrated reports' results with API v1's.
 
 
 @pytest.mark.parametrize(
-    ("v1_value", "detailed_save_value", "difference"),
+    ("v1_value", "api_v2_value", "difference"),
     [
         (-10.0e9, -10.4e9, -0.04),
         (2.0e9, 2.0e9, 0.0),
@@ -578,10 +578,10 @@ def test_a_dry_run_document_says_so() -> None:
 )
 def test_the_relative_difference_is_measured_from_v1_s_value(
     v1_value: float | None,
-    detailed_save_value: float | None,
+    api_v2_value: float | None,
     difference: float | None,
 ) -> None:
-    measured = relative_difference(v1_value, detailed_save_value)
+    measured = relative_difference(v1_value, api_v2_value)
 
     if difference is None:
         assert measured is None
@@ -599,10 +599,10 @@ def test_the_comparison_document_lists_each_report_s_two_results() -> None:
                 legacy_report_id=900,
                 report_id=FIRST_ROW,
                 report_run_id=SECOND_ROW,
-                v1_budgetary_impact=-10.0e9,
-                v1_country_package_version="1.420.0",
-                detailed_save_budgetary_impact=-10.4e9,
-                detailed_save_country_package_version="2.2.2",
+                api_v1_budgetary_impact=-10.0e9,
+                api_v1_country_package_version="1.420.0",
+                api_v2_budgetary_impact=-10.4e9,
+                api_v2_country_package_version="2.2.2",
                 relative_difference=-0.04,
             ),
         ),
@@ -620,10 +620,10 @@ def test_the_comparison_document_lists_each_report_s_two_results() -> None:
                 "legacy_report_id": 900,
                 "report_id": str(FIRST_ROW),
                 "report_run_id": str(SECOND_ROW),
-                "v1_budgetary_impact": -10.0e9,
-                "v1_country_package_version": "1.420.0",
-                "detailed_save_budgetary_impact": -10.4e9,
-                "detailed_save_country_package_version": "2.2.2",
+                "api_v1_budgetary_impact": -10.0e9,
+                "api_v1_country_package_version": "1.420.0",
+                "api_v2_budgetary_impact": -10.4e9,
+                "api_v2_country_package_version": "2.2.2",
                 "relative_difference": -0.04,
                 "note": None,
             }

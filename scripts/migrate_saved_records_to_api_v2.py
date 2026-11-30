@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Give saved records that hold only a v1 reference their detailed-save records.
+"""Give saved records that hold only an API v1 reference their API v2 records.
 
 The one-time migration (D4 · 1). Usage::
 
-    migrate_saved_records_to_detailed_save.py [--dry-run]
+    migrate_saved_records_to_api_v2.py [--dry-run]
         [--drop-missing-parameters] [--country us|uk ...] [--limit N]
         [--user-id UUID ...]
 
 It reads every saved reform, saved household, saved report and saved
-simulation that holds a v1 reference and no detailed-save reference, oldest
-first, and gives each of the first three the detailed-save record that v1
-reference stands for: a saved reform its v1 policy's copy, split into a
+simulation that holds an API v1 reference and no API v2 reference, oldest
+first, and gives each of the first three the API v2 record that v1
+reference stands for: a saved reform its API v1 policy's copy, split into a
 policy and a dynamic, with a saved dynamic of the same name when the v1
-policy sets model assumptions; a saved household its v1 household's copy; a
+policy sets model assumptions; a saved household its API v1 household's copy; a
 saved report the report the simulation service finds or creates for the v1
-report's definition. Each row keeps its v1 reference. Saved simulations are
+report's definition. Each row keeps its API v1 reference. Saved simulations are
 only listed. Running it again picks up what is left.
 
 - ``--dry-run`` reads both databases and writes nothing; it calls no other
@@ -28,8 +28,8 @@ only listed. Running it again picks up what is left.
   The closing check covers the same rows.
 
 It prints one JSON document: counts of each kind's rows by outcome, every
-row's result (the detailed-save ID it now holds, or why not), and the closing
-check, which counts the rows still holding only a v1 reference by why. It
+row's result (the API v2 ID it now holds, or why not), and the closing
+check, which counts the rows still holding only an API v1 reference by why. It
 exits 0 when the check passes (nothing failed, and nothing is left but rows
 with missing parameters and saved simulations), 1 when it doesn't, and 2 for
 bad arguments.
@@ -38,10 +38,10 @@ Run it from a checkout of the commit deployed in that environment, since
 copies bind to the running .py version's catalog. It connects as the
 deployed API v1 does:
 
-- the detailed-save database as the runtime role: ``V2_RUNTIME_DATABASE_URL``
+- the API v2 database as the runtime role: ``V2_RUNTIME_DATABASE_URL``
   (or ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
   and ``V2_SUPABASE_ENVIRONMENT``; a dry run's transactions are read only;
-- v1's database read only, as ``policyengine_schema_reader`` through the Cloud
+- API v1's database read only, as ``policyengine_schema_reader`` through the Cloud
   SQL Auth Proxy on 127.0.0.1 (``POLICYENGINE_DB_READONLY_PASSWORD``, and
   ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it).
 """
@@ -99,18 +99,18 @@ class SavedRecordMigrator(Protocol):
     def compare_sample(
         self, *, size: int, country_ids: tuple[str, ...]
     ) -> SampleComparison:
-        """Put up to ``size`` migrated reports' run results next to v1's."""
+        """Put up to ``size`` migrated reports' run results next to API v1's."""
         ...
 
 
 def v1_read_only_database_url(environ: Mapping[str, str]) -> URL:
-    """Return the URL of v1's database as its read-only role, through the proxy.
+    """Return the URL of API v1's database as its read-only role, through the proxy.
 
     Raise MissingSettingError without ``POLICYENGINE_DB_READONLY_PASSWORD``.
     """
     password = environ.get("POLICYENGINE_DB_READONLY_PASSWORD", "")
     if not password:
-        msg = "POLICYENGINE_DB_READONLY_PASSWORD is required to read v1's database"
+        msg = "POLICYENGINE_DB_READONLY_PASSWORD is required to read API v1's database"
         raise MissingSettingError(msg)
     return URL.create(
         drivername="mysql+pymysql",
@@ -177,8 +177,8 @@ def _user_id(text: str) -> UUID:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Give saved records that hold only a v1 reference their "
-            "detailed-save records, and check what is left."
+            "Give saved records that hold only an API v1 reference their "
+            "API v2 records, and check what is left."
         )
     )
     parser.add_argument(
@@ -211,7 +211,7 @@ def _parser() -> argparse.ArgumentParser:
         type=_positive_integer,
         metavar="N",
         help=(
-            "Migrate nothing: print v1's stored budgetary impact next to the "
+            "Migrate nothing: print API v1's stored budgetary impact next to the "
             "newest successful run's for N migrated economy reports"
         ),
     )

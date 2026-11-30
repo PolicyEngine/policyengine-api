@@ -1,7 +1,7 @@
-"""Reads of saved records holding only a v1 reference, for the migration.
+"""Reads of saved records holding only an API v1 reference, for the migration.
 
-Each read selects one kind's rows that hold a v1 reference and no
-detailed-save reference, in the given countries and, optionally, of the
+Each read selects one kind's rows that hold an API v1 reference and no
+API v2 reference, in the given countries and, optionally, of the
 given owners, oldest first, up to ``limit`` rows (all without one).
 """
 
@@ -56,7 +56,7 @@ def read_saved_reforms_holding_only_v1_policies(
     user_ids: Sequence[UUID] | None,
     limit: int | None,
 ) -> list[UserPolicy]:
-    """Return saved reforms with a v1 policy and no detailed-save policy."""
+    """Return saved reforms with an API v1 policy and no API v2 policy."""
     statement = select(UserPolicy).where(
         col(UserPolicy.policy_id).is_(None),
         col(UserPolicy.legacy_policy_id).is_not(None),
@@ -81,7 +81,7 @@ def read_saved_reports_holding_only_v1_reports(
     user_ids: Sequence[UUID] | None,
     limit: int | None,
 ) -> list[UserReportAssociation]:
-    """Return saved reports with a v1 report output and no detailed-save report."""
+    """Return saved reports with an API v1 report output and no API v2 report."""
     statement = select(UserReportAssociation).where(
         col(UserReportAssociation.report_id).is_(None),
         col(UserReportAssociation.legacy_report_id).is_not(None),
@@ -106,7 +106,7 @@ def read_saved_households_holding_only_v1_households(
     user_ids: Sequence[UUID] | None,
     limit: int | None,
 ) -> list[UserHouseholdAssociation]:
-    """Return saved households with a v1 household and no detailed-save household."""
+    """Return saved households with an API v1 household and no API v2 household."""
     statement = select(UserHouseholdAssociation).where(
         col(UserHouseholdAssociation.household_id).is_(None),
         col(UserHouseholdAssociation.legacy_household_id).is_not(None),
@@ -131,7 +131,7 @@ def read_saved_simulations_holding_only_v1_simulations(
     user_ids: Sequence[UUID] | None,
     limit: int | None,
 ) -> list[UserSimulationAssociation]:
-    """Return saved simulations with a v1 simulation and no detailed-save one."""
+    """Return saved simulations with an API v1 simulation and no API v2 simulation."""
     statement = select(UserSimulationAssociation).where(
         col(UserSimulationAssociation.simulation_id).is_(None),
         col(UserSimulationAssociation.legacy_simulation_id).is_not(None),
@@ -165,7 +165,7 @@ def read_migrated_economy_report_runs(
 ) -> list[MigratedReportRun]:
     """Return up to ``limit`` migrated economy reports and their newest successful runs.
 
-    A migrated saved report holds both its v1 report output and its report;
+    A migrated saved report holds both its API v1 report output and its report;
     each pair is returned once, ordered by report ID, which is random. A
     budget window and a household report are left out, and so is a report
     with no successful run.

@@ -1,6 +1,6 @@
-"""Reads of the v1 records saved records name, through the v1 mapped models.
+"""Reads of the API v1 records saved records name, through the API v1 mapped models.
 
-The migration only reads v1's database. Each read returns detached values,
+The migration only reads API v1's database. Each read returns detached values,
 so nothing it returns needs its session afterwards.
 """
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 def read_v1_policy_snapshot(
     session: Session, *, country_id: str, policy_id: int
 ) -> LegacyPolicySnapshot | None:
-    """Return a detached copy of the v1 policy, or None when it doesn't exist.
+    """Return a detached copy of the API v1 policy, or None when it doesn't exist.
 
     Raise pydantic's ValidationError when the stored row can't be a
     snapshot, such as a policy JSON that isn't an object.
@@ -60,7 +60,7 @@ def read_v1_policy_snapshot(
 def read_v1_household_snapshot(
     session: Session, *, country_id: str, household_id: int
 ) -> LegacyHouseholdSnapshot | None:
-    """Return a detached copy of the v1 household, or None when it doesn't exist.
+    """Return a detached copy of the API v1 household, or None when it doesn't exist.
 
     Raise pydantic's ValidationError when the stored row can't be a snapshot.
     """
@@ -86,7 +86,7 @@ def read_v1_household_snapshot(
 def read_v1_report(
     session: Session, *, country_id: str, report_id: int
 ) -> V1ReportRecord | None:
-    """Return the v1 report output's defining fields, or None when it doesn't exist."""
+    """Return the API v1 report output's defining fields, or None without one."""
     row = session.execute(
         select(
             ReportOutput.country_id,
@@ -110,7 +110,7 @@ def read_v1_report(
 def read_v1_simulations(
     session: Session, *, country_id: str, simulation_ids: Collection[int]
 ) -> dict[int, V1SimulationRecord]:
-    """Return the country's v1 simulations among ``simulation_ids``, by ID."""
+    """Return the country's API v1 simulations among ``simulation_ids``, by ID."""
     rows = session.execute(
         select(
             Simulation.id,
@@ -138,9 +138,9 @@ def read_v1_simulations(
 def read_v1_report_result(
     session: Session, *, country_id: str, report_id: int
 ) -> V1ReportResult | None:
-    """Return the v1 report output's stored result, or None when it doesn't exist.
+    """Return the API v1 report output's stored result, or None when it doesn't exist.
 
-    The package version is its latest successful run's, when v1 recorded one.
+    The package version is its latest successful run's, when API v1 recorded one.
     """
     row = session.execute(
         select(ReportOutput.output, ReportOutput.latest_successful_run_id).where(

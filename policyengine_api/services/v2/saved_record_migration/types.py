@@ -1,8 +1,8 @@
-"""Types of the one-time migration of saved records' v1 references (D4 · 1).
+"""Types of the one-time migration of saved records' API v1 references (D4 · 1).
 
 Saved reforms, saved reports and saved households that hold only a v1
-reference are given the detailed-save record that reference stands for;
-saved simulations holding only a v1 reference are listed. Each row's outcome
+reference are given the API v2 record that reference stands for;
+saved simulations holding only an API v1 reference are listed. Each row's outcome
 is a ``SavedRecordResult``, and a run's is a ``MigrationRun`` with its closing
 check.
 """
@@ -34,7 +34,7 @@ class SavedRecordKind(StrEnum):
 class RowOutcome(StrEnum):
     """What a run did with one saved record, or, in a dry run, would do.
 
-    ``missing_parameters``: left on its v1 reference because a policy it
+    ``missing_parameters``: left on its API v1 reference because a policy it
     names sets a parameter the running catalog lacks (A1 · 6), and listed.
     ``every_parameter_missing``: in the second mode, left and listed because
     dropping those parameters leaves nothing the user set (decision (a)).
@@ -49,7 +49,7 @@ class RowOutcome(StrEnum):
 
 
 class FailureReason(StrEnum):
-    """Why a saved record could not be migrated; it keeps its v1 reference."""
+    """Why a saved record could not be migrated; it keeps its API v1 reference."""
 
     V1_RECORD_NOT_FOUND = "v1_record_not_found"
     V1_REPORT_UNREADABLE = "v1_report_unreadable"
@@ -63,13 +63,13 @@ class FailureReason(StrEnum):
 
 
 class V1ReportKind(StrEnum):
-    """Whether a v1 report simulates a region's population or one household."""
+    """Whether an API v1 report simulates a region's population or one household."""
 
     ECONOMY = "economy"
     HOUSEHOLD = "household"
 
 
-class DetailedSaveReportKind(StrEnum):
+class ApiV2ReportKind(StrEnum):
     """The kind of report the simulation service is asked to find or create."""
 
     ECONOMY = "economy"
@@ -98,7 +98,7 @@ class MigrationOptions:
 
 @dataclass(frozen=True)
 class PendingSavedRecord:
-    """A saved record that holds only its v1 reference, as a run reads it."""
+    """A saved record that holds only its API v1 reference, as a run reads it."""
 
     kind: SavedRecordKind
     row_id: UUID
@@ -112,7 +112,7 @@ class PendingSavedRecord:
 
 @dataclass(frozen=True)
 class V1ReportRecord:
-    """The fields of a v1 report output that define the report."""
+    """The fields of an API v1 report output that define the report."""
 
     country_id: str
     report_id: int
@@ -123,7 +123,7 @@ class V1ReportRecord:
 
 @dataclass(frozen=True)
 class V1SimulationRecord:
-    """The fields of a v1 simulation that define one side of a report."""
+    """The fields of an API v1 simulation that define one side of a report."""
 
     simulation_id: int
     country_id: str
@@ -134,12 +134,12 @@ class V1SimulationRecord:
 
 @dataclass(frozen=True)
 class V1ReportDefinition:
-    """A v1 report as v1's report spec reads it (``ReportSpecService``).
+    """An API v1 report as API v1's report spec reads it (``ReportSpecService``).
 
     Simulation 1 is the baseline and simulation 2 the reform. A report of one
     economy simulation names that simulation's policy on both sides; a report
     of one household simulation has no reform. ``region`` is an economy
-    report's v1 region, and ``legacy_household_id`` a household report's v1
+    report's API v1 region, and ``legacy_household_id`` a household report's v1
     household.
     """
 
@@ -155,10 +155,10 @@ class V1ReportDefinition:
 
 @dataclass(frozen=True)
 class PolicySide:
-    """One side of a detailed-save report: its policy and dynamic, or neither.
+    """One side of an API v2 report: its policy and dynamic, or neither.
 
     Neither means current law and no model assumptions beyond the model's
-    defaults; a side whose v1 policy sets only model assumptions names its
+    defaults; a side whose API v1 policy sets only model assumptions names its
     dynamic and no policy (C1 · 35, 9a).
     """
 
@@ -168,16 +168,16 @@ class PolicySide:
 
 @dataclass(frozen=True)
 class PolicyMigrationPlan:
-    """How one v1 policy migrates, worked out before anything is written.
+    """How one API v1 policy migrates, worked out before anything is written.
 
     ``missing_parameters`` are the parameters it sets that the running
     catalog lacks, by their current names. ``sets_policy_values`` and
     ``sets_dynamic_values`` say whether the policy and its model assumptions
     keep any value, without the missing parameters in the second mode.
     ``kept_translation`` is, in the second mode, the translation of what is
-    kept, stored without a v1 ID mapping; it is None when the whole v1 policy
+    kept, stored without an API v1 ID mapping; it is None when the whole API v1 policy
     is copied. ``existing_policy_id`` and ``existing_dynamic_id`` name the
-    copy the v1 policy already maps to, if any.
+    copy the API v1 policy already maps to, if any.
     """
 
     snapshot: LegacyPolicySnapshot
@@ -198,25 +198,25 @@ class PolicyMigrationPlan:
 
 @dataclass(frozen=True)
 class StoredPolicy:
-    """The policy, and the dynamic if any, a v1 policy's values are stored as."""
+    """The policy, and the dynamic if any, an API v1 policy's values are stored as."""
 
     policy_id: UUID
     dynamic_id: UUID | None
 
 
 @dataclass(frozen=True)
-class DetailedSaveReportDefinition:
+class ApiV2ReportDefinition:
     """The report the simulation service is asked to find or create by key.
 
     An economy or budget-window report names its year and catalog region
     code, and a budget window its size; a household report names its
     household and calculates the household's own year, so it names neither.
     No definition names a dataset or a data source: the region's own dataset
-    is used, as for the v1 report.
+    is used, as for the API v1 report.
     """
 
     country_id: str
-    kind: DetailedSaveReportKind
+    kind: ApiV2ReportKind
     baseline: PolicySide
     reform: PolicySide | None
     year: int | None
@@ -228,7 +228,7 @@ class DetailedSaveReportDefinition:
 class ReportSubmitter(Protocol):
     """Finds or creates a report through the simulation service."""
 
-    def find_or_create_report(self, definition: DetailedSaveReportDefinition) -> UUID:
+    def find_or_create_report(self, definition: ApiV2ReportDefinition) -> UUID:
         """Return the ID of the report the simulation service found or created.
 
         Raise ReportSubmissionRefusedError when the service refuses the
@@ -241,7 +241,7 @@ class ReportSubmitter(Protocol):
 class SavedRecordResult:
     """What a run did with one saved record.
 
-    ``detailed_save_id`` is the policy, report or household ID the row now
+    ``api_v2_id`` is the policy, report or household ID the row now
     holds; in a dry run, the existing copy it would hold, or None when the run
     would make a new one. ``missing_parameters`` lists the parameters the
     running catalog lacks of a row left for them, and ``dropped_parameters``
@@ -254,7 +254,7 @@ class SavedRecordResult:
     country_id: str
     legacy_id: int
     outcome: RowOutcome
-    detailed_save_id: UUID | None = None
+    api_v2_id: UUID | None = None
     saved_dynamic_id: UUID | None = None
     missing_parameters: tuple[str, ...] = ()
     dropped_parameters: tuple[str, ...] = ()
@@ -265,7 +265,7 @@ class SavedRecordResult:
 
 @dataclass(frozen=True)
 class RemainingV1References:
-    """The rows of one kind that still hold only a v1 reference after a run.
+    """The rows of one kind that still hold only an API v1 reference after a run.
 
     Each is counted once, by what the run did with it: left for missing
     parameters, left because every parameter is missing, failed, not reached
@@ -283,7 +283,7 @@ class RemainingV1References:
 
 @dataclass(frozen=True)
 class ClosingCheck:
-    """The rows left holding only a v1 reference, by kind, and the verdict.
+    """The rows left holding only an API v1 reference, by kind, and the verdict.
 
     It passes when nothing failed and every row left is one the decisions
     leave: rows with missing parameters, and saved simulations.
@@ -307,7 +307,7 @@ class MigrationRun:
 class MigratedReportRun:
     """A migrated economy report's newest successful run.
 
-    ``legacy_report_id`` is the v1 report output a saved report migrated
+    ``legacy_report_id`` is the API v1 report output a saved report migrated
     from, and ``report_id`` the report it now names.
     """
 
@@ -320,10 +320,10 @@ class MigratedReportRun:
 
 @dataclass(frozen=True)
 class V1ReportResult:
-    """A v1 report output's stored result and the package version it ran on.
+    """An API v1 report output's stored result and the package version it ran on.
 
-    ``output`` is the stored JSON as v1 kept it; ``country_package_version``
-    is its latest successful run's, or None when v1 recorded none.
+    ``output`` is the stored JSON as API v1 kept it; ``country_package_version``
+    is its latest successful run's, or None when API v1 recorded none.
     """
 
     output: object
@@ -332,10 +332,10 @@ class V1ReportResult:
 
 @dataclass(frozen=True)
 class ReportComparison:
-    """One migrated report's budgetary impact, as v1 stored it and as run since.
+    """One migrated report's budgetary impact, as API v1 stored it and as run since.
 
-    ``relative_difference`` is the run's value minus v1's, as a fraction of
-    v1's, or None without both values or when v1's is zero. ``note`` says why
+    ``relative_difference`` is the run's value minus API v1's, as a fraction of
+    API v1's, or None without both values or when API v1's is zero. ``note`` says why
     a value is missing.
     """
 
@@ -343,17 +343,17 @@ class ReportComparison:
     legacy_report_id: int
     report_id: UUID
     report_run_id: UUID
-    v1_budgetary_impact: float | None
-    v1_country_package_version: str | None
-    detailed_save_budgetary_impact: float | None
-    detailed_save_country_package_version: str
+    api_v1_budgetary_impact: float | None
+    api_v1_country_package_version: str | None
+    api_v2_budgetary_impact: float | None
+    api_v2_country_package_version: str
     relative_difference: float | None
     note: str | None = None
 
 
 @dataclass(frozen=True)
 class SampleComparison:
-    """A sample of migrated reports' results next to v1's, for a person to read."""
+    """A sample of migrated reports' results next to API v1's, for a person to read."""
 
     size: int
     country_ids: tuple[str, ...]

@@ -1,6 +1,6 @@
-"""The one-time migration of saved records' v1 references (D4 · 1).
+"""The one-time migration of saved records' API v1 references (D4 · 1).
 
-v1's rows are in MySQL and the detailed-save tables in PostgreSQL, where the
+API v1's rows are in MySQL and the API v2 tables in PostgreSQL, where the
 command runs as API v1's runtime role, as it does in staging and production.
 A stand-in for the simulation service records each report definition it is
 sent and stores a report row for it, as the simulation service would, after
@@ -50,8 +50,8 @@ from policyengine_api.services.v2.saved_record_migration.services import (
     V2SavedRecordMigrationService,
 )
 from policyengine_api.services.v2.saved_record_migration.types import (
-    DetailedSaveReportDefinition,
-    DetailedSaveReportKind,
+    ApiV2ReportDefinition,
+    ApiV2ReportKind,
     FailureReason,
     MigrationOptions,
     MigrationRun,
@@ -91,7 +91,7 @@ REMOVED_PARAMETER = "gov.simulation.reported_snap"
 PERIOD = "2026-01-01.2100-12-31"
 REFUSAL_CODE = "unknown_household"
 
-# v1 IDs, chosen high so they don't meet other tests' rows.
+# API v1 IDs, chosen high so they don't meet other tests' rows.
 CURRENT_LAW = 940_100
 CTC_REFORM = 940_101
 CTC_REFORM_WITH_ELASTICITY = 940_102
@@ -116,7 +116,7 @@ V1_POLICIES = {
     },
     ONLY_REMOVED_PARAMETER: {REMOVED_PARAMETER: {PERIOD: True}},
 }
-# Each v1 simulation: its population type, population and policy.
+# Each API v1 simulation: its population type, population and policy.
 V1_SIMULATIONS = {
     940_201: ("geography", "us", CURRENT_LAW),
     940_202: ("geography", "us", CTC_REFORM_WITH_ELASTICITY),
@@ -126,7 +126,7 @@ V1_SIMULATIONS = {
     940_206: ("geography", "state/zz", CURRENT_LAW),
     940_207: ("geography", "state/zz", CTC_REFORM),
 }
-# Each v1 report output: its two simulations.
+# Each API v1 report output: its two simulations.
 V1_REPORTS = {
     ECONOMY_REPORT: (940_201, 940_202),
     HOUSEHOLD_REPORT: (940_203, 940_204),
@@ -155,7 +155,7 @@ def _store_v1_records(v1_sessions: sessionmaker[OrmSession]) -> None:
                 V1Policy(
                     id=policy_id,
                     country_id="us",
-                    label=f"v1 policy {policy_id}",
+                    label=f"API v1 policy {policy_id}",
                     api_version="1.0.0",
                     policy_json=policy_json,
                     policy_hash=f"d4-1-hash-{policy_id}",
@@ -165,7 +165,7 @@ def _store_v1_records(v1_sessions: sessionmaker[OrmSession]) -> None:
             V1Household(
                 id=V1_HOUSEHOLD,
                 country_id="us",
-                label="v1 household",
+                label="API v1 household",
                 api_version="1.0.0",
                 household_json=_household_document(),
                 household_hash="d4-1-household-hash",
@@ -213,8 +213,8 @@ def _delete_v1_records(v1_sessions: sessionmaker[OrmSession]) -> None:
 
 
 @dataclass
-class DetailedSaveRows:
-    """The rows each test stores in the detailed-save tables, to delete after."""
+class ApiV2Rows:
+    """The rows each test stores in the API v2 tables, to delete after."""
 
     model_id: UUID
     created_model: bool
@@ -235,11 +235,11 @@ class RecordingSimulationService:
 
     owner_sessions: sessionmaker[Session]
     catalog: CatalogRows
-    definitions: list[DetailedSaveReportDefinition] = field(default_factory=list)
-    reports: dict[DetailedSaveReportDefinition, UUID] = field(default_factory=dict)
-    refused: set[DetailedSaveReportKind] = field(default_factory=set)
+    definitions: list[ApiV2ReportDefinition] = field(default_factory=list)
+    reports: dict[ApiV2ReportDefinition, UUID] = field(default_factory=dict)
+    refused: set[ApiV2ReportKind] = field(default_factory=set)
 
-    def find_or_create_report(self, definition: DetailedSaveReportDefinition) -> UUID:
+    def find_or_create_report(self, definition: ApiV2ReportDefinition) -> UUID:
         self.definitions.append(definition)
         with self.owner_sessions() as session:
             # The simulation service reads what the definition names itself,
@@ -272,7 +272,7 @@ def runtime_sessions(
 def stored_rows(
     v1_sessions: sessionmaker[OrmSession],
     v2_owner_sessions: sessionmaker[Session],
-) -> Iterator[DetailedSaveRows]:
+) -> Iterator[ApiV2Rows]:
     _store_v1_records(v1_sessions)
     with v2_owner_sessions.begin() as session:
         model_id = session.scalar(
@@ -309,7 +309,7 @@ def stored_rows(
             name=INCOME_ELASTICITY,
             tax_benefit_model_version_id=version_id,
         )
-        rows = DetailedSaveRows(
+        rows = ApiV2Rows(
             model_id=model_id,
             created_model=created_model,
             version_id=version_id,
@@ -322,13 +322,11 @@ def stored_rows(
     try:
         yield rows
     finally:
-        _delete_detailed_save_rows(v2_owner_sessions, rows)
+        _delete_api_v2_rows(v2_owner_sessions, rows)
         _delete_v1_records(v1_sessions)
 
 
-def _delete_detailed_save_rows(
-    owner_sessions: sessionmaker[Session], rows: DetailedSaveRows
-) -> None:
+def _delete_api_v2_rows(owner_sessions: sessionmaker[Session], rows: ApiV2Rows) -> None:
     users = [rows.first_user, rows.second_user]
     with owner_sessions.begin() as session:
         for model in (
@@ -419,7 +417,7 @@ def _service(
 
 
 def _simulation_service(
-    owner_sessions: sessionmaker[Session], rows: DetailedSaveRows
+    owner_sessions: sessionmaker[Session], rows: ApiV2Rows
 ) -> RecordingSimulationService:
     assert rows.report_catalog is not None
     return RecordingSimulationService(owner_sessions, rows.report_catalog)
@@ -427,7 +425,7 @@ def _simulation_service(
 
 def _migrate(
     service: V2SavedRecordMigrationService,
-    rows: DetailedSaveRows,
+    rows: ApiV2Rows,
     **options: object,
 ) -> MigrationRun:
     return service.migrate(
@@ -518,7 +516,7 @@ def test_a_saved_reform_is_pointed_at_its_v1_policy_s_copy(
     assert (row.policy_id, row.legacy_policy_id) == (mapping.policy_id, CTC_REFORM)
     result = _result(run, saved)
     assert result.outcome is RowOutcome.MIGRATED
-    assert result.detailed_save_id == mapping.policy_id
+    assert result.api_v2_id == mapping.policy_id
     assert result.saved_dynamic_id is None
     assert _policy_values(v2_owner_sessions, mapping.policy_id) == {(CTC_AMOUNT, 3000)}
     assert run.closing_check.passed
@@ -621,13 +619,11 @@ def test_the_second_mode_keeps_the_parameters_that_still_exist(
     migrated = _result(run, partly_missing)
     assert migrated.outcome is RowOutcome.MIGRATED
     assert migrated.dropped_parameters == (REMOVED_PARAMETER,)
-    assert migrated.detailed_save_id is not None
-    assert _policy_values(v2_owner_sessions, migrated.detailed_save_id) == {
-        (EITC_RATE, 0.4)
-    }
+    assert migrated.api_v2_id is not None
+    assert _policy_values(v2_owner_sessions, migrated.api_v2_id) == {(EITC_RATE, 0.4)}
     row = _row(v2_owner_sessions, UserPolicy, partly_missing)
-    assert row.policy_id == migrated.detailed_save_id
-    # The kept policy isn't the v1 policy's copy, so the v1 ID gets no mapping.
+    assert row.policy_id == migrated.api_v2_id
+    # The kept policy isn't the API v1 policy's copy, so the API v1 ID gets no mapping.
     assert _mapping(v2_owner_sessions, CTC_REFORM_WITH_REMOVED_PARAMETER) is None
     left = _result(run, wholly_missing)
     assert left.outcome is RowOutcome.EVERY_PARAMETER_MISSING
@@ -667,7 +663,7 @@ def test_a_saved_household_is_pointed_at_its_v1_household_s_copy(
     assert household_id is not None
     row = _row(v2_owner_sessions, UserHouseholdAssociation, saved)
     assert (row.household_id, row.legacy_household_id) == (household_id, V1_HOUSEHOLD)
-    assert _result(run, saved).detailed_save_id == household_id
+    assert _result(run, saved).api_v2_id == household_id
     assert run.closing_check.passed
 
 
@@ -724,9 +720,9 @@ def test_identical_v1_reports_share_one_report_with_each_side_split(
     mapping = _mapping(v2_owner_sessions, CTC_REFORM_WITH_ELASTICITY)
     assert mapping is not None
     assert simulation_service.definitions == [
-        DetailedSaveReportDefinition(
+        ApiV2ReportDefinition(
             country_id="us",
-            kind=DetailedSaveReportKind.ECONOMY,
+            kind=ApiV2ReportKind.ECONOMY,
             baseline=PolicySide(policy_id=None, dynamic_id=None),
             reform=PolicySide(
                 policy_id=mapping.policy_id, dynamic_id=mapping.dynamic_id
@@ -745,7 +741,7 @@ def test_identical_v1_reports_share_one_report_with_each_side_split(
             ECONOMY_REPORT,
             name,
         )
-        assert _result(run, row_id).detailed_save_id == report_id
+        assert _result(run, row_id).api_v2_id == report_id
     assert run.closing_check.passed
 
 
@@ -765,7 +761,7 @@ def test_a_saved_budget_window_becomes_a_budget_window_report(
     run = _migrate(service, stored_rows)
 
     (definition,) = simulation_service.definitions
-    assert definition.kind is DetailedSaveReportKind.BUDGET_WINDOW
+    assert definition.kind is ApiV2ReportKind.BUDGET_WINDOW
     assert (definition.year, definition.budget_window_size) == (2026, 10)
     row = _row(v2_owner_sessions, UserReportAssociation, saved)
     assert row.report_id == simulation_service.reports[definition]
@@ -797,9 +793,9 @@ def test_a_household_report_names_the_household_s_copy(
     reform_mapping = _mapping(v2_owner_sessions, CTC_REFORM)
     assert reform_mapping is not None
     assert simulation_service.definitions == [
-        DetailedSaveReportDefinition(
+        ApiV2ReportDefinition(
             country_id="us",
-            kind=DetailedSaveReportKind.HOUSEHOLD,
+            kind=ApiV2ReportKind.HOUSEHOLD,
             baseline=PolicySide(policy_id=None, dynamic_id=None),
             reform=PolicySide(policy_id=reform_mapping.policy_id, dynamic_id=None),
             year=None,
@@ -840,7 +836,7 @@ def test_reports_that_cant_migrate_are_left_with_a_reason(
         legacy_report_id=940_399,
     )
     simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
-    simulation_service.refused.add(DetailedSaveReportKind.HOUSEHOLD)
+    simulation_service.refused.add(ApiV2ReportKind.HOUSEHOLD)
     service = _service(runtime_sessions, v1_sessions, simulation_service)
 
     run = _migrate(service, stored_rows)
@@ -860,7 +856,7 @@ def test_reports_that_cant_migrate_are_left_with_a_reason(
     assert not run.closing_check.passed
     # Only the household report reached the simulation service.
     assert [item.kind for item in simulation_service.definitions] == [
-        DetailedSaveReportKind.HOUSEHOLD
+        ApiV2ReportKind.HOUSEHOLD
     ]
 
 
@@ -979,7 +975,7 @@ def test_the_limit_leaves_rows_the_closing_check_counts(
     assert not run.closing_check.passed
 
 
-# The sample comparison of migrated reports' results with v1's.
+# The sample comparison of migrated reports' results with API v1's.
 
 RUN_VERSIONS = {"country_package_version": "2.2.2", "policyengine_version": "6.20.0"}
 
@@ -991,7 +987,7 @@ def _store_v1_result(
     budgetary_impact: float,
     country_package_version: str,
 ) -> None:
-    """Give a v1 report output a stored result from a run on a package version."""
+    """Give an API v1 report output a stored result from a run on a package version."""
     run_id = str(uuid4())
     with v1_sessions.begin() as session:
         session.add(
@@ -1045,7 +1041,7 @@ def test_the_sample_compares_a_migrated_report_s_run_with_v1_s_result(
             legacy_report_id=legacy_report_id,
             report_id=report_id,
         )
-    # A saved report holding only its detailed-save report wasn't migrated.
+    # A saved report holding only its API v2 report wasn't migrated.
     _save(
         v2_owner_sessions,
         UserReportAssociation,
@@ -1074,12 +1070,12 @@ def test_the_sample_compares_a_migrated_report_s_run_with_v1_s_result(
         calculated.report_id,
         run_ids.report_run_id,
     )
-    assert (item.v1_budgetary_impact, item.v1_country_package_version) == (
+    assert (item.api_v1_budgetary_impact, item.api_v1_country_package_version) == (
         -10.0e9,
         "1.420.0",
     )
-    assert item.detailed_save_budgetary_impact == pytest.approx(expected)
-    assert item.detailed_save_country_package_version == "2.2.2"
+    assert item.api_v2_budgetary_impact == pytest.approx(expected)
+    assert item.api_v2_country_package_version == "2.2.2"
     assert item.relative_difference == pytest.approx((expected + 10.0e9) / 10.0e9)
     assert simulation_service.definitions == []
 
@@ -1117,6 +1113,6 @@ def test_the_sample_takes_at_most_its_size(
     )
 
     (item,) = comparison.comparisons
-    # v1 stored no result for this report.
-    assert item.v1_budgetary_impact is None
+    # API v1 stored no result for this report.
+    assert item.api_v1_budgetary_impact is None
     assert item.relative_difference is None

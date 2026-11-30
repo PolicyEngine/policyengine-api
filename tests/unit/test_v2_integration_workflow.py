@@ -118,7 +118,7 @@ def test_the_job_publishes_dynamic_parameters_into_their_own_tables() -> None:
 def test_the_job_runs_the_saved_record_migration_tests() -> None:
     """The one-time saved-record migration's cross-database tests run (D4 · 1).
 
-    They read v1's rows in MySQL and write the detailed-save tables in
+    They read API v1's rows in MySQL and write the API v2 tables in
     PostgreSQL as policyengine_v2_runtime, after the schema upgrades and the
     role grants.
     """

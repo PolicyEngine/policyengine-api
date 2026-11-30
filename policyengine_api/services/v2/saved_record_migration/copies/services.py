@@ -1,16 +1,17 @@
 """The policy and household copies the one-time saved-record migration makes.
 
-A v1 policy is planned before anything is written: its parameters are looked
-up in the running catalog, its policy's among policy parameters and its
-model assumptions among dynamic parameters, and the parameters the catalog
-lacks are listed. A whole v1 policy is then copied by the v1-to-v2 copy
-(``mirror_legacy_policy_in_session``), which splits its model assumptions
-into a dynamic and maps the v1 ID to the pair. What the second mode keeps of
-a policy with missing parameters is stored on its own, without a v1 ID
-mapping, since it isn't a copy of the v1 policy (A1 · 6). A v1 household is
-copied by ``mirror_legacy_household_in_session``. Each step works in the
-caller's session, and a step that can't copy raises
-SavedRecordMigrationRefusal with its reason.
+An API v1 policy is planned before anything is written: its parameters are
+looked up in the running catalog, its policy's among policy parameters and
+its model assumptions among dynamic parameters, and the parameters the
+catalog lacks are listed. A whole API v1 policy is then copied into API v2 by
+API v1's policy copy (``mirror_legacy_policy_in_session``), which splits its
+model assumptions into a dynamic and maps the API v1 ID to the pair. What the
+second mode keeps of a policy with missing parameters is stored on its own,
+without an API v1 ID mapping, since it isn't a copy of the API v1 policy
+(A1 · 6). An API v1 household is copied by
+``mirror_legacy_household_in_session``. Each step works in the caller's
+session, and a step that can't copy raises SavedRecordMigrationRefusal with
+its reason.
 """
 
 from __future__ import annotations
@@ -107,7 +108,7 @@ def _not_copyable(
 ) -> SavedRecordMigrationRefusal:
     return SavedRecordMigrationRefusal(
         FailureReason.POLICY_NOT_COPYABLE,
-        f"v1 policy {snapshot.legacy_policy_id} can't be copied: {error}",
+        f"API v1 policy {snapshot.legacy_policy_id} can't be copied: {error}",
     )
 
 
@@ -118,9 +119,9 @@ def plan_policy_in_session(
     drop_missing_parameters: bool,
     running_policyengine_version: str,
 ) -> PolicyMigrationPlan:
-    """Work out how the v1 policy migrates, writing nothing.
+    """Work out how the API v1 policy migrates, writing nothing.
 
-    A whole v1 policy without a copy is translated, so an error the copy
+    A whole API v1 policy without a copy is translated, so an error the copy
     would raise is found before anything is written. In the second mode,
     what is kept of a policy with missing parameters is translated too.
     """
@@ -208,9 +209,9 @@ def store_policy_in_session(
 ) -> StoredPolicy:
     """Store the planned policy and dynamic, or find the ones already stored.
 
-    A whole v1 policy is copied and mapped to its v1 ID by the v1-to-v2 copy,
-    which returns an existing copy. What the second mode keeps is stored on
-    its own, with no v1 ID mapping.
+    A whole API v1 policy is copied into API v2 and mapped to its API v1 ID by
+    API v1's policy copy, which returns an existing copy. What the second mode
+    keeps is stored on its own, with no API v1 ID mapping.
     """
     from policyengine_api.services.v2.dynamics.services import (
         create_resolved_dynamic,
@@ -253,10 +254,10 @@ def report_side_in_session(
     apply: bool,
     running_policyengine_version: str,
 ) -> PolicySide:
-    """Return the report side a v1 policy is: its policy and dynamic, either maybe none.
+    """Return the report side an API v1 policy becomes: its policy and dynamic.
 
     A side whose policy keeps no value names no policy, and one with no model
-    assumptions no dynamic, so v1's current law names neither (C1 · 35, 9a).
+    assumptions no dynamic, so API v1's current law names neither (C1 · 35, 9a).
     A dry run names the existing copy, or none for one a run would make.
     """
     if not plan.sets_policy_values and not plan.sets_dynamic_values:
@@ -278,7 +279,7 @@ def report_side_in_session(
 def household_copy_in_session(
     session: Session, snapshot: LegacyHouseholdSnapshot, *, apply: bool
 ) -> tuple[UUID | None, int | None]:
-    """Return the v1 household's copy and the year it calculates.
+    """Return the API v1 household's copy and the year it calculates.
 
     A run finds or makes the copy. A dry run translates the household, to
     find the error a copy would raise, and names an existing copy or none.
@@ -296,7 +297,9 @@ def household_copy_in_session(
             )
         translated = normalize_creation_input(translate_legacy_household(snapshot))
     except HOUSEHOLD_COPY_ERRORS as error:
-        msg = f"v1 household {snapshot.legacy_household_id} can't be copied: {error}"
+        msg = (
+            f"API v1 household {snapshot.legacy_household_id} can't be copied: {error}"
+        )
         raise SavedRecordMigrationRefusal(
             FailureReason.HOUSEHOLD_NOT_COPYABLE, msg
         ) from error

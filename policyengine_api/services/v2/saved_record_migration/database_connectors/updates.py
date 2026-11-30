@@ -1,7 +1,7 @@
-"""Updates that give saved records their detailed-save reference.
+"""Updates that give saved records their API v2 reference.
 
-Each sets the reference only on a row that still holds its v1 reference and
-no detailed-save reference, and keeps the v1 reference: a row holding both
+Each sets the reference only on a row that still holds its API v1 reference and
+no API v2 reference, and keeps the API v1 reference: a row holding both
 is the record that it was migrated. Each returns whether it changed the row;
 a row a user deleted or repointed meanwhile is left as it is.
 """
@@ -64,7 +64,7 @@ def set_saved_report_report(
 def set_saved_household_household(
     session: Session, *, row_id: UUID, legacy_household_id: int, household_id: UUID
 ) -> bool:
-    """Point a saved household holding only its v1 household at ``household_id``."""
+    """Point a saved household holding only its API v1 household at ``household_id``."""
     changed = session.execute(
         update(UserHouseholdAssociation)
         .where(

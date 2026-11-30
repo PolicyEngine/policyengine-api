@@ -1,4 +1,4 @@
-"""Tests for the one-time command that migrates saved records' v1 references."""
+"""Tests for the one-time command that migrates saved records' API v1 references."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     SavedRecordKind,
     SavedRecordResult,
 )
-from scripts import migrate_saved_records_to_detailed_save as command
+from scripts import migrate_saved_records_to_api_v2 as command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -243,7 +243,7 @@ def test_loading_the_command_leaves_the_observability_runtime_unbuilt() -> None:
     """
     import_check = (
         "import sys\n"
-        "import scripts.migrate_saved_records_to_detailed_save\n"
+        "import scripts.migrate_saved_records_to_api_v2\n"
         "import policyengine_api.data.v2.database\n"
         "import policyengine_api.data.v1_sessions\n"
         "import policyengine_api.services.v2.saved_record_migration.database_session\n"
