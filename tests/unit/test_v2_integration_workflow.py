@@ -123,12 +123,13 @@ def test_the_job_runs_the_saved_record_migration_tests() -> None:
     role grants.
     """
     commands = _step_commands(_runtime_job())
-
-    (command,) = [
-        command
-        for command in commands
-        if "tests/integration/test_v2_saved_record_migration.py" in command
-    ]
-    assert commands.index(command) > commands.index(
+    grants_verified = commands.index(
         "uv run --frozen --extra dev python scripts/reconcile_v2_privileges.py verify"
     )
+
+    for test_file in (
+        "tests/integration/test_v2_saved_record_migration.py",
+        "tests/integration/test_v2_saved_record_migration_failures.py",
+    ):
+        (command,) = [command for command in commands if test_file in command]
+        assert commands.index(command) > grants_verified
