@@ -1,8 +1,8 @@
 """add published report images
 
 Revision ID: 50430a2da57f
-Revises: 8c867f67f87f
-Create Date: 2026-11-30 17:27:26.196299
+Revises: b2d498bf5fa3
+Create Date: 2026-12-01 01:13:58.332850
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id 50430a2da57f
 
 Adds published_report_images (D6 · 2): a published report's card image,
@@ -10,8 +10,12 @@ which the research page's listing shows, at most one per page and keyed by
 the page's saved report ID. Deleting the page (withdrawing it, deleting its
 saved report or its owner's account) deletes the image. The database
 refuses a media type other than PNG, JPEG or WebP, a SHA-256 that isn't 64
-lower-case hexadecimal digits, and more than 1 MiB of data. The operations
-are exactly as generated. The downgrade drops the table with its rows.
+lower-case hexadecimal digits, and more than 1 MiB of data. The ID was
+chosen with --rev-id. The operations are exactly as generated. It was first
+generated on 8c867f67f87f; when master gained b2d498bf5fa3 (household jobs
+of households sent in the request) on the same parent, it was generated
+again on b2d498bf5fa3, with the same operations, since the two revisions
+change different tables. The downgrade drops the table with its rows.
 """
 
 from typing import Sequence, Union
@@ -22,7 +26,7 @@ import sqlmodel
 
 
 revision: str = '50430a2da57f'
-down_revision: Union[str, None] = '8c867f67f87f'
+down_revision: Union[str, None] = 'b2d498bf5fa3'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -1,6 +1,6 @@
 """Check the revision that adds published reports' card images, on disposable Postgres.
 
-Revision 50430a2da57f, on 8c867f67f87f, adds ``published_report_images``: at
+Revision 50430a2da57f, on b2d498bf5fa3, adds ``published_report_images``: at
 most one card image per published report, deleted with the page. Its
 downgrade drops the table with its rows.
 """
@@ -24,8 +24,8 @@ if TYPE_CHECKING:
 
     from tests.integration.conftest import ManagedV2Roles
 
-# The revision before the card images: the published reports revision.
-PREVIOUS_REVISION = "8c867f67f87f"
+# The revision before the card images: the inline household jobs revision.
+PREVIOUS_REVISION = "b2d498bf5fa3"
 IMAGES_TABLE = "published_report_images"
 
 

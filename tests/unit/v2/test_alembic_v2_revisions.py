@@ -91,10 +91,14 @@ DYNAMIC_PARAMETER_TABLES_REVISION = "7f7335f0eb31"
 # The parameter values dynamic_id drop, on the dynamic parameter tables revision,
 # and parent of the published reports revision.
 PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
-# The published reports revision, on the parameter values dynamic_id drop,
-# and parent of the published report images revision.
+# The published reports revision, on the parameter values dynamic_id drop, and
+# parent of the inline household jobs revision.
 PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
-# The published report images revision, on the published reports revision.
+# The inline household jobs revision, on the published reports revision: a
+# household job may hold a household sent in the request. It is the parent
+# of the published report images revision.
+INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
+# The published report images revision, on the inline household jobs revision.
 PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 
 
@@ -105,6 +109,7 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORT_IMAGES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
         PUBLISHED_REPORT_IMAGES_REVISION,
+        INLINE_HOUSEHOLD_JOBS_REVISION,
         PUBLISHED_REPORTS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
         DYNAMIC_PARAMETER_TABLES_REVISION,
@@ -1341,7 +1346,7 @@ def test_published_reports_revision_is_generated_with_one_documented_correction(
 def test_published_report_images_revision_is_generated_as_is() -> None:
     """The card images revision adds one table and nothing else.
 
-    It is generated on the published reports revision with no correction: it
+    It is generated on the inline household jobs revision with no correction: it
     creates ``published_report_images`` with its key to ``published_reports``
     and its three checks, writes no data, and its downgrade drops the table.
     """
@@ -1349,7 +1354,7 @@ def test_published_report_images_revision_is_generated_as_is() -> None:
     children = [
         revision
         for revision in script.walk_revisions()
-        if revision.down_revision == PUBLISHED_REPORTS_REVISION
+        if revision.down_revision == INLINE_HOUSEHOLD_JOBS_REVISION
     ]
     assert [child.revision for child in children] == [PUBLISHED_REPORT_IMAGES_REVISION]
     revision = Path(children[0].path).read_text(encoding="utf-8")

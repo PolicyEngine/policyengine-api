@@ -6,6 +6,7 @@ uv run --frozen --extra dev pytest -q \
   tests/unit/v2/test_alembic_v2.py \
   tests/unit/v2/test_alembic_v2_revisions.py \
   tests/unit/v2/test_alembic_v2_dynamic_revisions.py \
+  tests/unit/v2/test_alembic_v2_household_job_revisions.py \
   tests/integration/test_alembic_v2_lifecycle.py \
   tests/integration/test_alembic_v2_catalog_tables.py \
   tests/integration/test_alembic_v2_simulation_runs.py \
@@ -20,4 +21,5 @@ uv run --frozen --extra dev pytest -q \
   tests/integration/test_alembic_v2_dynamic_parameter_tables.py \
   tests/integration/test_alembic_v2_parameter_values_dynamic_id_drop.py \
   tests/integration/test_alembic_v2_published_reports.py \
+  tests/integration/test_alembic_v2_inline_household_jobs.py \
   tests/integration/test_alembic_v2_published_report_images.py
