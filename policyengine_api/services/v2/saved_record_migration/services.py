@@ -219,8 +219,8 @@ class V2SavedRecordMigrationService:
 
     def __init__(
         self,
-        database: SavedRecordMigrationDatabaseSession,
-        v1_database: V1RecordDatabaseSession,
+        database_session: SavedRecordMigrationDatabaseSession,
+        v1_database_session: V1RecordDatabaseSession,
         *,
         report_submitter: ReportSubmitter | None = None,
         running_policyengine_version: str = POLICYENGINE_VERSION,
@@ -228,14 +228,14 @@ class V2SavedRecordMigrationService:
             load_region_references
         ),
     ) -> None:
-        """Read and write through ``database`` and read API v1 through ``v1_database``.
+        """Use ``database_session`` for API v2 and ``v1_database_session`` for API v1.
 
         ``report_submitter`` asks the simulation service for reports; a dry
         run doesn't need one. Copies bind to the catalog of
         ``running_policyengine_version``, the running .py version's.
         """
-        self._database_session = database
-        self._v1_database_session = v1_database
+        self._database_session = database_session
+        self._v1_database_session = v1_database_session
         self._report_submitter = report_submitter
         self._running_policyengine_version = running_policyengine_version
         self._region_references = region_references

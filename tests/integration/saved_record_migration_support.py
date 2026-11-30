@@ -59,6 +59,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
 from policyengine_api.services.v2.saved_record_migration.validators import (
     ReportSubmissionRefusedError,
 )
+from tests.fixtures.database_sessions import v2_role_sessions
 from tests.integration.simulation_rows import add_row
 from tests.integration.stored_report_rows import (
     CatalogRows,
@@ -287,6 +288,17 @@ def runtime_role_sessions(
     managed_v2_roles: ManagedV2Roles,
 ) -> sessionmaker[Session]:
     return v2_sessions_as_role(managed_v2_roles.runtime)
+
+
+def read_only_runtime_role_sessions(
+    database_url: str, roles: ManagedV2Roles
+) -> Iterator[sessionmaker[Session]]:
+    """Yield the runtime role's sessions with every transaction READ ONLY.
+
+    A dry run's sessions are so, and PostgreSQL refuses any write in them.
+    """
+    with v2_role_sessions(database_url, roles.runtime, read_only=True) as sessions:
+        yield sessions
 
 
 def stored_rows_in(

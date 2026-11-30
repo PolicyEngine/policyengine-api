@@ -35,7 +35,6 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     PolicySide,
     RowOutcome,
 )
-from tests.fixtures.database_sessions import v2_read_only_role_sessions
 from tests.integration.saved_record_migration_support import (
     BASELINE_MISSING_REPORT,
     CTC_REFORM,
@@ -55,6 +54,7 @@ from tests.integration.saved_record_migration_support import (
     migration_service,
     policy_mapping,
     policy_values,
+    read_only_runtime_role_sessions,
     result_of,
     runtime_role_sessions,
     save_row,
@@ -94,11 +94,9 @@ def stored_rows(
 def read_only_runtime_sessions(
     disposable_v2_database_url: str, managed_v2_roles: ManagedV2Roles
 ) -> Iterator[sessionmaker[Session]]:
-    """Yield the runtime role's sessions, every transaction READ ONLY."""
-    with v2_read_only_role_sessions(
-        disposable_v2_database_url, managed_v2_roles.runtime
-    ) as sessions:
-        yield sessions
+    yield from read_only_runtime_role_sessions(
+        disposable_v2_database_url, managed_v2_roles
+    )
 
 
 # Review round 1.
