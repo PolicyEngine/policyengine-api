@@ -2,6 +2,7 @@
 
 import json
 import logging
+from contextlib import suppress
 
 import jsonschema
 import pydantic
@@ -172,12 +173,19 @@ def get_report_output(country_id: str, report_id: int) -> Response:
     )
 
 
-def _require_report_update(report_id: object, status: object, output: object) -> None:
-    """Raise BadRequest for the first invalid field of a report update."""
+def _normalize_report_update_id(report_id: object) -> int:
+    """Read an integer ID or its legacy decimal string spelling."""
+    if isinstance(report_id, str) and report_id.isascii() and report_id.isdecimal():
+        with suppress(ValueError):
+            report_id = int(report_id)
     if isinstance(report_id, bool) or not isinstance(report_id, int):
-        msg = "id must be an integer"
+        msg = "id must be an integer or a decimal string"
         raise BadRequest(msg)
+    return report_id
 
+
+def _require_report_update(status: object, output: object) -> None:
+    """Raise BadRequest when the update's status and output do not agree."""
     if status is not None and status not in [
         "pending",
         "running",
@@ -205,7 +213,7 @@ def update_report_output(country_id: str) -> Response:
         country_id (str): The country ID.
 
     Request body can contain:
-        - id (int): The report output ID.
+        - id (int or decimal string): The report output ID.
         - status (str): The new status ('pending', 'running', 'complete', or 'error')
         - output (dict): The result output (for complete status)
         - api_version (str): The API version of the report
@@ -222,12 +230,12 @@ def update_report_output(country_id: str) -> Response:
 
     # Extract optional fields
     status = payload.get("status")
-    report_id = payload.get("id")
+    report_id = _normalize_report_update_id(payload.get("id"))
     output = payload.get("output")
     error_message = payload.get("error_message")
     logger.debug("Updating report #%s for country %s", report_id, country_id)
 
-    _require_report_update(report_id, status, output)
+    _require_report_update(status, output)
 
     try:
         view = _require_updated_report_output(

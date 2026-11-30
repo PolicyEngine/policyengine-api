@@ -23,10 +23,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 from policyengine_api.asgi_factory import NativeRouteDependencies, create_asgi_app
 from policyengine_api.constants import COUNTRIES
@@ -245,20 +246,33 @@ def _user_record_snapshot(session_factory) -> tuple:
     with session_factory() as session:
         return tuple(
             tuple(
-                tuple(getattr(row, column.name) for column in model.__table__.columns)
+                tuple(
+                    getattr(row, column.key) for column in inspect(model).column_attrs
+                )
                 for row in session.scalars(select(model))
             )
             for model in (UserProfile, UserPolicy, UserPolicyMirrorEvent)
         )
 
 
+def _native_paths(routes):
+    paths = set()
+    for route in routes:
+        if path := getattr(route, "path", ""):
+            paths.add(path)
+        if included_router := getattr(route, "original_router", None):
+            paths.update(_native_paths(included_router.routes))
+    return paths
+
+
 def test_deployed_application_serves_no_legacy_user_route(asgi_client):
     from policyengine_api.api import app as flask_app
 
     flask_rules = {rule.rule for rule in flask_app.url_map.iter_rules()}
-    native_paths = {
-        getattr(route, "path", "") for route in asgi_client.app.app.router.routes
-    }
+    native_app = asgi_client.app
+    while not isinstance(native_app, FastAPI):
+        native_app = native_app.app
+    native_paths = _native_paths(native_app.router.routes)
 
     for path in flask_rules | native_paths:
         segments = path.strip("/").split("/")

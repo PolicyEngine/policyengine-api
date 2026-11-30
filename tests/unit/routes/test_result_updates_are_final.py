@@ -30,7 +30,7 @@ import pytest
 from flask import Flask
 from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.v1_models import (
@@ -169,12 +169,13 @@ def _snapshot(session_factory, model, record_id):
         )
         return (
             {
-                column.name: getattr(record, column.name)
-                for column in model.__table__.columns
+                column.key: getattr(record, column.key)
+                for column in inspect(model).column_attrs
             },
             [
                 tuple(
-                    getattr(run, column.name) for column in run_model.__table__.columns
+                    getattr(run, column.key)
+                    for column in inspect(run_model).column_attrs
                 )
                 for run in runs
             ],
@@ -565,14 +566,38 @@ def test_update_body_must_be_an_object(client, resource):
 
 
 @pytest.mark.parametrize("resource", ["simulation", "report"])
-@pytest.mark.parametrize("record_id", ["1", 1.0, True, None])
+@pytest.mark.parametrize("record_id", [1.0, True, None, "1.0", "not-an-id"])
 def test_update_needs_an_integer_id(client, resource, record_id):
     response = _patch(
         client, resource, record_id, status="complete", output={"value": 1}
     )
 
     assert response.status_code == 400
-    assert response.get_json()["message"].endswith("id must be an integer")
+    expected = "id must be an integer"
+    if resource == "report":
+        expected += " or a decimal string"
+    assert response.get_json()["message"] == f"400 Bad Request: {expected}"
+
+
+def test_simulation_update_refuses_a_decimal_string_id(client):
+    response = _patch(client, "simulation", "1", status="complete", output={"value": 1})
+    assert response.status_code == 400
+
+
+def test_report_decimal_string_id_obeys_finality(client):
+    report_id = _new_report(client)
+    completed = _patch(
+        client, "report", str(report_id), status="complete", output={"value": 1}
+    )
+    repeated = _patch(
+        client, "report", report_id, status="complete", output={"value": 1}
+    )
+    changed = _patch(
+        client, "report", str(report_id), status="complete", output={"value": 2}
+    )
+    assert completed.status_code == repeated.status_code == 200
+    assert completed.get_json()["result"]["id"] == report_id
+    assert changed.status_code == 409
 
 
 @pytest.mark.parametrize("resource", ["simulation", "report"])

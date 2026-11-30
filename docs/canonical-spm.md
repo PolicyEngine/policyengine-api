@@ -286,8 +286,8 @@ identity, and stores provenance atomically with the result and its
 warnings. Missing, old, rich or mismatched canonical receipts are cache misses
 and are recalculated rather than translated.
 
-`PATCH /us/report` accepts an integer report ID and requires non-null output
-on completion, including after decoding a JSON-encoded string. An outdated ID
+`PATCH /us/report` accepts an integer report ID or a decimal string and
+requires non-null output on completion, including after JSON decoding. An outdated ID
 writes to the current report and the successful response keeps the requested
 ID. A complete result is final unless a server-started rerun is pending or
 running. A repeat leaves the report and its runs unchanged. A conflicting
