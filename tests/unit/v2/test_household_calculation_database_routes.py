@@ -651,9 +651,13 @@ def test_an_inline_household_is_sent_to_sim_and_nothing_is_stored(
     }
     axes = [[{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}]]
 
+    spm = {"geography_kind": "national"}
+
     response = client_with_simulation_client.post(
         CALCULATIONS,
-        json=_inline_body(policy=policy, axes=axes, add_missing_variables=True),
+        json=_inline_body(
+            policy=policy, axes=axes, add_missing_variables=True, spm=spm
+        ),
     )
 
     assert response.status_code == 202
@@ -674,6 +678,7 @@ def test_an_inline_household_is_sent_to_sim_and_nothing_is_stored(
         "policy": policy,
         "add_missing_variables": True,
         "axes": axes,
+        "spm": spm,
     }
     assert _row_counts(sessions) == stored_before
 
@@ -814,6 +819,16 @@ INCOME_LOCATION = "household.people.you.employment_income"
             _with_income({"2026-01": 4_000, "2026-02": {}}),
             INCOME_LOCATION,
             id="a month's value with no period",
+        ),
+        pytest.param(
+            _with_income({"2026-01": [1, 2]}),
+            INCOME_LOCATION,
+            id="a month's values as a list",
+        ),
+        pytest.param(
+            _with_income({"2026-01": 4_000, "2026-02": [4_000]}),
+            INCOME_LOCATION,
+            id="a later month's value as a list",
         ),
     ],
 )
