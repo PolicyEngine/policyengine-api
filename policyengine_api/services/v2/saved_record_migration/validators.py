@@ -13,17 +13,24 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pydantic import ValidationError
+
 from policyengine_api.services.v2.saved_record_migration.types import (
     FailureReason,
     V1ReportDefinition,
     V1ReportKind,
 )
+from policyengine_api.services.v2.user_dynamics.types import (
+    UserDynamicCreationInput,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from uuid import UUID
 
     from policyengine_api.data.v2.catalog.region_references import RegionReference
     from policyengine_api.services.v2.saved_record_migration.types import (
+        PendingSavedRecord,
         V1ReportRecord,
         V1SimulationRecord,
     )
@@ -157,6 +164,34 @@ def validate_v1_report(
     )
 
 
+def saved_dynamic_input(
+    record: PendingSavedRecord, dynamic_id: UUID
+) -> UserDynamicCreationInput:
+    """Return the saved dynamic a saved reform's model assumptions get.
+
+    It has the saved reform's owner, country, name and description. Raise
+    SavedRecordMigrationRefusal (``saved_dynamic_not_valid``) when a saved
+    dynamic can't take them, such as a description over 10,000 characters,
+    which a saved reform's unbounded description may be.
+    """
+    try:
+        return UserDynamicCreationInput.model_validate(
+            {
+                "country_id": record.country_id,
+                "user_id": record.user_id,
+                "dynamic_id": dynamic_id,
+                "name": record.name,
+                "description": record.description,
+            }
+        )
+    except ValidationError as error:
+        fields = ", ".join(str(detail["loc"][0]) for detail in error.errors())
+        msg = f"a saved dynamic can't take the saved reform's {fields}"
+        raise SavedRecordMigrationRefusal(
+            FailureReason.SAVED_DYNAMIC_NOT_VALID, msg
+        ) from error
+
+
 def _spelled_as_v1_matches(country_id: str, v1_region: str) -> str:
     """Spell an API v1 region as API v1 normalised it before running it.
 
@@ -169,6 +204,9 @@ def _spelled_as_v1_matches(country_id: str, v1_region: str) -> str:
     if region == "":
         return _NATIONAL_REGIONS[country_id]
     if "/" in region:
+        region_type, _, value = region.partition("/")
+        if country_id == "uk" and region_type.lower() == "country":
+            return f"country/{value.strip().lower().replace(' ', '_')}"
         return region
     if country_id == "uk" and region.lower() != "uk":
         return f"country/{region.lower().replace(' ', '_')}"

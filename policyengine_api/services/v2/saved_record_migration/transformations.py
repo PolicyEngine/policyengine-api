@@ -139,6 +139,17 @@ def kept_policy_snapshot(
     return snapshot.model_copy(update={"policy_json": kept})
 
 
+def budget_window_size(budget_window_years: int | None) -> int | None:
+    """Return a saved report's budget window, or None when it isn't one.
+
+    A saved window of one year is the report itself, so only two years or
+    more make a budget window.
+    """
+    if budget_window_years is None or budget_window_years < _SHORTEST_BUDGET_WINDOW:
+        return None
+    return budget_window_years
+
+
 def api_v2_report_definition(  # noqa: PLR0913  # the API v1 definition, then each part the copies give
     definition: V1ReportDefinition,
     *,
@@ -165,18 +176,17 @@ def api_v2_report_definition(  # noqa: PLR0913  # the API v1 definition, then ea
             budget_window_size=None,
             household_id=household_id,
         )
-    is_window = (
-        budget_window_years is not None
-        and budget_window_years >= _SHORTEST_BUDGET_WINDOW
-    )
+    window = budget_window_size(budget_window_years)
     return ApiV2ReportDefinition(
         country_id=definition.country_id,
-        kind=(ApiV2ReportKind.BUDGET_WINDOW if is_window else ApiV2ReportKind.ECONOMY),
+        kind=(
+            ApiV2ReportKind.ECONOMY if window is None else ApiV2ReportKind.BUDGET_WINDOW
+        ),
         baseline=baseline,
         reform=reform,
         year=definition.year,
         region_code=region_code,
-        budget_window_size=budget_window_years if is_window else None,
+        budget_window_size=window,
         household_id=None,
     )
 

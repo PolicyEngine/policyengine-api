@@ -33,7 +33,9 @@ reason, and keeps its API v1 reference. Running again picks up what is left.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from pydantic import ValidationError
 
@@ -64,6 +66,7 @@ from policyengine_api.services.v2.saved_record_migration.database_connectors.upd
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     api_v1_budgetary_impact,
     api_v2_report_definition,
+    budget_window_size,
     closing_check,
     pending_saved_household,
     pending_saved_reform,
@@ -86,6 +89,7 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
     ReportSubmissionUnavailableError,
     SavedRecordMigrationRefusal,
     require_catalog_region_code,
+    saved_dynamic_input,
     validate_v1_report,
 )
 from policyengine_api.services.v2.stored_reports.economy_results.transformations import (  # noqa: E501  # a dotted module path cannot be wrapped
@@ -94,14 +98,10 @@ from policyengine_api.services.v2.stored_reports.economy_results.transformations
 from policyengine_api.services.v2.stored_reports.economy_results.types import (
     EconomyResultUnreadableError,
 )
-from policyengine_api.services.v2.user_dynamics.types import (
-    UserDynamicCreationInput,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from contextlib import AbstractContextManager
-    from uuid import UUID
 
     from sqlmodel import Session
 
@@ -123,9 +123,6 @@ if TYPE_CHECKING:
         ReportSubmitter,
         V1ReportDefinition,
     )
-
-# A saved report's window of one year is the report itself.
-_SHORTEST_BUDGET_WINDOW = 2
 
 
 def _refusal(reason: FailureReason, message: str) -> SavedRecordMigrationRefusal:
@@ -160,6 +157,16 @@ def _result(  # noqa: PLR0913  # the record and outcome, then each optional fiel
     )
 
 
+def _unexpected(record: PendingSavedRecord, error: Exception) -> SavedRecordResult:
+    """Return the result of a row an unexpected error failed; it keeps its reference."""
+    return _result(
+        record,
+        RowOutcome.FAILED,
+        failure_reason=FailureReason.UNEXPECTED_ERROR,
+        failure_detail=f"{type(error).__name__}: {error}",
+    )
+
+
 def _left_for_missing_parameters(
     record: PendingSavedRecord,
     plan: PolicyMigrationPlan,
@@ -183,7 +190,7 @@ def _left_for_missing_parameters(
         return _result(
             record,
             RowOutcome.EVERY_PARAMETER_MISSING,
-            missing_parameters=plan.missing_parameters,
+            missing_parameters=missing_parameters,
         )
     return None
 
@@ -369,6 +376,8 @@ class V2SavedRecordMigrationService:
                 failure_reason=refusal.reason,
                 failure_detail=str(refusal),
             )
+        except Exception as error:  # noqa: BLE001  # recorded on its row, so the run still prints every row's result
+            return _unexpected(record, error)
 
     def _session(self, options: MigrationOptions) -> AbstractContextManager[Session]:
         """Open a transaction that commits for a run, or a read for a dry run."""
@@ -403,6 +412,11 @@ class V2SavedRecordMigrationService:
             )
             if left is not None:
                 return left
+            if plan.sets_dynamic_values:
+                # The saved dynamic the assumptions get must take the saved
+                # reform's name and description; the copy's ID isn't known
+                # yet, so a placeholder stands for it.
+                saved_dynamic_input(record, plan.existing_dynamic_id or UUID(int=0))
             if not options.apply:
                 return _result(
                     record,
@@ -427,16 +441,7 @@ class V2SavedRecordMigrationService:
                 None
                 if stored.dynamic_id is None
                 else create_user_dynamic_in_session(
-                    session,
-                    UserDynamicCreationInput.model_validate(
-                        {
-                            "country_id": record.country_id,
-                            "user_id": record.user_id,
-                            "dynamic_id": stored.dynamic_id,
-                            "name": record.name,
-                            "description": record.description,
-                        }
-                    ),
+                    session, saved_dynamic_input(record, stored.dynamic_id)
                 ).id
             )
         return _result(
@@ -591,32 +596,52 @@ class V2SavedRecordMigrationService:
         options: MigrationOptions,
         reports_this_run: dict[tuple[str, int, int | None], SavedRecordResult],
     ) -> SavedRecordResult:
+        """Give a saved report its API v1 report's report, found once per run.
+
+        What happens to the report doesn't depend on the saved row, so it is
+        worked out once for each API v1 report and window in a run, whatever
+        its outcome, and only then is each saved row of it pointed at the
+        report.
+        """
+        window = budget_window_size(record.budget_window_years)
+        report_key = (record.country_id, record.legacy_id, window)
+        report = reports_this_run.get(report_key)
+        if report is None:
+            try:
+                report = self._report_of(record, options, window)
+            except SavedRecordMigrationRefusal as refusal:
+                report = _result(
+                    record,
+                    RowOutcome.FAILED,
+                    failure_reason=refusal.reason,
+                    failure_detail=str(refusal),
+                )
+            except Exception as error:  # noqa: BLE001  # recorded for every saved report of it, so the run goes on
+                report = _unexpected(record, error)
+            reports_this_run[report_key] = report
+        if (
+            options.apply
+            and report.outcome is RowOutcome.MIGRATED
+            and report.api_v2_id is not None
+        ):
+            self._point_saved_report(record, report.api_v2_id)
+        return replace(report, row_id=record.row_id)
+
+    def _report_of(
+        self, record: PendingSavedRecord, options: MigrationOptions, window: int | None
+    ) -> SavedRecordResult:
+        """Find or create the report of the saved report's API v1 report.
+
+        Its copies are committed before the simulation service is asked for
+        the report. The result names the report, or why there is none; it
+        doesn't point the saved row at it.
+        """
         from policyengine_api.services.v2.saved_record_migration.copies.services import (  # noqa: E501  # a dotted module path cannot be wrapped
             household_copy_in_session,
             plan_policy_in_session,
             report_side_in_session,
         )
 
-        window = record.budget_window_years
-        report_key = (
-            record.country_id,
-            record.legacy_id,
-            window
-            if window is not None and window >= _SHORTEST_BUDGET_WINDOW
-            else None,
-        )
-        earlier = reports_this_run.get(report_key)
-        if earlier is not None:
-            # Another saved report of the same API v1 report, migrated by this run.
-            if options.apply and earlier.api_v2_id is not None:
-                self._point_saved_report(record, earlier.api_v2_id)
-            return _result(
-                record,
-                RowOutcome.MIGRATED,
-                api_v2_id=earlier.api_v2_id,
-                dropped_parameters=earlier.dropped_parameters,
-                notes=earlier.notes,
-            )
         definition, snapshots, household = self._v1_report(record)
         region_code = (
             require_catalog_region_code(
@@ -681,9 +706,8 @@ class V2SavedRecordMigrationService:
             if household is not None and household_year != definition.year
             else ()
         )
-        report_id = None
-        if options.apply:
-            report_id = self._report_id(
+        report_id = (
+            self._report_id(
                 api_v2_report_definition(
                     definition,
                     baseline=sides[definition.baseline_policy_id],
@@ -697,13 +721,13 @@ class V2SavedRecordMigrationService:
                     budget_window_years=window,
                 )
             )
-            self._point_saved_report(record, report_id)
-        result = _result(
+            if options.apply
+            else None
+        )
+        return _result(
             record,
             RowOutcome.MIGRATED,
             api_v2_id=report_id,
             dropped_parameters=missing,
             notes=notes,
         )
-        reports_this_run[report_key] = result
-        return result

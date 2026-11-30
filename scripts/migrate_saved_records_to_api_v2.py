@@ -30,8 +30,8 @@ simulations are only listed. Running it again picks up what is left.
   oldest N rows of each kind, and ``--user-id`` to those owners' rows. The
   closing check covers the same rows.
 - ``--compare-sample N`` migrates nothing: it prints API v1's stored
-  budgetary impact next to the newest successful run's for N migrated
-  economy reports, starts no run and exits 0.
+  budgetary impact next to the newest successful run's for up to N
+  migrated economy reports, starts no run and exits 0.
 
 It prints one JSON document: counts of each kind's rows by outcome, every
 row's result (the API v2 ID it now holds, or why not), and the closing
@@ -226,7 +226,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="N",
         help=(
             "Migrate nothing: print API v1's stored budgetary impact next to the "
-            "newest successful run's for N migrated economy reports"
+            "newest successful run's for up to N migrated economy reports"
         ),
     )
     parser.add_argument(

@@ -60,6 +60,8 @@ class FailureReason(StrEnum):
     REPORT_REFUSED = "report_refused"
     SIMULATION_SERVICE_UNAVAILABLE = "simulation_service_unavailable"
     ROW_CHANGED = "row_changed"
+    SAVED_DYNAMIC_NOT_VALID = "saved_dynamic_not_valid"
+    UNEXPECTED_ERROR = "unexpected_error"
 
 
 class V1ReportKind(StrEnum):
@@ -244,11 +246,13 @@ class SavedRecordResult:
     """What a run did with one saved record.
 
     ``api_v2_id`` is the policy, report or household ID the row now
-    holds; in a dry run, the existing copy it would hold, or None when the run
-    would make a new one. ``missing_parameters`` lists the parameters the
-    running catalog lacks of a row left for them, and ``dropped_parameters``
-    those the second mode left out of a row it migrated. ``notes`` hold facts
-    about a migrated row a reviewer should see.
+    holds. In a dry run it is the existing copy a saved reform or saved
+    household would hold, or None when a run would make a new one, and None
+    for a saved report, whose report only a run asks for.
+    ``missing_parameters`` lists the parameters the running catalog lacks of a
+    row left for them, and ``dropped_parameters`` those the second mode left
+    out of a row it migrated. ``notes`` hold facts about a migrated row a
+    reviewer should see.
     """
 
     kind: SavedRecordKind
