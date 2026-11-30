@@ -16,6 +16,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from flask import Flask
+from sqlalchemy import func, select
 
 from policyengine_api.asgi_factory import create_asgi_app
 from policyengine_api.data.v2.models import (
@@ -29,6 +30,7 @@ from policyengine_api.data.v2.models import (
     Policy,
     TaxBenefitModel,
     TaxBenefitModelVersion,
+    UserHouseholdAssociation,
 )
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.libs.simulation_household_calculations import (
@@ -605,3 +607,240 @@ def test_a_dynamic_is_sent_to_the_simulation_service_only_when_named(
     )
     assert sent_with["dynamic_id"] == str(stored["running_dynamic"])
     assert "dynamic_id" not in sent_without
+
+
+# A household given in the request rather than stored, with one plain value
+# per variable: the inline form of the request.
+INLINE_HOUSEHOLD = {
+    "people": {"you": {"age": 40, "employment_income": 30_000}},
+    "tax_units": {"your tax unit": {"members": ["you"], "income_tax": None}},
+    "households": {
+        "your household": {"members": ["you"], "household_net_income": None}
+    },
+}
+INLINE_YEAR = 2026
+WHOLE_PERIOD = "2026-01-01.2100-12-31"
+
+
+def _inline_body(**changes: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "country_id": "us",
+        "year": INLINE_YEAR,
+        "household": INLINE_HOUSEHOLD,
+    }
+    body.update(changes)
+    return body
+
+
+def _row_counts(sessions: sessionmaker[Session]) -> dict[str, int]:
+    """Count the stored households, policies and user-household associations."""
+    with sessions() as session:
+        return {
+            model.__name__: session.execute(
+                select(func.count()).select_from(model)
+            ).scalar_one()
+            for model in (Household, Policy, UserHouseholdAssociation)
+        }
+
+
+def test_an_inline_household_is_sent_to_sim_and_nothing_is_stored(
+    sessions, client_with_simulation_client, stored, simulation_recorder
+) -> None:
+    stored_before = _row_counts(sessions)
+    policy = {
+        KEPT_PARAMETER: {WHOLE_PERIOD: 0.3},
+        # A model assumption, which /calculate accepts in a policy too.
+        KEPT_ASSUMPTION: {WHOLE_PERIOD: 0.2},
+    }
+    axes = [[{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}]]
+
+    response = client_with_simulation_client.post(
+        CALCULATIONS,
+        json=_inline_body(policy=policy, axes=axes, add_missing_variables=True),
+    )
+
+    assert response.status_code == 202
+    assert response.json()["result"]["item"] == {
+        "calculation_id": str(JOB_ID),
+        "status": "pending",
+        "country_id": "us",
+        "household_id": None,
+        "policy_id": None,
+        "dynamic_id": None,
+        "year": INLINE_YEAR,
+    }
+    (request,) = simulation_recorder.requests
+    assert json.loads(request.content) == {
+        "country": "us",
+        "household": INLINE_HOUSEHOLD,
+        "year": INLINE_YEAR,
+        "policy": policy,
+        "add_missing_variables": True,
+        "axes": axes,
+    }
+    assert _row_counts(sessions) == stored_before
+
+
+@pytest.mark.parametrize(
+    "policy_changes",
+    [pytest.param({}, id="omitted"), pytest.param({"policy": None}, id="null")],
+)
+def test_an_inline_household_without_a_policy_is_sent_as_current_law(
+    client_with_simulation_client, stored, simulation_recorder, policy_changes
+) -> None:
+    response = client_with_simulation_client.post(
+        CALCULATIONS, json=_inline_body(**policy_changes)
+    )
+
+    assert response.status_code == 202
+    (request,) = simulation_recorder.requests
+    assert json.loads(request.content) == {
+        "country": "us",
+        "household": INLINE_HOUSEHOLD,
+        "year": INLINE_YEAR,
+        "add_missing_variables": False,
+    }
+
+
+def test_an_inline_policy_setting_parameters_the_running_catalog_lacks_is_refused(
+    client, stored, simulation
+) -> None:
+    policy = {
+        name: {WHOLE_PERIOD: 0.1}
+        for name in (KEPT_PARAMETER, REMOVED_PARAMETER, REMOVED_ASSUMPTION)
+    }
+
+    response = client.post(CALCULATIONS, json=_inline_body(policy=policy))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            "The policy sets parameters the running catalog version does not "
+            f"have: {REMOVED_PARAMETER}, {REMOVED_ASSUMPTION}"
+        ),
+        "code": "missing_parameters",
+        "missing_parameters": [REMOVED_PARAMETER, REMOVED_ASSUMPTION],
+    }
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize(
+    ("household", "location"),
+    [
+        pytest.param(
+            {**INLINE_HOUSEHOLD, "people": {"you": {"age": {"2026": 40}}}},
+            "household.people.you.age",
+            id="a person's input",
+        ),
+        pytest.param(
+            {
+                **INLINE_HOUSEHOLD,
+                "households": {
+                    "your household": {
+                        "members": ["you"],
+                        "household_net_income": {"2026": None},
+                    }
+                },
+            },
+            "household.households.your household.household_net_income",
+            id="a group's requested output",
+        ),
+    ],
+)
+def test_an_inline_value_given_by_period_is_refused(
+    client, stored, simulation, household, location
+) -> None:
+    response = client.post(CALCULATIONS, json=_inline_body(household=household))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            f"{location} is given by period. An inline household gives one "
+            f"plain value for each variable, calculated for the request's year, "
+            f"{INLINE_YEAR}."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+def test_axes_inside_an_inline_household_are_refused(
+    client, stored, simulation
+) -> None:
+    axes = [[{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}]]
+
+    response = client.post(
+        CALCULATIONS, json=_inline_body(household={**INLINE_HOUSEHOLD, "axes": axes})
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            "household.axes is not accepted: send the axes in the request's axes field."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize("period", ["2027", "2026-01", 2025])
+def test_an_inline_axis_in_another_period_than_the_year_is_refused(
+    client, stored, simulation, period
+) -> None:
+    axes = [
+        [{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}],
+        [
+            {"name": "age", "count": 2, "min": 20, "max": 60},
+            {
+                "name": "pension_income",
+                "count": 2,
+                "min": 0,
+                "max": 10_000,
+                "period": period,
+            },
+        ],
+    ]
+
+    response = client.post(CALCULATIONS, json=_inline_body(axes=axes))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            f"axes[1][1].period is {period!r}. An inline household's axes vary "
+            f"the request's year: give no period, or {INLINE_YEAR}."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        pytest.param("2026", id="year-as-text"),
+        pytest.param(2026, id="year-as-number"),
+        pytest.param(None, id="no-period"),
+    ],
+)
+def test_an_inline_axis_in_the_year_is_submitted(
+    client, stored, simulation, period
+) -> None:
+    axes = [
+        [
+            {
+                "name": "employment_income",
+                "count": 3,
+                "min": 0,
+                "max": 60_000,
+                "period": period,
+            }
+        ]
+    ]
+
+    response = client.post(CALCULATIONS, json=_inline_body(axes=axes))
+
+    assert response.status_code == 202
+    (sent,) = simulation.submissions
+    assert sent.year == INLINE_YEAR
+    assert sent.household == INLINE_HOUSEHOLD
