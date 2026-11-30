@@ -1,4 +1,4 @@
-"""Unit tests for reading a running job's stage fields and runtime estimates.
+"""Unit tests for reading a running job's stage fields, expected and elapsed times.
 
 ``SimulationRunProgress.from_status`` reads the optional fields the
 Simulation Entrypoint adds to ``GET /jobs/{job_id}`` for a running job. The
@@ -9,7 +9,39 @@ tests of how ``SimulationAPIModal`` polls a job are in
 import pytest
 
 from policyengine_api.libs.simulation_entrypoint import SimulationRunProgress
-from tests.fixtures.libs.simulation_entrypoint import MOCK_RUNTIME_ESTIMATE_FIELDS
+from tests.fixtures.libs.simulation_entrypoint import (
+    MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+)
+
+STAGE_FIELDS = {"stage": "simulating", "progress": 41, "progress_max": 88}
+ELAPSED_TIME_FIELD_NAMES = ("elapsed_seconds", "stage_elapsed_seconds")
+MEASURED_PLAN_DURATION_FIELD_NAMES = (
+    "expected_duration_seconds",
+    "expected_duration_p90_seconds",
+    "stage_expected_seconds",
+)
+MEASURED_PLAN_FIELD_NAMES = (
+    *MEASURED_PLAN_DURATION_FIELD_NAMES,
+    "estimate_sample_count",
+)
+INVALID_DURATIONS = (
+    -1.0,
+    float("inf"),
+    float("-inf"),
+    float("nan"),
+    "95.12",
+    True,
+    {"seconds": 3},
+)
+INVALID_SAMPLE_COUNTS = (0, -3, 12.5, "128", True)
+
+
+def _fields_without(fields: dict, left_out_names: set[str]) -> dict:
+    return {
+        field_name: value
+        for field_name, value in fields.items()
+        if field_name not in left_out_names
+    }
 
 
 class TestSimulationRunProgress:
@@ -45,59 +77,99 @@ class TestSimulationRunProgress:
             "stage_elapsed_seconds": 3.5,
         }
 
+    def test__given_whole_number_durations__then_reads_them(self):
+        run_progress = SimulationRunProgress.from_status(
+            {
+                "status": "running",
+                "expected_duration_seconds": 412,
+                "elapsed_seconds": 95,
+            }
+        )
+
+        assert run_progress.to_dict() == {
+            "expected_duration_seconds": 412.0,
+            "elapsed_seconds": 95.0,
+        }
+
     @pytest.mark.parametrize(
         ("invalid_field", "invalid_value"),
         [
-            ("expected_duration_seconds", -1.0),
-            ("expected_duration_p90_seconds", float("inf")),
-            ("stage_expected_seconds", "four minutes"),
-            ("elapsed_seconds", float("nan")),
-            ("stage_elapsed_seconds", {"seconds": 3}),
-            ("estimate_sample_count", 0),
-            ("estimate_sample_count", 12.5),
+            pytest.param(field_name, value, id=f"{field_name}={value!r}")
+            for field_name in ELAPSED_TIME_FIELD_NAMES
+            for value in INVALID_DURATIONS
         ],
     )
-    def test__given_one_invalid_estimate_field__then_leaves_out_only_that_field(
+    def test__given_one_invalid_elapsed_time__then_leaves_out_only_that_field(
         self, invalid_field, invalid_value
     ):
         run_progress = SimulationRunProgress.from_status(
             {
                 "status": "running",
-                "stage": "simulating",
-                "progress": 41,
-                "progress_max": 88,
-                **MOCK_RUNTIME_ESTIMATE_FIELDS,
+                **STAGE_FIELDS,
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
                 invalid_field: invalid_value,
             }
         )
 
-        valid_estimate_fields = {
-            field_name: value
-            for field_name, value in MOCK_RUNTIME_ESTIMATE_FIELDS.items()
-            if field_name != invalid_field
-        }
         assert run_progress.to_dict() == {
-            "stage": "simulating",
-            "progress": 41,
-            "progress_max": 88,
-            **valid_estimate_fields,
+            **STAGE_FIELDS,
+            **_fields_without(MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS, {invalid_field}),
         }
 
-    def test__given_invalid_stage_fields__then_still_reads_the_estimates(self):
-        # The stage fields are dropped together, as before; the estimate
-        # fields are read on their own, so they stay.
+    @pytest.mark.parametrize(
+        ("invalid_field", "invalid_value"),
+        [
+            pytest.param(field_name, value, id=f"{field_name}={value!r}")
+            for field_name in MEASURED_PLAN_DURATION_FIELD_NAMES
+            for value in INVALID_DURATIONS
+        ]
+        + [
+            pytest.param(
+                "estimate_sample_count", value, id=f"estimate_sample_count={value!r}"
+            )
+            for value in INVALID_SAMPLE_COUNTS
+        ],
+    )
+    def test__given_one_invalid_measured_plan_field__then_leaves_out_the_plan_fields(
+        self, invalid_field, invalid_value
+    ):
+        # The gateway sends the expected durations and the sample count
+        # together, from one measured plan, so they are relayed together.
+        run_progress = SimulationRunProgress.from_status(
+            {
+                "status": "running",
+                **STAGE_FIELDS,
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+                invalid_field: invalid_value,
+            }
+        )
+
+        assert run_progress.to_dict() == {
+            **STAGE_FIELDS,
+            **_fields_without(
+                MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS, set(MEASURED_PLAN_FIELD_NAMES)
+            ),
+        }
+
+    def test__given_invalid_stage_fields__then_still_reads_expected_and_elapsed_times(
+        self,
+    ):
+        # The stage fields are dropped together, as before; the expected and
+        # elapsed times are read apart from them, so they stay.
         run_progress = SimulationRunProgress.from_status(
             {
                 "status": "running",
                 "stage": "reform",
                 "progress": 150,
-                **MOCK_RUNTIME_ESTIMATE_FIELDS,
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
             }
         )
 
-        assert run_progress.to_dict() == MOCK_RUNTIME_ESTIMATE_FIELDS
+        assert run_progress.to_dict() == MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS
 
-    def test__given_only_invalid_estimate_fields__then_has_no_run_progress(self):
+    def test__given_only_invalid_expected_and_elapsed_times__then_has_no_run_progress(
+        self,
+    ):
         run_progress = SimulationRunProgress.from_status(
             {
                 "status": "running",

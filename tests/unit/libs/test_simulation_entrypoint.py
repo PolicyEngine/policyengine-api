@@ -44,6 +44,7 @@ from tests.fixtures.libs.simulation_entrypoint import (
     MOCK_BATCH_POLL_RESPONSE_FAILED,
     MOCK_BATCH_POLL_RESPONSE_RUNNING,
     MOCK_BATCH_SUBMIT_RESPONSE_SUCCESS,
+    MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
     MOCK_HEALTH_RESPONSE,
     MOCK_MODAL_BASE_URL,
     MOCK_MODAL_JOB_ID,
@@ -53,7 +54,6 @@ from tests.fixtures.libs.simulation_entrypoint import (
     MOCK_POLL_RESPONSE_FAILED,
     MOCK_POLL_RESPONSE_RUNNING,
     MOCK_RESOLVED_APP_NAME,
-    MOCK_RUNTIME_ESTIMATE_FIELDS,
     MOCK_SIMULATION_PAYLOAD,
     MOCK_SIMULATION_PAYLOAD_WITH_TELEMETRY,
     MOCK_SIMULATION_RESULT,
@@ -1175,7 +1175,7 @@ class TestSimulationAPIModal:
                     "progress": 41,
                     "progress_max": 88,
                     "stage_started_at": "2026-10-13T12:00:17Z",
-                    **MOCK_RUNTIME_ESTIMATE_FIELDS,
+                    **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
                 },
             )
             api = SimulationAPIModal()
@@ -1189,7 +1189,7 @@ class TestSimulationAPIModal:
                 "progress": 41,
                 "progress_max": 88,
                 "stage_started_at": "2026-10-13T12:00:17Z",
-                **MOCK_RUNTIME_ESTIMATE_FIELDS,
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
             }
 
         @pytest.mark.usefixtures("mock_modal_logger")

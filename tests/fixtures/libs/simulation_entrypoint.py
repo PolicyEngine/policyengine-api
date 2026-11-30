@@ -131,9 +131,11 @@ MOCK_POLL_RESPONSE_RUNNING = {
     "error": None,
 }
 
-# Runtime estimates and server-measured elapsed times on a running job whose
-# progress plan was measured from production runs (policyengine-sim-api, 1.7 · 6).
-MOCK_RUNTIME_ESTIMATE_FIELDS = {
+# The fields policyengine-sim-api's gateway adds to a running job's status
+# (JobStatusResponse) when the job's progress plan was measured from production
+# runs: the expected durations and their sample count, and the elapsed times
+# the gateway measured when it answered.
+MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS = {
     "expected_duration_seconds": 412.5,
     "expected_duration_p90_seconds": 655.0,
     "stage_expected_seconds": 240.25,
