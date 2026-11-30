@@ -52,9 +52,11 @@ class InlineHouseholdCalculationRequest(InlineHouseholdCalculationInput):
     ``household`` is the situation ``/calculate`` takes, without axes: its
     people and groups by plural (``people``, ``households``, ``tax_units``
     and so on), each record keyed by a name, with the groups' ``members``
-    and one plain value per variable, such as ``"age": 40``; ``null`` asks
-    for a value to be calculated. Every value is ``year``'s, and a value
-    given by period is refused. ``policy`` gives each parameter's values by
+    and one plain value per variable, such as ``"age": 40``, which is
+    ``year``'s value; ``null`` asks for a value to be calculated. A variable
+    may instead give values by month of ``year``, keyed ``YYYY-MM`` (such as
+    ``{"2026-01": 4000}``), which are calculated as given; a value given by
+    any other period is refused. ``policy`` gives each parameter's values by
     period, as ``/calculate``'s policy does; without it the household is
     calculated under current law. Each group in ``axes`` varies its inputs
     in ``year`` across ``count`` points; several groups form a grid of at

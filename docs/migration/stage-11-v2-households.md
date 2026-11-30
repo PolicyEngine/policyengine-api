@@ -332,12 +332,15 @@ Instead of naming a stored household, the body may give one: `country_id`,
 `policy_id` or `dynamic_id` with `household`. `household` is the situation
 `/calculate` takes, without axes: people and groups by plural, each record
 keyed by a name, with the groups' `members` and one plain value per variable
-(`"age": 40`, or `null` to calculate it). Every value is `year`'s. `policy`
-is `/calculate`'s policy: each parameter's values by period. Before anything
+(`"age": 40`, or `null` to calculate it), which is `year`'s value. A variable
+may instead give values by month of `year`, keyed `YYYY-MM` (such as
+`{"2026-01": 4000}`), which are sent on and calculated as given. `policy` is
+`/calculate`'s policy: each parameter's values by period. Before anything
 is sent, API v1 checks, in order:
 
-1. that no value is given by period, that `household` holds no `axes`, and
-   that no axis names a period other than `year` (422, naming the first);
+1. that no value is given by a period other than months of `year`, that
+   `household` holds no `axes`, and that no axis names a period other than
+   `year` (422, naming the first);
 2. that the country's `countries` row has `household_enabled` (422
    otherwise);
 3. that the running catalog version has every parameter `policy` sets, as a

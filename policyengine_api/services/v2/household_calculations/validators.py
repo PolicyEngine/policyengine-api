@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
@@ -28,6 +29,9 @@ MEMBERS_KEY = "members"
 # The key under which a /calculate situation holds its axes, which the inline
 # request takes in its own axes field instead.
 SITUATION_AXES_KEY = "axes"
+# A month as a situation's period key, such as 2026-01: four digits of year
+# and two of month.
+MONTH_KEY = re.compile(r"(?P<year>[0-9]{4})-(?:0[1-9]|1[0-2])")
 
 
 class HouseholdCalculationCountryError(ValueError):
@@ -107,18 +111,31 @@ def require_default_year(default_year: int | None) -> int:
     return default_year
 
 
-def require_plain_household_values(
+def _keyed_by_months_of(value: dict[str, JsonValue], year: int) -> bool:
+    """Whether every key of ``value`` is a month of ``year``, written YYYY-MM."""
+    if not value:
+        return False
+    for key in value:
+        month = MONTH_KEY.fullmatch(key)
+        if month is None or int(month["year"]) != year:
+            return False
+    return True
+
+
+def require_inline_household_values(
     household: Mapping[str, JsonValue], *, year: int
 ) -> None:
-    """Raise HouseholdCalculationInputError unless the household's values are plain.
+    """Raise HouseholdCalculationInputError for a value the inline form doesn't take.
 
-    The household is a ``/calculate`` situation without axes, with one plain
-    value per variable, which is ``year``'s value. Its axes belong in the
-    request's own ``axes`` field. A value given by period (an object) is
-    refused, naming the first such value as
-    ``household.<plural>.<record>.<variable>``. A collection or record that
-    is not an object, and any other value, are left to the simulation
-    service's household contract, which refuses what it cannot read.
+    The household is a ``/calculate`` situation without axes. Each variable
+    has one plain value, which is ``year``'s value, or values by month of
+    ``year``, keyed ``YYYY-MM``, which are sent on unchanged. Its axes
+    belong in the request's own ``axes`` field. A value given by any other
+    period (an object keyed otherwise, or by no period) is refused, naming
+    the first such value as ``household.<plural>.<record>.<variable>``. A
+    collection or record that is not an object, and any other value, are
+    left to the simulation service's household contract, which refuses what
+    it cannot read.
     """
     if SITUATION_AXES_KEY in household:
         msg = (
@@ -132,14 +149,18 @@ def require_plain_household_values(
             if not isinstance(record, dict):
                 continue
             for variable_name, value in record.items():
-                if variable_name != MEMBERS_KEY and isinstance(value, dict):
-                    location = f"household.{plural}.{record_name}.{variable_name}"
-                    msg = (
-                        f"{location} is given by period. An inline household "
-                        "gives one plain value for each variable, calculated "
-                        f"for the request's year, {year}."
-                    )
-                    raise HouseholdCalculationInputError(msg)
+                if variable_name == MEMBERS_KEY or not isinstance(value, dict):
+                    continue
+                if _keyed_by_months_of(value, year):
+                    continue
+                location = f"household.{plural}.{record_name}.{variable_name}"
+                msg = (
+                    f"{location} is given by period. An inline household gives "
+                    "each variable one plain value for the request's year, "
+                    f"{year}, or values by month of that year, keyed like "
+                    f"{year}-01."
+                )
+                raise HouseholdCalculationInputError(msg)
 
 
 def require_inline_policy_parameters_present(

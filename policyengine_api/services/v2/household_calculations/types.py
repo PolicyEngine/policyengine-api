@@ -44,9 +44,9 @@ InlineCalculationYear = Annotated[
         ge=1900,
         le=2200,
         description=(
-            "The calculation's year: the year of every value in household, of "
-            "axes without a period, and of the variables add_missing_variables "
-            "adds"
+            "The calculation's year: the year of every plain value in "
+            "household, of axes without a period, and of the variables "
+            "add_missing_variables adds"
         ),
     ),
 ]
@@ -151,14 +151,14 @@ class InlineHouseholdCalculationInput(HouseholdCalculationOptions):
 
     ``household`` is the situation ``/calculate`` takes, without axes: its
     people and groups by plural, each record keyed by the caller's name,
-    with the groups' ``members`` and one plain value per variable, never
-    values by period. ``year`` is the calculation's year: each value is
-    that year's, and it is the period of axes without one and of the
-    variables ``add_missing_variables`` adds. ``policy`` gives each
-    parameter's values by period, as ``/calculate``'s policy does; without
-    it the household is calculated under current law. The options are
-    ``HouseholdCalculationOptions``, as for a stored household. Neither the
-    household nor the policy is stored.
+    with the groups' ``members`` and one plain value per variable, or values
+    by month of ``year`` keyed ``YYYY-MM``. ``year`` is the calculation's
+    year: each plain value is that year's, and it is the period of axes
+    without one and of the variables ``add_missing_variables`` adds.
+    ``policy`` gives each parameter's values by period, as ``/calculate``'s
+    policy does; without it the household is calculated under current law.
+    The options are ``HouseholdCalculationOptions``, as for a stored
+    household. Neither the household nor the policy is stored.
     """
 
     country_id: CountryId

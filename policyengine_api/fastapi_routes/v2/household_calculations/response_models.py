@@ -212,9 +212,10 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": (
             "The request does not match the schema; the country does not offer "
             "household calculations; the household has no default year; a "
-            "household given in the request gives a value by period, holds "
-            "axes, or has an axis in a period other than its year, which the "
-            "message names; the policy or the dynamic sets parameters the "
+            "household given in the request gives a value by a period other "
+            "than months of its year, holds axes, or has an axis in a period "
+            "other than its year, which the message names; the policy or the "
+            "dynamic sets parameters the "
             "running catalog version does not have (code missing_parameters, "
             "which names them; the policy is checked first); or the simulation "
             "service refuses the "
