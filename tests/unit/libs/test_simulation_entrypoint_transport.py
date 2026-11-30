@@ -17,7 +17,7 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import httpcore
 import httpx
@@ -29,7 +29,10 @@ from cryptography.x509.oid import NameOID
 
 from policyengine_api.libs import simulation_request_diagnostics
 from policyengine_api.libs.gateway_auth import GatewayBearerAuth
-from policyengine_api.libs.simulation_entrypoint import SimulationEntrypointClient
+from policyengine_api.libs.simulation_entrypoint import (
+    SimulationEntrypointBusyError,
+    SimulationEntrypointClient,
+)
 from policyengine_api.libs.simulation_entrypoint_transport import (
     SimulationEntrypointConnectionError,
     SimulationEntrypointTransport,
@@ -173,8 +176,8 @@ def test_get_is_not_retried_after_other_transport_errors(error, runtime):
 
 
 @pytest.mark.usefixtures("runtime")
-def test_get_is_not_retried_after_an_error_status():
-    service = ScriptedService(status_code=503, body={"detail": "unavailable"})
+def test_get_is_not_retried_after_another_error_status():
+    service = ScriptedService(status_code=404, body={"detail": "not found"})
 
     with pytest.raises(httpx.HTTPStatusError):
         service.client().resolve_app_name(
@@ -182,6 +185,81 @@ def test_get_is_not_retried_after_an_error_status():
         )
 
     assert service.requests == [("GET", "/versions/policyengine")]
+    assert service.transports_opened == 1
+
+
+@pytest.mark.parametrize(
+    ("statuses", "headers", "delays"),
+    [
+        ([429], {"Retry-After": "3"}, [3]),
+        ([429], {"Retry-After": "Thu, 01 Jan 1970 00:00:00 GMT"}, [0]),
+        ([503, 429], {"Retry-After": "invalid"}, [0.5, 2]),
+    ],
+)
+def test_control_plane_status_retries_respect_retry_after(statuses, headers, delays):
+    replies = iter(
+        [
+            *(httpx.Response(status, headers=headers) for status in statuses),
+            httpx.Response(200, json={BUNDLE_VERSION: APP_NAME}),
+        ]
+    )
+    transport = SimulationEntrypointTransport(
+        open_transport=lambda: httpx.MockTransport(lambda _request: next(replies))
+    )
+    client = SimulationEntrypointClient(transport=transport)
+
+    with patch("policyengine_api.libs.simulation_entrypoint_transport.sleep") as sleep:
+        resolved = client.resolve_app_name("us", policyengine_version=BUNDLE_VERSION)
+
+    assert resolved == (APP_NAME, BUNDLE_VERSION)
+    assert sleep.call_args_list == [call(delay) for delay in delays]
+
+
+def test_retry_after_beyond_the_delay_budget_does_not_trigger_an_early_retry():
+    requests = []
+
+    def handle(request):
+        requests.append(request.url.path)
+        return httpx.Response(429, headers={"Retry-After": "120"})
+
+    transport = SimulationEntrypointTransport(
+        open_transport=lambda: httpx.MockTransport(handle)
+    )
+    client = SimulationEntrypointClient(transport=transport)
+
+    with (
+        patch("policyengine_api.libs.simulation_entrypoint_transport.sleep") as sleep,
+        pytest.raises(SimulationEntrypointBusyError),
+    ):
+        client.resolve_app_name("us")
+
+    assert requests == ["/versions/us"]
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("run", "/simulate/economy/comparison"),
+        ("run_budget_window_batch", "/simulate/economy/budget-window"),
+    ],
+)
+@pytest.mark.parametrize("status_code", [429, 503])
+def test_post_is_never_retried_after_a_status(method, path, status_code):
+    service = ScriptedService(status_code=status_code)
+    client = service.client()
+
+    with (
+        patch(
+            "policyengine_api.libs.simulation_entrypoint.validate_worker_spm",
+            return_value=None,
+        ),
+        pytest.raises(httpx.HTTPStatusError) as raised,
+    ):
+        getattr(client, method)({"country": "us", "time_period": "2026"})
+
+    assert raised.value.response.status_code == status_code
+    assert service.requests == [("POST", path)]
     assert service.transports_opened == 1
 
 

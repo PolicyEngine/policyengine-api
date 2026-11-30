@@ -91,8 +91,8 @@ class RequestRecordingHTTPXClient:
         self.requests = []
         type(self).instances.append(self)
 
-    def _response(self, method, url, json=None):
-        request = httpx.Request(method, url, json=json)
+    def _response(self, method, url, json=None, extensions=None):
+        request = httpx.Request(method, url, json=json, extensions=extensions)
         for hook in self.event_hooks.get("request", []):
             hook(request)
         self.requests.append(request)
@@ -136,8 +136,8 @@ class RequestRecordingHTTPXClient:
     def post(self, url, json=None):
         return self._response("POST", url, json=json)
 
-    def get(self, url):
-        return self._response("GET", url)
+    def get(self, url, *, extensions=None):
+        return self._response("GET", url, extensions=extensions)
 
 
 @pytest.fixture(autouse=True)
@@ -894,8 +894,35 @@ class TestSimulationAPIModal:
             assert app_name == MOCK_RESOLVED_APP_NAME
             assert resolved_version == "1.729.0"
             mock_httpx_client.get.assert_called_once_with(
-                f"{api.base_url}/versions/policyengine"
+                f"{api.base_url}/versions/policyengine",
+                extensions={"simulation_entrypoint_retry_status": True},
             )
+
+        def test_versions_map_is_reused_until_its_ttl_expires(self, mock_httpx_client):
+            mock_httpx_client.get.side_effect = [
+                create_mock_httpx_response(
+                    status_code=200,
+                    json_data={"latest": "1.0", "1.0": "first", "0.9": "older"},
+                ),
+                create_mock_httpx_response(
+                    status_code=200,
+                    json_data={"latest": "2.0", "2.0": "second"},
+                ),
+            ]
+            api = SimulationAPIModal()
+
+            with patch(
+                "policyengine_api.libs.simulation_entrypoint.monotonic"
+            ) as monotonic:
+                monotonic.return_value = 0
+                assert api.resolve_app_name("us") == ("first", "1.0")
+                monotonic.return_value = 59
+                assert api.resolve_app_name("us", "0.9") == ("older", "0.9")
+                assert mock_httpx_client.get.call_count == 1
+                monotonic.return_value = 60
+                assert api.resolve_app_name("us") == ("second", "2.0")
+
+            assert mock_httpx_client.get.call_count == 2
 
     class TestRunBudgetWindowBatch:
         @pytest.mark.usefixtures("mock_modal_logger")

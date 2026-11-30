@@ -2,14 +2,18 @@
 
 import os
 import sys
+from contextlib import suppress
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from threading import Lock
+from time import monotonic
 from urllib.parse import urlparse
 
 import httpx
 from policyengine_observability import instrument_httpx
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
+from policyengine_api.constants import MODAL_EXECUTION_STATUS_FAILED
 from policyengine_api.gcp_logging import logger
 from policyengine_api.libs.gateway_auth import (
     GatewayAuthError,
@@ -19,6 +23,7 @@ from policyengine_api.libs.gateway_auth import (
     gateway_auth_required,
 )
 from policyengine_api.libs.simulation_entrypoint_transport import (
+    RETRY_STATUS_EXTENSION,
     SimulationEntrypointConnectionError,
     SimulationEntrypointTransport,
 )
@@ -32,6 +37,41 @@ from policyengine_api.request_context import (
 )
 from policyengine_api.spm import SPMValidationError
 from policyengine_api.worker_spm import raise_worker_spm_error, validate_worker_spm
+
+VERSIONS_MAP_TTL_SECONDS = 60.0
+
+
+class SimulationEntrypointBusyError(Exception):
+    """The upstream control-plane request failed with HTTP 429 or 5xx."""
+
+    def __str__(self) -> str:
+        """Return the message the API can safely show to callers."""
+        return "Computing infrastructure is busy. Try again shortly."
+
+
+def _raise_for_control_plane_status(response: httpx.Response) -> None:
+    if (
+        response.status_code == HTTPStatus.TOO_MANY_REQUESTS
+        or httpx.codes.is_server_error(response.status_code)
+    ):
+        raise SimulationEntrypointBusyError
+    response.raise_for_status()
+
+
+def _job_status(response: httpx.Response) -> dict:
+    """Read a poll response, including a worker's terminal failure on HTTP 500."""
+    raise_worker_spm_error(response)
+    if response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR:
+        with suppress(ValueError):
+            data = response.json()
+            if (
+                isinstance(data, dict)
+                and data.get("status") == MODAL_EXECUTION_STATUS_FAILED
+            ):
+                return data
+    if response.status_code not in (HTTPStatus.OK, HTTPStatus.ACCEPTED):
+        _raise_for_control_plane_status(response)
+    return response.json()
 
 
 def _required_base_url(env_name: str) -> str:
@@ -228,12 +268,14 @@ class SimulationEntrypointClient:
         """Connect to ``entrypoint`` (default: the configured one) with gateway auth.
 
         Requests go through ``transport``, by default a
-        SimulationEntrypointTransport, which retries a GET once after a broken
-        connection and records every attempt. Raise GatewayAuthError if auth is
-        partly configured, or is required here but not configured.
+        SimulationEntrypointTransport, which retries eligible GETs and records
+        every attempt. Raise GatewayAuthError if auth is partly configured, or
+        is required here but not configured.
         """
         self.entrypoint = entrypoint or get_sim_entrypoint()
         self.base_url = resolve_simulation_entrypoint_url(self.entrypoint)
+        self._versions_maps: dict[str, tuple[float, dict[str, str]]] = {}
+        self._versions_lock = Lock()
         self._token_provider = GatewayAuthTokenProvider()
         _require_all_or_none_gateway_auth_env()
         auth = (
@@ -265,7 +307,7 @@ class SimulationEntrypointClient:
         )
         instrument_httpx(self.client, get_runtime())
 
-    def _get(self, path: str) -> httpx.Response:
+    def _get(self, path: str, *, retry_status: bool = False) -> httpx.Response:
         """Send a read-only GET for ``path`` on the selected entrypoint.
 
         The transport has already retried a broken connection once. Raise
@@ -273,7 +315,10 @@ class SimulationEntrypointClient:
         response, for any transport failure, including timeouts.
         """
         try:
-            return self.client.get(f"{self.base_url}{path}")
+            return self.client.get(
+                f"{self.base_url}{path}",
+                extensions={RETRY_STATUS_EXTENSION: True} if retry_status else None,
+            )
         except httpx.TransportError as error:
             raise SimulationEntrypointConnectionError(
                 method="GET", path=path
@@ -477,6 +522,27 @@ class SimulationEntrypointClient:
                 "Cannot validate the selected worker's canonical SPM capability",
             ) from exc
 
+    def _versions_map(self, path: str) -> dict[str, str]:
+        """Read a version map, sharing a refresh across concurrent lookups."""
+        with self._versions_lock:
+            cached = self._versions_maps.get(path)
+            if cached is not None and monotonic() < cached[0]:
+                return cached[1]
+
+            response = self._get(path, retry_status=True)
+            if path == "/versions/policyengine":
+                raise_worker_spm_error(response)
+            _raise_for_control_plane_status(response)
+            versions = response.json()
+            if not isinstance(versions, dict):
+                msg = "Invalid worker versions map"
+                raise TypeError(msg)
+            self._versions_maps[path] = (
+                monotonic() + VERSIONS_MAP_TTL_SECONDS,
+                versions,
+            )
+            return versions
+
     def resolve_app_name(
         self,
         country: str,
@@ -485,13 +551,11 @@ class SimulationEntrypointClient:
     ) -> tuple[str, str]:
         """Resolve the current gateway app name for a country/model version.
 
-        Raise SimulationEntrypointConnectionError if the request gets no response.
+        Raise SimulationEntrypointConnectionError if the request gets no response
+        or SimulationEntrypointBusyError if the service is temporarily unavailable.
         """
         if policyengine_version is not None:
-            response = self._get("/versions/policyengine")
-            raise_worker_spm_error(response)
-            response.raise_for_status()
-            policyengine_version_map = response.json()
+            policyengine_version_map = self._versions_map("/versions/policyengine")
             try:
                 return policyengine_version_map[policyengine_version], (
                     version or policyengine_version
@@ -500,9 +564,7 @@ class SimulationEntrypointClient:
                 msg = f"Unknown policyengine version {policyengine_version}"
                 raise ValueError(msg) from exc
 
-        response = self._get(f"/versions/{country}")
-        response.raise_for_status()
-        version_map = response.json()
+        version_map = self._versions_map(f"/versions/{country}")
 
         resolved_version = version or version_map["latest"]
         try:
@@ -547,11 +609,7 @@ class SimulationEntrypointClient:
 
         """
         try:
-            response = self._get(f"/jobs/{job_id}")
-            raise_worker_spm_error(response)
-            if response.status_code not in (200, 202, 500):
-                response.raise_for_status()
-            data = response.json()
+            data = _job_status(self._get(f"/jobs/{job_id}", retry_status=True))
 
             return ModalSimulationExecution(
                 job_id=job_id,
@@ -596,11 +654,9 @@ class SimulationEntrypointClient:
         Raise SimulationEntrypointConnectionError if the request gets no response.
         """
         try:
-            response = self._get(f"/budget-window-jobs/{batch_job_id}")
-            raise_worker_spm_error(response)
-            if response.status_code not in (200, 202, 500):
-                response.raise_for_status()
-            data = response.json()
+            data = _job_status(
+                self._get(f"/budget-window-jobs/{batch_job_id}", retry_status=True)
+            )
 
             return ModalBudgetWindowBatchExecution(
                 batch_job_id=batch_job_id,
