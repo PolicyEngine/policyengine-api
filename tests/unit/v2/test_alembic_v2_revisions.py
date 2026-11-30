@@ -1336,3 +1336,53 @@ def test_published_reports_revision_is_generated_with_one_documented_correction(
         assert "op.alter_column(" not in body
     assert "op.drop_table(" not in upgrade
     assert "op.create_table(" not in downgrade
+
+
+def test_published_report_images_revision_is_generated_as_is() -> None:
+    """The card images revision adds one table and nothing else.
+
+    It is generated on the published reports revision with no correction: it
+    creates ``published_report_images`` with its key to ``published_reports``
+    and its three checks, writes no data, and its downgrade drops the table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == PUBLISHED_REPORTS_REVISION
+    ]
+    assert [child.revision for child in children] == [PUBLISHED_REPORT_IMAGES_REVISION]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "The operations are exactly as generated." in " ".join(revision.split())
+    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
+        "published_report_images"
+    ]
+    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
+        "published_report_images"
+    ]
+    assert "ondelete='CASCADE'" in upgrade
+    assert re.findall(r"name=op\.f\('(ck_\w+)'\)", upgrade) == [
+        "ck_published_report_images_sha256",
+        "ck_published_report_images_media_type",
+        "ck_published_report_images_size",
+    ]
+    for body in (upgrade, downgrade):
+        for operation in (
+            "op.execute(",
+            "op.bulk_insert(",
+            "op.alter_column(",
+            "op.add_column(",
+            "op.create_index(",
+            "op.create_unique_constraint(",
+            "op.drop_constraint(",
+        ):
+            assert operation not in body, operation

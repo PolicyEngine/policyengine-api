@@ -1865,7 +1865,8 @@ research page's listing shows:
 - `created_at` and `updated_at`.
 
 The operations are exactly as generated. The downgrade drops the table with
-its rows. `tests/integration/test_alembic_v2_published_report_images.py`,
+its rows. `tests/unit/v2/test_alembic_v2_revisions.py` checks the
+revision file, and `tests/integration/test_alembic_v2_published_report_images.py`,
 which the Alembic v2 check runs, downgrades to the parent and upgrades again.
 `tests/integration/test_v2_published_reports.py`, which the cross-database
 integration check runs, checks the key, the checks and the deletions as
