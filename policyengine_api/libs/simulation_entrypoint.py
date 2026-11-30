@@ -100,11 +100,10 @@ MEASURED_PLAN_FIELD_NAMES = (
 ELAPSED_TIME_FIELD_NAMES = ("elapsed_seconds", "stage_elapsed_seconds")
 
 
-# An optional duration: a finite JSON number of seconds, at least 0. The route
-# writes the body with ``json.dumps``, which would write an infinite value as
-# ``Infinity``, and browsers can't read that. Strict, so a boolean or a
-# numeric string is refused rather than turned into a number.
-DurationSeconds = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]
+# A duration: a finite number of seconds, at least 0. The route writes the
+# body with ``json.dumps``, which would write an infinite value as
+# ``Infinity``, and browsers can't read that.
+DurationSeconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class SimulationRunProgress(BaseModel):
@@ -114,8 +113,8 @@ class SimulationRunProgress(BaseModel):
     jobs on workers that report stages: the stage fields since
     policyengine-sim-api#781, the expected and elapsed times since the gateway
     stores a progress plan per job. The API relays them while an economy run
-    is computing. ``stage`` stays a string:
-    later entrypoint versions may add stages, and clients must accept them.
+    is computing. ``stage`` stays a string: later entrypoint versions may add
+    stages, and clients must accept them.
 
     The elapsed times (``ELAPSED_TIME_FIELD_NAMES``) come on every running
     poll with stage reporting. The expected durations and their sample count
@@ -135,7 +134,7 @@ class SimulationRunProgress(BaseModel):
     expected_duration_seconds: DurationSeconds | None = None
     expected_duration_p90_seconds: DurationSeconds | None = None
     stage_expected_seconds: DurationSeconds | None = None
-    estimate_sample_count: int | None = Field(default=None, ge=1, strict=True)
+    estimate_sample_count: int | None = Field(default=None, ge=1)
     elapsed_seconds: DurationSeconds | None = None
     stage_elapsed_seconds: DurationSeconds | None = None
 
