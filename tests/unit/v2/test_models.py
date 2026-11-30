@@ -1057,3 +1057,40 @@ def test_user_invitations_hold_each_invitation_and_only_its_token_hash() -> None
         ("invited_by_user_id",),
         ("accepted_by_user_id",),
     }
+
+
+def test_a_published_reports_card_image_is_kept_with_its_page() -> None:
+    """A published report has at most one card image, deleted with the page.
+
+    It holds the image's bytes, its media type (PNG, JPEG or WebP, never SVG)
+    and the SHA-256 of the bytes in lower-case hexadecimal, and the database
+    refuses any other type, another spelling of the digest, or more than 1 MiB.
+    """
+    columns = model_columns("published_report_images")
+    stored = stored_v2_table("published_report_images")
+
+    assert set(columns.keys()) == {
+        "user_report_id",
+        "media_type",
+        "sha256",
+        "data",
+        "created_at",
+        "updated_at",
+    }
+    for column in columns:
+        assert not column.nullable, column.name
+    assert isinstance(columns["data"].type, sa.LargeBinary)
+    assert columns["sha256"].type.length == 64
+    assert stored.primary_key == ("user_report_id",)
+    assert stored.references_by_column == {
+        "user_report_id": ("published_reports", "CASCADE"),
+    }
+    assert stored.checks == {
+        "ck_published_report_images_media_type": (
+            "media_type IN ('image/png', 'image/jpeg', 'image/webp')"
+        ),
+        "ck_published_report_images_sha256": (
+            "length(sha256) = 64 AND ltrim(sha256, '0123456789abcdef') = ''"
+        ),
+        "ck_published_report_images_size": "length(data) <= 1048576",
+    }

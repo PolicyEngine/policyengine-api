@@ -28,6 +28,7 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
+        "published_report_images",
         "published_report_versions",
         "published_reports",
         "labor_supply_decile_responses",
@@ -90,16 +91,20 @@ DYNAMIC_PARAMETER_TABLES_REVISION = "7f7335f0eb31"
 # The parameter values dynamic_id drop, on the dynamic parameter tables revision,
 # and parent of the published reports revision.
 PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
-# The published reports revision, on the parameter values dynamic_id drop.
+# The published reports revision, on the parameter values dynamic_id drop,
+# and parent of the published report images revision.
 PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
+# The published report images revision, on the published reports revision.
+PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORTS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORT_IMAGES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        PUBLISHED_REPORT_IMAGES_REVISION,
         PUBLISHED_REPORTS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
         DYNAMIC_PARAMETER_TABLES_REVISION,

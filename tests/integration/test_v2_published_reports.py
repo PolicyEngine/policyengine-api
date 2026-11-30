@@ -4,12 +4,16 @@ An author publishes a saved report showing one succeeded run of its report,
 moves the page to newer runs as versions and withdraws it; anyone reads it.
 The database deletes a published report with its saved report, and so with
 its owner's account, refuses to repoint a published saved report to another
-report, and keeps every run a page has shown. The revision itself is tested
-in ``test_alembic_v2_published_reports``.
+report, and keeps every run a page has shown. A page's card image is
+deleted with it, and the database refuses an image that isn't a PNG, JPEG or
+WebP of at most 1 MiB with its SHA-256. The revisions themselves are tested
+in ``test_alembic_v2_published_reports`` and
+``test_alembic_v2_published_report_images``.
 """
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -23,6 +27,7 @@ from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
     PublishedReport,
+    PublishedReportImage,
     PublishedReportVersion,
     ReportRun,
     User,
@@ -576,4 +581,176 @@ def test_a_budget_window_is_published_with_its_window_run(
             id=uuid4(),
             user_report_id=user_report_id,
             budget_window_run_id=window_run_id,
+        )
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+
+
+def _store_card_image(
+    sessions: sessionmaker[Session], user_report_id: UUID, **changes: object
+) -> None:
+    """Store a PNG card image for the page, with any column changed."""
+    values: dict[str, object] = {
+        "user_report_id": user_report_id,
+        "media_type": "image/png",
+        "sha256": hashlib.sha256(PNG_BYTES).hexdigest(),
+        "data": PNG_BYTES,
+        **changes,
+    }
+    with sessions.begin() as session:
+        add_row(session, PublishedReportImage, **values)
+
+
+def _card_image_count(
+    owner_sessions: sessionmaker[Session], user_report_id: UUID
+) -> int:
+    with owner_sessions() as session:
+        count = session.scalar(
+            select(func.count())
+            .select_from(PublishedReportImage)
+            .where(col(PublishedReportImage.user_report_id) == user_report_id)
+        )
+    return int(count or 0)
+
+
+def test_api_v1s_role_adds_replaces_and_removes_a_card_image(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    user_report_id = published["user_report_id"]
+    jpeg_bytes = b"\xff\xd8\xff" + b"\x00" * 32
+
+    _store_card_image(runtime_sessions, user_report_id)
+    with runtime_sessions.begin() as session:
+        session.execute(
+            update(PublishedReportImage)
+            .where(col(PublishedReportImage.user_report_id) == user_report_id)
+            .values(
+                media_type="image/jpeg",
+                sha256=hashlib.sha256(jpeg_bytes).hexdigest(),
+                data=jpeg_bytes,
+            )
+        )
+    with runtime_sessions() as session:
+        stored = session.get(PublishedReportImage, user_report_id)
+        assert stored is not None
+        assert (stored.media_type, stored.data) == ("image/jpeg", jpeg_bytes)
+    with runtime_sessions.begin() as session:
+        session.execute(
+            delete(PublishedReportImage).where(
+                col(PublishedReportImage.user_report_id) == user_report_id
+            )
+        )
+
+    assert _card_image_count(owner_sessions, user_report_id) == 0
+
+
+@pytest.mark.parametrize(
+    "deletion", ["withdraw the page", "delete the saved report", "delete the account"]
+)
+def test_a_card_image_is_deleted_with_its_page(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+    deletion: str,
+) -> None:
+    user_report_id = published["user_report_id"]
+    _store_card_image(runtime_sessions, user_report_id)
+
+    if deletion == "withdraw the page":
+        _service(runtime_sessions).withdraw_publication(
+            principal=published["principal"],
+            country_id="us",
+            user_report_id=user_report_id,
+        )
+    elif deletion == "delete the saved report":
+        V2UserReportService(
+            UserReportDatabaseSession(runtime_sessions)
+        ).delete_user_report(
+            principal=published["principal"],
+            country_id="us",
+            association_id=user_report_id,
+        )
+    else:
+        with runtime_sessions.begin() as session:
+            session.execute(delete(User).where(col(User.id) == published["user_id"]))
+
+    assert _card_image_count(owner_sessions, user_report_id) == 0
+    assert _row_counts(owner_sessions, user_report_id) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"media_type": "image/svg+xml"}, "ck_published_report_images_media_type"),
+        ({"media_type": "image/gif"}, "ck_published_report_images_media_type"),
+        (
+            {"sha256": hashlib.sha256(PNG_BYTES).hexdigest().upper()},
+            "ck_published_report_images_sha256",
+        ),
+        ({"sha256": "0" * 63}, "ck_published_report_images_sha256"),
+        (
+            {"data": PNG_BYTES + b"\x00" * (1024 * 1024 - len(PNG_BYTES) + 1)},
+            "ck_published_report_images_size",
+        ),
+    ],
+)
+def test_the_database_refuses_a_malformed_card_image(
+    owner_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+    changes: dict[str, object],
+    constraint: str,
+) -> None:
+    with (
+        owner_sessions.begin() as session,
+        refused(session, IntegrityError, match=constraint),
+    ):
+        add_row(
+            session,
+            PublishedReportImage,
+            user_report_id=published["user_report_id"],
+            media_type="image/png",
+            sha256=hashlib.sha256(PNG_BYTES).hexdigest(),
+            data=PNG_BYTES,
+            **changes,
+        )
+
+    assert _card_image_count(owner_sessions, published["user_report_id"]) == 0
+
+
+def test_an_image_of_exactly_one_mebibyte_is_stored(
+    owner_sessions: sessionmaker[Session], published: dict[str, Any]
+) -> None:
+    largest = PNG_BYTES + b"\x00" * (1024 * 1024 - len(PNG_BYTES))
+
+    _store_card_image(
+        owner_sessions,
+        published["user_report_id"],
+        data=largest,
+        sha256=hashlib.sha256(largest).hexdigest(),
+    )
+
+    assert _card_image_count(owner_sessions, published["user_report_id"]) == 1
+
+
+def test_a_card_image_needs_a_published_page(
+    owner_sessions: sessionmaker[Session], published: dict[str, Any]
+) -> None:
+    with (
+        owner_sessions.begin() as session,
+        refused(
+            session,
+            IntegrityError,
+            match="fk_published_report_images_user_report_id_published_reports",
+        ),
+    ):
+        add_row(
+            session,
+            PublishedReportImage,
+            user_report_id=uuid4(),
+            media_type="image/png",
+            sha256=hashlib.sha256(PNG_BYTES).hexdigest(),
+            data=PNG_BYTES,
         )
