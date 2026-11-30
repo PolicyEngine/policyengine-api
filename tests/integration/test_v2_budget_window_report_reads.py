@@ -704,7 +704,6 @@ def test_a_year_that_never_started_answers_the_windows_failure(
     client: TestClient,
 ) -> None:
     catalog = catalogs["us"]
-    message = "budget_window_year_failed: The budget window's 2027 report run failed."
     with owner_sessions.begin() as session:
         report = store_report(session, catalog, budget_window_size=3)
         store_window(
@@ -712,9 +711,7 @@ def test_a_year_that_never_started_answers_the_windows_failure(
             catalog,
             report,
             StoredWindow(
-                RunSettings(
-                    versions=CURRENT_VERSIONS, status="failed", error_message=message
-                ),
+                RunSettings(versions=CURRENT_VERSIONS, status="failed"),
                 {2026: "succeeded", 2027: "failed", 2028: "failed"},
             ),
         )
@@ -722,7 +719,12 @@ def test_a_year_that_never_started_answers_the_windows_failure(
     item = read_year(client, report.report_id, "us", 2028)
 
     assert (item["status"], item["result"]) == ("failed", None)
-    assert item["run"]["error_message"].startswith("budget_window_failed")
+    # The year's own report run's message, which the simulation service writes
+    # on each year the window's failure stopped.
+    assert item["run"]["error_message"] == (
+        "budget_window_failed: Another year of the budget window failed before "
+        "this year started."
+    )
 
 
 def test_a_year_of_a_window_with_no_run_answers_not_run(
@@ -855,3 +857,60 @@ def test_a_succeeded_year_missing_its_result_rows_is_unreadable(
         "status": "error",
         "message": "The report's stored result cannot be read",
     }
+
+
+@pytest.mark.parametrize("window_run_read", ["default-run", "named-run"])
+def test_a_window_run_without_the_years_run_is_unreadable(
+    owner_sessions: sessionmaker[Session],
+    catalogs: dict[str, CatalogRows],
+    client: TestClient,
+    window_run_read: str,
+) -> None:
+    catalog = catalogs["us"]
+    with owner_sessions.begin() as session:
+        report = store_report(session, catalog, budget_window_size=2)
+        # The simulation service stores every year's run with its window run,
+        # so a window run lacking a year is a stored state it never writes.
+        window_run_id, _ = store_window(
+            session,
+            catalog,
+            report,
+            StoredWindow(RunSettings(versions=CURRENT_VERSIONS), {2026: "succeeded"}),
+        )
+    run_query = f"&run_id={window_run_id}" if window_run_read == "named-run" else ""
+
+    response = client.get(
+        f"/v2/reports/{report.report_id}?country_id=us&year=2027{run_query}"
+    )
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "status": "error",
+        "message": "The report's stored result cannot be read",
+    }
+
+
+def test_a_year_of_a_window_run_the_report_does_not_have_is_not_found(
+    owner_sessions: sessionmaker[Session],
+    catalogs: dict[str, CatalogRows],
+    client: TestClient,
+) -> None:
+    catalog = catalogs["us"]
+    with owner_sessions.begin() as session:
+        report = store_report(session, catalog, budget_window_size=2)
+        other_window = store_report(session, catalog, budget_window_size=2)
+        other_run_id, _ = store_window(
+            session,
+            catalog,
+            other_window,
+            StoredWindow(
+                RunSettings(versions=CURRENT_VERSIONS),
+                {2026: "succeeded", 2027: "succeeded"},
+            ),
+        )
+
+    response = client.get(
+        f"/v2/reports/{report.report_id}?country_id=us&year=2027&run_id={other_run_id}"
+    )
+
+    assert response.status_code == 404

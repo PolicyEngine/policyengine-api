@@ -125,11 +125,20 @@ def test_a_year_of_a_report_that_is_not_a_budget_window_answers_422() -> None:
         "year=1899",
         "year=2201",
         "year=2027.5",
+        "year=2027.0",
         "year=next",
         "year=",
         "year=2026&year=2027",
     ],
-    ids=["before-1900", "after-2200", "fraction", "word", "empty", "repeated"],
+    ids=[
+        "before-1900",
+        "after-2200",
+        "fraction",
+        "decimal",
+        "word",
+        "empty",
+        "repeated",
+    ],
 )
 def test_a_malformed_year_is_refused_before_the_service(year_query: str) -> None:
     service = FakeReportService()
