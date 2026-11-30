@@ -23,6 +23,7 @@ from policyengine_api.data.v1_models import Policy as V1Policy
 from policyengine_api.data.v1_models import ReportOutput as V1ReportOutput
 from policyengine_api.data.v1_models import ReportOutputRun as V1ReportOutputRun
 from policyengine_api.data.v1_models import Simulation as V1Simulation
+from policyengine_api.data.v2.database import build_v2_session_factory
 from policyengine_api.data.v2.models import (
     Dynamic,
     DynamicParameter,
@@ -88,6 +89,7 @@ CTC_AMOUNT = "gov.irs.credits.ctc.amount.base"
 EITC_RATE = "gov.irs.credits.eitc.phase_in_rate"
 INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"
 REMOVED_PARAMETER = "gov.simulation.reported_snap"
+OTHER_REMOVED_PARAMETER = "gov.irs.credits.eitc.removed_rate"
 PERIOD = "2026-01-01.2100-12-31"
 REFUSAL_CODE = "unknown_household"
 
@@ -97,11 +99,14 @@ CTC_REFORM = 940_101
 CTC_REFORM_WITH_ELASTICITY = 940_102
 CTC_REFORM_WITH_REMOVED_PARAMETER = 940_103
 ONLY_REMOVED_PARAMETER = 940_104
+EITC_REFORM_WITH_OTHER_REMOVED_PARAMETER = 940_105
 V1_HOUSEHOLD = 940_501
 ECONOMY_REPORT = 940_301
 HOUSEHOLD_REPORT = 940_303
 MISSING_PARAMETER_REPORT = 940_304
 UNKNOWN_REGION_REPORT = 940_305
+EVERY_PARAMETER_MISSING_REPORT = 940_306
+BASELINE_MISSING_REPORT = 940_307
 SAVED_SIMULATION = 940_211
 V1_POLICIES = {
     CURRENT_LAW: {},
@@ -115,6 +120,10 @@ V1_POLICIES = {
         REMOVED_PARAMETER: {PERIOD: True},
     },
     ONLY_REMOVED_PARAMETER: {REMOVED_PARAMETER: {PERIOD: True}},
+    EITC_REFORM_WITH_OTHER_REMOVED_PARAMETER: {
+        EITC_RATE: {PERIOD: 0.3},
+        OTHER_REMOVED_PARAMETER: {PERIOD: 0.1},
+    },
 }
 # Each API v1 simulation: its population type, population and policy.
 V1_SIMULATIONS = {
@@ -125,6 +134,9 @@ V1_SIMULATIONS = {
     940_205: ("geography", "us", CTC_REFORM_WITH_REMOVED_PARAMETER),
     940_206: ("geography", "state/zz", CURRENT_LAW),
     940_207: ("geography", "state/zz", CTC_REFORM),
+    940_208: ("geography", "us", ONLY_REMOVED_PARAMETER),
+    940_209: ("geography", "us", EITC_REFORM_WITH_OTHER_REMOVED_PARAMETER),
+    940_210: ("geography", "us", CTC_REFORM),
 }
 # Each API v1 report output: its two simulations.
 V1_REPORTS = {
@@ -132,6 +144,11 @@ V1_REPORTS = {
     HOUSEHOLD_REPORT: (940_203, 940_204),
     MISSING_PARAMETER_REPORT: (940_201, 940_205),
     UNKNOWN_REGION_REPORT: (940_206, 940_207),
+    # A reform whose every parameter is missing, compared with a baseline
+    # that sets one that still exists and another that is missing.
+    EVERY_PARAMETER_MISSING_REPORT: (940_209, 940_208),
+    # A baseline whose every parameter is missing, and a reform that is whole.
+    BASELINE_MISSING_REPORT: (940_208, 940_210),
 }
 
 
@@ -230,7 +247,10 @@ class RecordingSimulationService:
 
     Each definition gets one report row, stored as the database's owner, and
     the same definition gets the same report again. ``refused`` lists the
-    definitions it refuses, as the simulation service answers 400.
+    kinds of definition it refuses, as the simulation service answers 400,
+    and ``broken`` those it fails on with an error the migration doesn't
+    expect. ``while_answering`` runs before it answers, as a user's change
+    to a saved row would.
     """
 
     owner_sessions: sessionmaker[Session]
@@ -238,6 +258,8 @@ class RecordingSimulationService:
     definitions: list[ApiV2ReportDefinition] = field(default_factory=list)
     reports: dict[ApiV2ReportDefinition, UUID] = field(default_factory=dict)
     refused: set[ApiV2ReportKind] = field(default_factory=set)
+    broken: set[ApiV2ReportKind] = field(default_factory=set)
+    while_answering: Callable[[], None] | None = None
 
     def find_or_create_report(self, definition: ApiV2ReportDefinition) -> UUID:
         self.definitions.append(definition)
@@ -254,6 +276,11 @@ class RecordingSimulationService:
         if definition.kind in self.refused:
             message = "the simulation service refused the household report"
             raise ReportSubmissionRefusedError(REFUSAL_CODE, message)
+        if definition.kind in self.broken:
+            message = "the stand-in simulation service broke"
+            raise RuntimeError(message)
+        if self.while_answering is not None:
+            self.while_answering()
         if definition not in self.reports:
             with self.owner_sessions.begin() as session:
                 self.reports[definition] = store_report(session, self.catalog).report_id
@@ -414,6 +441,16 @@ def _service(
         report_submitter=simulation_service,
         running_policyengine_version=RUNNING_VERSION,
     )
+
+
+def _read_only(sessions: sessionmaker[Session]) -> sessionmaker[Session]:
+    """Return the same role's sessions with every transaction READ ONLY.
+
+    The command opens a dry run's sessions this way, so PostgreSQL refuses
+    any write it tried.
+    """
+    engine = sessions.kw["bind"]
+    return build_v2_session_factory(engine.execution_options(postgresql_readonly=True))
 
 
 def _simulation_service(
@@ -908,9 +945,12 @@ def test_a_dry_run_writes_nothing_and_predicts_the_real_run(
     )
     simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
     service = _service(runtime_sessions, v1_sessions, simulation_service)
+    read_only_service = _service(
+        _read_only(runtime_sessions), v1_sessions, simulation_service
+    )
     before = _row_counts(v2_owner_sessions)
 
-    dry_run = _migrate(service, stored_rows, apply=False)
+    dry_run = _migrate(read_only_service, stored_rows, apply=False)
 
     assert _row_counts(v2_owner_sessions) == before
     assert simulation_service.definitions == []
@@ -1152,3 +1192,268 @@ def test_the_sample_takes_at_most_its_size(
     # API v1 stored no result for this report.
     assert item.api_v1_budgetary_impact is None
     assert item.relative_difference is None
+
+
+# Review round 1.
+
+
+def test_a_saved_dynamic_that_cant_take_the_description_fails_its_row_alone(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    # A saved dynamic's description takes at most 10,000 characters, while a
+    # saved reform's is unbounded.
+    too_long = _save(
+        v2_owner_sessions,
+        UserPolicy,
+        user_id=stored_rows.first_user,
+        legacy_policy_id=CTC_REFORM_WITH_ELASTICITY,
+        description="x" * 10_001,
+    )
+    later = _save(
+        v2_owner_sessions,
+        UserPolicy,
+        user_id=stored_rows.second_user,
+        legacy_policy_id=CTC_REFORM,
+    )
+    service = _service(
+        runtime_sessions,
+        v1_sessions,
+        _simulation_service(v2_owner_sessions, stored_rows),
+    )
+
+    dry_run = _migrate(service, stored_rows, apply=False)
+    run = _migrate(service, stored_rows)
+
+    for checked in (dry_run, run):
+        result = _result(checked, too_long)
+        assert (result.outcome, result.failure_reason) == (
+            RowOutcome.FAILED,
+            FailureReason.SAVED_DYNAMIC_NOT_VALID,
+        )
+    assert _result(run, later).outcome is RowOutcome.MIGRATED
+    assert _row(v2_owner_sessions, UserPolicy, too_long).policy_id is None
+    with v2_owner_sessions() as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(UserDynamic)
+                .where(col(UserDynamic.user_id) == stored_rows.first_user)
+            )
+            == 0
+        )
+
+
+def test_a_refused_report_is_asked_for_once_for_all_its_saved_reports(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    saved_rows = [
+        _save(
+            v2_owner_sessions,
+            UserReportAssociation,
+            user_id=user_id,
+            legacy_report_id=HOUSEHOLD_REPORT,
+        )
+        for user_id in (stored_rows.first_user, stored_rows.second_user)
+    ]
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+    simulation_service.refused.add(ApiV2ReportKind.HOUSEHOLD)
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    run = _migrate(service, stored_rows)
+
+    assert len(simulation_service.definitions) == 1
+    for row_id in saved_rows:
+        assert _result(run, row_id).failure_reason is FailureReason.REPORT_REFUSED
+        assert _row(v2_owner_sessions, UserReportAssociation, row_id).report_id is None
+
+
+def test_an_unexpected_error_fails_its_row_and_the_run_goes_on(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    broken = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=HOUSEHOLD_REPORT,
+    )
+    later = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=ECONOMY_REPORT,
+    )
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+    simulation_service.broken.add(ApiV2ReportKind.HOUSEHOLD)
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    run = _migrate(service, stored_rows)
+
+    failed = _result(run, broken)
+    assert (failed.outcome, failed.failure_reason) == (
+        RowOutcome.FAILED,
+        FailureReason.UNEXPECTED_ERROR,
+    )
+    assert failed.failure_detail is not None
+    assert "RuntimeError" in failed.failure_detail
+    assert _result(run, later).outcome is RowOutcome.MIGRATED
+    assert not run.closing_check.passed
+
+
+def test_the_second_mode_drops_missing_parameters_from_both_sides_of_a_report(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    reduced = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=MISSING_PARAMETER_REPORT,
+    )
+    every_parameter_missing = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=EVERY_PARAMETER_MISSING_REPORT,
+    )
+    baseline_missing = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=BASELINE_MISSING_REPORT,
+    )
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    run = _migrate(service, stored_rows, drop_missing_parameters=True)
+
+    migrated = _result(run, reduced)
+    assert (migrated.outcome, migrated.dropped_parameters) == (
+        RowOutcome.MIGRATED,
+        (REMOVED_PARAMETER,),
+    )
+    left = _result(run, every_parameter_missing)
+    # Both sides' missing parameters are listed.
+    assert (left.outcome, left.missing_parameters) == (
+        RowOutcome.EVERY_PARAMETER_MISSING,
+        (OTHER_REMOVED_PARAMETER, REMOVED_PARAMETER),
+    )
+    assert (
+        _row(
+            v2_owner_sessions, UserReportAssociation, every_parameter_missing
+        ).report_id
+        is None
+    )
+    baseline_result = _result(run, baseline_missing)
+    assert (baseline_result.outcome, baseline_result.dropped_parameters) == (
+        RowOutcome.MIGRATED,
+        (REMOVED_PARAMETER,),
+    )
+    reduced_definition, baseline_definition = simulation_service.definitions
+    assert reduced_definition.baseline == PolicySide(policy_id=None, dynamic_id=None)
+    assert reduced_definition.reform is not None
+    assert reduced_definition.reform.policy_id is not None
+    assert _policy_values(v2_owner_sessions, reduced_definition.reform.policy_id) == {
+        (EITC_RATE, 0.4)
+    }
+    # The kept part isn't a copy of the API v1 policy, so it gets no mapping.
+    assert _mapping(v2_owner_sessions, CTC_REFORM_WITH_REMOVED_PARAMETER) is None
+    ctc_mapping = _mapping(v2_owner_sessions, CTC_REFORM)
+    assert ctc_mapping is not None
+    assert baseline_definition.baseline == PolicySide(policy_id=None, dynamic_id=None)
+    assert baseline_definition.reform == PolicySide(
+        policy_id=ctc_mapping.policy_id, dynamic_id=None
+    )
+
+
+def test_a_saved_report_changed_while_its_report_is_found_is_left_alone(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    saved = _save(
+        v2_owner_sessions,
+        UserReportAssociation,
+        user_id=stored_rows.first_user,
+        legacy_report_id=ECONOMY_REPORT,
+    )
+    simulation_service = _simulation_service(v2_owner_sessions, stored_rows)
+
+    def delete_the_saved_report() -> None:
+        with v2_owner_sessions.begin() as session:
+            session.execute(
+                delete(UserReportAssociation).where(
+                    col(UserReportAssociation.id) == saved
+                )
+            )
+
+    simulation_service.while_answering = delete_the_saved_report
+    service = _service(runtime_sessions, v1_sessions, simulation_service)
+
+    run = _migrate(service, stored_rows)
+
+    result = _result(run, saved)
+    assert (result.outcome, result.failure_reason) == (
+        RowOutcome.FAILED,
+        FailureReason.ROW_CHANGED,
+    )
+
+
+def test_saved_reforms_of_one_api_v1_policy_share_its_copy(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    saved_rows = [
+        _save(
+            v2_owner_sessions,
+            UserPolicy,
+            user_id=user_id,
+            legacy_policy_id=CTC_REFORM,
+        )
+        for user_id in (stored_rows.first_user, stored_rows.second_user)
+    ]
+    service = _service(
+        runtime_sessions,
+        v1_sessions,
+        _simulation_service(v2_owner_sessions, stored_rows),
+    )
+
+    _migrate(service, stored_rows)
+
+    mapping = _mapping(v2_owner_sessions, CTC_REFORM)
+    assert mapping is not None
+    assert {
+        _row(v2_owner_sessions, UserPolicy, row_id).policy_id for row_id in saved_rows
+    } == {mapping.policy_id}
+
+
+def test_a_policy_mapped_from_another_source_fails_in_the_dry_run_too(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    assert stored_rows.report_catalog is not None
+    with v2_owner_sessions.begin() as session:
+        add_row(
+            session,
+            LegacyPolicyMapping,
+            id=uuid4(),
+            country_id="us",
+            legacy_policy_id=CTC_REFORM,
+            policy_id=stored_rows.report_catalog.policy_id,
+            source_policy_hash="another-source-hash",
+        )
+    saved = _save(
+        v2_owner_sessions,
+        UserPolicy,
+        user_id=stored_rows.first_user,
+        legacy_policy_id=CTC_REFORM,
+    )
+    service = _service(
+        runtime_sessions,
+        v1_sessions,
+        _simulation_service(v2_owner_sessions, stored_rows),
+    )
+
+    dry_run = _migrate(service, stored_rows, apply=False)
+    run = _migrate(service, stored_rows)
+
+    for checked in (dry_run, run):
+        result = _result(checked, saved)
+        assert (result.outcome, result.failure_reason) == (
+            RowOutcome.FAILED,
+            FailureReason.POLICY_NOT_COPYABLE,
+        )

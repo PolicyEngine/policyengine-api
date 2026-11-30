@@ -20,6 +20,7 @@ from policyengine_api.services.v2.policies.transformations import split_legacy_p
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     api_v2_report_definition,
+    budget_window_size,
     closing_check,
     kept_policy_snapshot,
     migration_document,
@@ -263,6 +264,7 @@ def test_a_v1_report_that_cant_be_rebuilt_is_refused(
         ("uk", "constituency/E14001063", "constituency/E14001063"),
         ("uk", "local_authority/Hartlepool", "local_authority/E06000001"),
         ("uk", "country/wales", "country/wales"),
+        ("uk", "country/Northern Ireland", "country/northern_ireland"),
         ("uk", "Wales", "country/wales"),
         ("uk", "uk", "uk"),
         ("uk", "", "uk"),
@@ -670,3 +672,12 @@ def test_the_document_names_its_kinds_and_says_the_comparison_wasnt_run() -> Non
     assert document["sample_comparison"] == (
         "not run: run the command with --compare-sample N for it"
     )
+
+
+@pytest.mark.parametrize(
+    ("budget_window_years", "size"), [(None, None), (1, None), (2, 2), (10, 10)]
+)
+def test_only_a_window_of_two_years_or_more_is_a_budget_window(
+    budget_window_years: int | None, size: int | None
+) -> None:
+    assert budget_window_size(budget_window_years) == size
