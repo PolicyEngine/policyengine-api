@@ -1,19 +1,22 @@
 """keep inline households on household jobs
 
 Revision ID: b2d498bf5fa3
-Revises: 1c651058fac5
-Create Date: 2026-11-28 01:59:34.785171
+Revises: 8c867f67f87f
+Create Date: 2026-11-30 23:02:42.634693
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id b2d498bf5fa3
 
 A household_jobs row can hold a calculation of a household that no
 households row stores, as a /calculate caller's calculation is:
 household_id becomes nullable, and the row keeps the situation and the
 parameter values the caller sent in household_situation and
-policy_parameter_values (JSON, SQL NULL when absent). Three checks require
-exactly one of household_id and household_situation, the situation to be a
-JSON object, and parameter values only on a row with a situation and no
-policy_id. The ID was chosen with --rev-id; the operations are exactly as
-generated.
+policy_parameter_values (JSON, SQL NULL when API v1's model leaves them
+out). Three checks require exactly one of household_id and
+household_situation, the situation to be a JSON object, and parameter values
+only on a row with a situation and no policy_id. The ID was chosen with
+--rev-id; the operations are exactly as generated. It was first generated on
+1c651058fac5; when master gained 8c867f67f87f (published reports) on the
+same parent, it was generated again on 8c867f67f87f, with the same
+operations, since the two revisions change different tables.
 
 Every release still serving when this runs writes household_id on each job
 and names neither new column, so its jobs pass the checks. The downgrade
@@ -29,7 +32,7 @@ import sqlmodel
 
 
 revision: str = 'b2d498bf5fa3'
-down_revision: Union[str, None] = '1c651058fac5'
+down_revision: Union[str, None] = '8c867f67f87f'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
