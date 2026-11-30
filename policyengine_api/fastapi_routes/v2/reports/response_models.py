@@ -509,11 +509,15 @@ READ_RESPONSES: dict[int | str, dict[str, Any]] = {
         "read as users see them."
     ),
     404: error_response(
-        "No report has this ID in this country, or run_id is not one of the "
+        "No report has this ID in this country, run_id is not one of the "
         "report's runs (a budget window's budget-window runs; any other "
-        "report's own report runs)."
+        "report's own report runs), or year is not a year of the report's "
+        "budget window."
     ),
-    422: error_response("The request does not match the schema."),
+    422: error_response(
+        "The request does not match the schema, or it names a year of a report "
+        "that isn't a budget window."
+    ),
     500: error_response(
         "The run read succeeded but its stored result cannot be read (for a "
         "household report, a simulation run's calculated household; for a "

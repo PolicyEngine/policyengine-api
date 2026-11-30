@@ -1,0 +1,1 @@
+GET /v2/reports/{report_id} takes year to read one year of a budget window as an economy report: the window's definition, that year's report run of the window run read (by run_id, or as a read without year picks it), and once that run has succeeded, the year's full economy result. A year outside the window answers 404, and year on a report that is not a budget window 422.

@@ -99,10 +99,12 @@ from policyengine_api.services.v2.stored_reports.household_results.types import 
     HouseholdResultUnreadableError,
 )
 from policyengine_api.services.v2.stored_reports.validators import (
+    BudgetWindowYearNotFoundError,
     CliffsNotAvailableError,
     CreatedReportUnreadableError,
     ForcedRerunRequiresAdminError,
     ForcedRerunRequiresSignInError,
+    NotABudgetWindowError,
     ReportRunNotFoundError,
     ReportRunNotRecordedError,
     ReportStorageError,
@@ -131,14 +133,23 @@ ReportRunsQueryDependency = Annotated[
 REPORT_REFUSALS: tuple[type[Exception], ...] = (
     StoredReportNotFoundError,
     ReportRunNotFoundError,
+    BudgetWindowYearNotFoundError,
     ForcedRerunRequiresAdminError,
     CliffsNotAvailableError,
+    NotABudgetWindowError,
     *SUBMISSION_REFUSALS,
 )
 REPORT_ERROR_MAPPINGS = (
-    V2ErrorMapping((StoredReportNotFoundError, ReportRunNotFoundError), 404),
+    V2ErrorMapping(
+        (
+            StoredReportNotFoundError,
+            ReportRunNotFoundError,
+            BudgetWindowYearNotFoundError,
+        ),
+        404,
+    ),
     V2ErrorMapping((ForcedRerunRequiresAdminError,), 403),
-    V2ErrorMapping((CliffsNotAvailableError,), 422),
+    V2ErrorMapping((CliffsNotAvailableError, NotABudgetWindowError), 422),
     *SUBMISSION_ERROR_MAPPINGS,
     V2ErrorMapping(
         (
@@ -213,6 +224,37 @@ def _requester_refused(
     return v2_error_response(
         401, str(error), headers={"WWW-Authenticate": BEARER_CHALLENGE}
     )
+
+
+def _read_report(
+    service: V2StoredReportResourceService,
+    report_id: UUID,
+    query: ReportDetailQuery,
+    requester: AccountPrincipal | None,
+) -> ReportDetailResponse | JSONResponse:
+    """Read the report, or one year of its budget window when the query names one.
+
+    A browser credential naming a signed-in user is refused with a 401.
+    """
+    try:
+        if query.year is None:
+            report = service.get_report(
+                country_id=query.country_id,
+                report_id=report_id,
+                run_id=query.run_id,
+                requester=requester,
+            )
+        else:
+            report = service.get_budget_window_year(
+                country_id=query.country_id,
+                report_id=report_id,
+                year=query.year,
+                run_id=query.run_id,
+                requester=requester,
+            )
+    except StandardUserRequiresSignInError as error:
+        return _requester_refused(error)
+    return ReportDetailResponse(result=ReportDetailResult(item=report_item(report)))
 
 
 def _list_or_search(
@@ -587,9 +629,14 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "/v2/household-calculations answers one, and a failed run gives each "
             "side's error. A budget window's run is a budget-window run with a "
             "report run per year, and its result today's budget-window format: "
-            "each year's budget figures and their totals. A report with no run, "
-            "such as one migrated from v1, answers its definition with no result; "
-            "reading starts no run."
+            "each year's budget figures and their totals. With year, a budget "
+            "window answers that year as an economy report (kind economy): the "
+            "window's definition with that year, the year's report run of the "
+            "window run read (by run_id, else as without year), its cliffs, and "
+            "once that run has succeeded, the year's full economy result. A year "
+            "outside the window answers 404, and year on a report that isn't a "
+            "budget window 422. A report with no run, such as one migrated from "
+            "v1, answers its definition with no result; reading starts no run."
         ),
     )
     def get_report(
@@ -598,18 +645,7 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
         requester: Annotated[AccountPrincipal | None, Depends(optional_user)],
     ) -> ReportDetailResponse | JSONResponse:
         def read() -> ReportDetailResponse | JSONResponse:
-            try:
-                report = service_factory().get_report(
-                    country_id=query.country_id,
-                    report_id=report_id,
-                    run_id=query.run_id,
-                    requester=requester,
-                )
-            except StandardUserRequiresSignInError as error:
-                return _requester_refused(error)
-            return ReportDetailResponse(
-                result=ReportDetailResult(item=report_item(report))
-            )
+            return _read_report(service_factory(), report_id, query, requester)
 
         return _report_operation(read)
 

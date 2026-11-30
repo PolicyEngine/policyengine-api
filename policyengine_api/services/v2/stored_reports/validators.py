@@ -13,7 +13,7 @@ from policyengine_api.services.v2.stored_reports.economy_results.types import (
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from policyengine_api.data.v2.models import ReportRun
+    from policyengine_api.data.v2.models import Report, ReportRun
     from policyengine_api.services.v2.report_run_records.types import (
         CheckedRequester,
     )
@@ -81,6 +81,40 @@ class CliffsNotAvailableError(ValueError):
     Only an economy report's simulation runs have cliff calculations: a
     household report's and a budget window's have none.
     """
+
+
+def require_budget_window_year(report: Report, *, kind: ReportKind, year: int) -> None:
+    """Allow a read of ``year`` of the report only for a year of its budget window.
+
+    The window is ``report.budget_window_size`` years from its first year,
+    ``report.year``. Raise NotABudgetWindowError when the report, of
+    ``kind``, is an economy or household report, and
+    BudgetWindowYearNotFoundError when ``year`` is outside the window or the
+    window names no first year.
+    """
+    if kind != "budget_window":
+        described = "an economy report" if kind == "economy" else "a household report"
+        msg = (
+            f"Report {report.id} is {described}, not a budget window, so it has "
+            f"no year {year}"
+        )
+        raise NotABudgetWindowError(msg)
+    first_year, window_size = report.year, report.budget_window_size
+    # A window's size is what makes it one (report_kind), so only its first
+    # year can be missing.
+    if first_year is None or window_size is None:
+        msg = (
+            f"Report {report.id}'s budget window names no first year, so it has "
+            f"no year {year}"
+        )
+        raise BudgetWindowYearNotFoundError(msg)
+    last_year = first_year + window_size - 1
+    if not first_year <= year <= last_year:
+        msg = (
+            f"Report {report.id}'s budget window covers {first_year} to "
+            f"{last_year}, not {year}"
+        )
+        raise BudgetWindowYearNotFoundError(msg)
 
 
 def require_cliffs_available(kind: ReportKind, *, include_cliffs: bool) -> None:
