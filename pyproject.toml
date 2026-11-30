@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.59.1"
+version = "5.60.0"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -284,6 +284,8 @@ ignore_imports = [
     "policyengine_api.data.v2.models.policies -> sqlmodel",
     "policyengine_api.data.v2.models.policy_mappings -> sqlalchemy",
     "policyengine_api.data.v2.models.policy_mappings -> sqlmodel",
+    "policyengine_api.data.v2.models.published_reports -> sqlalchemy",
+    "policyengine_api.data.v2.models.published_reports -> sqlmodel",
     "policyengine_api.data.v2.models.reports -> sqlalchemy",
     "policyengine_api.data.v2.models.reports -> sqlmodel",
     "policyengine_api.data.v2.models.run_results -> sqlalchemy",
@@ -422,6 +424,8 @@ banned-module-level-imports = [
     "policyengine_api.services.v2.metadata.services",
     "policyengine_api.services.v2.policies.database_session",
     "policyengine_api.services.v2.policies.services",
+    "policyengine_api.services.v2.published_reports.database_session",
+    "policyengine_api.services.v2.published_reports.services",
     "policyengine_api.services.v2.report_run_records.database_session",
     "policyengine_api.services.v2.report_run_records.services",
     "policyengine_api.services.v2.saved_record_migration.copies.services",
@@ -504,6 +508,9 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.policies.types.PolicyCreationInput",
     "policyengine_api.services.v2.policies.types.ResolvedPolicyCreationInput",
     "policyengine_api.services.v2.policies.types.StrictPolicyInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationCreateInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationUpdateInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationVersionInput",
     "policyengine_api.services.v2.simulation_service.types.BudgetWindowReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.EconomyReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.EconomySimulationCreationInput",
