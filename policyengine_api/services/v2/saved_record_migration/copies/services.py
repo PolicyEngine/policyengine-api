@@ -128,6 +128,13 @@ def plan_policy_in_session(
     A whole API v1 policy without a copy is translated, so an error the copy
     would raise is found before anything is written. In the second mode,
     what is kept of a policy with missing parameters is translated too.
+
+    Missing parameters are found before an existing copy is looked up, on
+    purpose: a copy bound to an older catalog sets the parameters the running
+    catalog lacks too, which API v1's ``missing_parameters`` check reports
+    for it. So A1 · 6 leaves such a policy's rows, as it leaves a policy
+    without a copy, and the second mode gives them a policy of what still
+    exists, which saved reforms the copy already served don't share.
     """
     try:
         selected = read_policy_catalog(

@@ -157,13 +157,32 @@ def _result(  # noqa: PLR0913  # the record and outcome, then each optional fiel
     )
 
 
-def _unexpected(record: PendingSavedRecord, error: Exception) -> SavedRecordResult:
-    """Return the result of a row an unexpected error failed; it keeps its reference."""
+_NO_CLIENT = "this run has no client for the simulation service"
+# The most an unexpected error's first line is kept to.
+_ERROR_DETAIL_LENGTH = 300
+
+
+def _failed(record: PendingSavedRecord, error: Exception) -> SavedRecordResult:
+    """Return the result of a row ``error`` failed; the row keeps its reference.
+
+    A refusal gives its reason and message. Any other error is
+    ``unexpected_error`` with its type and its message's first line only: a
+    database error's later lines hold the statement and its parameters, such
+    as a household's contents, which the output mustn't carry.
+    """
+    if isinstance(error, SavedRecordMigrationRefusal):
+        return _result(
+            record,
+            RowOutcome.FAILED,
+            failure_reason=error.reason,
+            failure_detail=str(error),
+        )
+    first_line = next(iter(str(error).splitlines()), "")
     return _result(
         record,
         RowOutcome.FAILED,
         failure_reason=FailureReason.UNEXPECTED_ERROR,
-        failure_detail=f"{type(error).__name__}: {error}",
+        failure_detail=f"{type(error).__name__}: {first_line[:_ERROR_DETAIL_LENGTH]}",
     )
 
 
@@ -369,15 +388,8 @@ class V2SavedRecordMigrationService:
             if record.kind is SavedRecordKind.SAVED_REPORT:
                 return self._migrate_saved_report(record, options, reports_this_run)
             return _result(record, RowOutcome.NOT_MIGRATED)
-        except SavedRecordMigrationRefusal as refusal:
-            return _result(
-                record,
-                RowOutcome.FAILED,
-                failure_reason=refusal.reason,
-                failure_detail=str(refusal),
-            )
         except Exception as error:  # noqa: BLE001  # recorded on its row, so the run still prints every row's result
-            return _unexpected(record, error)
+            return _failed(record, error)
 
     def _session(self, options: MigrationOptions) -> AbstractContextManager[Session]:
         """Open a transaction that commits for a run, or a read for a dry run."""
@@ -561,8 +573,7 @@ class V2SavedRecordMigrationService:
     def _report_id(self, definition: ApiV2ReportDefinition) -> UUID:
         """Ask the simulation service to find or create the report."""
         if self._report_submitter is None:
-            msg = "migrating saved reports needs the simulation service"
-            raise RuntimeError(msg)
+            raise _refusal(FailureReason.SIMULATION_SERVICE_UNAVAILABLE, _NO_CLIENT)
         try:
             return self._report_submitter.find_or_create_report(definition)
         except ReportSubmissionRefusedError as error:
@@ -609,15 +620,8 @@ class V2SavedRecordMigrationService:
         if report is None:
             try:
                 report = self._report_of(record, options, window)
-            except SavedRecordMigrationRefusal as refusal:
-                report = _result(
-                    record,
-                    RowOutcome.FAILED,
-                    failure_reason=refusal.reason,
-                    failure_detail=str(refusal),
-                )
             except Exception as error:  # noqa: BLE001  # recorded for every saved report of it, so the run goes on
-                report = _unexpected(record, error)
+                report = _failed(record, error)
             reports_this_run[report_key] = report
         if (
             options.apply
@@ -642,6 +646,8 @@ class V2SavedRecordMigrationService:
             report_side_in_session,
         )
 
+        if options.apply and self._report_submitter is None:
+            raise _refusal(FailureReason.SIMULATION_SERVICE_UNAVAILABLE, _NO_CLIENT)
         definition, snapshots, household = self._v1_report(record)
         region_code = (
             require_catalog_region_code(
