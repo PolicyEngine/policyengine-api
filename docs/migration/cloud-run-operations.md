@@ -149,13 +149,15 @@ Values measured and justified in
 - **Request timeout: staging 900s, production 300s.** `cloud_run_env.sh` defaults
   `CLOUD_RUN_TIMEOUT` to 300, the deploy script passes it to `gcloud run deploy` as
   `--timeout`, and only `deploy-cloud-run-staging` pins it (`CLOUD_RUN_TIMEOUT: "900"`).
-  When a request passes the timeout, Cloud Run answers 504 but the worker does not stop:
-  gunicorn runs with `--timeout 0` and a household calculation has no deadline, so it
-  holds the worker's CPU and memory until it finishes. On 2026-11-30 staging's single
-  instance shared app v3 previews' household calculations between its two workers, and
-  a reform calculation took about 600s. Every attempt answered 504 at 300s, and the
-  retries added calculations until gunicorn reported a worker killed by SIGKILL, most
-  likely for running out of memory. 900s lets such a calculation answer. It does not
+  When a request passes the timeout, Cloud Run answers 504 but the calculation goes on:
+  Flask handles the request on a thread of the worker (a2wsgi's `WSGIMiddleware`), a
+  closed connection does not stop that thread, and a household calculation has no
+  deadline of its own, so it holds the worker's CPU and memory until it finishes. On
+  2026-11-30 staging's single instance, with its two workers, was calculating app v3
+  previews' households, and a reform calculation took about 600s. Every attempt answered
+  504 at 300s, and the retries added calculations until gunicorn reported a worker
+  killed by SIGKILL, most likely for running out of memory. 900s lets such a calculation
+  answer. It does not
   make one faster, and a caller with a shorter limit of its own, such as app v3's 240s
   limit for a household calculation, still gives up first. Every deploy sets the
   timeout on the new revision, so a change made by hand with `gcloud` lasts only until

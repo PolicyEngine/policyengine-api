@@ -547,10 +547,9 @@ jobs:
       CLOUD_RUN_MIN_INSTANCES: "0"
       CLOUD_RUN_SERVICE_MIN_INSTANCES: "0"
       CLOUD_RUN_MAX_INSTANCES: "1"
-      # Requests may run for 900 s here; production keeps cloud_run_env.sh's
-      # 300. The single instance's two workers share app v3 previews' household
-      # calculations, so one can take about 600 s, and at 300 s Cloud Run
-      # answered 504 while the worker went on calculating.
+      # Requests may run for 900 s here, so a slow household calculation
+      # answers instead of ending in a 504; production keeps cloud_run_env.sh's
+      # 300. Why: "Request timeout" in docs/migration/cloud-run-operations.md.
       CLOUD_RUN_TIMEOUT: "900"
       # uv installs uv.lock on the Cloud Run image's Python, not the 3.14
       # that .python-version selects.

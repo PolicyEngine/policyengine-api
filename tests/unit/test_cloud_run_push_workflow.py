@@ -174,12 +174,9 @@ def _names_of_jobs_that_set(variable_name: str, jobs: dict[str, dict]) -> set[st
 def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
     """Staging's revisions let a request run for 900 s; production's keep 300 s.
 
-    Staging runs one instance with two worker processes, which share app v3
-    previews' household calculations, and a reform calculation there took
-    about 600 s on 2026-11-30. At 300 s Cloud Run answered 504 while the worker
-    went on calculating, and retries added calculations until a worker ran out
-    of memory. No other job sets the timeout, so production keeps
-    cloud_run_env.sh's default.
+    No other job sets the timeout, so production keeps cloud_run_env.sh's
+    default. Why staging needs more: "Request timeout" in
+    docs/migration/cloud-run-operations.md.
     """
     workflow = yaml.safe_load(_push_workflow())
     jobs = workflow["jobs"]
@@ -204,11 +201,21 @@ def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
 def test_each_deploy_job_passes_its_request_timeout_to_gcloud(
     deploy_job: str, expected_timeout_seconds: str
 ):
-    """The deploy script, given the job's timeout setting, deploys with it."""
-    job_environment = push_workflow_jobs()[deploy_job]["env"]
+    """The deploy script, given the deploy step's timeout setting, deploys with it.
+
+    The step sees its job's env with its own env laid over it, as in GitHub
+    Actions.
+    """
+    job = push_workflow_jobs()[deploy_job]
+    (deploy_step,) = [
+        step
+        for step in job["steps"]
+        if step.get("run") == "bash .github/scripts/deploy_cloud_run_candidate.sh"
+    ]
+    step_environment = {**job["env"], **(deploy_step.get("env") or {})}
     timeout_setting = {
         name: value
-        for name, value in job_environment.items()
+        for name, value in step_environment.items()
         if name == REQUEST_TIMEOUT_VARIABLE
     }
 
