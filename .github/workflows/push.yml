@@ -660,9 +660,10 @@ jobs:
     name: Run live simulations against the staging candidate
     runs-on: ubuntu-latest
     # The household calculation checks run after the other live tests and
-    # wait on Modal, and the parity check waits up to 920 s for one API v1
-    # answer. Both runs take about 20 minutes; 45 leaves room for one answer
-    # at the staging candidate's 900 s request timeout.
+    # wait on Modal, and the parity check waits up to 920 s for each API v1
+    # answer. The two pytest runs together take about 20 minutes, so 45
+    # minutes leaves room for one answer that takes the full wait; two such
+    # answers in a row on one worker don't fit.
     timeout-minutes: 45
     needs: deploy-cloud-run-staging
     if: |

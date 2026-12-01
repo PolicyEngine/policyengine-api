@@ -373,11 +373,11 @@ def deploy_step_request_timeout_setting(job_name: str) -> dict[str, str]:
     if REQUEST_TIMEOUT_VARIABLE not in environment:
         return {}
     timeout_value = environment[REQUEST_TIMEOUT_VARIABLE]
-    unexpected_value = (
+    unexpected_value_message = (
         f"{job_name} sets {REQUEST_TIMEOUT_VARIABLE} to {timeout_value!r}"
     )
-    assert isinstance(timeout_value, str | int), unexpected_value
-    assert not isinstance(timeout_value, bool), unexpected_value
+    assert isinstance(timeout_value, str | int), unexpected_value_message
+    assert not isinstance(timeout_value, bool), unexpected_value_message
     return {REQUEST_TIMEOUT_VARIABLE: str(timeout_value)}
 
 

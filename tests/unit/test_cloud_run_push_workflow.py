@@ -7,6 +7,9 @@ import re
 import pytest
 import yaml
 
+from tests.fixtures.integration.live_household_calculations import (
+    V1_CALCULATION_TIMEOUT_SECONDS,
+)
 from tests.unit.cloud_run_deploy_support import (
     PRODUCTION_CLOUD_RUN_SERVICE,
     REPO,
@@ -35,6 +38,11 @@ CLOUD_RUN_SERVICE_SCRIPTS = (
     "scripts/set_cloud_run_revision.sh",
 )
 LIVE_TESTS_STEP = "Run live staging tests, one pytest worker per test"
+LIVE_TESTS_JOB = "parallel-live-simulation-tests-staging-cloud-run"
+LIVE_TESTS_JOB_LIMIT_MINUTES = 45
+# The live job's two pytest runs together: 17 to 20 minutes in recent release
+# runs.
+LIVE_TEST_RUNS_SECONDS = 20 * 60
 RELEASE_TESTS_JOB = "release-tests"
 RELEASE_COMMIT_CONDITION = (
     "(github.repository == 'PolicyEngine/policyengine-api')\n"
@@ -318,10 +326,16 @@ def _assert_live_tests_run_in_parallel_after_readiness(
         in (live_test_script[household_checks:])
     )
     assert "-n 4" in live_test_script[household_checks - 200 : household_checks]
-    # They wait on Modal, and the parity check waits up to 920 s for one API v1
-    # answer (V1_CALCULATION_TIMEOUT_SECONDS). Both runs take about 20 minutes;
-    # 45 leaves room for one answer at the staging candidate's 900 s limit.
-    assert "timeout-minutes: 45" in parallel_live_tests
+    # They wait on Modal, and the parity check waits up to
+    # V1_CALCULATION_TIMEOUT_SECONDS for each API v1 answer. The limit leaves
+    # room for the two pytest runs together and one answer that takes the
+    # full wait; two such answers in a row on one worker don't fit.
+    live_job_limit_minutes = push_workflow_jobs()[LIVE_TESTS_JOB]["timeout-minutes"]
+    assert live_job_limit_minutes == LIVE_TESTS_JOB_LIMIT_MINUTES
+    assert (
+        live_job_limit_minutes * 60
+        >= LIVE_TEST_RUNS_SECONDS + V1_CALCULATION_TIMEOUT_SECONDS
+    )
     assert "tests/integration/test_live_v2_policies.py" not in parallel_live_tests
     assert (
         "API_BASE_URL: ${{ needs.deploy-cloud-run-staging.outputs.url }}"
