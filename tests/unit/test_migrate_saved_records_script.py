@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -23,6 +24,9 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     SavedRecordKind,
     SavedRecordResult,
 )
+from policyengine_api.services.v2.simulation_service.types import (
+    SimulationServiceUnavailableError,
+)
 from scripts import migrate_saved_records_to_api_v2 as command
 
 if TYPE_CHECKING:
@@ -31,6 +35,21 @@ if TYPE_CHECKING:
 FIRST_USER = UUID("00000000-0000-0000-0000-00000000d411")
 SECOND_USER = UUID("00000000-0000-0000-0000-00000000d412")
 SAVED_ROW = UUID("00000000-0000-0000-0000-00000000d413")
+# The settings API v1's simulation client reads, which a test's new process
+# gets only as the test sets them.
+SIMULATION_SETTINGS = frozenset(
+    {
+        "GATEWAY_AUTH_ISSUER",
+        "GATEWAY_AUTH_AUDIENCE",
+        "GATEWAY_AUTH_CLIENT_ID",
+        "GATEWAY_AUTH_CLIENT_SECRET",
+        "GATEWAY_AUTH_CLIENT_SECRET_RESOURCE",
+        "GATEWAY_AUTH_REQUIRED",
+        "SIM_ENTRYPOINT",
+        "OLD_SIMULATION_GATEWAY_URL",
+        "SIMULATION_ENTRYPOINT_URL",
+    }
+)
 
 
 class FakeMigrator:
@@ -69,15 +88,23 @@ class FakeMigrator:
 
 
 class RecordingFactory:
-    """Build ``migrator``, recording whether each build was for a dry run."""
+    """Build ``migrator``, recording whether each build was for a dry run.
+
+    ``report_submissions`` records whether each build was asked for the
+    simulation service's report client.
+    """
 
     def __init__(self, migrator: FakeMigrator) -> None:
         self.migrator = migrator
         self.dry_runs: list[bool] = []
+        self.report_submissions: list[bool] = []
 
     @contextmanager
-    def __call__(self, *, dry_run: bool) -> Iterator[FakeMigrator]:
+    def __call__(
+        self, *, dry_run: bool, submits_reports: bool
+    ) -> Iterator[FakeMigrator]:
         self.dry_runs.append(dry_run)
+        self.report_submissions.append(submits_reports)
         yield self.migrator
 
 
@@ -221,6 +248,95 @@ def test_a_sample_comparison_takes_no_migration_flag(arguments) -> None:
 
     assert stopped.value.code == 2
     assert factory.dry_runs == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "submits_reports"),
+    [
+        ([], True),
+        (["--kind", "saved_report"], True),
+        (["--kind", "saved_reform", "--kind", "saved_household"], False),
+        (["--dry-run"], False),
+        (["--compare-sample", "5"], False),
+    ],
+)
+def test_only_a_run_that_migrates_saved_reports_builds_the_report_client(
+    arguments: list[str],
+    submits_reports: bool,  # noqa: FBT001  # pytest passes parameters positionally
+) -> None:
+    factory = RecordingFactory(FakeMigrator())
+
+    _run(arguments, factory)
+
+    assert factory.report_submissions == [submits_reports]
+
+
+def test_a_run_without_the_simulation_service_stops_before_connecting(
+    monkeypatch,
+) -> None:
+    monkeypatch.delenv("SIMULATION_ENTRYPOINT_URL", raising=False)
+    monkeypatch.delenv("V2_RUNTIME_DATABASE_URL", raising=False)
+    monkeypatch.delenv("POLICYENGINE_DB_READONLY_PASSWORD", raising=False)
+    monkeypatch.setenv("SIM_ENTRYPOINT", "old_gateway_direct")
+    monkeypatch.setenv("OLD_SIMULATION_GATEWAY_URL", "https://old.example.test")
+
+    building = command._migrator_from_environment(dry_run=False, submits_reports=True)
+
+    with pytest.raises(SimulationServiceUnavailableError, match="not configured"):
+        building.__enter__()
+
+
+def _run_in_a_new_process(code: str, **environment: str) -> subprocess.CompletedProcess:
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in SIMULATION_SETTINGS
+    }
+    return subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**inherited, **environment},
+    )
+
+
+def test_the_report_clients_log_records_leave_the_document_alone_on_stdout() -> None:
+    """Loading API v1's simulation client builds its logging runtime.
+
+    That runtime writes log records to the standard output it finds when it
+    is built, where the command prints its JSON document.
+    """
+    result = _run_in_a_new_process(
+        "import logging\n"
+        "from scripts import migrate_saved_records_to_api_v2 as command\n"
+        "command._report_submitter_from_environment().close()\n"
+        "logging.getLogger('migration').warning('a record after loading')\n"
+        "print('the document')\n",
+        SIM_ENTRYPOINT="cloud_run_simulation_entrypoint",
+        SIMULATION_ENTRYPOINT_URL="https://simulation.example.test",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "the document\n"
+    assert "a record after loading" in result.stderr
+
+
+def test_the_report_client_without_its_entrypoint_settings_names_them() -> None:
+    result = _run_in_a_new_process(
+        "from scripts import migrate_saved_records_to_api_v2 as command\n"
+        "try:\n"
+        "    command._report_submitter_from_environment()\n"
+        "except command.MissingSettingError as error:\n"
+        "    print(error)\n",
+        SIM_ENTRYPOINT="old_gateway_direct",
+        SIMULATION_ENTRYPOINT_URL="https://simulation.example.test",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "SIM_ENTRYPOINT=cloud_run_simulation_entrypoint" in result.stdout
+    assert "OLD_SIMULATION_GATEWAY_URL is required" in result.stdout
 
 
 def test_v1_is_read_as_the_read_only_role_through_the_proxy() -> None:
