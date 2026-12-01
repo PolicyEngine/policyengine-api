@@ -146,6 +146,20 @@ Values measured and justified in
   8 for the 100% Cloud Run cutover because at the 50/50 split the service already sat
   pinned at the ceiling of 4 during the daytime peak (`instance_count` flatlined at
   4.0), so carrying all traffic needs the extra headroom.
+- **Request timeout: staging 900s, production 300s.** `cloud_run_env.sh` defaults
+  `CLOUD_RUN_TIMEOUT` to 300, the deploy script passes it to `gcloud run deploy` as
+  `--timeout`, and only `deploy-cloud-run-staging` pins it (`CLOUD_RUN_TIMEOUT: "900"`).
+  When a request passes the timeout, Cloud Run answers 504 but the worker does not stop:
+  gunicorn runs with `--timeout 0` and a household calculation has no deadline, so it
+  holds the worker's CPU and memory until it finishes. On 2026-11-30 staging's single
+  instance shared app v3 previews' household calculations between its two workers, and
+  a reform calculation took about 600s. Every attempt answered 504 at 300s, and the
+  retries added calculations until gunicorn reported a worker killed by SIGKILL, most
+  likely for running out of memory. 900s lets such a calculation answer. It does not
+  make one faster, and a caller with a shorter limit of its own, such as app v3's 240s
+  limit for a household calculation, still gives up first. Every deploy sets the
+  timeout on the new revision, so a change made by hand with `gcloud` lasts only until
+  the next release.
 - **Warm capacity is applied by CI on every deploy as a service-level `--min`**, via
   the `CLOUD_RUN_SERVICE_MIN_INSTANCES` env (production 2, staging 0). CI keeps the
   revision-level `--min-instances 0`, because a revision-level minimum keeps a warm
