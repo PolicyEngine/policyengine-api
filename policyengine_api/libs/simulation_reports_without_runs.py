@@ -60,9 +60,7 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
 from policyengine_api.services.v2.simulation_service.types import (
     BudgetWindowReportCreationInput,
     EconomyReportCreationInput,
-    HouseholdPolicyChoice,
     HouseholdReportCreationInput,
-    PolicyChoice,
     SimulationServiceAnswerUnreadableError,
     SimulationServiceUnavailableError,
 )
@@ -91,47 +89,35 @@ class _ReportWithoutRun(AnswerModel):
     report_id: UUID
 
 
-def _policy_choice(side: PolicySide) -> PolicyChoice:
-    return PolicyChoice(policy_id=side.policy_id, dynamic_id=side.dynamic_id)
-
-
-def _household_policy_choice(side: PolicySide) -> HouseholdPolicyChoice:
-    return HouseholdPolicyChoice(policy_id=side.policy_id, dynamic_id=side.dynamic_id)
+def _policy_choice(side: PolicySide) -> dict[str, UUID | None]:
+    return {"policy_id": side.policy_id, "dynamic_id": side.dynamic_id}
 
 
 def _invalid_fields(error: ValidationError) -> str:
-    """Return each field the creation input refuses and why, on one line."""
+    """Return each field the creation input refuses and why, on one line.
+
+    A refusal of the whole definition, such as a budget window ending after
+    the last year stored, names the definition.
+    """
     return "; ".join(
-        f"{'.'.join(str(part) for part in detail['loc'])}: {detail['msg']}"
+        f"{'.'.join(str(part) for part in detail['loc']) or 'definition'}: "
+        f"{detail['msg']}"
         for detail in error.errors()
-    )
-
-
-def _household_report_input(
-    definition: ApiV2ReportDefinition,
-) -> HouseholdReportCreationInput:
-    return HouseholdReportCreationInput(
-        country_id=definition.country_id,
-        kind="household",
-        household_id=definition.household_id,
-        baseline=_household_policy_choice(definition.baseline),
-        reform=(
-            None
-            if definition.reform is None
-            else _household_policy_choice(definition.reform)
-        ),
     )
 
 
 def _report_sides(
     definition: ApiV2ReportDefinition,
-) -> tuple[PolicyChoice, PolicyChoice]:
+) -> tuple[dict[str, UUID | None], dict[str, UUID | None]]:
     """Return an economy report's or budget window's baseline and reform.
 
     Raise ValueError when it has no reform, which the migration never builds.
     """
     if definition.reform is None:
-        msg = f"an {definition.kind.value} report names a reform"
+        msg = (
+            f"the {definition.kind.value} report has no reform; the migration "
+            "gives every economy report and budget window one"
+        )
         raise ValueError(msg)
     return _policy_choice(definition.baseline), _policy_choice(definition.reform)
 
@@ -139,13 +125,13 @@ def _report_sides(
 def report_without_run_request(definition: ApiV2ReportDefinition) -> dict[str, Any]:
     """Return the request body for the definition, as ``POST /v2/reports`` builds it.
 
-    Raise ValueError for an economy report or budget window without a
-    reform, which the migration never builds, and
+    The definition is checked as API v1's report creation inputs check a
+    report a caller sends. Raise ValueError for an economy report or budget
+    window without a reform, which the migration never builds, and
     ReportSubmissionRefusedError when the creation inputs refuse the
     definition, such as a year outside the years the service stores.
     """
-    # simulation_reports holds API v1's report routes' process-wide client,
-    # so it is imported only when a report is sent.
+    # The project bans importing simulation_reports at module level.
     from policyengine_api.libs.simulation_reports import (
         budget_window_request,
         household_report_request,
@@ -154,28 +140,42 @@ def report_without_run_request(definition: ApiV2ReportDefinition) -> dict[str, A
 
     try:
         if definition.kind is ApiV2ReportKind.HOUSEHOLD:
-            return household_report_request(_household_report_input(definition))
+            return household_report_request(
+                HouseholdReportCreationInput.model_validate(
+                    {
+                        "country_id": definition.country_id,
+                        "kind": "household",
+                        "household_id": definition.household_id,
+                        "baseline": _policy_choice(definition.baseline),
+                        "reform": (
+                            None
+                            if definition.reform is None
+                            else _policy_choice(definition.reform)
+                        ),
+                    }
+                )
+            )
         baseline, reform = _report_sides(definition)
+        sides_and_place = {
+            "country_id": definition.country_id,
+            "year": definition.year,
+            "region_code": definition.region_code,
+            "baseline": baseline,
+            "reform": reform,
+        }
         if definition.kind is ApiV2ReportKind.BUDGET_WINDOW:
             return budget_window_request(
-                BudgetWindowReportCreationInput(
-                    country_id=definition.country_id,
-                    kind="budget_window",
-                    year=definition.year,
-                    region_code=definition.region_code,
-                    baseline=baseline,
-                    reform=reform,
-                    budget_window_size=definition.budget_window_size,
+                BudgetWindowReportCreationInput.model_validate(
+                    {
+                        **sides_and_place,
+                        "kind": "budget_window",
+                        "budget_window_size": definition.budget_window_size,
+                    }
                 )
             )
         return report_request(
-            EconomyReportCreationInput(
-                country_id=definition.country_id,
-                kind="economy",
-                year=definition.year,
-                region_code=definition.region_code,
-                baseline=baseline,
-                reform=reform,
+            EconomyReportCreationInput.model_validate(
+                {**sides_and_place, "kind": "economy"}
             )
         )
     except ValidationError as error:

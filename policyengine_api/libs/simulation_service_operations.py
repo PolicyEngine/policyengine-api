@@ -37,7 +37,9 @@ also document only 201 for a created report or re-run, while API v1 reads a
 
 ``tests/unit/libs/test_simulation_generated_client.py`` checks that each
 request is the one API v1 builds by hand and the one the generated operation
-builds; run those tests when moving the pin.
+builds, and ``tests/unit/libs/test_simulation_reports_without_runs.py`` does
+the same for ``POST /reports/without-run``; run those tests when moving the
+pin.
 
 To call another of the simulation service's routes, add a function here that
 builds the request with that route's generated operation and request model,

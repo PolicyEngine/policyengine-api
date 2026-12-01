@@ -52,8 +52,12 @@ deployed API v1 does:
   and ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it);
 - for a run that migrates saved reports, the Cloud Run simulation service at
   ``SIMULATION_ENTRYPOINT_URL`` with the gateway credentials
-  (``GATEWAY_AUTH_*``). API v1's simulation client also reads the v1
-  economy routes' setting when loaded, so set
+  (``GATEWAY_AUTH_ISSUER``, ``GATEWAY_AUTH_AUDIENCE``,
+  ``GATEWAY_AUTH_CLIENT_ID`` and ``GATEWAY_AUTH_CLIENT_SECRET_RESOURCE``).
+  Set ``GATEWAY_AUTH_REQUIRED=1``, as the deployed API v1 does, so missing
+  credentials stop the run before it connects, rather than failing every
+  saved report. API v1's simulation client also reads the v1 economy
+  routes' setting when loaded, so set
   ``SIM_ENTRYPOINT=cloud_run_simulation_entrypoint`` too. Each saved report's
   report is found or created through ``POST /reports/without-run``, which
   starts no run: app v3 starts a report's first run when it is opened.
@@ -74,6 +78,7 @@ from sqlalchemy.engine import URL
 
 from policyengine_api.data.v1_sessions import unpooled_v1_sessions
 from policyengine_api.data.v2.settings import load_v2_runtime_database_settings
+from policyengine_api.libs.gateway_auth import GatewayAuthError
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     migration_document,
     sample_comparison_document,
@@ -101,6 +106,14 @@ V1_READ_ONLY_USER = "policyengine_schema_reader"
 V1_PROXY_HOST = "127.0.0.1"
 V1_PROXY_PORT = "POLICYENGINE_DB_PROXY_PORT"
 DEFAULT_V1_PROXY_PORT = 3307
+# The v1 economy routes' entrypoint setting, and the URL setting each of its
+# values needs; unset, it selects the old gateway.
+SIM_ENTRYPOINT = "SIM_ENTRYPOINT"
+ENTRYPOINT_URL_SETTINGS = {
+    "old_gateway_direct": "OLD_SIMULATION_GATEWAY_URL",
+    "cloud_run_simulation_entrypoint": "SIMULATION_ENTRYPOINT_URL",
+}
+DEFAULT_SIM_ENTRYPOINT = "old_gateway_direct"
 
 
 class MissingSettingError(RuntimeError):
@@ -140,27 +153,51 @@ def v1_read_only_database_url(environ: Mapping[str, str]) -> URL:
     )
 
 
+def check_simulation_client_settings(environ: Mapping[str, str]) -> None:
+    """Refuse settings with which API v1's simulation client can't be loaded.
+
+    Loading it builds the v1 economy routes' client, which needs the URL
+    ``SIM_ENTRYPOINT`` selects: ``OLD_SIMULATION_GATEWAY_URL`` when it is
+    unset or ``old_gateway_direct``. The command sends reports to
+    ``SIMULATION_ENTRYPOINT_URL`` either way, so it asks for
+    ``SIM_ENTRYPOINT=cloud_run_simulation_entrypoint``. Raise
+    MissingSettingError when the selected URL is unset; an entrypoint it
+    doesn't know, or a URL it can't take, is left for the client to refuse.
+    """
+    selected = environ.get(SIM_ENTRYPOINT) or DEFAULT_SIM_ENTRYPOINT
+    url_setting = ENTRYPOINT_URL_SETTINGS.get(selected)
+    if url_setting is not None and not environ.get(url_setting, "").strip():
+        msg = (
+            f"API v1's simulation client needs {url_setting} when "
+            f"{SIM_ENTRYPOINT} selects {selected!r}; set "
+            f"{SIM_ENTRYPOINT}=cloud_run_simulation_entrypoint with "
+            "SIMULATION_ENTRYPOINT_URL, or OLD_SIMULATION_GATEWAY_URL"
+        )
+        raise MissingSettingError(msg)
+
+
 def _report_submitter_from_environment() -> SimulationServiceReportSubmitter:
     """Build the simulation service's report client from the deployed settings.
 
     Loading API v1's simulation client builds API v1's logging runtime, which
     writes log records to the standard output it finds when it is built. It
     is loaded with standard output sent to standard error, so the command's
-    JSON document is alone on standard output. Raise MissingSettingError when
-    loading it refuses the v1 economy routes' entrypoint settings, and
-    SimulationServiceUnavailableError when the simulation service isn't
-    configured.
+    JSON document is alone on standard output. Raise MissingSettingError
+    when the v1 economy routes' entrypoint settings
+    (``check_simulation_client_settings``) or required gateway credentials
+    are missing, and SimulationServiceUnavailableError when
+    ``SIMULATION_ENTRYPOINT_URL`` is missing or invalid.
     """
+    check_simulation_client_settings(os.environ)
     try:
         with contextlib.redirect_stdout(sys.stderr):
             from policyengine_api.libs.simulation_reports_without_runs import (
                 SimulationServiceReportSubmitter,
             )
-    except ValueError as error:
+    except GatewayAuthError as error:
         msg = (
-            "API v1's simulation client can't be loaded; set "
-            "SIM_ENTRYPOINT=cloud_run_simulation_entrypoint with "
-            f"SIMULATION_ENTRYPOINT_URL: {error}"
+            "API v1's simulation client can't be loaded without its gateway "
+            f"credentials: {error}"
         )
         raise MissingSettingError(msg) from error
     return SimulationServiceReportSubmitter.from_environment()
