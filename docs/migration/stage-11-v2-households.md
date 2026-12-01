@@ -311,8 +311,8 @@ adds: the simulation service adds each, empty, wherever the household gives
 it no value for the year, keeps the household's own values, and calculates
 the values left empty. It holds at most 10,000 distinct names and is refused
 with 422 when given with `add_missing_variables` true. The year calculated
-is the household's `default_year`. Before anything is sent, the Public API
-checks, in order:
+is the household's `default_year`. A name holding a NUL character is refused
+with 422 too. Before anything is sent, API v1 checks, in order:
 
 1. that the country's `countries` row has `household_enabled` (422 otherwise);
 2. that the household, and the policy when one is named, exist in that
@@ -322,7 +322,10 @@ checks, in order:
    with `code` `missing_parameters` and the parameters' names in
    `missing_parameters`). A policy no published catalog of the running
    PolicyEngine.py version can check passes.
-5. that every variable `variables` lists is a variable of the running
+5. that the dynamic, when one is named, is stored in that country (404
+   otherwise) and sets no parameter the running catalog version lacks (422
+   with `code` `missing_parameters`);
+6. that every variable `variables` lists is a variable of the running
    catalog version (422 with `code` `unknown_variables` and the names in
    `unknown_variables`, sorted). When the running .py version has no
    published catalog for the country, API v1 checks no names.
@@ -380,7 +383,8 @@ rate limits, before its route runs), its own 503, which names its code (it
 isn't configured, its manifest or database can't be read, or Modal refused
 the call, after which it fails the job it had created), a refusal the Public
 API can't read, a connection never made, missing configuration and a gateway
-token it can't fetch. A failed catalog query in the policy check is 503 too.
+token it can't fetch. A failed catalog query in the policy check or the variable check is 503
+too.
 
 Answers that may come after it created the job are 502: a 202 whose body the
 Public API can't read, its 500 (`internal_error`), any status not named

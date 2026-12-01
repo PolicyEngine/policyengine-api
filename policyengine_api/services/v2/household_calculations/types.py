@@ -156,7 +156,10 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
         """Refuse a list given with ``add_missing_variables`` true, or naming one twice.
 
         ``add_missing_variables`` calculates every variable, which a list
-        would contradict, as the simulation service refuses it.
+        would contradict, as the simulation service refuses it. A name
+        holding a NUL character is refused too: PostgreSQL text can't hold
+        one, so no catalog variable has such a name, and the catalog query
+        would fail on it.
         """
         if variables is None:
             return None
@@ -165,6 +168,9 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
                 "variables can't be given with add_missing_variables true, "
                 "which calculates every variable"
             )
+            raise ValueError(msg)
+        if any("\x00" in name for name in variables):
+            msg = "variables can't name a variable with a NUL character"
             raise ValueError(msg)
         repeated = sorted(
             name for name, count in Counter(variables).items() if count > 1
