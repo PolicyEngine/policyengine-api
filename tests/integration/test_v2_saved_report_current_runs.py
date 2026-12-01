@@ -380,6 +380,35 @@ def test_naming_another_report_clears_the_current_run_unless_one_of_its_runs_is_
     )
 
 
+def test_an_update_refuses_a_run_the_saved_report_cannot_have(
+    browsers: list[UUID], reports: ReportsWithRuns, service: V2UserReportService
+) -> None:
+    client = client_for_browser(service, browsers)
+    v1_report_id = saved_item(client, legacy_report_id=615)["id"]
+    window_id = saved_item(
+        client,
+        report_id=reports.window_id,
+        budget_window_years=2,
+        current_run_id=reports.window_run_id,
+    )["id"]
+
+    v1_report = change(client, v1_report_id, current_run_id=reports.economy_run_id)
+    window_year = change(client, window_id, current_run_id=reports.window_year_run_id)
+
+    for refused_update, run_id in (
+        (v1_report, reports.economy_run_id),
+        (window_year, reports.window_year_run_id),
+    ):
+        assert refused_update.status_code == 400, refused_update.text
+        assert str(run_id) in refused_update.json()["message"]
+    assert (
+        read_item(client, f"{SAVED_REPORTS}/{v1_report_id}")["current_run_id"] is None
+    )
+    assert read_item(client, f"{SAVED_REPORTS}/{window_id}")["current_run_id"] == str(
+        reports.window_run_id
+    )
+
+
 def test_only_the_owner_changes_a_saved_reports_current_run(
     browsers: list[UUID], reports: ReportsWithRuns, service: V2UserReportService
 ) -> None:

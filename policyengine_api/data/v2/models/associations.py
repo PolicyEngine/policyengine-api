@@ -310,8 +310,10 @@ class UserReportAssociation(TimestampedModel, table=True):
     window's budget-window run (``current_budget_window_run_id``), never both,
     and either only with ``report_id``. Each is a foreign key together with
     ``report_id``, so the run must be one of that report's, with ``RESTRICT``,
-    so a run a saved report shows can't be deleted. Both are null for a saved
-    report with no current run yet.
+    so a run a saved report shows can't be deleted. The keys check the run's
+    report, not its kind: a budget window's years are report runs of the
+    window, so only API v2's write check refuses one as its current run. Both
+    are null for a saved report with no current run yet.
     """
 
     __tablename__ = "user_report_associations"

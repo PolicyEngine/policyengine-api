@@ -283,33 +283,46 @@ def test_the_database_refuses_a_current_run_the_saved_report_cannot_have(
     rows = _saved_report_rows(session)
     saved_report_id = rows["saved_report"]
 
-    for refused_values in (
+    # Each write, with the constraint that refuses it.
+    for constraint, refused_values in (
         # A run of another report.
-        {"current_report_run_id": rows["other_run"]},
+        (
+            "fk_user_report_associations_current_report_run",
+            {"current_report_run_id": rows["other_run"]},
+        ),
         # A budget-window run of another report.
-        {"current_budget_window_run_id": rows["window_run"]},
+        (
+            "fk_user_report_associations_current_budget_window_run",
+            {"current_budget_window_run_id": rows["window_run"]},
+        ),
         # Two current runs, each one of the window's own: its budget-window run
         # and its year's report run.
-        {
-            "report_id": rows["window"],
-            "budget_window_years": 2,
-            "current_report_run_id": rows["window_year_run"],
-            "current_budget_window_run_id": rows["window_run"],
-        },
+        (
+            "ck_user_report_associations_one_current_run",
+            {
+                "report_id": rows["window"],
+                "budget_window_years": 2,
+                "current_report_run_id": rows["window_year_run"],
+                "current_budget_window_run_id": rows["window_run"],
+            },
+        ),
         # A run on a saved report that names only a v1 report output.
-        {
-            "report_id": None,
-            "legacy_report_id": 615,
-            "current_report_run_id": rows["economy_run"],
-        },
+        (
+            "ck_user_report_associations_current_run_report",
+            {
+                "report_id": None,
+                "legacy_report_id": 615,
+                "current_report_run_id": rows["economy_run"],
+            },
+        ),
     ):
-        with refused(session):
+        with refused(session, match=constraint):
             _set_saved_report(session, saved_report_id, **refused_values)
 
     _set_saved_report(
         session, saved_report_id, current_report_run_id=rows["economy_run"]
     )
-    with refused(session):
+    with refused(session, match="fk_user_report_associations_current_report_run"):
         session.execute(
             delete(ReportRun).where(col(ReportRun.id) == rows["economy_run"])
         )
@@ -321,7 +334,9 @@ def test_the_database_refuses_a_current_run_the_saved_report_cannot_have(
         current_report_run_id=None,
         current_budget_window_run_id=rows["window_run"],
     )
-    with refused(session):
+    with refused(
+        session, match="fk_user_report_associations_current_budget_window_run"
+    ):
         session.execute(
             delete(BudgetWindowRun).where(col(BudgetWindowRun.id) == rows["window_run"])
         )

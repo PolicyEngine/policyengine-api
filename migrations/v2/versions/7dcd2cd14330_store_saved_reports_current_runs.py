@@ -11,7 +11,9 @@ report run of an economy or household report, and
 current_budget_window_run_id, a budget window's budget-window run. Each is a
 foreign key together with report_id, to report_runs and budget_window_runs,
 so the run must be one of the saved report's own report's, with RESTRICT, so
-a run a saved report shows can't be deleted; each is indexed. Two checks
+a run a saved report shows can't be deleted; each is indexed. The keys
+check the run's report, not its kind: a budget window's year runs are
+report runs of the window, which API v2's write check refuses. Two checks
 allow at most one of them, and either only with report_id. report_runs gains
 the unique constraint on (id, report_id) the first key refers to;
 budget_window_runs already has one. Existing saved reports start with no
