@@ -318,8 +318,10 @@ def _assert_live_tests_run_in_parallel_after_readiness(
         in (live_test_script[household_checks:])
     )
     assert "-n 4" in live_test_script[household_checks - 200 : household_checks]
-    # They wait on Modal; 30 minutes leaves room for both runs.
-    assert "timeout-minutes: 30" in parallel_live_tests
+    # They wait on Modal, and the parity check waits up to 920 s for one API v1
+    # answer (V1_CALCULATION_TIMEOUT_SECONDS). Both runs take about 20 minutes;
+    # 45 leaves room for one answer at the staging candidate's 900 s limit.
+    assert "timeout-minutes: 45" in parallel_live_tests
     assert "tests/integration/test_live_v2_policies.py" not in parallel_live_tests
     assert (
         "API_BASE_URL: ${{ needs.deploy-cloud-run-staging.outputs.url }}"
