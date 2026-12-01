@@ -248,11 +248,14 @@ def test_a_report_found_or_created_is_read_from_either_created_status(
     assert ScriptedService(status_code).submit(ECONOMY_REPORT) == REPORT_ID
 
 
-def test_an_economy_report_without_a_reform_is_not_sent() -> None:
+@pytest.mark.parametrize("definition", [ECONOMY_REPORT, BUDGET_WINDOW])
+def test_an_economy_report_or_budget_window_without_a_reform_is_not_sent(
+    definition: ApiV2ReportDefinition,
+) -> None:
     service = ScriptedService()
 
-    with pytest.raises(ValueError, match="names a reform"):
-        service.submit(dataclasses.replace(ECONOMY_REPORT, reform=None))
+    with pytest.raises(ValueError, match=f"the {definition.kind.value} report has no"):
+        service.submit(dataclasses.replace(definition, reform=None))
 
     assert service.requests == []
 
@@ -265,6 +268,20 @@ def test_a_definition_the_report_inputs_refuse_is_refused_unsent() -> None:
 
     assert refused.value.code == "invalid_report_definition"
     assert "year" in str(refused.value)
+    assert service.requests == []
+
+
+def test_a_refusal_of_the_whole_definition_names_the_definition() -> None:
+    service = ScriptedService()
+
+    with pytest.raises(ReportSubmissionRefusedError) as refused:
+        service.submit(dataclasses.replace(BUDGET_WINDOW, year=2195))
+
+    assert refused.value.code == "invalid_report_definition"
+    assert str(refused.value) == (
+        "the report's definition isn't valid: definition: Value error, a budget "
+        "window must end in 2200 or earlier"
+    )
     assert service.requests == []
 
 

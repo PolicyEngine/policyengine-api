@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 from contextlib import contextmanager
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from scripts import migrate_saved_records_to_api_v2 as command
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from contextlib import AbstractContextManager
 
 FIRST_USER = UUID("00000000-0000-0000-0000-00000000d411")
 SECOND_USER = UUID("00000000-0000-0000-0000-00000000d412")
@@ -324,20 +326,162 @@ def test_the_report_clients_log_records_leave_the_document_alone_on_stdout() -> 
     assert "a record after loading" in result.stderr
 
 
-def test_the_report_client_without_its_entrypoint_settings_names_them() -> None:
+@pytest.mark.parametrize(
+    "selected_entrypoint", [{}, {"SIM_ENTRYPOINT": "old_gateway_direct"}]
+)
+def test_the_report_client_without_its_entrypoint_settings_is_not_loaded(
+    selected_entrypoint: dict[str, str],
+) -> None:
+    with pytest.raises(command.MissingSettingError) as missing:
+        command.check_simulation_client_settings(
+            {
+                "SIMULATION_ENTRYPOINT_URL": "https://simulation.example.test",
+                **selected_entrypoint,
+            }
+        )
+
+    assert "SIM_ENTRYPOINT=cloud_run_simulation_entrypoint" in str(missing.value)
+    assert "OLD_SIMULATION_GATEWAY_URL" in str(missing.value)
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {
+            "SIM_ENTRYPOINT": "cloud_run_simulation_entrypoint",
+            "SIMULATION_ENTRYPOINT_URL": "https://simulation.example.test",
+        },
+        {
+            "SIM_ENTRYPOINT": "old_gateway_direct",
+            "OLD_SIMULATION_GATEWAY_URL": "https://old.example.test",
+        },
+    ],
+)
+def test_the_report_client_with_its_entrypoint_settings_may_be_loaded(
+    settings: dict[str, str],
+) -> None:
+    assert command.check_simulation_client_settings(settings) is None
+
+
+def test_the_report_client_without_required_gateway_credentials_names_them() -> None:
     result = _run_in_a_new_process(
         "from scripts import migrate_saved_records_to_api_v2 as command\n"
         "try:\n"
         "    command._report_submitter_from_environment()\n"
         "except command.MissingSettingError as error:\n"
         "    print(error)\n",
-        SIM_ENTRYPOINT="old_gateway_direct",
+        SIM_ENTRYPOINT="cloud_run_simulation_entrypoint",
         SIMULATION_ENTRYPOINT_URL="https://simulation.example.test",
+        GATEWAY_AUTH_REQUIRED="1",
     )
 
     assert result.returncode == 0, result.stderr
-    assert "SIM_ENTRYPOINT=cloud_run_simulation_entrypoint" in result.stdout
-    assert "OLD_SIMULATION_GATEWAY_URL is required" in result.stdout
+    assert result.stdout.startswith(
+        "API v1's simulation client can't be loaded without its gateway credentials"
+    )
+
+
+class RecordedResources:
+    """Record when the report client and each database's sessions open and close."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def report_submitter(self) -> RecordedResources:
+        self.events.append("report client built")
+        return self
+
+    def close(self) -> None:
+        self.events.append("report client closed")
+
+    @contextmanager
+    def sessions(self, database: str) -> Iterator[str]:
+        self.events.append(f"{database} opened")
+        try:
+            yield f"{database} sessions"
+        finally:
+            self.events.append(f"{database} closed")
+
+
+@pytest.fixture
+def recorded_resources(monkeypatch) -> RecordedResources:
+    """Replace the report client and both databases' sessions with recorders."""
+    # The command imports it only when it runs.
+    import policyengine_api.data.v2.database as v2_database
+
+    resources = RecordedResources()
+    monkeypatch.setattr(
+        command, "_report_submitter_from_environment", resources.report_submitter
+    )
+    monkeypatch.setattr(
+        command,
+        "load_v2_runtime_database_settings",
+        lambda: SimpleNamespace(connection=SimpleNamespace(url="v2-url")),
+    )
+    monkeypatch.setenv("POLICYENGINE_DB_READONLY_PASSWORD", "reader-secret")
+    monkeypatch.setattr(
+        v2_database, "unpooled_v2_sessions", lambda url: resources.sessions("API v2")
+    )
+    monkeypatch.setattr(
+        command, "unpooled_v1_sessions", lambda url: resources.sessions("API v1")
+    )
+    return resources
+
+
+def test_a_run_closes_the_report_client_after_both_databases(
+    recorded_resources: RecordedResources,
+) -> None:
+    with command._migrator_from_environment(
+        dry_run=False, submits_reports=True
+    ) as migrator:
+        assert migrator._report_submitter is recorded_resources
+
+    assert recorded_resources.events == [
+        "report client built",
+        "API v2 opened",
+        "API v1 opened",
+        "API v1 closed",
+        "API v2 closed",
+        "report client closed",
+    ]
+
+
+def test_a_run_that_cannot_read_its_settings_closes_the_report_client(
+    recorded_resources: RecordedResources, monkeypatch
+) -> None:
+    monkeypatch.delenv("POLICYENGINE_DB_READONLY_PASSWORD")
+
+    with (
+        pytest.raises(command.MissingSettingError),
+        command._migrator_from_environment(dry_run=False, submits_reports=True),
+    ):
+        pass
+
+    assert recorded_resources.events == [
+        "report client built",
+        "report client closed",
+    ]
+
+
+def _fail_while_running(building: AbstractContextManager[object]) -> None:
+    with building:
+        msg = "the run failed"
+        raise RuntimeError(msg)
+
+
+def test_a_run_that_fails_closes_both_databases_and_the_report_client(
+    recorded_resources: RecordedResources,
+) -> None:
+    with pytest.raises(RuntimeError, match="the run failed"):
+        _fail_while_running(
+            command._migrator_from_environment(dry_run=False, submits_reports=True)
+        )
+
+    assert recorded_resources.events[-3:] == [
+        "API v1 closed",
+        "API v2 closed",
+        "report client closed",
+    ]
 
 
 def test_v1_is_read_as_the_read_only_role_through_the_proxy() -> None:
