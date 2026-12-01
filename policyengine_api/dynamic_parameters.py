@@ -6,7 +6,7 @@ tree (C1 · 35, Q1) and the UK's ``gov.dynamic.`` (C1 · 46, Q6). These are
 behavioural responses, model settings and data assumptions, which a report
 applies alongside a policy. Parameters a country package adds later under
 these prefixes belong to dynamics with no code change. In policyengine-uk
-2.174.1, ``gov.dynamic.`` holds one parameter,
+2.179.2, ``gov.dynamic.`` holds one parameter,
 ``gov.dynamic.obr_labour_supply_assumptions``, a yes/no switch.
 
 The rule is used in these places:
