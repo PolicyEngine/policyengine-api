@@ -330,6 +330,31 @@ def job_step(job: dict, step_name: str) -> dict:
     return matching_steps[0]
 
 
+STAGING_DEPLOY_JOB = "deploy-cloud-run-staging"
+
+
+DEPLOY_CANDIDATE_COMMAND = "bash .github/scripts/deploy_cloud_run_candidate.sh"
+
+
+def deploy_step_environment(job_name: str) -> dict[str, str]:
+    """Return the env push.yml gives ``job_name``'s candidate deploy step.
+
+    As in GitHub Actions, the job's env is laid over the workflow's, and the
+    step's own env over both. Values are as written, ``${{ }}`` expressions
+    included.
+    """
+    workflow = yaml.safe_load(push_workflow())
+    job = workflow["jobs"][job_name]
+    (deploy_step,) = [
+        step for step in job["steps"] if step.get("run") == DEPLOY_CANDIDATE_COMMAND
+    ]
+    return {
+        **(workflow.get("env") or {}),
+        **(job.get("env") or {}),
+        **(deploy_step.get("env") or {}),
+    }
+
+
 def workflow_job_block(workflow: str, job_name: str) -> str:
     match = re.search(
         rf"^  {re.escape(job_name)}:\n(?P<body>.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)",

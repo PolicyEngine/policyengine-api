@@ -6,10 +6,9 @@ parse its situation with the installed country models, and only the
 calculation itself is left out, so a household the routes refuse before
 calculating fails here rather than in a release. A refusal during the
 calculation, such as an SPM error, is not covered. The check waits longer than
-the candidate's Cloud
-Run request timeout (``CLOUD_RUN_TIMEOUT`` in
-``.github/scripts/cloud_run_env.sh``) for the answer: ``/calculate-full`` can
-take most of it, and the check should get the candidate's own answer.
+the staging candidate's Cloud Run request timeout (``CLOUD_RUN_TIMEOUT``, which
+push.yml's ``deploy-cloud-run-staging`` job sets) for the answer, so it gets
+the candidate's own answer, a 504 included.
 """
 
 from __future__ import annotations
@@ -33,7 +32,12 @@ from tests.fixtures.integration.live_household_calculations import (
     calculate_with_v1,
 )
 from tests.integration.test_live_v2_household_parity import parity_households
-from tests.unit.cloud_run_deploy_support import run_bash, script_env
+from tests.unit.cloud_run_deploy_support import (
+    STAGING_DEPLOY_JOB,
+    deploy_step_environment,
+    run_bash,
+    script_env,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -77,12 +81,22 @@ def public_api(monkeypatch: pytest.MonkeyPatch) -> Iterator[httpx.Client]:
 
 
 def candidate_request_timeout_seconds() -> float:
-    """Return how long Cloud Run lets a request to the candidate run."""
+    """Return how long Cloud Run lets a request to the staging candidate run.
+
+    The live checks run against the candidate ``deploy-cloud-run-staging``
+    deploys: cloud_run_env.sh's default, unless its deploy step's env sets
+    ``CLOUD_RUN_TIMEOUT``.
+    """
+    timeout_setting = {
+        name: value
+        for name, value in deploy_step_environment(STAGING_DEPLOY_JOB).items()
+        if name == "CLOUD_RUN_TIMEOUT"
+    }
     result = run_bash(
         "-c",
         "source .github/scripts/cloud_run_env.sh && cloud_run_set_defaults"
         ' && printf "%s" "$CLOUD_RUN_TIMEOUT"',
-        env=script_env(),
+        env=script_env(**timeout_setting),
     )
     assert result.returncode == 0, result.stderr
     return float(result.stdout)

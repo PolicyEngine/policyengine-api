@@ -11,6 +11,8 @@ from tests.unit.cloud_run_deploy_support import (
     PRODUCTION_CLOUD_RUN_SERVICE,
     REPO,
     STAGING_CLOUD_RUN_SERVICE,
+    STAGING_DEPLOY_JOB,
+    deploy_step_environment,
     job_needs,
     job_step,
     push_workflow_jobs,
@@ -149,7 +151,6 @@ def test_push_workflow_pins_cloud_run_scaling_per_job():
     assert "CLOUD_RUN_WEB_CONCURRENCY" not in workflow
 
 
-STAGING_DEPLOY_JOB = "deploy-cloud-run-staging"
 PRODUCTION_DEPLOY_JOB = "deploy-cloud-run-candidate"
 # How long Cloud Run lets a request run before it answers 504. The deploy
 # script passes it to gcloud as --timeout; cloud_run_env.sh defaults it to 300.
@@ -201,21 +202,10 @@ def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
 def test_each_deploy_job_passes_its_request_timeout_to_gcloud(
     deploy_job: str, expected_timeout_seconds: str
 ):
-    """The deploy script, given the deploy step's timeout setting, deploys with it.
-
-    The step sees its job's env with its own env laid over it, as in GitHub
-    Actions.
-    """
-    job = push_workflow_jobs()[deploy_job]
-    (deploy_step,) = [
-        step
-        for step in job["steps"]
-        if step.get("run") == "bash .github/scripts/deploy_cloud_run_candidate.sh"
-    ]
-    step_environment = {**job["env"], **(deploy_step.get("env") or {})}
+    """The deploy script, given the deploy step's timeout setting, deploys with it."""
     timeout_setting = {
         name: value
-        for name, value in step_environment.items()
+        for name, value in deploy_step_environment(deploy_job).items()
         if name == REQUEST_TIMEOUT_VARIABLE
     }
 
