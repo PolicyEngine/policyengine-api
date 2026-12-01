@@ -57,7 +57,7 @@ dependencies = [
     # a release whose request models hold every field those requests send;
     # moving it is its own change, tested by
     # tests/unit/libs/test_simulation_generated_client.py.
-    "policyengine-api-simulation-client==0.20261127.430",
+    "policyengine-api-simulation-client==0.20261201.454",
     "pydantic",
     "pymysql",
     "python-dotenv",
