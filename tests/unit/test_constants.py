@@ -1,8 +1,10 @@
+import importlib.metadata
 import json
 import subprocess
 import sys
 
 import pytest
+from packaging.version import Version
 
 from policyengine_api.constants import (
     COUNTRY_PACKAGE_VERSIONS,
@@ -38,6 +40,11 @@ class BlockPolicyEngineImports(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockPolicyEngineImports())
 """
+
+# The first .py release whose inequality outputs (the Gini coefficient and
+# the top 10%, top 1% and bottom 50% income shares) rank households with equal
+# incomes in the order of their rows (PolicyEngine/policyengine.py#777).
+FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 
 
 class TestBundleDatasetDisplayLabels:
@@ -299,6 +306,22 @@ print(
 
         with pytest.raises(TypeError, match="must be a JSON object"):
             _load_policyengine_bundle()
+
+    def test__requests_name_a_release_that_sorts_incomes_stably(self):
+        """API v1's reports run on a .py release with the stable inequality sort.
+
+        Economy requests send ``POLICYENGINE_VERSION`` as
+        ``policyengine_version``, and the simulation service runs each request
+        on the app it deployed for that version. The /v2/ routes read the
+        catalog of the installed distribution's version. Before 6.20.4, .py
+        ranked households with equal incomes with numpy's default sort, whose
+        order depends on the CPU, so the same report could give different top
+        income shares on different hosts.
+        """
+        installed_version = importlib.metadata.version("policyengine")
+
+        assert installed_version == POLICYENGINE_VERSION
+        assert Version(installed_version) >= FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT
 
     def test__uses_policyengine_bundle_versions_for_us_uk_and_core(self):
         expected_versions = self._expected_bundle_versions()
