@@ -1,3 +1,14 @@
+## [5.66.0] - 2026-12-01
+
+### Added
+
+- Add API v1's one-time command that gives saved reforms, saved households and saved reports holding only an API v1 reference their API v2 records, splitting each API v1 policy's model assumptions into a dynamic, with a dry run, a mode that drops parameters the running catalog lacks, and a closing check. Each saved report's report is found or created through the simulation service's `POST /reports/without-run`, which starts no run.
+
+### Changed
+
+- API v1's staging Cloud Run service lets a request run for up to 900 seconds instead of 300, so a slow household calculation on staging answers instead of ending in a 504 while it keeps running. Production keeps 300 seconds.
+
+
 ## [5.65.0] - 2026-12-01
 
 ### Added
