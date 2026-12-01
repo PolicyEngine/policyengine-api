@@ -567,7 +567,11 @@ def test_openapi_documents_both_routes_and_the_missing_parameter_refusal(
     assert "security" not in submit
     refusal_schema = submit["responses"]["422"]["content"]["application/json"]["schema"]
     refusals = {option["$ref"].rsplit("/", 1)[-1] for option in refusal_schema["anyOf"]}
-    assert refusals == {"V2ErrorResponse", "V2MissingParametersErrorResponse"}
+    assert refusals == {
+        "V2ErrorResponse",
+        "V2MissingParametersErrorResponse",
+        "V2UnknownVariablesErrorResponse",
+    }
     missing_parameters = schema["components"]["schemas"][
         "V2MissingParametersErrorResponse"
     ]
@@ -617,6 +621,7 @@ def test_openapi_documents_the_stored_and_the_inline_request(client) -> None:
         "policy",
         "axes",
         "add_missing_variables",
+        "variables",
         "spm",
     }
     assert set(inline["required"]) == {"country_id", "year", "household"}
