@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -15,6 +16,9 @@ from policyengine_api.data.v2.catalog.catalog_selection_validation import (
     MetadataCatalogVersionNotFoundError,
 )
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
+from policyengine_api.fastapi_routes.v2.dynamics.request_models import (
+    MAXIMUM_DYNAMIC_REQUEST_BYTES,
+)
 from policyengine_api.migration_flags import (
     RouteImplementation,
     RouteImplementationSettings,
@@ -35,6 +39,7 @@ from policyengine_api.services.v2.policies.types import PolicyParameterValueRead
 from policyengine_api.services.v2.policies.validators import (
     PolicyCatalogValidationError,
 )
+from tests.unit.v2.parameter_value_request_items import dated_value_items
 
 DYNAMIC_ID = UUID("00000000-0000-0000-0000-000000000011")
 MODEL_ID = UUID("00000000-0000-0000-0000-000000000020")
@@ -203,6 +208,34 @@ def test_create_refuses_an_empty_dynamic_and_a_country_mismatch_before_service()
     assert service.calls == []
 
 
+def test_create_accepts_as_many_values_as_a_dynamic_may_hold_under_1_mib() -> None:
+    service = FakeDynamicService()
+    client, _flask_calls = _client(service)
+    largest_content = json.dumps(
+        _body(parameter_values=dated_value_items(5_000))
+    ).encode()
+
+    created = client.post(
+        "/v2/dynamics?country_id=us",
+        content=largest_content,
+        headers={"content-type": "application/json"},
+    )
+    # One value more, still under 1 MiB: the count refuses it (422), not the
+    # request-size check (413).
+    excessive_values = client.post(
+        "/v2/dynamics?country_id=us",
+        json=_body(parameter_values=dated_value_items(5_001)),
+    )
+
+    assert len(largest_content) < MAXIMUM_DYNAMIC_REQUEST_BYTES
+    assert created.status_code == 201
+    assert excessive_values.status_code == 422
+    [(operation, dynamic_input)] = service.calls
+    assert operation == "create_dynamic"
+    assert isinstance(dynamic_input, NativeDynamicCreationInput)
+    assert len(dynamic_input.parameter_values) == 5_000
+
+
 def test_create_refuses_policy_parameters_naming_them() -> None:
     service = FakeDynamicService()
     service.error = DynamicSetsPolicyParametersError(("gov.irs.rate", "gov.irs.x"))
@@ -323,5 +356,5 @@ def test_openapi_publishes_the_dynamic_routes_and_their_errors() -> None:
     request_schema = schema["components"]["schemas"]["DynamicCreateRequest"]
     parameter_values = request_schema["properties"]["parameter_values"]
     assert parameter_values["minItems"] == 1
-    assert parameter_values["maxItems"] == 1_000
+    assert parameter_values["maxItems"] == 5_000
     assert "dynamic_id null" in parameter_values["description"]

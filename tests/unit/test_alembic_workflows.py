@@ -222,6 +222,9 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_alembic_v2_dynamic_parameter_tables.py" in lifecycle_script
     assert "test_alembic_v2_parameter_values_dynamic_id_drop.py" in lifecycle_script
     assert "test_alembic_v2_published_reports.py" in lifecycle_script
+    assert "test_alembic_v2_household_job_revisions.py" in lifecycle_script
+    assert "test_alembic_v2_inline_household_jobs.py" in lifecycle_script
+    assert "test_alembic_v2_published_report_images.py" in lifecycle_script
     assert "redis:7.2-alpine" not in workflow
     assert "RUNTIME_CACHE_TEST_URL" not in workflow
     assert "test_v2_catalog_installed.py" not in workflow

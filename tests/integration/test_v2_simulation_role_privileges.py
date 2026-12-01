@@ -2,10 +2,11 @@
 
 The simulation service creates simulations, reports, their runs, budget-window
 runs, household jobs and simulation runs' cliff calculations; its Modal
-workers write their runs' and cliff calculations' status and results and
-their budget-window runs' status; API v1 reads them. Each role holds only its
-declared privileges (``policyengine_api/data/v2/privileges.py``), so a
-statement outside them fails here as it would in staging and production.
+workers write their runs' and cliff calculations' status and results and their
+budget-window runs' status, and delete the finished jobs of households sent in
+the request when a deploy changes versions; API v1 reads them. Each role holds
+only its declared privileges (``policyengine_api/data/v2/privileges.py``), so
+a statement outside them fails here as it would in staging and production.
 
 Every statement runs through one Session of the database's owner, which
 ``act_as`` switches to a role for the rest of its transaction. A refused
@@ -838,3 +839,39 @@ def test_api_v1_reads_cliff_results_and_other_roles_cannot(
     for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
         act_as(session, role)
         _refused(session, _row_count(CliffImpact))
+
+
+def test_only_the_modal_workers_delete_household_jobs(
+    session: Session, managed_v2_roles: ManagedV2Roles, public_api_rows: PublicApiRows
+) -> None:
+    """A deploy that changes versions deletes finished jobs of sent households.
+
+    It runs as the Modal worker role. The simulation service, which creates
+    the job, and API v1, which reads it, may not delete it.
+    """
+    act_as(session, managed_v2_roles.simulation_service)
+    job_id = uuid4()
+    add_row(
+        session,
+        HouseholdJob,
+        id=job_id,
+        country="us",
+        household_situation={"people": {"you": {"age": {"2026": 40}}}},
+        year=2026,
+        request_data={},
+        tax_benefit_model_version_id=public_api_rows.version_id,
+        status="succeeded",
+        completed_at=func.now(),
+        **RUN_VERSIONS,
+    )
+    deletion = delete(HouseholdJob).where(
+        col(HouseholdJob.id) == job_id, col(HouseholdJob.household_id).is_(None)
+    )
+
+    for role in (managed_v2_roles.simulation_service, managed_v2_roles.runtime):
+        act_as(session, role)
+        _refused(session, deletion)
+    act_as(session, managed_v2_roles.modal_worker)
+    deleted = session.execute(deletion.returning(col(HouseholdJob.id))).scalars()
+
+    assert list(deleted) == [job_id]

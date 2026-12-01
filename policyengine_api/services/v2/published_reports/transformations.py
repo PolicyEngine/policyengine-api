@@ -2,18 +2,28 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from pydantic import TypeAdapter
 
+from policyengine_api.data.v2.models.published_reports import (
+    PublishedImageMediaType,
+)
 from policyengine_api.services.v2.published_reports.types import (
     ContentBlock,
     MarkdownBlock,
     OutputBlock,
     PublicationRead,
     PublicationVersionRead,
+    PublishedImageFile,
+    PublishedImageRead,
+    PublishedImageSummary,
+    PublishedImageSummaryRow,
+    PublishedReportCardRead,
+    PublishedReportPage,
     PublishedReportRead,
     PublishedRun,
     PublishedSavedReportRead,
@@ -25,12 +35,14 @@ if TYPE_CHECKING:
 
     from policyengine_api.data.v2.models import (
         PublishedReport,
+        PublishedReportImage,
         PublishedReportVersion,
         ReportRun,
     )
     from policyengine_api.services.v2.published_reports.types import (
         PublicationFields,
         PublicationUpdateInput,
+        PublishedReportCardRow,
         ShownVersions,
     )
     from policyengine_api.services.v2.stored_reports.types import (
@@ -42,6 +54,10 @@ if TYPE_CHECKING:
 
 # Stored content is written from checked blocks; reading it back types it.
 _STORED_CONTENT = TypeAdapter(list[ContentBlock])
+# The database checks a stored card image's type; reading it back types it.
+_STORED_MEDIA_TYPE: TypeAdapter[PublishedImageMediaType] = TypeAdapter(
+    PublishedImageMediaType
+)
 
 
 def stored_content(stored: list[dict[str, Any]]) -> list[MarkdownBlock | OutputBlock]:
@@ -117,8 +133,9 @@ def publication_read(
     *,
     country_id: str,
     versions: Sequence[PublicationVersionRead],
+    image: PublishedImageSummary | None,
 ) -> PublicationRead:
-    """Return the published report as its owner reads it."""
+    """Return the published report as its owner reads it, naming its card image."""
     return PublicationRead(
         user_report_id=publication.user_report_id,
         country_id=country_id,
@@ -130,6 +147,52 @@ def publication_read(
         versions=tuple(versions),
         published_at=_aware(publication.created_at),
         updated_at=_aware(publication.updated_at),
+        image=image,
+    )
+
+
+def image_digest(data: bytes) -> str:
+    """Return the SHA-256 of an image's bytes in lower-case hexadecimal."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _stored_media_type(media_type: str) -> PublishedImageMediaType:
+    """Return a stored card image type, which the database holds to the three."""
+    return _STORED_MEDIA_TYPE.validate_python(media_type)
+
+
+def published_image_summary(stored: PublishedImageSummaryRow) -> PublishedImageSummary:
+    """Return a card image's stored type and SHA-256 as the reads name it."""
+    return PublishedImageSummary(
+        media_type=_stored_media_type(stored.media_type), sha256=stored.sha256
+    )
+
+
+def page_image_summary(
+    stored: PublishedImageSummaryRow | None,
+) -> PublishedImageSummary | None:
+    """Return a page's card image as the reads name it, or None without one."""
+    return None if stored is None else published_image_summary(stored)
+
+
+def published_image_read(
+    image: PublishedImageFile, *, updated_at: datetime
+) -> PublishedImageRead:
+    """Return the card image an author stored as their upload is answered."""
+    return PublishedImageRead(
+        media_type=image.media_type,
+        sha256=image.sha256,
+        size_bytes=len(image.data),
+        updated_at=updated_at,
+    )
+
+
+def published_image_file(image: PublishedReportImage) -> PublishedImageFile:
+    """Return a stored card image as anyone reads it."""
+    return PublishedImageFile(
+        media_type=_stored_media_type(image.media_type),
+        sha256=image.sha256,
+        data=image.data,
     )
 
 
@@ -174,4 +237,42 @@ def published_report_read(
         published_at=page.published_at,
         updated_at=page.updated_at,
         report=replace(report, label=title, description=None),
+        image=page.image,
+    )
+
+
+def published_report_page(
+    rows: Sequence[PublishedReportCardRow],
+    *,
+    country_id: str,
+    offset: int,
+    limit: int,
+) -> PublishedReportPage:
+    """Return a page of listing cards from up to ``limit + 1`` rows.
+
+    A row beyond ``limit`` says that more follow; it isn't a card.
+    """
+    return PublishedReportPage(
+        items=tuple(
+            PublishedReportCardRead(
+                id=row.user_report_id,
+                country_id=country_id,
+                title=row.title,
+                summary=row.summary,
+                author_ids=row.author_ids,
+                tags=row.tags,
+                report_data_last_modified=_aware(row.report_data_last_modified),
+                image=page_image_summary(
+                    None
+                    if row.image_media_type is None or row.image_sha256 is None
+                    else PublishedImageSummaryRow(
+                        media_type=row.image_media_type, sha256=row.image_sha256
+                    )
+                ),
+            )
+            for row in rows[:limit]
+        ),
+        offset=offset,
+        limit=limit,
+        has_more=len(rows) > limit,
     )

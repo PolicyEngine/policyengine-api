@@ -1,11 +1,12 @@
-"""Calculate stored households through the simulation service, and read the results.
+"""Calculate households through the simulation service, and read the results.
 
-Submitting a calculation checks, in order, that the country's ``countries``
-row allows household calculations (a household-only country does), that the
-stored household and policy exist in that country, through the same
-services as ``/v2/households`` and ``/v2/policies`` (so one of another
-country, or none, is not found), that the household has a default year, and
-that the policy sets no parameter the running catalog version lacks. A
+Submitting a stored household's calculation checks, in order, that the
+country's ``countries`` row allows household calculations (a household-only
+country does), that the stored household and policy exist in that country,
+through the same services as ``/v2/households`` and ``/v2/policies`` (so one
+of another country, or none, is not found), that the household has a
+default year, and that the policy sets no parameter the running catalog
+version lacks. A
 dynamic the calculation names is then checked as an economy simulation's
 is, by ``simulation_service.services.require_runnable_dynamics`` through the
 same service as ``/v2/dynamics``: stored in the country, and setting no
@@ -14,6 +15,18 @@ simulation service the IDs and options. The simulation service reads the
 household, the policy's and the dynamic's parameter values and the catalog
 version from API v1's tables itself, inserts the job and calculates the
 household's default year; each submission creates a new job.
+
+A household given in the request, with the parameter values given with it,
+is checked instead as the inline form requires: one plain value per
+variable, or values by month of the request's year (no other periods), no
+axes inside the household, and no axis in a period other than the year.
+Then the country must allow household calculations, and the running
+catalog version must have every parameter the values set, as a policy or a
+dynamic parameter: ``/calculate``
+accepts the model's assumptions in a policy, and the inline form names no
+dynamic. Nothing is read from or written to the households and policies
+tables; the simulation service is sent the household, the values, the year
+and the options, and records the job with no household or policy ID.
 
 Reading a calculation reads its job from ``household_jobs``, which the
 simulation service inserts and its household function completes; it never
@@ -37,11 +50,17 @@ from policyengine_api.services.v2.household_calculations.transformations import 
     household_calculation_read,
     household_calculation_submitted,
 )
+from policyengine_api.services.v2.household_calculations.types import (
+    InlineHouseholdCalculationInput,
+)
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationNotFoundError,
     HouseholdCalculationStorageError,
+    require_axes_in_year,
     require_default_year,
     require_household_country,
+    require_inline_household_values,
+    require_inline_policy_parameters_present,
     stored_household_outcome,
 )
 from policyengine_api.services.v2.policies.validators import (
@@ -62,6 +81,7 @@ if TYPE_CHECKING:
         HouseholdCalculationInput,
         HouseholdCalculationRead,
         HouseholdCalculationSources,
+        HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
         HouseholdCalculationSubmitter,
     )
@@ -110,18 +130,51 @@ class V2HouseholdCalculationService:
         self._simulation_factory = simulation_factory
 
     def submit_calculation(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationSubmitted:
         """Send the calculation to the simulation service and return its new job.
 
-        Raise HouseholdCalculationCountryError, HouseholdNotFoundError,
-        PolicyNotFoundError, HouseholdCalculationYearError,
-        PolicyParametersMissingError, DynamicNotFoundError or
-        DynamicParametersMissingError, in that order, before anything is
-        sent; HouseholdCalculationStorageError when the database cannot be
-        read; and the simulation service's errors when it refuses the
-        calculation.
+        For a stored household, raise HouseholdCalculationCountryError,
+        HouseholdNotFoundError, PolicyNotFoundError,
+        HouseholdCalculationYearError, PolicyParametersMissingError,
+        DynamicNotFoundError or DynamicParametersMissingError, in that
+        order, before anything is sent. For a household given in the
+        request, raise HouseholdCalculationInputError,
+        HouseholdCalculationCountryError or
+        InlinePolicyParametersMissingError, in that order. Raise
+        HouseholdCalculationStorageError when the database cannot be read,
+        and the simulation service's errors when it refuses the calculation.
         """
+        if isinstance(calculation, InlineHouseholdCalculationInput):
+            return self._submit_inline_calculation(calculation)
+        return self._submit_stored_calculation(calculation)
+
+    def _submit_inline_calculation(
+        self, calculation: InlineHouseholdCalculationInput
+    ) -> HouseholdCalculationSubmitted:
+        """Check a household given in the request, then send it."""
+        require_inline_household_values(calculation.household, year=calculation.year)
+        require_axes_in_year(calculation.axes, year=calculation.year)
+        country_id = calculation.country_id
+        sources = self._sources
+        with _storage_failures():
+            require_household_country(sources.countries.list_countries(), country_id)
+            missing_parameters = (
+                sources.policies.parameters_missing_from_running_catalog(
+                    country_id=country_id,
+                    parameter_names=tuple(calculation.policy or ()),
+                )
+            )
+        require_inline_policy_parameters_present(missing_parameters)
+        accepted = self._simulation_factory().submit(calculation)
+        return household_calculation_submitted(
+            calculation, accepted, year=calculation.year
+        )
+
+    def _submit_stored_calculation(
+        self, calculation: HouseholdCalculationInput
+    ) -> HouseholdCalculationSubmitted:
+        """Check a stored household, policy and dynamic, then send their IDs."""
         # Imported here: ruff's banned-module-level-imports lists every v2
         # services module, so each loads only when a request uses it.
         from policyengine_api.services.v2.simulation_service.services import (

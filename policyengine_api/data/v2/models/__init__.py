@@ -72,6 +72,7 @@ from policyengine_api.data.v2.models.policy_mappings import (  # noqa: E402
 )
 from policyengine_api.data.v2.models.published_reports import (  # noqa: E402  # tables declared after the naming convention above
     PublishedReport,
+    PublishedReportImage,
     PublishedReportVersion,
 )
 from policyengine_api.data.v2.models.reports import (  # noqa: E402
@@ -175,6 +176,7 @@ __all__ = [
     "Poverty",
     "ProgramStatistics",
     "PublishedReport",
+    "PublishedReportImage",
     "PublishedReportVersion",
     "Region",
     "RegionType",

@@ -81,6 +81,7 @@ from policyengine_api_simulation_client.models import (
     EconomySimulationRequest,
     HouseholdCalculationRequest,
     HouseholdReportRequest,
+    InlineHouseholdCalculationRequest,
     ReportRerunRequest,
 )
 
@@ -153,9 +154,17 @@ def post_household_calculation(
 ) -> SimulationAnswer:
     """Send one household calculation (``POST /household-calculations``).
 
-    Raise what ``send_request_with_body`` raises.
+    A body naming a ``household`` given in the request, which the simulation
+    service also reads to tell the two apart, is built with the generated
+    ``InlineHouseholdCalculationRequest``, and one naming a stored household
+    with ``HouseholdCalculationRequest``. Raise what
+    ``send_request_with_body`` raises.
     """
-    request = HouseholdCalculationRequest.from_dict(body)
+    request = (
+        InlineHouseholdCalculationRequest.from_dict(body)
+        if "household" in body
+        else HouseholdCalculationRequest.from_dict(body)
+    )
     return send_request_with_body(
         http_client, household_calculation_request_arguments(body=request), body
     )

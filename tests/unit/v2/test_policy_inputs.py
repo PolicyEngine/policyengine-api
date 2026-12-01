@@ -15,9 +15,6 @@ from policyengine_api.services.v2.policies.types import (
     PolicyParameterValueInput,
     ResolvedPolicyCreationInput,
 )
-from policyengine_api.services.v2.policies.validators import (
-    MAXIMUM_POLICY_PARAMETER_VALUES,
-)
 
 
 def _value(**changes) -> dict[str, object]:
@@ -126,6 +123,19 @@ def test_duplicate_parameter_and_normalized_start_date_is_rejected() -> None:
         )
 
 
+def _distinct_values(value_count: int) -> list[dict[str, object]]:
+    """Return ``value_count`` values, none repeating a parameter and start date."""
+    repeated = _value()
+    return [
+        {
+            **repeated,
+            "parameter_id": uuid4(),
+            "start_date": datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=index),
+        }
+        for index in range(value_count)
+    ]
+
+
 def test_parameter_value_count_is_bounded_but_empty_policy_is_valid() -> None:
     assert (
         PolicyCreationInput.model_validate(
@@ -133,15 +143,14 @@ def test_parameter_value_count_is_bounded_but_empty_policy_is_valid() -> None:
         ).parameter_values
         == []
     )
+    # 5,000 values, chosen from the largest real v1 policies: policy 99494
+    # holds 2,638.
+    largest = PolicyCreationInput.model_validate(
+        _command(parameter_values=_distinct_values(5_000))
+    )
+    assert len(largest.parameter_values) == 5_000
 
-    repeated = _value()
-    parameter_values = [
-        {
-            **repeated,
-            "parameter_id": uuid4(),
-            "start_date": datetime(2026, 1, 1, tzinfo=UTC) + timedelta(days=index),
-        }
-        for index in range(MAXIMUM_POLICY_PARAMETER_VALUES + 1)
-    ]
     with pytest.raises(ValidationError):
-        PolicyCreationInput.model_validate(_command(parameter_values=parameter_values))
+        PolicyCreationInput.model_validate(
+            _command(parameter_values=_distinct_values(5_001))
+        )

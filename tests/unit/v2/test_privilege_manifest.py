@@ -133,6 +133,8 @@ RUN_DEFINITION_COLUMNS = {
         {
             "country",
             "household_id",
+            "household_situation",
+            "policy_parameter_values",
             "year",
             "policy_id",
             "dynamic_id",
@@ -328,7 +330,21 @@ def test_modal_workers_write_only_run_status_and_results() -> None:
         worker_columns = WORKER_RUN_STATE_COLUMNS | WORKER_RESULT_COLUMNS[table]
         expected[table] = READ | {update_columns(*worker_columns)}
     expected["budget_window_runs"] = READ | {update_columns(*WORKER_WINDOW_RUN_COLUMNS)}
+    # A simulation service deploy that changes versions deletes finished jobs
+    # of households sent in the request, as the Modal worker role.
+    expected["household_jobs"] |= {TablePrivilege.DELETE}
     assert declared == expected
+
+
+def test_only_the_modal_workers_delete_household_jobs() -> None:
+    """Only the role a deploy's deletion of sent households' jobs runs as may delete.
+
+    PostgreSQL grants DELETE on the whole table, so the simulation service's
+    statement, not the database, keeps it to jobs with no household ID.
+    """
+    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+        deletes_jobs = TablePrivilege.DELETE in privileges_by_table["household_jobs"]
+        assert deletes_jobs is (role == MODAL_WORKER_ROLE), role
 
 
 def test_column_privileges_name_their_tables_columns_alone() -> None:
@@ -616,3 +632,17 @@ def test_api_v1_publishes_saved_reports_and_never_rewrites_a_version() -> None:
         if role != RUNTIME_ROLE:
             assert tables["published_reports"] == NO_ACCESS, role
             assert tables["published_report_versions"] == NO_ACCESS, role
+
+
+def test_api_v1_stores_published_reports_card_images() -> None:
+    """API v1 adds, replaces and removes a published report's card image.
+
+    The image is deleted with its page through its foreign key, and also by
+    API v1 when the author removes it. No other role reads it.
+    """
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["published_report_images"] == READ_WRITE
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["published_report_images"] == NO_ACCESS, role

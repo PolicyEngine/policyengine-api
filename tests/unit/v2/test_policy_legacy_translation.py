@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -37,7 +38,6 @@ from policyengine_api.services.v2.policies.types import (
     LegacyPolicyTranslationReason,
 )
 from policyengine_api.services.v2.policies.validators import (
-    MAXIMUM_POLICY_PARAMETER_VALUES,
     LegacyPolicyTranslationError,
     parameters_missing_from_model,
 )
@@ -299,18 +299,51 @@ def test_untranslatable_policy_fails_with_a_fixed_reason(
         assert failure.value.reason is reason
 
 
+def _daily_periods(period_count: int) -> dict[str, int]:
+    """Return ``period_count`` one-day periods from 2026-01-01, each its own value."""
+    first_day = date(2026, 1, 1)
+    return {
+        f"{first_day + timedelta(days=offset)}.{first_day + timedelta(days=offset)}": (
+            offset
+        )
+        for offset in range(period_count)
+    }
+
+
+@pytest.mark.parametrize(
+    "periods_per_parameter",
+    [
+        # Policy 99494, the largest US or UK v1 policy, holds 2,638 values.
+        pytest.param(1_319, id="as-large-as-policy-99494"),
+        pytest.param(2_500, id="as-large-as-v2-accepts"),
+    ],
+)
+def test_policy_with_up_to_5000_values_translates(periods_per_parameter: int) -> None:
+    policy_json = {
+        "gov.example.rate": _daily_periods(periods_per_parameter),
+        "gov.example.amount": _daily_periods(periods_per_parameter),
+    }
+    with _session_and_catalog() as (session, _model, _version, first, second):
+        translated = _translate(session, _snapshot(policy_json=policy_json))
+        values_by_parameter = Counter(
+            value.parameter_id for value in translated.parameter_values
+        )
+        assert values_by_parameter == {
+            first.id: periods_per_parameter,
+            second.id: periods_per_parameter,
+        }
+
+
 def test_policy_with_more_values_than_v2_accepts_fails_as_too_many_values() -> None:
-    # One more dated value than a v2 policy may hold, with no repeated dates.
-    too_many_periods = {
-        f"{2026 + offset}-01-01.{2026 + offset}-12-31": offset
-        for offset in range(MAXIMUM_POLICY_PARAMETER_VALUES + 1)
+    # 5,001 dated values, one more than a v2 policy may hold, with no
+    # repeated dates.
+    policy_json = {
+        "gov.example.rate": _daily_periods(2_501),
+        "gov.example.amount": _daily_periods(2_500),
     }
     with _session_and_catalog() as (session, _model, _version, _first, _second):
         with pytest.raises(LegacyPolicyTranslationError) as failure:
-            _translate(
-                session,
-                _snapshot(policy_json={"gov.example.rate": too_many_periods}),
-            )
+            _translate(session, _snapshot(policy_json=policy_json))
         assert failure.value.reason is LegacyPolicyTranslationReason.TOO_MANY_VALUES
 
 

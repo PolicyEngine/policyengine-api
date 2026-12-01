@@ -4,6 +4,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from http import HTTPStatus
+from typing import Annotated
 from urllib.parse import urlparse
 
 import httpx
@@ -87,13 +88,38 @@ class SimulationRunSegments(BaseModel):
     total: int = Field(ge=1)
 
 
+# Figures from a job's progress plan measured on production runs. The gateway
+# sends them together, so they are read and relayed together.
+MEASURED_PLAN_FIELD_NAMES = (
+    "expected_duration_seconds",
+    "expected_duration_p90_seconds",
+    "stage_expected_seconds",
+    "estimate_sample_count",
+)
+# Times the gateway measures when it answers; each is read on its own.
+ELAPSED_TIME_FIELD_NAMES = ("elapsed_seconds", "stage_elapsed_seconds")
+
+
+# A duration: a finite number of seconds, at least 0. The route writes the
+# body with ``json.dumps``, which would write an infinite value as
+# ``Infinity``, and browsers can't read that.
+DurationSeconds = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+
+
 class SimulationRunProgress(BaseModel):
-    """Stage fields of a running Simulation Entrypoint job.
+    """Stage fields, expected and elapsed times of a running Simulation Entrypoint job.
 
     The entrypoint adds these optional fields to ``GET /jobs/{job_id}`` for
-    jobs on workers that report stages (policyengine-sim-api#781). The API
-    relays them while an economy run is computing. ``stage`` stays a string:
-    later entrypoint versions may add stages, and clients must accept them.
+    jobs on workers that report stages: the stage fields since
+    policyengine-sim-api#781, the expected and elapsed times since the gateway
+    stores a progress plan per job. The API relays them while an economy run
+    is computing. ``stage`` stays a string: later entrypoint versions may add
+    stages, and clients must accept them.
+
+    The elapsed times (``ELAPSED_TIME_FIELD_NAMES``) come on every running
+    poll with stage reporting. The expected durations and their sample count
+    (``MEASURED_PLAN_FIELD_NAMES``) come only when the job's progress plan was
+    measured from production runs.
     """
 
     model_config = ConfigDict(extra="ignore", frozen=True)
@@ -105,14 +131,47 @@ class SimulationRunProgress(BaseModel):
     started_at: AwareDatetime | None = None
     stage_started_at: AwareDatetime | None = None
     segments: SimulationRunSegments | None = None
+    expected_duration_seconds: DurationSeconds | None = None
+    expected_duration_p90_seconds: DurationSeconds | None = None
+    stage_expected_seconds: DurationSeconds | None = None
+    estimate_sample_count: int | None = Field(default=None, ge=1)
+    elapsed_seconds: DurationSeconds | None = None
+    stage_elapsed_seconds: DurationSeconds | None = None
 
     @classmethod
     def from_status(cls, data: dict) -> "SimulationRunProgress | None":
-        """Read the stage fields; never fail a poll because of them."""
-        try:
-            run_progress = cls.model_validate(data)
-        except ValidationError:
-            return None
+        """Read the stage fields, expected and elapsed times; never fail a poll.
+
+        The fields are read in separate groups, and an invalid field leaves
+        out only its own group:
+
+        - the stage fields, together, as before: every field not named below;
+        - the measured plan's fields (``MEASURED_PLAN_FIELD_NAMES``), together;
+        - each elapsed time (``ELAPSED_TIME_FIELD_NAMES``) on its own.
+        """
+        read_apart_from_stages = (*MEASURED_PLAN_FIELD_NAMES, *ELAPSED_TIME_FIELD_NAMES)
+        stage_field_names = tuple(
+            field_name
+            for field_name in data
+            if field_name not in read_apart_from_stages
+        )
+        field_groups = (
+            stage_field_names,
+            MEASURED_PLAN_FIELD_NAMES,
+            *((field_name,) for field_name in ELAPSED_TIME_FIELD_NAMES),
+        )
+        valid_fields: dict[str, object] = {}
+        for field_names in field_groups:
+            try:
+                group = cls.model_validate(
+                    {name: data[name] for name in field_names if name in data}
+                )
+            except ValidationError:
+                continue
+            valid_fields.update(
+                {name: getattr(group, name) for name in group.model_fields_set}
+            )
+        run_progress = cls().model_copy(update=valid_fields)
         return run_progress if run_progress.to_dict() else None
 
     def to_dict(self) -> dict:

@@ -188,6 +188,16 @@ class ReportItem(ReportSummaryItem):
     is ``succeeded``, and null otherwise. ``cliffs`` says how far their cliff
     calculations have got, whatever the run's status, and is null for a
     report with no run.
+
+    A read with ``year`` answers one year of a budget window as this item:
+    ``id`` and the definition are the window's, with that ``year``, and
+    ``run`` is that year's report run of the budget-window run read (the one
+    ``run_id`` names, else the one a read without ``year`` reads), so
+    ``run.id`` is never a budget-window run's ID. ``cliffs`` are that year's
+    simulation runs': a budget window never starts cliff calculations, so
+    each side is ``not_calculated`` unless a single-year report sharing those
+    simulation runs started them. ``status`` is ``not_run`` only when the
+    window has no run.
     """
 
     result: EconomyResult | None
@@ -509,16 +519,21 @@ READ_RESPONSES: dict[int | str, dict[str, Any]] = {
         "read as users see them."
     ),
     404: error_response(
-        "No report has this ID in this country, or run_id is not one of the "
+        "No report has this ID in this country, run_id is not one of the "
         "report's runs (a budget window's budget-window runs; any other "
-        "report's own report runs)."
+        "report's own report runs), or year is not a year of the report's "
+        "budget window."
     ),
-    422: error_response("The request does not match the schema."),
+    422: error_response(
+        "The request does not match the schema, or it names a year of a report "
+        "that isn't a budget window."
+    ),
     500: error_response(
         "The run read succeeded but its stored result cannot be read (for a "
         "household report, a simulation run's calculated household; for a "
-        "budget window, a year has no succeeded run or no budget figures), or "
-        "the operation could not be completed."
+        "budget window, a year has no succeeded run or no budget figures); for "
+        "a read of one year of a budget window, the window run read has no run "
+        "for that year; or the operation could not be completed."
     ),
 }
 CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {

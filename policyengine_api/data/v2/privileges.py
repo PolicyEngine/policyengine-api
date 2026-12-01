@@ -44,7 +44,10 @@ Roles and what decides their privileges:
   write a budget-window run's status, error and times: each year's
   coordinator starts the window's next unstarted year when its own year
   finishes, the last year to finish marks the window succeeded, and a failed
-  year fails it.
+  year fails it. They may also delete household jobs: a simulation API deploy
+  that changes versions deletes the finished jobs of households sent in the
+  request. The database lets them delete any household job, so the deletion's
+  statement keeps it to those.
 
 Both simulation API roles update only the columns ``update_columns`` names, so
 the database refuses any change to what a run is (its simulation or report,
@@ -223,14 +226,24 @@ _WINDOW_FAILURE_COLUMNS: Final = (
 
 
 def _run_table(
-    *result_columns: str, catalog_writer: frozenset[DeclaredPrivilege] = NO_ACCESS
+    *result_columns: str,
+    catalog_writer: frozenset[DeclaredPrivilege] = NO_ACCESS,
+    worker_deletes: bool = False,
 ) -> TableAccess:
-    """Access to a run table whose Modal worker writes the named result columns."""
+    """Access to a run table whose Modal worker writes the named result columns.
+
+    With ``worker_deletes``, the Modal worker may also delete the table's rows.
+    """
+    worker_deletion: frozenset[DeclaredPrivilege] = (
+        frozenset({TablePrivilege.DELETE}) if worker_deletes else NO_ACCESS
+    )
     return _access(
         runtime=READ,
         catalog_writer=catalog_writer,
         simulation_service=READ_INSERT | {update_columns(*_CALL_START_COLUMNS)},
-        modal_worker=READ | {update_columns(*_RUN_STATE_COLUMNS, *result_columns)},
+        modal_worker=READ
+        | worker_deletion
+        | {update_columns(*_RUN_STATE_COLUMNS, *result_columns)},
     )
 
 
@@ -258,7 +271,11 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
         simulation_service=READ_INSERT | {update_columns(*_WINDOW_FAILURE_COLUMNS)},
         modal_worker=READ | {update_columns(*_WINDOW_RUN_STATE_COLUMNS)},
     ),
-    "household_jobs": _run_table("result"),
+    # A simulation service deploy that changes versions deletes the finished
+    # jobs of households sent in the request, as the Modal worker. PostgreSQL
+    # grants DELETE on the whole table, so the deletion's statement, not the
+    # database, keeps it to jobs with no household ID.
+    "household_jobs": _run_table("result", worker_deletes=True),
     "report_runs": _run_table(
         "spm_provenance",
         "data_version",
@@ -369,6 +386,9 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # newer run, never changed, and deleted when the page is withdrawn.
     "published_reports": _access(runtime=READ_WRITE),
     "published_report_versions": _access(runtime=READ_INSERT_DELETE),
+    # Each published report's card image, which API v1 adds, replaces and
+    # removes as the author uploads it, and which goes with its page.
+    "published_report_images": _access(runtime=READ_WRITE),
     "users": _access(runtime=READ_WRITE),
     # Each change of a signed-in user's type, recorded by the admin routes,
     # invitations and the type script. Afterwards only the time the user

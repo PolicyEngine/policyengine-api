@@ -235,6 +235,46 @@ def test_policy_with_a_country_package_the_api_does_not_run_is_copied(
     assert len(recorded_writes.created_policies) == 1
 
 
+def test_a_policy_as_large_as_policy_99494_is_copied(
+    catalog_session: Session,
+    recorded_writes: RecordedCopyWrites,
+) -> None:
+    # v1 policy 99494, saved by a real user on 2026-11-24, holds 2,638 dated
+    # values in 42 parameters; 34 parameters here hold 63 yearly values and
+    # 8 hold 62.
+    parameter_names = [f"gov.example.parameter_{index:02d}" for index in range(42)]
+    _add_running_catalog(
+        catalog_session, country_id="us", parameter_names=parameter_names
+    )
+    policy_json: dict[str, object] = {
+        name: {
+            f"{year}-01-01.{year}-12-31": year * 10 + position
+            for year in range(2026, 2026 + (63 if position < 34 else 62))
+        }
+        for position, name in enumerate(parameter_names)
+    }
+    snapshot = _snapshot(
+        country_id="us",
+        legacy_policy_id=99494,
+        api_version="2.2.2",
+        policy_json=policy_json,
+    )
+
+    result = _copy(catalog_session, snapshot)
+
+    assert result == LegacyPolicyPersistenceResult(
+        policy_id=COPIED_POLICY_ID,
+        policy_created=True,
+        mapping_created=True,
+    )
+    [copied_policy] = recorded_writes.created_policies
+    assert len(copied_policy.parameter_values) == 2_638
+    assert recorded_writes.created_dynamics == []
+    assert [
+        mapping["legacy_policy_id"] for mapping in recorded_writes.created_mappings
+    ] == [99494]
+
+
 def _add_earlier_copy(
     session: Session, snapshot: LegacyPolicySnapshot, *, source_policy_hash: str
 ) -> None:

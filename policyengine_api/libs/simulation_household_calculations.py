@@ -13,7 +13,13 @@ The request names the country, the stored household and the stored policy
 the axes and the SPM settings only when the caller gave them: the
 simulation service's release before it took a dynamic refuses any request
 naming the field, so a calculation without one is accepted by either
-release. The simulation service's answers are read as follows.
+release. A household given in the request is sent instead as the
+simulation service's inline request: the country, the household as given,
+the year, the parameter values only when the caller gave some (none
+calculates current law), ``add_missing_variables``, and the axes and the
+SPM settings only when the caller gave them. The simulation service tells
+the two apart by which of ``household_id`` and ``household`` the body
+names. The simulation service's answers are read as follows.
 
 The job was created:
 
@@ -90,9 +96,10 @@ token that couldn't be fetched.
 The request goes through the simulation service's generated client:
 ``post_household_calculation``
 (``policyengine_api.libs.simulation_service_operations``) builds it with the
-generated ``submit_household_calculation`` operation and
-``HouseholdCalculationRequest`` model, sends it, and returns the status and
-body, which the rest of this module reads.
+generated ``submit_household_calculation`` operation and the
+``HouseholdCalculationRequest`` or ``InlineHouseholdCalculationRequest``
+model, sends it, and returns the status and body, which the rest of this
+module reads.
 """
 
 from __future__ import annotations
@@ -128,6 +135,7 @@ from policyengine_api.request_context import start_observability_id
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationAccepted,
     HouseholdJobStatusName,
+    InlineHouseholdCalculationInput,
 )
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceAnswerUnreadableError,
@@ -142,7 +150,8 @@ if TYPE_CHECKING:
     import httpx
 
     from policyengine_api.services.v2.household_calculations.types import (
-        HouseholdCalculationInput,
+        HouseholdCalculationAxis,
+        HouseholdCalculationSubmission,
     )
 
 # The route's path, which tests check requests against. The generated
@@ -196,30 +205,43 @@ class _AcceptedJob(AnswerModel):
     status: HouseholdJobStatusName
 
 
+def _axes_body(
+    axes: list[list[HouseholdCalculationAxis]],
+) -> list[list[dict[str, Any]]]:
+    """Return the axes as sent: each axis keeps only the fields the caller gave."""
+    return [
+        [axis.model_dump(mode="json", exclude_unset=True) for axis in group]
+        for group in axes
+    ]
+
+
 def household_calculation_request(
-    calculation: HouseholdCalculationInput,
+    calculation: HouseholdCalculationSubmission,
 ) -> dict[str, Any]:
     """Return the simulation service's request body for the calculation.
 
-    ``dynamic_id``, ``axes`` and ``spm`` are sent only when the caller gave
-    them; each axis and the SPM settings keep only the fields the caller
-    gave.
+    For a stored household, ``dynamic_id``, ``axes`` and ``spm`` are sent
+    only when the caller gave them. A household given in the request is sent
+    as given, with its year, and ``policy``, ``axes`` and ``spm`` only when
+    the caller gave them. Each axis and the SPM settings keep only the
+    fields the caller gave.
     """
-    body: dict[str, Any] = {
-        "country": calculation.country_id,
-        "household_id": str(calculation.household_id),
-        "policy_id": (
+    body: dict[str, Any] = {"country": calculation.country_id}
+    if isinstance(calculation, InlineHouseholdCalculationInput):
+        body["household"] = calculation.household
+        body["year"] = calculation.year
+        if calculation.policy is not None:
+            body["policy"] = calculation.policy
+    else:
+        body["household_id"] = str(calculation.household_id)
+        body["policy_id"] = (
             None if calculation.policy_id is None else str(calculation.policy_id)
-        ),
-    }
-    if calculation.dynamic_id is not None:
-        body["dynamic_id"] = str(calculation.dynamic_id)
+        )
+        if calculation.dynamic_id is not None:
+            body["dynamic_id"] = str(calculation.dynamic_id)
     body["add_missing_variables"] = calculation.add_missing_variables
     if calculation.axes is not None:
-        body["axes"] = [
-            [axis.model_dump(mode="json", exclude_unset=True) for axis in group]
-            for group in calculation.axes
-        ]
+        body["axes"] = _axes_body(calculation.axes)
     if calculation.spm is not None:
         body["spm"] = calculation.spm.model_dump(mode="json")
     return body
@@ -331,7 +353,7 @@ class SimulationHouseholdCalculationClient:
         return cls(simulation_service_http_client(transport=transport))
 
     def submit(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationAccepted:
         """Submit the calculation and return the job the service created.
 

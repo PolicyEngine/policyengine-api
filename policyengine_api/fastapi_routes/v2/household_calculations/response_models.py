@@ -32,15 +32,17 @@ class HouseholdCalculationSubmittedItem(StrictHouseholdCalculationAPIModel):
     """A calculation the simulation service accepted.
 
     Poll ``GET /v2/household-calculations/{calculation_id}`` until ``status``
-    is ``succeeded`` or ``failed``. ``dynamic_id`` is the dynamic whose model
-    assumptions apply, null for none. ``year`` is the household's default
-    year, which is calculated.
+    is ``succeeded`` or ``failed``. ``household_id`` and ``policy_id`` are
+    null for a household and parameter values given in the request, which
+    are not stored. ``dynamic_id`` is the dynamic whose model assumptions
+    apply, null for none. ``year`` is the year calculated: a stored
+    household's default year, or the year given with the household.
     """
 
     calculation_id: UUID
     status: CalculationStatus
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -56,8 +58,9 @@ class HouseholdCalculationSubmittedItem(StrictHouseholdCalculationAPIModel):
 class HouseholdCalculationOutputItem(StrictHouseholdCalculationAPIModel):
     """A succeeded calculation's household.
 
-    ``household`` is the stored household in the situation shape (people and
-    groups keyed by their record IDs) with each calculated value filled in by
+    ``household`` is the household, stored or sent in the request, in the
+    situation shape (people and groups keyed by their record IDs or the names
+    the caller gave them) with each calculated value filled in by
     period. ``warnings`` lists inputs the country model ignored. In the US,
     ``spm_config`` is the SPM selection the calculation applied and
     ``spm_provenance`` its receipt; both are null elsewhere.
@@ -92,15 +95,18 @@ class HouseholdCalculationItem(StrictHouseholdCalculationAPIModel):
     """A household calculation and its outcome.
 
     ``status`` moves from ``pending`` through ``running`` to ``succeeded``,
-    with ``result``, or ``failed``, with ``error``. ``dynamic_id`` is the
-    dynamic whose model assumptions apply, null for none or once the dynamic
-    is deleted. ``catalog_version_id``, ``country_package_version`` and
+    with ``result``, or ``failed``, with ``error``. ``household_id`` is null
+    for a calculation of a household sent in the request rather than stored.
+    ``policy_id`` is null for current law, for parameter values sent with such
+    a household, and once the policy is deleted. ``dynamic_id`` is the dynamic
+    whose model assumptions apply, null for none or once the dynamic is
+    deleted. ``catalog_version_id``, ``country_package_version`` and
     ``policyengine_version`` are those the calculation runs with.
     """
 
     calculation_id: UUID
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -205,10 +211,15 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2MissingParametersErrorResponse | V2ErrorResponse,
         "description": (
             "The request does not match the schema; the country does not offer "
-            "household calculations; the household has no default year; the "
-            "policy or the dynamic sets parameters the running catalog version "
-            "does not have (code missing_parameters, which names them; the "
-            "policy is checked first); or the simulation service refuses the "
+            "household calculations; the household has no default year; a "
+            "household given in the request gives a variable neither one plain "
+            "value nor one plain value for each month of its year, holds axes, "
+            "or has an axis in a period other than its year, which the message "
+            "names; the policy or the "
+            "dynamic sets parameters the "
+            "running catalog version does not have (code missing_parameters, "
+            "which names them; the policy is checked first); or the simulation "
+            "service refuses the "
             "caller's data, with its reason in the message: its 422, such as a "
             "parameter both the policy and the dynamic set, or its 400 for a "
             "dynamic it does not find, with its code."

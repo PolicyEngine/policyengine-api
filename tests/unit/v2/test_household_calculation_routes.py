@@ -253,6 +253,62 @@ def test_a_malformed_request_is_refused_before_anything_is_read(
     assert service.submissions == []
 
 
+INLINE_HOUSEHOLD = {
+    "people": {"you": {"age": 40}},
+    "households": {"your household": {"members": ["you"]}},
+}
+
+
+def _inline_body(**changes: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "country_id": "us",
+        "year": 2026,
+        "household": INLINE_HOUSEHOLD,
+    }
+    body.update(changes)
+    return body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(
+            _inline_body(household_id=str(HOUSEHOLD_ID)), id="stored-and-inline"
+        ),
+        pytest.param({"country_id": "us", "household": INLINE_HOUSEHOLD}, id="no-year"),
+        pytest.param(_inline_body(year=1899), id="year-before-1900"),
+        pytest.param(_inline_body(year=2201), id="year-after-2200"),
+        pytest.param(_inline_body(policy_id=str(POLICY_ID)), id="stored-policy"),
+        pytest.param(_inline_body(dynamic_id=str(DYNAMIC_ID)), id="dynamic"),
+        pytest.param(_inline_body(household=["you"]), id="household-not-object"),
+        pytest.param(
+            _inline_body(policy={REFORMED_PARAMETER: 3000}), id="policy-not-by-period"
+        ),
+        pytest.param(_inline_body(spm=None), id="null-spm"),
+        pytest.param(_inline_body(unknown=1), id="unknown-field"),
+        pytest.param(
+            _inline_body(
+                axes=[
+                    [
+                        {"name": "a", "count": 2, "min": 0, "max": 1},
+                        {"name": "b", "count": 3, "min": 0, "max": 1},
+                    ]
+                ]
+            ),
+            id="uneven-axes",
+        ),
+    ],
+)
+def test_a_malformed_inline_request_is_refused_before_anything_is_read(
+    client, service, body
+) -> None:
+    response = client.post(CALCULATIONS, json=body)
+
+    assert response.status_code == 422
+    assert response.json() == {"status": "error", "message": "Invalid API v2 request"}
+    assert service.submissions == []
+
+
 @pytest.mark.parametrize(
     ("error", "status_code", "message"),
     [
@@ -415,6 +471,19 @@ def test_a_calculation_naming_a_dynamic_reads_it_back(client, service) -> None:
     assert (item["policy_id"], item["dynamic_id"]) == (None, str(DYNAMIC_ID))
 
 
+def test_a_calculation_of_a_household_that_is_not_stored_reads_back_no_ids(
+    client, service
+) -> None:
+    """A job holding the situation it was given names no stored household or policy."""
+    service.read_answer = _read(household_id=None, policy_id=None)
+
+    response = client.get(f"{CALCULATIONS}/{JOB_ID}")
+
+    assert response.status_code == 200
+    item = response.json()["result"]["item"]
+    assert (item["household_id"], item["policy_id"]) == (None, None)
+
+
 def test_a_failed_calculation_reads_back_its_error(client, service) -> None:
     service.read_answer = _read(
         status="failed",
@@ -530,3 +599,29 @@ def test_openapi_documents_the_dynamic_a_calculation_names(client) -> None:
             "in its country, or the calculation does not exist."
         )
     assert "dynamic" in submit["responses"]["422"]["description"]
+
+
+def test_openapi_documents_the_stored_and_the_inline_request(client) -> None:
+    schema = client.get("/v2/openapi.json").json()
+    components = schema["components"]["schemas"]
+
+    request_body = schema["paths"][CALCULATIONS]["post"]["requestBody"]
+    request_schema = request_body["content"]["application/json"]["schema"]
+    forms = {option["$ref"].rsplit("/", 1)[-1] for option in request_schema["oneOf"]}
+    assert forms == {"HouseholdCalculationRequest", "InlineHouseholdCalculationRequest"}
+    inline = components["InlineHouseholdCalculationRequest"]
+    assert set(inline["properties"]) == {
+        "country_id",
+        "year",
+        "household",
+        "policy",
+        "axes",
+        "add_missing_variables",
+        "spm",
+    }
+    assert set(inline["required"]) == {"country_id", "year", "household"}
+    # An inline calculation is answered with no household ID.
+    submitted_household_id = components["HouseholdCalculationSubmittedItem"][
+        "properties"
+    ]["household_id"]
+    assert {"type": "null"} in submitted_household_id["anyOf"]
