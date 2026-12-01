@@ -324,7 +324,9 @@ class StoredReportRows:
     run, each is the report's default: its newest succeeded run that wasn't
     forced (for a window, not recalculated), else its newest such run of any
     status, or None; the service may put the requesting user's newest
-    recorded run, or a run the caller names, in its place.
+    recorded run, or a run the caller names, in its place. A read of one
+    year of a window puts that year's report run in ``run``, beside the
+    window run and its years.
     ``saved_report_name`` and ``saved_report_description`` are the requesting
     user's saved report's, the report's label and description, or None.
     """

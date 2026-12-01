@@ -35,6 +35,7 @@ from policyengine_api_simulation_client.models import (
     EconomySimulationRequest,
     HouseholdCalculationRequest,
     HouseholdReportRequest,
+    InlineHouseholdCalculationRequest,
     ReportRerunRequest,
 )
 
@@ -62,6 +63,7 @@ from policyengine_api.libs.simulation_service_operations import (
 from policyengine_api.request_context import _asgi_observability_id
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationAccepted,
+    InlineHouseholdCalculationInput,
 )
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceAnswerUnreadableError,
@@ -123,6 +125,7 @@ ENVIRONMENT_VARIABLES = (
 # The generated models of the request bodies API v1 sends.
 GENERATED_REQUEST_MODELS = (
     HouseholdCalculationRequest,
+    InlineHouseholdCalculationRequest,
     EconomySimulationRequest,
     EconomyReportRequest,
     BudgetWindowReportRequest,
@@ -382,6 +385,93 @@ def test_household_calculation_answers_the_generated_parser_refuses_are_read(
     assert [serialization.model_name for serialization in serializations] == [
         "HouseholdCalculationRequest"
     ]
+
+
+def inline_calculation_input(**changes: object) -> InlineHouseholdCalculationInput:
+    """Return a calculation of a household given in the request, for 2026."""
+    fields: dict[str, object] = {
+        "country_id": "us",
+        "year": 2026,
+        "household": {
+            "people": {"you": {"age": 40, "employment_income": 30_000.5}},
+            "households": {
+                "your household": {
+                    "members": ["you"],
+                    "household_net_income": None,
+                }
+            },
+        },
+    }
+    fields.update(changes)
+    return InlineHouseholdCalculationInput.model_validate(fields)
+
+
+INLINE_CALCULATION_CHANGES = {
+    "current law": {},
+    "every option": {
+        "policy": {
+            "gov.irs.credits.ctc.amount.base[0].amount": {
+                "2026-01-01.2100-12-31": 3_000,
+                "2027-01-01": 3_500.5,
+            },
+            "gov.simulation.labor_supply_responses.elasticities.income": {
+                "2026-01-01.2100-12-31": -0.05,
+            },
+        },
+        "add_missing_variables": True,
+        "axes": [
+            [{"name": "employment_income", "count": 3, "min": 0, "max": 90_000.5}],
+            [{"name": "age", "count": 2, "min": 20, "max": 60, "index": 0}],
+        ],
+        "spm": EVERY_SPM_OPTION,
+    },
+    "options named as null": {
+        "policy": None,
+        "axes": [
+            [
+                {
+                    "name": "employment_income",
+                    "count": 2,
+                    "min": 0,
+                    "max": 1,
+                    "period": None,
+                    "index": None,
+                }
+            ]
+        ],
+        "spm": NULL_SPM_OPTIONS,
+    },
+}
+
+
+@pytest.mark.parametrize("case", list(INLINE_CALCULATION_CHANGES))
+def test_an_inline_household_calculation_is_sent_by_the_generated_operation(
+    case: str,
+) -> None:
+    calculation = inline_calculation_input(**INLINE_CALCULATION_CHANGES[case])
+    hand_built_body = household_calculation_request(calculation)
+    expected = generated_request(
+        submit_household_calculation._get_kwargs(
+            body=InlineHouseholdCalculationRequest.from_dict(hand_built_body)
+        )
+    )
+    service = ScriptedService(202, HOUSEHOLD_JOB_ACCEPTED)
+
+    with recorded_serializations() as serializations:
+        accepted = service.household_client().submit(calculation)
+
+    assert accepted == HouseholdCalculationAccepted(
+        calculation_id=JOB_ID, status="pending"
+    )
+    assert_sent_through_generated_operation(
+        service.sent_request(),
+        serializations,
+        expected=expected,
+        model_name="InlineHouseholdCalculationRequest",
+        hand_built_body=hand_built_body,
+    )
+    assert "household_id" not in hand_built_body
+    assert hand_built_body["year"] == 2026
 
 
 SIMULATION_CHANGES = {

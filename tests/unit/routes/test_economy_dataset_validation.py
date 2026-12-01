@@ -5,6 +5,9 @@ from flask import Flask
 
 from policyengine_api.libs.simulation_entrypoint import SimulationRunProgress
 from policyengine_api.routes.economy_routes import economy_bp
+from tests.fixtures.libs.simulation_entrypoint import (
+    MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+)
 
 
 def _mock_economic_result():
@@ -169,11 +172,48 @@ def test_economy_route_relays_submission_time_for_workers_without_stages(
 
 
 @patch("policyengine_api.routes.economy_routes.economy_service.get_economic_impact")
+def test_economy_route_relays_expected_and_elapsed_times_while_computing(
+    mock_get_economic_impact,
+):
+    mock_result = Mock()
+    mock_result.to_dict.return_value = {
+        "status": "computing",
+        "data": None,
+        "message": None,
+    }
+    mock_result.run_progress = SimulationRunProgress.model_validate(
+        {
+            "stage": "simulating",
+            "progress": 41,
+            "progress_max": 88,
+            **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+        }
+    )
+    mock_get_economic_impact.return_value = mock_result
+    client = _client_with_economy_blueprint()
+
+    response = client.get("/us/economy/123/over/456?region=us&time_period=2026")
+
+    assert response.status_code == 200
+    assert json.loads(response.data) == {
+        "status": "computing",
+        "message": None,
+        "result": None,
+        "stage": "simulating",
+        "progress": 41,
+        "progress_max": 88,
+        **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+    }
+
+
+@patch("policyengine_api.routes.economy_routes.economy_service.get_economic_impact")
 def test_economy_route_never_adds_stage_fields_to_completed_results(
     mock_get_economic_impact,
 ):
     mock_result = _mock_economic_result()
-    mock_result.run_progress = SimulationRunProgress(stage="outputs", progress=97)
+    mock_result.run_progress = SimulationRunProgress.model_validate(
+        {"stage": "outputs", "progress": 97, **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS}
+    )
     mock_get_economic_impact.return_value = mock_result
     client = _client_with_economy_blueprint()
 

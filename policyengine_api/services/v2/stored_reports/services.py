@@ -23,7 +23,9 @@ budget-window report's run is a budget-window run, read with its years;
 once that run has succeeded, its result is the budget-window format,
 rebuilt from each year's budget rows. Reading a
 window's definition and runs never reads those rows, so only a read of a
-succeeded window can find them unreadable. A household report's result is
+succeeded window can find them unreadable. One year of a window is read as
+an economy report: that year's report run of the window run read, with its
+full economy result once it has succeeded. A household report's result is
 instead each of its simulation runs' calculated household
 (``simulation_runs.household_result``), read once its report run has
 succeeded, and each side's failure once it has failed. Lists name at most 25
@@ -129,10 +131,12 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
     RerunReportUnreadableError,
     require_admin_to_force,
+    require_budget_window_year,
     require_cliffs_available,
     require_reform_run,
     require_report,
     require_report_run,
+    require_window_year_run,
 )
 
 if TYPE_CHECKING:
@@ -220,6 +224,31 @@ def _with_run(
         run_id=run_id,
     )
     return replace(stored, run=run)
+
+
+def _as_seen_with_run(
+    session: Session,
+    stored: StoredReportRows,
+    *,
+    run_id: UUID | None,
+    requester: AccountPrincipal | None,
+    recorded_user_id: UUID | None = None,
+) -> StoredReportRows:
+    """Return the report as the requester sees it, with the run a read answers.
+
+    That run is ``run_id`` (see ``_with_run``); without it, the requester's
+    newest recorded run, else the report's default run.
+    """
+    (stored,) = requesters_view(
+        session,
+        [stored],
+        requester=requester,
+        recorded_user_id=recorded_user_id,
+        with_requested_runs=run_id is None,
+    )
+    if run_id is None:
+        return stored
+    return _with_run(session, stored, run_id)
 
 
 @dataclass(frozen=True)
@@ -362,22 +391,57 @@ class V2StoredReportService:
         in place, the browser's principal names a signed-in user.
         """
         with _storage_failures(), self._database_session.read() as session:
-            stored = _stored_report(session, country_id=country_id, report_id=report_id)
-            (stored,) = requesters_view(
+            stored = _as_seen_with_run(
                 session,
-                [stored],
+                _stored_report(session, country_id=country_id, report_id=report_id),
+                run_id=run_id,
                 requester=requester,
                 recorded_user_id=recorded_user_id,
-                with_requested_runs=run_id is None,
             )
-            if run_id is not None:
-                stored = _with_run(session, stored, run_id)
             kind = report_kind(stored.report)
             if kind == "budget_window":
                 return self._budget_window(session, stored)
             if kind == "household":
                 return self._household_report(session, stored)
             return self._economy_report(session, stored)
+
+    def get_budget_window_year(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        year: int,
+        run_id: UUID | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> ReportRead:
+        """Return one year of the country's budget window, read as an economy report.
+
+        The window run is ``run_id``, else the one ``get_report`` reads
+        without a run; that run's report run for ``year`` is read as an
+        economy report's run, with its cliffs and, once it has succeeded, its
+        full economy result. The definition is the window's, with ``year`` as
+        its year; a window with no run answers ``not_run``. Raise
+        StoredReportNotFoundError when the country has no such report,
+        NotABudgetWindowError when it is not a budget window,
+        BudgetWindowYearNotFoundError when ``year`` is outside its window,
+        ReportRunNotFoundError when it has no budget-window run ``run_id``,
+        BudgetWindowResultUnreadableError when the window run read has no
+        report run for ``year``, and otherwise what ``get_report`` raises for
+        an economy report.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            stored = _stored_report(session, country_id=country_id, report_id=report_id)
+            require_budget_window_year(
+                stored.report, kind=report_kind(stored.report), year=year
+            )
+            stored = _as_seen_with_run(
+                session, stored, run_id=run_id, requester=requester
+            )
+            year_run = require_window_year_run(
+                stored.budget_window_run, stored.budget_window_years, year=year
+            )
+            read = self._economy_report(session, replace(stored, run=year_run))
+        return replace(read, year=year)
 
     def _economy_report(self, session: Session, stored: StoredReportRows) -> ReportRead:
         """Return an economy report with its run's cliffs, and its result if succeeded.

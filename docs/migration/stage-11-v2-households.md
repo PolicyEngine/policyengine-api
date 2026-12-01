@@ -323,6 +323,43 @@ answer is 202 with the new job's `calculation_id` and `status`; each
 submission creates a new job. The simulation service's 422 reasons reach the
 caller as 422.
 
+### A household given in the request
+
+Instead of naming a stored household, the body may give one: `country_id`,
+`year` (1900 to 2200), `household`, an optional `policy`, and the same
+`axes`, `add_missing_variables` and `spm` options. A body naming both
+`household_id` and `household` is refused with 422, and so is one naming
+`policy_id` or `dynamic_id` with `household`. `household` is the situation
+`/calculate` takes, without axes: people and groups by plural, each record
+keyed by a name, with the groups' `members` and one plain value per variable
+(`"age": 40`, or `null` to calculate it), which is `year`'s value. A variable
+may instead give values by month of `year`, keyed `YYYY-MM` (such as
+`{"2026-01": 4000}`), which are sent on and calculated as given. `policy` is
+`/calculate`'s policy: each parameter's values by period. Before anything
+is sent, API v1 checks, in order:
+
+1. that each variable gives one plain value or one plain value for each
+   month of `year` it names (any other object, such as values by year, or a
+   month whose value is an object or a list, is refused), that `household`
+   holds no `axes`, and that no axis names a period other than `year` (422,
+   naming the first);
+2. that the country's `countries` row has `household_enabled` (422
+   otherwise);
+3. that the running catalog version has every parameter `policy` sets, as a
+   policy parameter or as a dynamic parameter, since `/calculate` accepts the
+   model's assumptions in a policy (422 with `code` `missing_parameters`). As
+   for a stored policy, a policy no published catalog of the running .py
+   version can check passes.
+
+It then sends the simulation service the country, the household as given,
+the year, the policy when one was given, `add_missing_variables`, and the
+axes and SPM settings when given. Nothing is written to `households`,
+`policies` or the user-household associations. The 202 answer and `GET`
+name no household, policy or dynamic: `household_id`, `policy_id` and
+`dynamic_id` are null, and `year` is the year given. A variable the country
+model doesn't recognize reaches the caller as a failed job
+(`invalid_inputs`), as for a stored household.
+
 Answers after which no job of the submission runs are 503: its 400 (a
 household, policy or catalog version it can't find, with its reason), its
 401, 403, 404, 405, 413 and 429 (its authentication, routing, body-size and
@@ -376,7 +413,8 @@ simulation call. `post_household_calculation`
 that sends the request: it builds it with the simulation service's generated
 client, `policyengine-api-simulation-client`, from its
 `submit_household_calculation` operation and `HouseholdCalculationRequest`
-model.
+model, or `InlineHouseholdCalculationRequest` for a household given in the
+request.
 
 The live staging job runs, after the other live tests: a submit and read
 cycle, six calculations submitted at once (each accepted within

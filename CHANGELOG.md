@@ -1,3 +1,24 @@
+## [5.65.0] - 2026-12-01
+
+### Added
+
+- `POST /v2/household-calculations` also calculates a household given in the request, `{country_id, year, household, policy?, axes?, add_missing_variables?, spm?}`, with one plain value per variable for that year, or values by month of that year: API v1 checks it and the parameter values against the running catalog, sends them to the simulation service, and answers with no household or policy ID, storing neither.
+
+
+## [5.64.0] - 2026-12-01
+
+### Added
+
+- GET /v2/reports/{report_id} takes year to read one year of a budget window as an economy report: the window's definition, that year's report run of the window run read (by run_id, or as a read without year picks it), and once that run has succeeded, the year's full economy result. A year outside the window answers 404, and year on a report that is not a budget window 422.
+
+
+## [5.63.0] - 2026-12-01
+
+### Added
+
+- Annual economy responses also relay, while a run is computing, the expected durations and elapsed times the simulation entrypoint reports for a running job: `expected_duration_seconds`, `expected_duration_p90_seconds`, `stage_expected_seconds` and `estimate_sample_count`, from a progress plan measured on production runs, and the server-measured `elapsed_seconds` and `stage_elapsed_seconds`. They are read apart from the stage fields, so an invalid one never drops the stage fields: an invalid elapsed time is left out alone, and an invalid figure from the measured plan leaves out that plan's four fields.
+
+
 ## [5.62.0] - 2026-11-30
 
 ### Added

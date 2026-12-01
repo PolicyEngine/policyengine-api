@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.62.0"
+version = "5.65.0"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -52,12 +52,13 @@ dependencies = [
     # this requirement directly.
     "policyengine[models]==6.20.0",
     # The simulation service's generated client, which builds the requests of
-    # the detailed-save API's household calculation, simulation and report
-    # routes (policyengine_api.libs.simulation_service_operations). The pin is
-    # a release whose request models hold every field those requests send;
-    # moving it is its own change, tested by
-    # tests/unit/libs/test_simulation_generated_client.py.
-    "policyengine-api-simulation-client==0.20261127.430",
+    # API v2's household calculation, simulation and report routes
+    # (policyengine_api.libs.simulation_service_operations). The pin is a
+    # release whose request models hold every field those requests send,
+    # including the inline household calculation's
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450); moving it is
+    # its own change, tested by tests/unit/libs/test_simulation_generated_client.py.
+    "policyengine-api-simulation-client==0.20261201.450",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -498,6 +499,7 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.associations.types.StrictAssociationModel",
     "policyengine_api.services.v2.dynamics.types.DynamicCreationInput",
     "policyengine_api.services.v2.household_calculations.types.HouseholdCalculationInput",
+    "policyengine_api.services.v2.household_calculations.types.InlineHouseholdCalculationInput",
     "policyengine_api.services.v2.households.types.HouseholdCreationInput",
     "policyengine_api.services.v2.households.types.StrictHouseholdInput",
     "policyengine_api.services.v2.metadata.types.MetadataModelVersion",
