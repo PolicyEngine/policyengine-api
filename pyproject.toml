@@ -52,13 +52,16 @@ dependencies = [
     # this requirement directly.
     "policyengine[models]==6.20.0",
     # The simulation service's generated client, which builds the requests of
-    # API v2's household calculation, simulation and report routes
+    # API v2's household calculation, simulation and report routes, and the
+    # one-time migration command's run-free report create
     # (policyengine_api.libs.simulation_service_operations). The pin is a
     # release whose request models hold every field those requests send,
     # including the inline household calculation's
-    # (InlineHouseholdCalculationRequest, from 0.20261201.450); moving it is
-    # its own change, tested by tests/unit/libs/test_simulation_generated_client.py.
-    "policyengine-api-simulation-client==0.20261201.450",
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450), and that has
+    # create_report_without_run (from 0.20261201.454); moving it is its own
+    # change, tested by tests/unit/libs/test_simulation_generated_client.py and
+    # tests/unit/libs/test_simulation_reports_without_runs.py.
+    "policyengine-api-simulation-client==0.20261201.454",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -411,6 +414,7 @@ banned-module-level-imports = [
     "policyengine_api.libs.postmark_email",
     "policyengine_api.libs.simulation_household_calculations",
     "policyengine_api.libs.simulation_reports",
+    "policyengine_api.libs.simulation_reports_without_runs",
     "policyengine_api.services.v2.countries.database_session",
     "policyengine_api.services.v2.countries.services",
     "policyengine_api.services.v2.dynamics.database_session",
@@ -429,6 +433,9 @@ banned-module-level-imports = [
     "policyengine_api.services.v2.published_reports.services",
     "policyengine_api.services.v2.report_run_records.database_session",
     "policyengine_api.services.v2.report_run_records.services",
+    "policyengine_api.services.v2.saved_record_migration.copies.services",
+    "policyengine_api.services.v2.saved_record_migration.database_session",
+    "policyengine_api.services.v2.saved_record_migration.services",
     "policyengine_api.services.v2.simulation_service.services",
     "policyengine_api.services.v2.stored_reports.database_session",
     "policyengine_api.services.v2.stored_reports.services",
