@@ -64,13 +64,14 @@ from policyengine_api.services.v2.policies.validators import (
     PolicyContentHashCollisionError,
     PolicyCreationIntegrityError,
     PolicyNotFoundError,
+    parameters_missing_from_model,
     refuse_dynamic_parameters,
     validate_policy_catalog,
     verify_legacy_policy_mapping,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from uuid import UUID
 
     from sqlmodel import Session
@@ -213,6 +214,26 @@ def read_policy_page(
     return policy_page(rows, values, offset=offset, limit=limit)
 
 
+def _running_model_version_id(
+    session: Session, *, country_id: str, running_policyengine_version: str
+) -> UUID | None:
+    """Return the running catalog's model version, which parameters are checked against.
+
+    Return None when the running PolicyEngine.py version has no published
+    catalog for the country, since nothing can be checked. A catalog that
+    cannot be queried raises, as any other read would.
+    """
+    try:
+        selected = read_policy_catalog(
+            session,
+            country_id,
+            running_policyengine_version=running_policyengine_version,
+        )
+    except MetadataCatalogNotPublishedError:
+        return None
+    return selected.model_version.id
+
+
 def with_missing_parameters(
     session: Session,
     policies: tuple[PolicyRead, ...],
@@ -226,15 +247,13 @@ def with_missing_parameters(
     version has no published catalog for the country, since nothing can be
     checked. A catalog that cannot be queried raises, as any other read would.
     """
-    try:
-        selected = read_policy_catalog(
-            session,
-            country_id,
-            running_policyengine_version=running_policyengine_version,
-        )
-    except MetadataCatalogNotPublishedError:
+    running_model_version_id = _running_model_version_id(
+        session,
+        country_id=country_id,
+        running_policyengine_version=running_policyengine_version,
+    )
+    if running_model_version_id is None:
         return tuple(checked_policy_read(policy, None) for policy in policies)
-    running_model_version_id = selected.model_version.id
     names_to_check = {
         value.parameter_name
         for policy in policies
@@ -254,6 +273,43 @@ def with_missing_parameters(
             ),
         )
         for policy in policies
+    )
+
+
+def parameters_missing_from_running_catalog(
+    session: Session,
+    *,
+    country_id: str,
+    parameter_names: Collection[str],
+    running_policyengine_version: str = POLICYENGINE_VERSION,
+) -> tuple[str, ...] | None:
+    """Return the named parameters the running catalog version lacks, sorted.
+
+    A name is present when the version has it as a policy parameter or as a
+    dynamic parameter (one of the model's assumptions, which ``/calculate``
+    accepts in a policy). Return None when the running PolicyEngine.py
+    version has no published catalog for the country, since nothing can be
+    checked. A catalog that cannot be queried raises, as any other read
+    would.
+    """
+    model_version_id = _running_model_version_id(
+        session,
+        country_id=country_id,
+        running_policyengine_version=running_policyengine_version,
+    )
+    if model_version_id is None:
+        return None
+    requested_names = set(parameter_names)
+    policy_parameters = read_parameters_by_name(
+        session, model_version_id=model_version_id, names=requested_names
+    )
+    dynamic_parameters = read_dynamic_parameters_by_name(
+        session,
+        model_version_id=model_version_id,
+        names=requested_names - set(policy_parameters),
+    )
+    return parameters_missing_from_model(
+        requested_names, {*policy_parameters, *dynamic_parameters}
     )
 
 
@@ -445,6 +501,25 @@ class V2PolicyService:
                 running_policyengine_version=self._running_policyengine_version,
             )
         return checked
+
+    def parameters_missing_from_running_catalog(
+        self, *, country_id: str, parameter_names: Collection[str]
+    ) -> tuple[str, ...] | None:
+        """Return the named parameters the running catalog version lacks, sorted.
+
+        As ``parameters_missing_from_running_catalog``: a name is present as a
+        policy or a dynamic parameter, and None means the running version has
+        no published catalog for the country.
+        """
+        if not parameter_names:
+            return ()
+        with self._database_session.read() as session:
+            return parameters_missing_from_running_catalog(
+                session,
+                country_id=country_id,
+                parameter_names=parameter_names,
+                running_policyengine_version=self._running_policyengine_version,
+            )
 
     def list_policies(
         self,
