@@ -289,13 +289,15 @@ outdated ID writes to the current report. A successful response keeps the
 requested ID.
 
 The server records a digest of the output and the producing revision's versions
-when it calculates a saved household. A complete household simulation can become final
-when its output matches that evidence and its runtime is current, or the
-producing model is newer than the installed model. A household report can
-become final when its output matches every linked simulation's verified result
-and all results were produced for the report's cache version. A report with an
-active server-started rerun and a simulation with stale SPM output remain
-correctable.
+when it calculates a saved household. A complete household simulation can
+become final when its output matches that evidence and its runtime is current
+or newer. The server compares the country model version first, then the
+calculation core and bundle versions. A household report can become final when
+its output matches every linked simulation's verified result and all results
+were produced for the report's cache version. Concurrent requests that create
+the same current report reuse one row. Reading a report leaves an active
+server-started rerun available to complete. A simulation with stale SPM output
+remains correctable.
 
 Once a result is final, an ordinary PATCH cannot correct it. A repeat leaves
 the result and its runs unchanged. A change to a final result returns HTTP 409.

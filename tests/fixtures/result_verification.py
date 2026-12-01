@@ -1,22 +1,27 @@
 """Synthetic evidence for tests that exercise guards independently of computation."""
 
-from policyengine_api.constants import (
-    COUNTRY_PACKAGE_VERSIONS,
-    get_report_output_cache_version,
+from dataclasses import asdict, replace
+
+from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    result_digest,
 )
-from policyengine_api.runtime_cache.result_verification import result_digest
 
 
-def result_evidence(output, *, model_version=None, report_cache_version=None):
+def result_evidence(
+    output, *, model_version=None, core_version=None, report_cache_version=None
+):
     """Build a trusted stored marker for already-computed test output."""
     digest = result_digest(output)
     assert digest is not None
-    return {
-        "digest": digest,
-        "model_version": model_version or COUNTRY_PACKAGE_VERSIONS["us"],
-        "report_cache_version": report_cache_version
-        or get_report_output_cache_version("us"),
-    }
+    runtime = CalculationRuntime.installed("us")
+    runtime = replace(
+        runtime,
+        model_version=model_version or runtime.model_version,
+        core_version=core_version or runtime.core_version,
+        report_cache_version=report_cache_version or runtime.report_cache_version,
+    )
+    return {"digest": digest, **asdict(runtime)}
 
 
 def verify_stored_result(factory, model, record_id):

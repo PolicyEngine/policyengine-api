@@ -1,10 +1,11 @@
 """v1 report outputs, with every write mirrored into the report's run history."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import null, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from policyengine_api.constants import get_report_output_cache_version
@@ -12,10 +13,16 @@ from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
 from policyengine_api.json_types import JSONObject, JSONValue
 from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    evidence_matches,
     result_digest,
     verified_result,
 )
-from policyengine_api.services.final_results import changes_stored_result
+from policyengine_api.services.final_results import (
+    apply_result_values,
+    changes_stored_result,
+    store_output_verification,
+)
 from policyengine_api.services.report_output_runs import (
     ReportOutputRunHistoryMixin,
 )
@@ -200,31 +207,52 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         country_id: str,
         simulation_1_id: int,
         simulation_2_id: int | None = None,
-        year: str = "2025",
-    ) -> ReportOutput:
-        existing = self._find_existing_report_output(
-            session, country_id, simulation_1_id, simulation_2_id, year
-        )
-        if existing is not None:
-            return self._ensure_report_output_dual_write_state(
-                session, existing.id, country_id
-            )
+        year: str | None = "2025",
+    ) -> tuple[ReportOutput, bool]:
+        """Insert this generation's report or lock the same concurrent insertion."""
         self._require_simulation(session, country_id, simulation_1_id)
         if simulation_2_id is not None:
             self._require_simulation(session, country_id, simulation_2_id)
-        report_output = ReportOutput(
+
+        generation = get_report_output_cache_version(country_id)
+        creation_key = result_digest(
+            [
+                country_id,
+                int(simulation_1_id),
+                int(simulation_2_id) if simulation_2_id is not None else None,
+                year,
+                generation,
+            ]
+        )
+        if creation_key is None:
+            msg = "Report identity could not be encoded"
+            raise ValueError(msg)
+        report = ReportOutput(
             country_id=country_id,
             simulation_1_id=simulation_1_id,
             simulation_2_id=simulation_2_id,
-            api_version=get_report_output_cache_version(country_id),
+            creation_key=creation_key,
+            api_version=generation,
             status="pending",
-            year=year,
+            # An alias of a historical NULL year stays in that same identity.
+            year=year if year is not None else null(),
         )
-        session.add(report_output)
-        session.flush()
-        return self._ensure_report_output_dual_write_state(
-            session, report_output.id, country_id
-        )
+        try:
+            with session.begin_nested():
+                session.add(report)
+                session.flush()
+        except IntegrityError:
+            # Use a locking read: MySQL's earlier snapshot may predate the
+            # competing commit, which the unique insert waited for.
+            existing = session.scalar(
+                select(ReportOutput)
+                .where(ReportOutput.creation_key == creation_key)
+                .with_for_update()
+            )
+            if existing is None:
+                raise
+            return existing, False
+        return report, True
 
     def _get_report_output(
         self, session: Session, country_id: str, report_output_id: int
@@ -253,21 +281,21 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             report_output.simulation_2_id,
             report_output.year,
         )
-        if existing is not None:
-            if for_update:
-                # Refresh and lock by primary key, without scanning other rows
-                # under a lock or synchronizing run history before finality.
-                session.refresh(existing, with_for_update=True)
-                return existing
-            return self._ensure_report_output_dual_write_state(
-                session, existing.id, report_output.country_id
+        if existing is None:
+            existing, _ = self._create_report_output(
+                session,
+                report_output.country_id,
+                report_output.simulation_1_id,
+                report_output.simulation_2_id,
+                report_output.year,
             )
-        return self._create_report_output(
-            session,
-            report_output.country_id,
-            report_output.simulation_1_id,
-            report_output.simulation_2_id,
-            report_output.year,
+        if for_update:
+            # Refresh and lock by primary key without synchronizing run history
+            # before the finality check.
+            session.refresh(existing, with_for_update=True)
+            return existing
+        return self._ensure_report_output_dual_write_state(
+            session, existing.id, report_output.country_id
         )
 
     def _build_view(
@@ -300,19 +328,14 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             existing = self._find_existing_report_output(
                 session, country_id, simulation_1_id, simulation_2_id, year
             )
-            created = existing is None
-            report_output = (
-                self._create_report_output(
-                    session,
-                    country_id,
-                    simulation_1_id,
-                    simulation_2_id,
-                    year,
+            if existing is None:
+                existing, created = self._create_report_output(
+                    session, country_id, simulation_1_id, simulation_2_id, year
                 )
-                if existing is None
-                else self._ensure_report_output_dual_write_state(
-                    session, existing.id, country_id
-                )
+            else:
+                created = False
+            report_output = self._ensure_report_output_dual_write_state(
+                session, existing.id, country_id
             )
             return ReportCreateResult(
                 view=self._build_view(session, report_output),
@@ -451,17 +474,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             or evidence["report_cache_version"] != report_output.api_version
         ):
             return False
-        if report_output.active_run_id is None:
-            return True
-        run = session.get(
-            ReportOutputRun, report_output.active_run_id, with_for_update=True
-        )
-        return not (
-            run is not None
-            and run.report_output_id == report_output.id
-            and run.trigger_type == "rerun"
-            and run.status in {"pending", "running"}
-        )
+        return not self._has_active_rerun(session, report_output)
 
     def _canonicalize_completed_output(
         self, session: Session, report_output: ReportOutput, values: dict
@@ -549,19 +562,15 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 simulation.population_type != "household"
                 or evidence is None
                 or evidence["report_cache_version"] != report_output.api_version
-                or evidence["digest"] != result_digest(output[simulation_id])
+                or not evidence_matches(output[simulation_id], evidence)
             ):
                 return None
-            versions.add(evidence["model_version"])
+            versions.add(CalculationRuntime.from_evidence(evidence))
 
         digest = result_digest(output)
         if digest is None or len(versions) != 1:
             return None
-        return {
-            "digest": digest,
-            "model_version": versions.pop(),
-            "report_cache_version": report_output.api_version,
-        }
+        return {"digest": digest, **asdict(versions.pop())}
 
     def _update_report_output(
         self,
@@ -586,13 +595,12 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 )
                 raise ValueError(msg)
         self._canonicalize_completed_output(session, report_output, values)
-        for field, value in values.items():
-            setattr(report_output, field, value)
-        report_output.output_verification = self._verify_household_report(
-            session, report_output
-        )
+        apply_result_values(report_output, values)
+        evidence = self._verify_household_report(session, report_output)
+        store_output_verification(session, report_output, evidence)
         self._ensure_report_output_dual_write_state(
             session,
             report_output.id,
             report_output.country_id,
+            applying_patch=True,
         )

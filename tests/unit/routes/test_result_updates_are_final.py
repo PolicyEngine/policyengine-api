@@ -25,6 +25,7 @@ there.
 import json
 import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -468,6 +469,7 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
     assert report_response.status_code == 201
     outdated_id = report_response.get_json()["result"]["id"]
     producer_generation = get_report_output_cache_version("us")
+    producer_core = constants.POLICYENGINE_CORE_VERSION
     older = _calculate_household(orm_session_factory, calculation_cache, 42.0)
     # JSON.parse/JSON.stringify in the browser serializes 42.0 as 42.
     older["result"]["people"]["you"]["net_income"]["2025"] = 42
@@ -485,7 +487,10 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
     row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
     assert row["api_version"] == "1.0.0"
     assert row["output_verification"] == result_evidence(
-        older, model_version="1.0.0", report_cache_version=producer_generation
+        older,
+        model_version="1.0.0",
+        core_version=producer_core,
+        report_cache_version=producer_generation,
     )
 
     old_report_output = {str(simulation_id): older}
@@ -526,6 +531,15 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
             client, resource, record_id, status="complete", output=older_output
         )
         assert rejected.status_code == 409
+
+    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "1.0.0")
+    monkeypatch.setattr(constants, "POLICYENGINE_CORE_VERSION", producer_core)
+    rollback = _patch(
+        client, "simulation", simulation_id, status="complete", output=older
+    )
+    assert rollback.status_code == 409
+    row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
+    assert row["output"] == newer
 
 
 def test_cached_calculation_renews_missing_verification_without_recomputing(
@@ -636,6 +650,56 @@ def test_marker_for_an_old_value_does_not_make_a_replacement_final(
     row, _ = _snapshot(orm_session_factory, model, record_id)
     assert row["output"] == {"value": 3}
     assert row["output_verification"] is None
+
+
+def test_verified_boolean_replaces_equal_unverified_number_in_storage(
+    client, orm_session_factory, calculation_cache
+):
+    _seed_stored_inputs(orm_session_factory)
+    simulation_id = _new_simulation(client, population_id="1")
+    report_response = client.post(
+        "/us/report", json={"simulation_1_id": simulation_id, "year": "2025"}
+    )
+    assert report_response.status_code == 201
+    report_id = report_response.get_json()["result"]["id"]
+    verified = _calculate_household(orm_session_factory, calculation_cache, income=True)
+    provisional = deepcopy(verified)
+    provisional["result"]["people"]["you"]["net_income"]["2025"] = 1
+
+    for output in (provisional, verified):
+        assert (
+            _patch(
+                client, "simulation", simulation_id, status="complete", output=output
+            ).status_code
+            == 200
+        )
+        assert (
+            _patch(
+                client,
+                "report",
+                report_id,
+                status="complete",
+                output={str(simulation_id): output},
+            ).status_code
+            == 200
+        )
+
+    with orm_session_factory() as session:
+        simulation = session.get(Simulation, simulation_id)
+        report = session.get(ReportOutput, report_id)
+        simulation_run = session.get(SimulationRun, simulation.latest_successful_run_id)
+        report_run = session.get(ReportOutputRun, report.latest_successful_run_id)
+        for output in (
+            simulation.output,
+            simulation_run.output,
+            report.output[str(simulation_id)],
+            report_run.output[str(simulation_id)],
+        ):
+            assert output["result"]["people"]["you"]["net_income"]["2025"] is True
+        assert simulation.output_verification == result_evidence(verified)
+        assert report.output_verification == result_evidence(
+            {str(simulation_id): verified}
+        )
 
 
 # Reports
@@ -773,18 +837,20 @@ def test_historical_economy_completion_with_no_evidence_stays_correctable(
         assert row["output_verification"] is None
 
 
-def _outdated_complete_report(client, session_factory):
-    report_id = _new_report(client)
-    _patch(client, "report", report_id, status="complete", output={"household": 1})
-    with session_factory.begin() as session:
-        session.get(ReportOutput, report_id).api_version = "outdated"
+def _outdated_complete_report(client):
+    with patch(
+        "policyengine_api.services.report_output_service.get_report_output_cache_version",
+        return_value="outdated",
+    ):
+        report_id = _new_report(client)
+        _patch(client, "report", report_id, status="complete", output={"household": 1})
     return report_id
 
 
 def test_update_to_an_outdated_report_id_completes_its_current_equivalent(
     client, orm_session_factory
 ):
-    outdated_id = _outdated_complete_report(client, orm_session_factory)
+    outdated_id = _outdated_complete_report(client)
     outdated_before = _snapshot(orm_session_factory, ReportOutput, outdated_id)
     # Reads serve the current equivalent, still pending, under the requested ID.
     read = client.get(f"/us/report/{outdated_id}").get_json()["result"]
@@ -810,7 +876,7 @@ def test_update_to_an_outdated_report_id_completes_its_current_equivalent(
 def test_outdated_report_id_cannot_reopen_its_complete_current_equivalent(
     client, orm_session_factory
 ):
-    outdated_id = _outdated_complete_report(client, orm_session_factory)
+    outdated_id = _outdated_complete_report(client)
     _patch(client, "report", outdated_id, status="complete", output={"household": 2})
     current_id = _current_report_for(orm_session_factory, outdated_id)
     verify_stored_result(orm_session_factory, ReportOutput, current_id)
@@ -827,7 +893,7 @@ def test_outdated_report_id_cannot_reopen_its_complete_current_equivalent(
 def test_repeat_through_outdated_report_id_leaves_historical_columns_unchanged(
     client, orm_session_factory
 ):
-    outdated_id = _outdated_complete_report(client, orm_session_factory)
+    outdated_id = _outdated_complete_report(client)
     output = {"household": 2}
     assert (
         _patch(
@@ -857,6 +923,13 @@ def test_server_started_report_rerun_is_not_final(client, orm_session_factory):
             session, report_id, NewReportOutputRun(trigger_type="rerun")
         )
         session.get(ReportOutput, report_id).active_run_id = rerun.id
+
+    read = client.get(f"/us/report/{report_id}")
+    assert read.status_code == 200
+    with orm_session_factory() as session:
+        report = session.get(ReportOutput, report_id)
+        assert report.active_run_id == rerun.id
+        assert session.get(ReportOutputRun, rerun.id).status == "pending"
 
     running = _patch(client, "report", report_id, status="running")
     completed = _patch(

@@ -2,13 +2,49 @@
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
+from packaging.version import Version
+
+from policyengine_api import constants
 from policyengine_api.runtime_cache.core import (
     CacheBackend,
     CacheNamespace,
     RecoverableJSONCache,
 )
+
+
+@dataclass(frozen=True)
+class CalculationRuntime:
+    """The model and dependencies that produced a stored-household result."""
+
+    model_version: str
+    core_version: str
+    bundle_version: str
+    report_cache_version: str
+
+    @classmethod
+    def installed(cls, country_id: str) -> "CalculationRuntime":
+        """Read the runtime of this revision."""
+        return cls(
+            constants.COUNTRY_PACKAGE_VERSIONS[country_id],
+            constants.POLICYENGINE_CORE_VERSION,
+            constants.POLICYENGINE_VERSION,
+            constants.get_report_output_cache_version(country_id),
+        )
+
+    @classmethod
+    def from_evidence(cls, evidence: dict[str, str]) -> "CalculationRuntime":
+        """Read the producer versions from validated evidence."""
+        return cls(**{field: evidence[field] for field in cls.__dataclass_fields__})
+
+    def version_order(self) -> tuple[Version, Version, Version]:
+        """Order runtimes by country model, calculation core, then bundle."""
+        return (
+            Version(self.model_version),
+            Version(self.core_version),
+            Version(self.bundle_version),
+        )
 
 
 def _normalize_numbers(value: object) -> object:
@@ -40,12 +76,38 @@ def verified_result(output: object, verification: object) -> dict[str, str] | No
     """Check that the recorded evidence still belongs to this exact output."""
     if not isinstance(verification, dict) or output is None:
         return None
-    fields = ("digest", "model_version", "report_cache_version")
+    fields = ("digest", *CalculationRuntime.__dataclass_fields__)
     if not all(isinstance(verification.get(field), str) for field in fields):
         return None
     if verification["digest"] != result_digest(output):
         return None
-    return {field: verification[field] for field in fields}
+    result = {field: verification[field] for field in fields}
+    if isinstance(calculated := verification.get("calculation_digest"), str):
+        result["calculation_digest"] = calculated
+    return result
+
+
+def evidence_matches(output: object, evidence: dict[str, str]) -> bool:
+    """Accept the recorded calculation or its persisted JSON representation."""
+    digest = result_digest(output)
+    return digest is not None and digest in {
+        evidence["digest"],
+        evidence.get("calculation_digest"),
+    }
+
+
+def bind_stored_output(
+    output: object, evidence: dict[str, str]
+) -> dict[str, str] | None:
+    """Bind evidence to the result after the database has serialized it."""
+    digest = result_digest(output)
+    if digest is None:
+        return None
+    result = {**evidence, "digest": digest}
+    calculated = result.pop("calculation_digest", evidence["digest"])
+    if calculated != digest:
+        result["calculation_digest"] = calculated
+    return result
 
 
 @dataclass(frozen=True)
@@ -76,7 +138,7 @@ class HouseholdResultVerificationCache:
             client,
             namespace,
             family="household-result-verification",
-            schema_version=1,
+            schema_version=2,
             ttl_seconds=86_400,
         )
 
@@ -84,18 +146,15 @@ class HouseholdResultVerificationCache:
         self,
         key: HouseholdResultKey,
         output: dict,
-        model_version: str,
-        report_cache_version: str,
+        runtime: CalculationRuntime,
     ) -> None:
         """Record the output of a successful server calculation."""
         digest = result_digest(output)
         if digest is not None:
-            evidence = {
-                "digest": digest,
-                "model_version": model_version,
-                "report_cache_version": report_cache_version,
-            }
-            self._cache.set(key.for_digest(digest, report_cache_version), evidence)
+            evidence = {"digest": digest, **asdict(runtime)}
+            self._cache.set(
+                key.for_digest(digest, runtime.report_cache_version), evidence
+            )
             self._cache.set(key.for_digest(digest), evidence)
 
     def find(

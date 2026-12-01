@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 
 from policyengine_api.constants import (
     COUNTRY_PACKAGE_VERSIONS,
+    POLICYENGINE_CORE_VERSION,
     POLICYENGINE_VERSION,
     get_report_output_cache_version,
 )
@@ -63,6 +64,7 @@ def test_household_under_policy_returns_cached_json_object(orm_session_factory):
             policy_hash="policy-hash",
             country_package_version=COUNTRY_PACKAGE_VERSIONS["us"],
             policyengine_version=POLICYENGINE_VERSION,
+            policyengine_core_version=POLICYENGINE_CORE_VERSION,
             report_cache_version=get_report_output_cache_version("us"),
             spm=INSTALLED_SPM_SELECTION,
         ),

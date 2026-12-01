@@ -331,11 +331,16 @@ class ReportOutput(V1Base):
     """
 
     __tablename__ = "report_outputs"
+    __table_args__ = (
+        UniqueConstraint("creation_key", name="uq_report_outputs_creation_key"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     country_id: Mapped[str] = mapped_column(String(3))
     simulation_1_id: Mapped[int]
     simulation_2_id: Mapped[int | None]
     api_version: Mapped[str] = mapped_column(String(10))
+    # New rows reserve their lookup identity. Historical rows retain their IDs.
+    creation_key: Mapped[str | None] = mapped_column(CHAR(64))
     status: Mapped[str] = mapped_column(String(32), server_default=text("'pending'"))
     output: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
     output_verification: Mapped[dict[str, str] | None] = mapped_column(

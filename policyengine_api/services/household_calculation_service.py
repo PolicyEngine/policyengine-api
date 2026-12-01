@@ -10,11 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from policyengine_api.constants import (
-    COUNTRY_PACKAGE_VERSIONS,
-    POLICYENGINE_VERSION,
-    get_report_output_cache_version,
-)
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import (
     Household,
@@ -29,7 +24,10 @@ from policyengine_api.runtime_cache.household_calculations import (
     HouseholdCalculationCache,
     HouseholdCalculationIdentity,
 )
-from policyengine_api.runtime_cache.result_verification import HouseholdResultKey
+from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    HouseholdResultKey,
+)
 from policyengine_api.services.policy_service import PolicyNotFoundError
 from policyengine_api.spm import (
     normalize_spm_selection,
@@ -222,15 +220,17 @@ class HouseholdCalculationService:
         policy: Policy,
         spm: dict | None = None,
     ) -> HouseholdCalculationIdentity:
+        runtime = CalculationRuntime.installed(country_id)
         return HouseholdCalculationIdentity(
             country_id=country_id,
             household_id=household.id,
             policy_id=policy.id,
             household_hash=household.household_hash,
             policy_hash=policy.policy_hash,
-            country_package_version=COUNTRY_PACKAGE_VERSIONS[country_id],
-            policyengine_version=POLICYENGINE_VERSION,
-            report_cache_version=get_report_output_cache_version(country_id),
+            country_package_version=runtime.model_version,
+            policyengine_version=runtime.bundle_version,
+            policyengine_core_version=runtime.core_version,
+            report_cache_version=runtime.report_cache_version,
             spm=spm,
         )
 
@@ -286,8 +286,12 @@ class HouseholdCalculationService:
                 identity.country_id, str(identity.household_id), identity.policy_id
             ),
             output,
-            identity.country_package_version,
-            identity.report_cache_version,
+            CalculationRuntime(
+                identity.country_package_version,
+                identity.policyengine_core_version,
+                identity.policyengine_version,
+                identity.report_cache_version,
+            ),
         )
 
     def calculate_stored_household(

@@ -26,6 +26,7 @@ def _identity(**changes) -> HouseholdCalculationIdentity:
         "policy_hash": "policy-a",
         "country_package_version": "1.2.3",
         "policyengine_version": "4.5.6",
+        "policyengine_core_version": "4.5.6",
         "report_cache_version": "r3abc12345",
     }
     values.update(changes)
@@ -76,7 +77,8 @@ def test_receipt_bearing_payload_supersedes_the_receiptless_schema() -> None:
             {
                 name: value
                 for name, value in vars(identity).items()
-                if name not in {"spm", "report_cache_version"}
+                if name
+                not in {"spm", "report_cache_version", "policyengine_core_version"}
             },
         ),
         encode_envelope(
@@ -102,7 +104,7 @@ def test_cache_requires_the_producer_runtime_in_its_key() -> None:
             {
                 name: value
                 for name, value in vars(identity).items()
-                if name != "report_cache_version"
+                if name not in {"report_cache_version", "policyengine_core_version"}
             },
         ),
         encode_envelope(

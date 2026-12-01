@@ -4,14 +4,11 @@ import json
 import uuid
 from dataclasses import dataclass
 
-from packaging.version import InvalidVersion, Version
+from packaging.version import InvalidVersion
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from policyengine_api.constants import (
-    COUNTRY_PACKAGE_VERSIONS,
-    get_report_output_cache_version,
-)
+from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import (
     LEGACY_SIMULATION_VERSION_LENGTH,
@@ -20,11 +17,17 @@ from policyengine_api.data.v1_models import (
 )
 from policyengine_api.runtime_cache.dependencies import get_runtime_cache_context
 from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
     HouseholdResultKey,
     HouseholdResultVerificationCache,
+    evidence_matches,
     verified_result,
 )
-from policyengine_api.services.final_results import changes_stored_result
+from policyengine_api.services.final_results import (
+    apply_result_values,
+    changes_stored_result,
+    store_output_verification,
+)
 from policyengine_api.spm import validate_spm_calculation_provenance
 from policyengine_api.utils.population_identity import (
     canonical_numeric_household_id,
@@ -116,21 +119,29 @@ class SimulationService:
         if evidence is None:
             return None
         try:
-            installed = Version(COUNTRY_PACKAGE_VERSIONS[simulation.country_id])
-            producer = Version(evidence["model_version"])
+            installed = CalculationRuntime.installed(simulation.country_id)
+            producer = CalculationRuntime.from_evidence(evidence)
+            local_versions = installed.version_order()
+            producing_versions = producer.version_order()
         except (InvalidVersion, KeyError):
             return None
-        if producer > installed or (
-            producer == installed
-            and evidence["report_cache_version"]
-            == get_report_output_cache_version(simulation.country_id)
-        ):
+        if producing_versions > local_versions or producer == installed:
             return evidence
         return None
 
-    def _update_output_verification(self, simulation: Simulation) -> None:
+    def _update_output_verification(
+        self,
+        session: Session,
+        simulation: Simulation,
+        previous_evidence: dict[str, str] | None,
+    ) -> None:
         output = simulation.output
-        evidence = verified_result(output, simulation.output_verification)
+        evidence = (
+            previous_evidence
+            if previous_evidence is not None
+            and evidence_matches(output, previous_evidence)
+            else None
+        )
         population_id = simulation.population_id
         if (
             isinstance(output, dict)
@@ -149,9 +160,9 @@ class SimulationService:
                 population_id.lstrip("0") or "0",
                 simulation.policy_id,
             )
-            current_generation = get_report_output_cache_version(simulation.country_id)
-            evidence = cache.find(key, output, current_generation) or evidence
-        simulation.output_verification = evidence
+            runtime = CalculationRuntime.installed(simulation.country_id)
+            evidence = cache.find(key, output, runtime.report_cache_version) or evidence
+        store_output_verification(session, simulation, evidence)
         if (
             evidence is not None
             and len(evidence["model_version"]) <= LEGACY_SIMULATION_VERSION_LENGTH
@@ -163,6 +174,8 @@ class SimulationService:
         session: Session,
         simulation_id: int,
         country_id: str | None = None,
+        *,
+        writing_output: bool = False,
     ) -> Simulation:
         """Lock a simulation and bring its spec and run rows up to date in ``session``.
 
@@ -223,7 +236,10 @@ class SimulationService:
                 runs[0],
             )
             mutable.status = simulation.status
-            mutable.output = simulation.output
+            if writing_output:
+                apply_result_values(mutable, {"output": simulation.output})
+            else:
+                mutable.output = simulation.output
             mutable.error_message = simulation.error_message
             mutable.simulation_spec_snapshot_json = spec
             mutable.country_package_version = simulation.api_version
@@ -438,12 +454,15 @@ class SimulationService:
                     )
                     raise SimulationAlreadyCompleteError(msg)
                 return simulation
-            for key, value in values.items():
-                setattr(simulation, key, value)
+            previous_evidence = verified_result(
+                simulation.output, simulation.output_verification
+            )
+            apply_result_values(simulation, values)
             if "output" in values or status == "complete":
-                self._update_output_verification(simulation)
+                self._update_output_verification(session, simulation, previous_evidence)
             return self.ensure_simulation_dual_write_state(
                 session,
                 simulation_id,
                 country_id,
+                writing_output="output" in values,
             )

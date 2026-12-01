@@ -24,6 +24,7 @@ from policyengine_api.runtime_cache.reform_impacts import (
     reform_impact_id,
 )
 from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
     HouseholdResultKey,
     HouseholdResultVerificationCache,
 )
@@ -93,6 +94,7 @@ def test_cached_household_calculation_is_shared_between_connections(
         policy_hash="policy",
         country_package_version="1.2.3",
         policyengine_version="4.5.6",
+        policyengine_core_version="4.5.6",
         report_cache_version="r3abc12345",
     )
     value = CachedHouseholdCalculation(
@@ -127,6 +129,7 @@ def test_cached_calculation_receipts_survive_a_real_round_trip(redis_pair) -> No
         policy_hash="policy",
         country_package_version="1.2.3",
         policyengine_version="4.5.6",
+        policyengine_core_version="4.5.6",
         report_cache_version="r3abc12345",
         spm=selection,
     )
@@ -171,8 +174,12 @@ def test_household_verification_keeps_producer_evidence_across_connections(
     key = HouseholdResultKey("us", "1", 2)
     output = {"result": {"people": {}}, "policyengine_bundle": None}
 
-    current.record(key, output, "2.0.0", "r3bbbbbbbb")
-    older.record(key, output, "1.0.0", "r3aaaaaaaa")
+    current.record(
+        key, output, CalculationRuntime("2.0.0", "2.0.0", "2.0.0", "r3bbbbbbbb")
+    )
+    older.record(
+        key, output, CalculationRuntime("1.0.0", "1.0.0", "1.0.0", "r3aaaaaaaa")
+    )
 
     current_result = older.find(key, output, "r3bbbbbbbb")
     assert current_result is not None

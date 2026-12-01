@@ -38,6 +38,7 @@ class HouseholdCalculationIdentity:
     policy_hash: str
     country_package_version: str
     policyengine_version: str
+    policyengine_core_version: str
     report_cache_version: str
     spm: dict[str, Any] | None = None
 

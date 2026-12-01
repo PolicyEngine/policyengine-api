@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
+from policyengine_api.runtime_cache.result_verification import result_digest
+from policyengine_api.services.final_results import apply_result_values
 from policyengine_api.services.report_run_service import NewReportOutputRun
 from policyengine_api.services.report_spec_service import (
     ECONOMY_REPORT_KINDS,
@@ -288,7 +290,7 @@ class ReportOutputRunHistoryMixin:
             run.started_at = None
             run.finished_at = None
         run.status = report_output.status
-        run.output = report_output.output
+        apply_result_values(run, {"output": report_output.output})
         run.error_message = report_output.error_message
         run.report_spec_snapshot_json = (
             report_spec.model_dump() if report_spec else None
@@ -311,11 +313,27 @@ class ReportOutputRunHistoryMixin:
             latest_successful = runs_descending[0].id if runs_descending else None
         report_output.latest_successful_run_id = latest_successful
 
+    @staticmethod
+    def _has_active_rerun(session: Session, report_output: ReportOutput) -> bool:
+        if report_output.active_run_id is None:
+            return False
+        run = session.get(
+            ReportOutputRun, report_output.active_run_id, with_for_update=True
+        )
+        return (
+            run is not None
+            and run.report_output_id == report_output.id
+            and run.trigger_type == "rerun"
+            and run.status in {"pending", "running"}
+        )
+
     def _ensure_report_output_dual_write_state(
         self,
         session: Session,
         report_output_id: int,
         country_id: str | None = None,
+        *,
+        applying_patch: bool = False,
     ) -> ReportOutput:
         report_output = self._select_report_output(
             session, report_output_id, country_id, for_update=True
@@ -323,6 +341,12 @@ class ReportOutputRunHistoryMixin:
         if report_output is None:
             msg = f"Report output #{report_output_id} not found"
             raise ValueError(msg)
+        if (
+            not applying_patch
+            and report_output.status == "complete"
+            and self._has_active_rerun(session, report_output)
+        ):
+            return report_output
         try:
             simulation_1, simulation_2 = self._get_linked_simulations(
                 session,
@@ -361,10 +385,19 @@ class ReportOutputRunHistoryMixin:
                     mutable.status == report_output.status
                     and mutable.output == report_output.output
                     and mutable.error_message == report_output.error_message
+                    and (
+                        not applying_patch
+                        or result_digest(mutable.output)
+                        == result_digest(report_output.output)
+                    )
                 )
-                if not self._run_matches_parent(
-                    mutable, report_output, report_spec, manifest
-                ) or self._run_needs_timestamp_sync(mutable, report_output.status):
+                if (
+                    not matches_result
+                    or not self._run_matches_parent(
+                        mutable, report_output, report_spec, manifest
+                    )
+                    or self._run_needs_timestamp_sync(mutable, report_output.status)
+                ):
                     self._update_run_from_parent(
                         mutable,
                         report_output,

@@ -30,7 +30,7 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
     result = {
         attribute.key: getattr(report_output, attribute.key)
         for attribute in ReportOutput.__mapper__.column_attrs
-        if attribute.key != "output_verification"
+        if attribute.key not in {"output_verification", "creation_key"}
     }
     if view.response_id is not None:
         result["id"] = view.response_id

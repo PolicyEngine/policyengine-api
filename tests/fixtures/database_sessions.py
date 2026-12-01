@@ -85,6 +85,23 @@ def _plain_role_name(role: str) -> str:
 
 
 @contextmanager
+def observe_v1_session_activity(
+    sessions: sessionmaker,
+    before_commit: Callable[..., None],
+    before_cursor_execute: Callable[..., None],
+) -> Iterator[None]:
+    """Observe transaction and SQL boundaries during a real v1 concurrency test."""
+    engine = sessions.kw["bind"]
+    event.listen(sessions, "before_commit", before_commit)
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        yield
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+        event.remove(sessions, "before_commit", before_commit)
+
+
+@contextmanager
 def v2_owner_sessions(database_url: str) -> Iterator[sessionmaker[Session]]:
     """Yield Session factories of the disposable v2 PostgreSQL database's owner.
 
