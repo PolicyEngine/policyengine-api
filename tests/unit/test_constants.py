@@ -48,7 +48,9 @@ FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 
 # The first .py release whose US simulations built from a dataset list every
 # stored dataset column in ``input_variables``, so policyengine-us's
-# ``marginal_tax_rate`` and ``cliff_gap`` keep the household's inputs.
+# ``marginal_tax_rate`` recalculates net income with the household's inputs.
+# The fix isn't released yet: 6.20.5 is the expected version, and the pin raise
+# sets this to the release that contains it.
 FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
 
 
@@ -336,10 +338,12 @@ print(
         on the app it deployed for that version. From 6.0.0 to 6.20.4, .py
         built a US simulation from a dataset without listing the dataset's
         columns in ``input_variables``. policyengine-us's ``marginal_tax_rate``
-        recalculates each adult's income in a copy of the simulation that
-        deletes every variable not in that list, so the copy lost the
-        household's other income, and ``target=cliff`` results counted the
-        lost income as cliff gaps.
+        raises the earnings of each of the household's two highest earners in
+        a branch of the simulation that deletes every variable not in that
+        list, then recalculates household net income. The branch lost the
+        household's other income, age and location, so marginal tax rates were
+        wrong, and ``target=cliff`` results counted the lost income as cliff
+        gaps.
         """
         assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
 
