@@ -41,8 +41,9 @@ MAXIMUM_PARALLEL_AXES = 32
 # household requests limit them.
 MAXIMUM_LISTED_VARIABLES = 10_000
 
-# A listed variable's name: at most as long as the variables table's names.
-ListedVariableName = Annotated[str, Field(min_length=1, max_length=512)]
+# A listed variable's name, as long as the simulation service's household
+# contract takes variable names.
+ListedVariableName = Annotated[str, Field(min_length=1, max_length=255)]
 
 # A household job's status, as household_jobs stores it: the simulation
 # service inserts the job pending, its household function sets it running,
