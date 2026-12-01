@@ -79,7 +79,9 @@ class SimulationService:
         if country_id is not None:
             statement = statement.where(Simulation.country_id == country_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
         return session.scalar(statement)
 
     @staticmethod
@@ -213,6 +215,8 @@ class SimulationService:
                 select(SimulationRun)
                 .where(SimulationRun.simulation_id == simulation_id)
                 .order_by(SimulationRun.run_sequence.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         if not runs:

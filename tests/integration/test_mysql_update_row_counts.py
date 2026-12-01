@@ -373,10 +373,14 @@ def test_overlapping_v1_report_completions_keep_the_winning_result_and_runs(
 
 
 @pytest.mark.parametrize("competing_report_ids", ["two-outdated"], indirect=True)
+@pytest.mark.parametrize("outcome", ["conflict", "retry", "correctable"])
 def test_two_outdated_report_completions_cannot_create_competing_current_reports(
-    v1_sessions, competing_report_ids, monkeypatch
+    v1_sessions, competing_report_ids, monkeypatch, outcome
 ):
     first_id, second_id, verified_output = competing_report_ids
+    winner_verified = outcome != "correctable"
+    first_output = verified_output if winner_verified else {"provisional": True}
+    second_output = verified_output if outcome == "retry" else {"replacement": True}
     simulation_id = int(next(iter(verified_output)))
     app = Flask(__name__)
     app.register_blueprint(error_bp)
@@ -416,27 +420,56 @@ def test_two_outdated_report_completions_cannot_create_competing_current_reports
         observe_v1_session_activity(v1_sessions, pause_winner, observe_insert),
         ThreadPoolExecutor(max_workers=2) as executor,
     ):
-        winner = executor.submit(complete, "winner", first_id, verified_output)
+        winner = executor.submit(complete, "winner", first_id, first_output)
         try:
             assert winner_staged.wait(timeout), "the first completion did not stage"
-            loser = executor.submit(complete, "loser", second_id, {"wrong": True})
+            loser = executor.submit(complete, "loser", second_id, second_output)
             assert loser_attempted_insert.wait(timeout), (
                 "the second insert did not overlap"
             )
         finally:
             release_winner.set()
         assert winner.result(timeout).status_code == 200
-        assert loser.result(timeout).status_code == 409
+        response = loser.result(timeout)
+        assert response.status_code == (409 if outcome == "conflict" else 200)
+        if response.status_code == 200:
+            result = response.get_json()["result"]
+            assert result["id"] == second_id
+            assert result["started_at"]
+            assert result["finished_at"]
 
-    with v1_sessions() as session:
+    _assert_current_report_and_runs(
+        v1_sessions,
+        simulation_id,
+        first_output if winner_verified else second_output,
+        result_evidence(verified_output) if winner_verified else None,
+        verified_output[str(simulation_id)],
+    )
+
+
+def _assert_current_report_and_runs(
+    sessions, simulation_id, expected_output, expected_evidence, simulation_output
+):
+    with sessions() as session:
         current = session.scalars(
             select(ReportOutput).where(
                 ReportOutput.simulation_1_id == simulation_id,
                 ReportOutput.api_version == get_report_output_cache_version("us"),
             )
         ).one()
-        assert current.output == verified_output
-        assert current.output_verification == result_evidence(verified_output)
+        assert current.output == expected_output
+        assert current.output_verification == expected_evidence
+        report_run = session.scalars(
+            select(ReportOutputRun).where(
+                ReportOutputRun.report_output_id == current.id
+            )
+        ).one()
+        simulation_run = session.scalars(
+            select(SimulationRun).where(SimulationRun.simulation_id == simulation_id)
+        ).one()
+        assert current.latest_successful_run_id == report_run.id
+        assert report_run.output == expected_output
+        assert simulation_run.output == simulation_output
 
 
 def test_mysql_json_round_trip_preserves_verified_output_and_retries(

@@ -162,7 +162,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         if country_id is not None:
             statement = statement.where(ReportOutput.country_id == country_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
         return session.scalar(statement)
 
     def _find_existing_report_output(
@@ -308,7 +310,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         return ReportOutputView(
             report_output=report_output,
             display_run=self.report_run_service.select_display_run(
-                session, report_output
+                session, report_output, for_update=True
             ),
             response_id=response_id,
         )

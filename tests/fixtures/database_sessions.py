@@ -289,7 +289,7 @@ def sqlite_v1_sessions(
     )
     engine = create_engine(
         IN_MEMORY_SQLITE_URL,
-        connect_args={"check_same_thread": False},
+        creator=_connect_to_sqlite(foreign_keys=False),
         poolclass=StaticPool,
         **engine_options,
     )

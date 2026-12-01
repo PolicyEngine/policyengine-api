@@ -65,11 +65,14 @@ class ReportOutputRunHistoryMixin:
     def _list_runs_descending(
         session: Session, report_output_id: int
     ) -> list[ReportOutputRun]:
+        """Read current runs under the parent lock, even after a snapshot read."""
         return list(
             session.scalars(
                 select(ReportOutputRun)
                 .where(ReportOutputRun.report_output_id == report_output_id)
                 .order_by(ReportOutputRun.run_sequence.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
 
@@ -80,40 +83,37 @@ class ReportOutputRunHistoryMixin:
         *,
         bootstrap_dual_write_state: bool,
     ) -> tuple[Simulation, Simulation | None]:
-        def get_simulation(simulation_id: int) -> Simulation | None:
-            if bootstrap_dual_write_state:
-                try:
-                    return self.simulation_service.ensure_simulation_dual_write_state(
-                        session,
-                        simulation_id,
-                        report_output.country_id,
-                    )
-                except ValueError:
-                    return None
-            return session.scalar(
-                select(Simulation).where(
-                    Simulation.id == simulation_id,
+        # A redirect can hold a snapshot predating a competing completion.
+        # Read current inputs and take their locks in the same order for every report.
+        first_id = report_output.simulation_1_id
+        second_id = report_output.simulation_2_id
+        ids = {first_id} if second_id is None else {first_id, second_id}
+        simulations = {
+            simulation.id: simulation
+            for simulation in session.scalars(
+                select(Simulation)
+                .where(
+                    Simulation.id.in_(ids),
                     Simulation.country_id == report_output.country_id,
                 )
+                .order_by(Simulation.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-
-        simulation_1 = get_simulation(report_output.simulation_1_id)
-        if simulation_1 is None:
-            msg = (
-                "Report output references missing simulation "
-                f"#{report_output.simulation_1_id}"
-            )
+        }
+        missing = ids - simulations.keys()
+        if missing:
+            missing_id = first_id if first_id in missing else second_id
+            msg = f"Report output references missing simulation #{missing_id}"
             raise ValueError(msg)
-        simulation_2 = None
-        if report_output.simulation_2_id is not None:
-            simulation_2 = get_simulation(report_output.simulation_2_id)
-            if simulation_2 is None:
-                msg = (
-                    "Report output references missing simulation "
-                    f"#{report_output.simulation_2_id}"
+        if bootstrap_dual_write_state:
+            for simulation_id in sorted(ids):
+                simulations[simulation_id] = (
+                    self.simulation_service.ensure_simulation_dual_write_state(
+                        session, simulation_id, report_output.country_id
+                    )
                 )
-                raise ValueError(msg)
-        return simulation_1, simulation_2
+        return simulations[first_id], simulations.get(second_id)
 
     @staticmethod
     def _select_mutable_run(
