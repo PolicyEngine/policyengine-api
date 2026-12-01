@@ -10,6 +10,9 @@ from policyengine_api.runtime_cache.core import (
     CacheNamespace,
     RecoverableJSONCache,
 )
+from policyengine_api.runtime_cache.result_verification import (
+    HouseholdResultVerificationCache,
+)
 from policyengine_api.spm import (
     resolved_spm_configuration,
     validate_spm_calculation_provenance,
@@ -52,6 +55,7 @@ class HouseholdCalculationCache:
 
     def __init__(self, client: CacheBackend, namespace: CacheNamespace) -> None:
         """Store results in ``client`` under ``namespace`` for about a day."""
+        self.verification = HouseholdResultVerificationCache(client, namespace)
         self._cache = RecoverableJSONCache(
             client,
             namespace,

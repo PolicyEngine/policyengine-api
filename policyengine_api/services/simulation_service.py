@@ -8,9 +8,22 @@ from packaging.version import InvalidVersion, Version
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    get_report_output_cache_version,
+)
 from policyengine_api.data.orm import get_v1_session_factory
-from policyengine_api.data.v1_models import Simulation, SimulationRun
+from policyengine_api.data.v1_models import (
+    LEGACY_SIMULATION_VERSION_LENGTH,
+    Simulation,
+    SimulationRun,
+)
+from policyengine_api.runtime_cache.dependencies import get_runtime_cache_context
+from policyengine_api.runtime_cache.result_verification import (
+    HouseholdResultKey,
+    HouseholdResultVerificationCache,
+    verified_result,
+)
 from policyengine_api.services.final_results import changes_stored_result
 from policyengine_api.spm import validate_spm_calculation_provenance
 from policyengine_api.utils.population_identity import (
@@ -41,9 +54,11 @@ class SimulationService:
     def __init__(
         self,
         session_factory: sessionmaker[Session] | None = None,
+        verification_cache: HouseholdResultVerificationCache | None = None,
     ) -> None:
         """Use this session factory, or the application's v1 one if omitted."""
         self._injected_session_factory = session_factory
+        self._verification_cache = verification_cache
 
     @property
     def _sessions(self) -> sessionmaker[Session]:
@@ -90,35 +105,57 @@ class SimulationService:
             return True
         return False
 
-    @staticmethod
-    def _computed_by_older_model(simulation: Simulation) -> bool:
-        """Whether the stored result came from an older country model than this one.
-
-        A version that cannot be compared counts as older when it differs.
-        """
-        stored = simulation.api_version
-        installed = COUNTRY_PACKAGE_VERSIONS.get(simulation.country_id)
-        try:
-            return Version(str(stored)) < Version(str(installed))
-        except InvalidVersion:
-            return stored != installed
-
     @classmethod
-    def _has_final_result(cls, simulation: Simulation) -> bool:
-        """Whether the simulation holds a complete result that updates cannot change.
+    def final_output_verification(cls, simulation: Simulation) -> dict[str, str] | None:
+        """Return evidence for a complete result protected from changes."""
+        if simulation.status != "complete" or cls._has_stale_spm_output(
+            simulation.output
+        ):
+            return None
+        evidence = verified_result(simulation.output, simulation.output_verification)
+        if evidence is None:
+            return None
+        try:
+            installed = Version(COUNTRY_PACKAGE_VERSIONS[simulation.country_id])
+            producer = Version(evidence["model_version"])
+        except (InvalidVersion, KeyError):
+            return None
+        if producer > installed or (
+            producer == installed
+            and evidence["report_cache_version"]
+            == get_report_output_cache_version(simulation.country_id)
+        ):
+            return evidence
+        return None
 
-        A complete result from the installed country model, or a newer one, is
-        final. A complete record without output holds no result. Stale SPM output
-        is not final: it is reset to pending and run again. Nor is a result from an
-        older model, which a browser that runs the calculation again replaces with
-        the installed model's.
-        """
-        return (
-            simulation.status == "complete"
-            and simulation.output is not None
-            and not cls._has_stale_spm_output(simulation.output)
-            and not cls._computed_by_older_model(simulation)
-        )
+    def _update_output_verification(self, simulation: Simulation) -> None:
+        output = simulation.output
+        evidence = verified_result(output, simulation.output_verification)
+        population_id = simulation.population_id
+        if (
+            isinstance(output, dict)
+            and simulation.population_type == "household"
+            and population_id.isascii()
+            and population_id.isdecimal()
+        ):
+            cache = self._verification_cache
+            if cache is None:
+                context = get_runtime_cache_context()
+                cache = HouseholdResultVerificationCache(
+                    context.client, context.namespace
+                )
+            key = HouseholdResultKey(
+                simulation.country_id,
+                population_id.lstrip("0") or "0",
+                simulation.policy_id,
+            )
+            evidence = cache.find(key, output) or evidence
+        simulation.output_verification = evidence
+        if (
+            evidence is not None
+            and len(evidence["model_version"]) <= LEGACY_SIMULATION_VERSION_LENGTH
+        ):
+            simulation.api_version = evidence["model_version"]
 
     def ensure_simulation_dual_write_state(
         self,
@@ -146,6 +183,7 @@ class SimulationService:
         if self._has_stale_spm_output(simulation.output):
             simulation.status = "pending"
             simulation.output = None
+            simulation.output_verification = None
             simulation.error_message = None
 
         spec = {
@@ -371,9 +409,9 @@ class SimulationService:
         """Apply the given status, output or error message and sync the run history.
 
         Return None when nothing was given; a JSON-encoded null output counts as
-        none. New output is stamped with the installed country package version.
-        A complete result from the installed model or a newer one is final if
-        its SPM output is current. A repeat leaves it unchanged. A conflicting
+        none. A complete output verified against a current server calculation
+        (or a newer model's calculation) is final if its SPM output is current.
+        A repeat leaves it unchanged. A conflicting
         update raises SimulationAlreadyCompleteError. Raise ValueError for
         a completion without output, output with legacy ``spm_config`` or an
         invalid SPM receipt, and LookupError if the simulation does not exist.
@@ -391,7 +429,7 @@ class SimulationService:
             if simulation is None:
                 msg = f"Simulation #{simulation_id} not found"
                 raise LookupError(msg)
-            if self._has_final_result(simulation):
+            if self.final_output_verification(simulation) is not None:
                 if changes_stored_result(simulation, values):
                     msg = (
                         f"Simulation #{simulation_id} is complete; "
@@ -401,9 +439,8 @@ class SimulationService:
                 return simulation
             for key, value in values.items():
                 setattr(simulation, key, value)
-            # Status and error changes preserve the producing model of any output.
-            if "output" in values or simulation.output is None:
-                simulation.api_version = COUNTRY_PACKAGE_VERSIONS.get(country_id)
+            if "output" in values or status == "complete":
+                self._update_output_verification(simulation)
             return self.ensure_simulation_dual_write_state(
                 session,
                 simulation_id,

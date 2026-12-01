@@ -39,6 +39,7 @@ def _serialize_v1_simulation(simulation: Simulation) -> dict:
     response = {
         attribute.key: getattr(simulation, attribute.key)
         for attribute in Simulation.__mapper__.column_attrs
+        if attribute.key != "output_verification"
     }
     for field in ("output", "simulation_spec_json"):
         value = response.get(field)
@@ -214,8 +215,8 @@ def get_simulation(country_id: str, simulation_id: int) -> Response:
 def update_simulation(country_id: str) -> Response:
     """Update a simulation record with results or error.
 
-    A complete result with current SPM output from the installed model or a
-    newer model is final. A repeat returns the unchanged record.
+    A complete, verified household result from the current runtime or a newer
+    country model is final if its SPM output is current. A repeat leaves it unchanged.
 
     Args:
         country_id (str): The country ID.

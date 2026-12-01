@@ -12,6 +12,7 @@ from policyengine_api.services.report_run_service import (
     ReportRunService,
 )
 from policyengine_api.services.simulation_service import SimulationService
+from tests.fixtures.result_verification import verify_stored_result
 from tests.fixtures.services.report_output_fixtures import insert_outdated_report_output
 
 run_service = ReportRunService()
@@ -430,6 +431,8 @@ def test_update_cannot_mark_a_complete_report_running(service, orm_session_facto
     service.update_report_output(
         "us", report.id, status="complete", output={"ok": True}
     )
+
+    verify_stored_result(orm_session_factory, ReportOutput, report.id)
 
     with pytest.raises(ReportOutputAlreadyCompleteError):
         service.update_report_output("us", report.id, status="running")

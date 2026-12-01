@@ -11,6 +11,10 @@ from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
 from policyengine_api.json_types import JSONObject, JSONValue
+from policyengine_api.runtime_cache.result_verification import (
+    result_digest,
+    verified_result,
+)
 from policyengine_api.services.final_results import changes_stored_result
 from policyengine_api.services.report_output_runs import (
     ReportOutputRunHistoryMixin,
@@ -429,15 +433,23 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             )
             return self._build_view(session, report_output, response_id=response_id)
 
-    def _has_final_result(self, session: Session, report_output: ReportOutput) -> bool:
-        """Whether the report holds a complete result that updates cannot change.
+    def _requires_finality_check(
+        self, session: Session, report_output: ReportOutput
+    ) -> bool:
+        """Check completed output unless a server-started rerun is active.
 
-        A complete result is final unless the server has started a rerun of it that
-        is still pending or running. No production code starts one today; the run
-        service supports reruns, and its tests exercise them. A complete record
-        without output holds no result.
+        Once this applies, a conflicting update must qualify as a repair before
+        it can replace the stored result.
         """
-        if report_output.status != "complete" or report_output.output is None:
+        if report_output.status != "complete":
+            return False
+        evidence = verified_result(
+            report_output.output, report_output.output_verification
+        )
+        if (
+            evidence is None
+            or evidence["report_cache_version"] != report_output.api_version
+        ):
             return False
         if report_output.active_run_id is None:
             return True
@@ -488,11 +500,22 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             )
             raise ValueError(msg) from error
 
+    def _can_repair_completed_output(
+        self, session: Session, report_output: ReportOutput, values: dict
+    ) -> bool:
+        """Allow a replacement completion when the stored output fails validation."""
+        if "output" not in values or values.get("status", "complete") != "complete":
+            return False
+
+        try:
+            self._canonicalize_completed_output(session, report_output, {})
+        except ValueError:
+            return True
+        return False
+
     def _require_unchanged_final_result(
         self, session: Session, report_output: ReportOutput, values: dict
     ) -> None:
-        if not changes_stored_result(report_output, values):
-            return
         proposed = dict(values)
         if "output" in proposed:
             self._canonicalize_completed_output(session, report_output, proposed)
@@ -502,6 +525,44 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             )
             raise ReportOutputAlreadyCompleteError(msg)
 
+    def _verify_household_report(
+        self, session: Session, report_output: ReportOutput
+    ) -> dict[str, str] | None:
+        """Verify the report as exactly the outputs of its linked simulations."""
+        output = report_output.output
+        if report_output.status != "complete" or not isinstance(output, dict):
+            return None
+        try:
+            linked = self._get_linked_simulations(
+                session, report_output, bootstrap_dual_write_state=False
+            )
+        except ValueError:
+            return None
+        simulations = {str(sim.id): sim for sim in linked if sim is not None}
+        if output.keys() != simulations.keys():
+            return None
+
+        versions = set()
+        for simulation_id, simulation in simulations.items():
+            evidence = self.simulation_service.final_output_verification(simulation)
+            if (
+                simulation.population_type != "household"
+                or evidence is None
+                or evidence["report_cache_version"] != report_output.api_version
+                or evidence["digest"] != result_digest(output[simulation_id])
+            ):
+                return None
+            versions.add(evidence["model_version"])
+
+        digest = result_digest(output)
+        if digest is None or len(versions) != 1:
+            return None
+        return {
+            "digest": digest,
+            "model_version": versions.pop(),
+            "report_cache_version": report_output.api_version,
+        }
+
     def _update_report_output(
         self,
         session: Session,
@@ -510,9 +571,12 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         *,
         requested_status: str | None,
     ) -> None:
-        if self._has_final_result(session, report_output):
-            self._require_unchanged_final_result(session, report_output, values)
-            return
+        if self._requires_finality_check(session, report_output):
+            if not changes_stored_result(report_output, values):
+                return
+            if not self._can_repair_completed_output(session, report_output, values):
+                self._require_unchanged_final_result(session, report_output, values)
+                return
         if requested_status == "running":
             runs = self._list_runs_descending(session, report_output.id)
             if not self._has_mutable_running_run(report_output, runs):
@@ -524,6 +588,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         self._canonicalize_completed_output(session, report_output, values)
         for field, value in values.items():
             setattr(report_output, field, value)
+        report_output.output_verification = self._verify_household_report(
+            session, report_output
+        )
         self._ensure_report_output_dual_write_state(
             session,
             report_output.id,

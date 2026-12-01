@@ -1,4 +1,4 @@
-"""A complete simulation or report result is final.
+"""A complete, verified simulation or report result is final.
 
 ``PATCH /{country_id}/simulation`` and ``PATCH /{country_id}/report`` take no
 credential: the browser that ran a calculation stores its result, and records
@@ -9,11 +9,13 @@ answers 409 and leaves the record and its runs as they were.
 
 These are not final:
 
-- a complete record without output, which holds no result;
+- a record without output or without server evidence for that output;
 - a simulation's stale SPM output, which the server resets and runs again;
 - a simulation result from an older country model, which a browser that runs
   the calculation again replaces with the installed model's;
-- a report while a rerun the server started is pending or running.
+- a report while a rerun the server started is pending or running;
+- a completed US economy output that fails current validation, which a valid
+  completion can replace.
 
 An update to a report stored under an outdated cache version goes to its
 current equivalent, the record reads serve for that ID, and the rule applies
@@ -24,6 +26,7 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -32,8 +35,13 @@ from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import inspect, select
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    get_report_output_cache_version,
+)
 from policyengine_api.data.v1_models import (
+    Household,
+    Policy,
     ReportOutput,
     ReportOutputRun,
     Simulation,
@@ -42,12 +50,23 @@ from policyengine_api.data.v1_models import (
 from policyengine_api.routes.error_routes import error_bp
 from policyengine_api.routes.report_output_routes import report_output_bp
 from policyengine_api.routes.simulation_routes import simulation_bp
+from policyengine_api.runtime_cache.core import CacheNamespace
+from policyengine_api.runtime_cache.fake import InMemoryCacheBackend
+from policyengine_api.runtime_cache.household_calculations import (
+    HouseholdCalculationCache,
+)
+from policyengine_api.services.household_calculation_service import (
+    CalculationResult,
+    HouseholdCalculationService,
+)
 from policyengine_api.services.report_output_service import ReportOutputService
 from policyengine_api.services.report_run_service import (
     NewReportOutputRun,
     ReportRunService,
 )
 from policyengine_api.services.simulation_service import SimulationService
+from tests.fixtures.result_verification import result_evidence, verify_stored_result
+from tests.fixtures.spm import household_result_fields
 
 SPM_RECEIPT = {
     "schema_version": "canonical-spm-provenance-v2",
@@ -82,7 +101,14 @@ def economy_output(budgetary_impact: int) -> dict:
 
 
 @pytest.fixture
-def client(orm_session_factory):
+def calculation_cache():
+    return HouseholdCalculationCache(
+        InMemoryCacheBackend(), CacheNamespace("test", "api")
+    )
+
+
+@pytest.fixture
+def client(orm_session_factory, calculation_cache):
     app = Flask(__name__)
     app.config["TESTING"] = True
     app.register_blueprint(error_bp)
@@ -91,7 +117,7 @@ def client(orm_session_factory):
     with (
         patch(
             "policyengine_api.routes.simulation_routes.simulation_service",
-            SimulationService(orm_session_factory),
+            SimulationService(orm_session_factory, calculation_cache.verification),
         ),
         patch(
             "policyengine_api.routes.report_output_routes.report_output_service",
@@ -212,6 +238,7 @@ def test_anonymous_patch_cannot_change_a_complete_simulation(
         ).status_code
         == 200
     )
+    verify_stored_result(orm_session_factory, Simulation, simulation_id)
     before = _snapshot(orm_session_factory, Simulation, simulation_id)
 
     for attack in (
@@ -246,6 +273,7 @@ def test_calculation_path_completes_and_may_repeat_its_result(
         output=json.dumps(HOUSEHOLD_RESULT),
     )
     stored = _stored(orm_session_factory, Simulation, simulation_id)
+    verify_stored_result(orm_session_factory, Simulation, simulation_id)
     snapshot = _snapshot(orm_session_factory, Simulation, simulation_id)
     # A retry, or a second browser that ran the same calculation, sends the
     # same result again; either JSON encoding of it is a repeat.
@@ -293,10 +321,11 @@ def test_stale_spm_simulation_output_is_not_final(client, orm_session_factory):
             population_id="household-stale",
             population_type="household",
             policy_id=1,
-            api_version="historical",
+            api_version=COUNTRY_PACKAGE_VERSIONS["us"],
             status="complete",
             output={"household": {}, "spm_config": {"geography_kind": "national"}},
         )
+        simulation.output_verification = result_evidence(simulation.output)
         session.add(simulation)
         session.flush()
         simulation_id = simulation.id
@@ -318,7 +347,11 @@ def _complete_simulation_from_model(client, session_factory, version):
         client, "simulation", simulation_id, status="complete", output=HOUSEHOLD_RESULT
     )
     with session_factory.begin() as session:
-        session.get(Simulation, simulation_id).api_version = version
+        simulation = session.get(Simulation, simulation_id)
+        simulation.api_version = version
+        simulation.output_verification = result_evidence(
+            simulation.output, model_version=version
+        )
     return simulation_id
 
 
@@ -344,7 +377,13 @@ def test_result_from_an_older_model_can_be_calculated_again(
     assert response.status_code == 200
     stored = _stored(orm_session_factory, Simulation, simulation_id)
     assert stored["output"] == FORGED_RESULT
-    assert stored["api_version"] == COUNTRY_PACKAGE_VERSIONS["us"]
+    assert stored["api_version"] == version
+    assert (
+        _snapshot(orm_session_factory, Simulation, simulation_id)[0][
+            "output_verification"
+        ]
+        is None
+    )
 
 
 def test_result_from_a_newer_model_is_final(client, orm_session_factory):
@@ -366,6 +405,172 @@ def test_result_from_a_newer_model_is_final(client, orm_session_factory):
     assert _snapshot(orm_session_factory, Simulation, simulation_id) == before
 
 
+def _seed_stored_inputs(session_factory):
+    with session_factory.begin() as session:
+        session.add_all(
+            [
+                Household(
+                    id=1,
+                    country_id="us",
+                    api_version=COUNTRY_PACKAGE_VERSIONS["us"],
+                    household_json={"people": {"you": {}}},
+                    household_hash="household-hash",
+                ),
+                Policy(
+                    id=1,
+                    country_id="us",
+                    api_version=COUNTRY_PACKAGE_VERSIONS["us"],
+                    policy_json={},
+                    policy_hash="policy-hash",
+                ),
+            ]
+        )
+
+
+def _calculate_household(session_factory, cache, income):
+    country = SimpleNamespace(
+        metadata={
+            "variables": {},
+            "entities": {"person": {"plural": "people", "roles": {}}},
+        },
+        calculate=lambda *_args, **_kwargs: CalculationResult(
+            household={"people": {"you": {"net_income": {"2025": income}}}},
+            **household_result_fields(years=["2025"]),
+        ),
+    )
+    calculation = HouseholdCalculationService(
+        primary_session_factory=session_factory,
+        cache=cache,
+        country_provider=lambda: {"us": country},
+    ).calculate_stored_household("us", 1, 1)
+    assert not calculation.cached
+    return {
+        "result": calculation.household,
+        "policyengine_bundle": None,
+        "spm_provenance": calculation.spm_provenance,
+    }
+
+
+def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
+    client, orm_session_factory, calculation_cache, monkeypatch
+):
+    _seed_stored_inputs(orm_session_factory)
+    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "1.0.0")
+    simulation_id = _new_simulation(client, population_id="0001")
+    report_response = client.post(
+        "/us/report", json={"simulation_1_id": simulation_id, "year": "2025"}
+    )
+    assert report_response.status_code == 201
+    outdated_id = report_response.get_json()["result"]["id"]
+    producer_generation = get_report_output_cache_version("us")
+    older = _calculate_household(orm_session_factory, calculation_cache, 42.0)
+    # JSON.parse/JSON.stringify in the browser serializes 42.0 as 42.
+    older["result"]["people"]["you"]["net_income"]["2025"] = 42
+
+    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "2.0.0")
+    assert get_report_output_cache_version("us") != producer_generation
+    saved_old_simulation = _patch(
+        client, "simulation", simulation_id, status="complete", output=json.dumps(older)
+    )
+    assert saved_old_simulation.status_code == 200
+    assert "output_verification" not in saved_old_simulation.get_json()["result"]
+    row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
+    assert row["api_version"] == "1.0.0"
+    assert row["output_verification"] == result_evidence(
+        older, model_version="1.0.0", report_cache_version=producer_generation
+    )
+
+    old_report_output = {str(simulation_id): older}
+    saved_old_report = _patch(
+        client, "report", outdated_id, status="complete", output=old_report_output
+    )
+    assert saved_old_report.status_code == 200
+    assert saved_old_report.get_json()["result"]["id"] == outdated_id
+    assert "output_verification" not in saved_old_report.get_json()["result"]
+    current_id = _current_report_for(orm_session_factory, outdated_id)
+    row, _ = _snapshot(orm_session_factory, ReportOutput, current_id)
+    assert row["api_version"] == get_report_output_cache_version("us")
+    assert row["output"] == old_report_output
+    assert row["output_verification"] is None
+
+    newer = _calculate_household(orm_session_factory, calculation_cache, 55)
+    saved_new_simulation = _patch(
+        client, "simulation", simulation_id, status="complete", output=newer
+    )
+    assert saved_new_simulation.status_code == 200
+    row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
+    assert row["api_version"] == "2.0.0"
+    assert row["output_verification"] == result_evidence(newer)
+    new_report_output = {str(simulation_id): newer}
+    saved_new_report = _patch(
+        client, "report", outdated_id, status="complete", output=new_report_output
+    )
+    assert saved_new_report.status_code == 200
+    row, _ = _snapshot(orm_session_factory, ReportOutput, current_id)
+    assert row["output_verification"] == result_evidence(new_report_output)
+
+    for resource, record_id, older_output in (
+        ("simulation", simulation_id, older),
+        ("report", outdated_id, old_report_output),
+        ("report", current_id, old_report_output),
+    ):
+        rejected = _patch(
+            client, resource, record_id, status="complete", output=older_output
+        )
+        assert rejected.status_code == 409
+
+
+def test_completed_result_without_matching_server_evidence_is_correctable(
+    client, orm_session_factory, calculation_cache
+):
+    _seed_stored_inputs(orm_session_factory)
+    output = _calculate_household(orm_session_factory, calculation_cache, 42)
+    different_household = _new_simulation(client, population_id="2")
+
+    saved = _patch(
+        client, "simulation", different_household, status="complete", output=output
+    )
+    assert saved.status_code == 200
+    row, _ = _snapshot(orm_session_factory, Simulation, different_household)
+    assert row["output_verification"] is None
+    corrected = _patch(
+        client,
+        "simulation",
+        different_household,
+        status="complete",
+        output=HOUSEHOLD_RESULT,
+    )
+    assert corrected.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("resource", "model"), [("simulation", Simulation), ("report", ReportOutput)]
+)
+def test_marker_for_an_old_value_does_not_make_a_replacement_final(
+    client, orm_session_factory, resource, model
+):
+    record_id = (
+        _new_simulation(client) if resource == "simulation" else _new_report(client)
+    )
+    initial = _patch(
+        client, resource, record_id, status="complete", output={"value": 1}
+    )
+    assert initial.status_code == 200
+    verify_stored_result(orm_session_factory, model, record_id)
+
+    # A revision without verification columns can update the output in place.
+    with orm_session_factory.begin() as session:
+        session.get(model, record_id).output = {"value": 2}
+    repaired = _patch(
+        client, resource, record_id, status="complete", output={"value": 3}
+    )
+
+    assert repaired.status_code == 200
+    row, _ = _snapshot(orm_session_factory, model, record_id)
+    assert row["output"] == {"value": 3}
+    assert row["output_verification"] is None
+
+
 # Reports
 
 
@@ -381,6 +586,7 @@ def test_anonymous_patch_cannot_change_a_complete_report(client, orm_session_fac
         ).status_code
         == 200
     )
+    verify_stored_result(orm_session_factory, ReportOutput, report_id)
     before = _snapshot(orm_session_factory, ReportOutput, report_id)
 
     for attack in (
@@ -414,6 +620,7 @@ def test_completed_us_economy_report_compares_its_canonical_result(
     completed = _patch(
         client, "report", report_id, status="complete", output=economy_output(42)
     )
+    verify_stored_result(orm_session_factory, ReportOutput, report_id)
     repeated = _patch(
         client,
         "report",
@@ -431,6 +638,72 @@ def test_completed_us_economy_report_compares_its_canonical_result(
     assert _stored(orm_session_factory, ReportOutput, report_id)["output"] == (
         economy_output(42)
     )
+
+
+@pytest.mark.parametrize("output", [42, {"kind": "budgetWindow", "annualImpacts": []}])
+def test_valid_us_economy_output_can_repair_an_invalid_completed_report(
+    client, orm_session_factory, output
+):
+    report_id = _new_economy_report(client)
+    completed = _patch(
+        client, "report", report_id, status="complete", output=economy_output(42)
+    )
+    assert completed.status_code == 200
+    with orm_session_factory.begin() as session:
+        report = session.get(ReportOutput, report_id)
+        report.output = output
+        report.output_verification = result_evidence(output)
+        session.get(ReportOutputRun, report.latest_successful_run_id).output = output
+    before = _snapshot(orm_session_factory, ReportOutput, report_id)
+
+    reopened = _patch(client, "report", report_id, status="pending")
+    invalid = _patch(
+        client, "report", report_id, status="complete", output={"budgetary_impact": 43}
+    )
+
+    assert reopened.status_code == 409
+    assert invalid.status_code == 400
+    assert _snapshot(orm_session_factory, ReportOutput, report_id) == before
+
+    repaired = _patch(
+        client, "report", report_id, status="complete", output=economy_output(43)
+    )
+    assert repaired.status_code == 200
+    with orm_session_factory() as session:
+        report = session.get(ReportOutput, report_id)
+        run = session.get(ReportOutputRun, report.latest_successful_run_id)
+        assert report.output == run.output == economy_output(43)
+
+    verify_stored_result(orm_session_factory, ReportOutput, report_id)
+    saved = _snapshot(orm_session_factory, ReportOutput, report_id)
+    refused = _patch(
+        client, "report", report_id, status="complete", output=economy_output(44)
+    )
+    invalid = _patch(
+        client, "report", report_id, status="complete", output={"budgetary_impact": 44}
+    )
+    assert refused.status_code == 409
+    assert invalid.status_code == 400
+    assert _snapshot(orm_session_factory, ReportOutput, report_id) == saved
+
+
+def test_historical_economy_completion_with_no_evidence_stays_correctable(
+    client, orm_session_factory
+):
+    report_id = _new_economy_report(client)
+    with orm_session_factory.begin() as session:
+        report = session.get(ReportOutput, report_id)
+        report.status = "complete"
+        report.output = {"kind": "budgetWindow", "annualImpacts": []}
+    for impact in (42, 43):
+        output = economy_output(impact)
+        completed = _patch(
+            client, "report", report_id, status="complete", output=output
+        )
+        assert completed.status_code == 200
+        row, _ = _snapshot(orm_session_factory, ReportOutput, report_id)
+        assert row["output"] == output
+        assert row["output_verification"] is None
 
 
 def _outdated_complete_report(client, session_factory):
@@ -473,6 +746,7 @@ def test_outdated_report_id_cannot_reopen_its_complete_current_equivalent(
     outdated_id = _outdated_complete_report(client, orm_session_factory)
     _patch(client, "report", outdated_id, status="complete", output={"household": 2})
     current_id = _current_report_for(orm_session_factory, outdated_id)
+    verify_stored_result(orm_session_factory, ReportOutput, current_id)
     before = _snapshot(orm_session_factory, ReportOutput, current_id)
 
     response = _patch(
@@ -495,6 +769,7 @@ def test_repeat_through_outdated_report_id_leaves_historical_columns_unchanged(
         == 200
     )
     current_id = _current_report_for(orm_session_factory, outdated_id)
+    verify_stored_result(orm_session_factory, ReportOutput, current_id)
     with orm_session_factory.begin() as session:
         session.get(ReportOutput, current_id).report_spec_json = None
     before = _snapshot(orm_session_factory, ReportOutput, current_id)
@@ -509,6 +784,7 @@ def test_repeat_through_outdated_report_id_leaves_historical_columns_unchanged(
 def test_server_started_report_rerun_is_not_final(client, orm_session_factory):
     report_id = _new_report(client)
     _patch(client, "report", report_id, status="complete", output={"household": 1})
+    verify_stored_result(orm_session_factory, ReportOutput, report_id)
     with orm_session_factory.begin() as session:
         rerun = ReportRunService().create_report_output_run(
             session, report_id, NewReportOutputRun(trigger_type="rerun")
@@ -584,11 +860,12 @@ def test_simulation_update_refuses_a_decimal_string_id(client):
     assert response.status_code == 400
 
 
-def test_report_decimal_string_id_obeys_finality(client):
+def test_report_decimal_string_id_obeys_finality(client, orm_session_factory):
     report_id = _new_report(client)
     completed = _patch(
         client, "report", str(report_id), status="complete", output={"value": 1}
     )
+    verify_stored_result(orm_session_factory, ReportOutput, report_id)
     repeated = _patch(
         client, "report", report_id, status="complete", output={"value": 1}
     )
@@ -628,6 +905,7 @@ def test_json_string_output_repeats_as_itself(client, orm_session_factory, resou
     output = json.dumps("1")
 
     completed = _patch(client, resource, record_id, status="complete", output=output)
+    verify_stored_result(orm_session_factory, model, record_id)
     snapshot = _snapshot(orm_session_factory, model, record_id)
     repeated = _patch(client, resource, record_id, status="complete", output=output)
     changed = _patch(client, resource, record_id, status="complete", output=1)
@@ -639,13 +917,17 @@ def test_json_string_output_repeats_as_itself(client, orm_session_factory, resou
 
 
 @pytest.mark.parametrize("resource", ["simulation", "report"])
-def test_completed_json_numbers_and_booleans_are_distinct(client, resource):
+def test_completed_json_numbers_and_booleans_are_distinct(
+    client, orm_session_factory, resource
+):
     record_id = (
         _new_simulation(client) if resource == "simulation" else _new_report(client)
     )
     completed = _patch(
         client, resource, record_id, status="complete", output={"value": 1}
     )
+    model = Simulation if resource == "simulation" else ReportOutput
+    verify_stored_result(orm_session_factory, model, record_id)
     changed = _patch(
         client, resource, record_id, status="complete", output={"value": True}
     )
@@ -758,6 +1040,8 @@ def _check_update_sequence(client, session_factory, resource, record_id, updates
             model, update, running_allowed=resource.running_allowed
         )
         stored = _stored(session_factory, resource.model, record_id)
+        if completed_record is None and stored["status"] == "complete":
+            verify_stored_result(session_factory, resource.model, record_id)
         snapshot = _snapshot(session_factory, resource.model, record_id)
 
         assert response.status_code == expected_code, (update, response.get_json())

@@ -30,6 +30,7 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
     result = {
         attribute.key: getattr(report_output, attribute.key)
         for attribute in ReportOutput.__mapper__.column_attrs
+        if attribute.key != "output_verification"
     }
     if view.response_id is not None:
         result["id"] = view.response_id
@@ -207,7 +208,8 @@ def update_report_output(country_id: str) -> Response:
 
     An ID stored under an outdated cache version updates the current report that
     GET serves for that ID, and the response keeps the requested ID.
-    A complete result is final unless a server-started rerun is active.
+    A complete household result verified for the report's cache version is final
+    unless a server-started rerun is active.
 
     Args:
         country_id (str): The country ID.

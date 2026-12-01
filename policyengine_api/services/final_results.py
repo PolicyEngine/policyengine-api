@@ -1,9 +1,8 @@
-"""The rule that a complete v1 simulation or report result is final.
+"""Detect changes to stored v1 results.
 
-Simulation and report records are shared: identical requests reuse one record,
-and anyone can update one by its ID. So once a record holds a complete result,
-an update may only repeat it (a retried write, or a second browser finishing
-the same calculation). Each service defines when an output is final.
+Simulation and report records are shared. Once a service has verified that a
+complete result is final, a PATCH can only repeat the stored state, as when a
+browser retries a completed save.
 """
 
 import json

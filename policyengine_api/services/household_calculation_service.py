@@ -10,7 +10,11 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    POLICYENGINE_VERSION,
+    get_report_output_cache_version,
+)
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import (
     Household,
@@ -25,6 +29,7 @@ from policyengine_api.runtime_cache.household_calculations import (
     HouseholdCalculationCache,
     HouseholdCalculationIdentity,
 )
+from policyengine_api.runtime_cache.result_verification import HouseholdResultKey
 from policyengine_api.services.policy_service import PolicyNotFoundError
 from policyengine_api.spm import (
     normalize_spm_selection,
@@ -282,6 +287,7 @@ class HouseholdCalculationService:
         calculation.
         """
         api_version = COUNTRY_PACKAGE_VERSIONS[country_id]
+        report_cache_version = get_report_output_cache_version(country_id)
         with observability_runtime.span(
             HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_LOAD_INPUTS)
         ):
@@ -400,6 +406,17 @@ class HouseholdCalculationService:
             cache_identity,
             calculation,
             response_warnings,
+        )
+        # This is the existing v1 browser output, derived from the calculation
+        # response. The browser's later PATCH supplies no producer version.
+        output = {"result": calculation.household, "policyengine_bundle": None}
+        if calculation.spm_provenance is not None:
+            output["spm_provenance"] = calculation.spm_provenance
+        self._cache.verification.record(
+            HouseholdResultKey(country_id, str(cache_identity.household_id), policy_id),
+            output,
+            api_version,
+            report_cache_version,
         )
         return HouseholdCalculationResult(
             household=calculation.household,
