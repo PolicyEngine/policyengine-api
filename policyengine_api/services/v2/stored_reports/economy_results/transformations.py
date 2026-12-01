@@ -6,7 +6,10 @@ This reverses the simulation service's writer
 - ``budget`` from ``budget_summary``'s household totals: the tax, benefit and
   US state income tax changes, the baseline net income and the household
   count. ``budgetary_impact`` is tax minus benefits, and a country with no
-  state income tax row reports 0.
+  state income tax row reports 0. A UK report's tax and benefit rows are
+  ``gov_tax`` and ``gov_spending``, or ``household_tax`` and
+  ``household_benefits`` in one stored before the simulation service
+  renamed them (``BUDGET_TOTAL_VARIABLES``).
 - ``detailed_budget`` from ``program_statistics``, one program per row.
 - ``decile`` and ``wealth_decile`` from ``decile_impacts``: income deciles
   name no ranking variable, wealth deciles ``household_wealth_decile``. The
@@ -74,7 +77,7 @@ from policyengine_api.services.v2.stored_reports.economy_results.types import (
 from policyengine_api.spm import SPMComparisonProvenance
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from uuid import UUID
 
     from pydantic import JsonValue
@@ -114,6 +117,17 @@ INTRA_DECILE_COLUMNS = {
     "Gain more than 5%": "gain_more_than_5pct",
 }
 STATE_INCOME_TAX_VARIABLE = "household_state_income_tax"
+# The budget summary rows each country's tax and benefit figures come from, as
+# (tax, benefits), the current naming first. The simulation service names each
+# row after the variable its figure totals. Since
+# PolicyEngine/policyengine-sim-api#1171 a UK report's are the model's
+# government accounts, gov_tax and gov_spending, which count employer National
+# Insurance; UK reports stored before it hold household_tax and
+# household_benefits, as every other country's do.
+HOUSEHOLD_BUDGET_TOTAL_VARIABLES = ("household_tax", "household_benefits")
+BUDGET_TOTAL_VARIABLES: dict[str, tuple[tuple[str, str], ...]] = {
+    "uk": (("gov_tax", "gov_spending"), HOUSEHOLD_BUDGET_TOTAL_VARIABLES),
+}
 # The Census FIPS code of each state and the District of Columbia, which a
 # district row stores in place of the state's abbreviation.
 US_STATE_ABBREVIATIONS_BY_FIPS = {
@@ -280,8 +294,11 @@ def budget_impact(
             raise EconomyResultUnreadableError(msg)
         return _figure(getattr(row, column), name=f"{variable} {column}")
 
-    tax = figure("household_tax", "change")
-    benefits = figure("household_benefits", "change")
+    tax_variable, benefit_variable = _budget_total_variables(
+        country_id, household_totals
+    )
+    tax = figure(tax_variable, "change")
+    benefits = figure(benefit_variable, "change")
     state_income_tax = (
         figure(STATE_INCOME_TAX_VARIABLE, "change")
         if country_id == "us" or STATE_INCOME_TAX_VARIABLE in household_totals
@@ -294,6 +311,24 @@ def budget_impact(
         budgetary_impact=tax - benefits,
         households=figure("household_weight", "baseline_total"),
         baseline_net_income=figure("household_net_income", "baseline_total"),
+    )
+
+
+def _budget_total_variables(
+    country_id: str, household_totals: Mapping[str, BudgetSummaryRow]
+) -> tuple[str, str]:
+    """Return the rows a report's tax and benefit figures come from.
+
+    That is the first of the country's namings whose tax row the report
+    holds. A report holding none reads the current naming, so the error names
+    the row it lacks.
+    """
+    namings = BUDGET_TOTAL_VARIABLES.get(
+        country_id, (HOUSEHOLD_BUDGET_TOTAL_VARIABLES,)
+    )
+    return next(
+        (naming for naming in namings if naming[0] in household_totals),
+        namings[0],
     )
 
 
