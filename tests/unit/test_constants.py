@@ -46,6 +46,11 @@ sys.meta_path.insert(0, BlockPolicyEngineImports())
 # incomes in the order of their rows (PolicyEngine/policyengine.py#777).
 FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 
+# The first .py release whose US simulations built from a dataset list every
+# stored dataset column in ``input_variables``, so policyengine-us's
+# ``marginal_tax_rate`` and ``cliff_gap`` keep the household's inputs.
+FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
+
 
 class TestBundleDatasetDisplayLabels:
     @pytest.mark.parametrize(
@@ -322,6 +327,21 @@ print(
 
         assert installed_version == POLICYENGINE_VERSION
         assert Version(installed_version) >= FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT
+
+    def test__requests_name_a_release_that_records_dataset_inputs(self):
+        """API v1's economy requests run on a .py release that records dataset inputs.
+
+        Economy requests send ``POLICYENGINE_VERSION`` as
+        ``policyengine_version``, and the simulation service runs each request
+        on the app it deployed for that version. From 6.0.0 to 6.20.4, .py
+        built a US simulation from a dataset without listing the dataset's
+        columns in ``input_variables``. policyengine-us's ``marginal_tax_rate``
+        recalculates each adult's income in a copy of the simulation that
+        deletes every variable not in that list, so the copy lost the
+        household's other income, and ``target=cliff`` results counted the
+        lost income as cliff gaps.
+        """
+        assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
 
     def test__uses_policyengine_bundle_versions_for_us_uk_and_core(self):
         expected_versions = self._expected_bundle_versions()
