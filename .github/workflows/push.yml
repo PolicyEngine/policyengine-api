@@ -660,8 +660,10 @@ jobs:
     name: Run live simulations against the staging candidate
     runs-on: ubuntu-latest
     # The household calculation checks run after the other live tests and
-    # wait on Modal.
-    timeout-minutes: 30
+    # wait on Modal, and the parity check waits up to 920 s for one API v1
+    # answer. Both runs take about 20 minutes; 45 leaves room for one answer
+    # at the staging candidate's 900 s request timeout.
+    timeout-minutes: 45
     needs: deploy-cloud-run-staging
     if: |
       !cancelled()
