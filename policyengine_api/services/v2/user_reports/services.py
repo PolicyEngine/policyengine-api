@@ -12,7 +12,12 @@ more years. Its ``last_run_at`` is the owner's newest request for one of
 that report's runs (``user_report_run_associations``), or null without one,
 set when it is saved or repointed and as the owner asks for runs, whatever
 a caller sends; a saved report naming only a v1 report output keeps the
-caller's ``last_run_at``.
+caller's ``last_run_at``. Its current run, the run of its detailed-save
+report its page shows, is one of that report's runs (a budget window's
+budget-window run, else a report run), checked in the write's transaction and
+held to it by foreign keys; only the owner sets it, saving the report or with
+an update, and an update naming another report clears it unless it gives one
+of that report's runs.
 The owner always comes from the verified session principal (a signed-in user
 or a signed-out browser), and v1 references are checked in a short read-only
 v1 transaction before the v2 transaction opens. Reads never provision a
@@ -60,6 +65,7 @@ from policyengine_api.services.v2.user_reports.database_connectors.reads import 
     read_owned_user_report_row,
     read_report_budget_window_size,
     read_report_exists,
+    read_run_of_report_exists,
     read_user_report_row,
     read_user_report_rows,
 )
@@ -67,6 +73,7 @@ from policyengine_api.services.v2.user_reports.database_connectors.updates impor
     update_user_report,
 )
 from policyengine_api.services.v2.user_reports.transformations import (
+    current_run_columns,
     owned_user_report_input,
     shared_user_report_read,
     user_report_page,
@@ -78,6 +85,8 @@ from policyengine_api.services.v2.user_reports.validators import (
     require_matching_budget_window,
     require_owned_user_policy,
     require_published_report_kept,
+    require_report_for_current_run,
+    require_run_of_report,
     require_stored_report,
     require_user_report,
 )
@@ -217,6 +226,71 @@ def validate_saved_budget_window_after_update(
     )
 
 
+def validate_current_run(
+    session: Session,
+    *,
+    country_id: str,
+    report_id: UUID | None,
+    current_run_id: UUID | None,
+) -> dict[str, UUID | None]:
+    """Check, in the write's transaction, that a current run is one of the report's.
+
+    Return both current-run columns, the run in the one for the report's kind:
+    a budget window's run is a budget-window run, any other report's a report
+    run. A None ``current_run_id`` clears both. Raise
+    AssociationCurrentRunConflictError for a run without a ``report_id`` or
+    one that isn't a run of that report. The report was checked already.
+    """
+    require_report_for_current_run(report_id=report_id, current_run_id=current_run_id)
+    if report_id is None or current_run_id is None:
+        return current_run_columns(None, budget_window=False)
+    budget_window = (
+        read_report_budget_window_size(
+            session, country_id=country_id, report_id=report_id
+        )
+        is not None
+    )
+    require_run_of_report(
+        run_of_report=read_run_of_report_exists(
+            session,
+            report_id=report_id,
+            run_id=current_run_id,
+            budget_window=budget_window,
+        ),
+        run_id=current_run_id,
+        report_id=report_id,
+        budget_window=budget_window,
+    )
+    return current_run_columns(current_run_id, budget_window=budget_window)
+
+
+def current_run_after_update(
+    session: Session,
+    *,
+    association: UserReportAssociation,
+    association_input: UserReportUpdateInput,
+    report_id: UUID | None,
+) -> dict[str, UUID | None]:
+    """Return the current-run columns an update sets; empty keeps them.
+
+    ``report_id`` is the report the update leaves named. A supplied
+    ``current_run_id`` is checked against it (``validate_current_run``);
+    naming another report without one clears the current run, which was a run
+    of the report named before.
+    """
+    supplied = association_input.model_fields_set
+    if "current_run_id" in supplied:
+        return validate_current_run(
+            session,
+            country_id=association.country_id,
+            report_id=report_id,
+            current_run_id=association_input.current_run_id,
+        )
+    if "report_id" in supplied and report_id != association.report_id:
+        return current_run_columns(None, budget_window=False)
+    return {}
+
+
 def require_one_report_after_update(
     association: UserReportAssociation, association_input: UserReportUpdateInput
 ) -> None:
@@ -297,7 +371,9 @@ class V2UserReportService:
         owner's saved policy in the same country, or
         AssociationLinkNotFoundError is raised. A saved detailed-save report's
         ``last_run_at`` is the owner's newest request for one of its runs, or
-        null, whatever the caller sends.
+        null, whatever the caller sends. A ``current_run_id`` must be one of
+        the detailed-save report's runs, or AssociationCurrentRunConflictError
+        is raised; without one the saved report has no current run.
         """
         country_id = association_input.country_id
         require_one_reference(
@@ -337,6 +413,13 @@ class V2UserReportService:
                 )
             creation_input = owned_user_report_input(
                 association_input, user_id=owner.user_id
+            ).model_copy(
+                update=validate_current_run(
+                    session,
+                    country_id=country_id,
+                    report_id=association_input.report_id,
+                    current_run_id=association_input.current_run_id,
+                )
             )
             if association_input.report_id is not None:
                 creation_input = creation_input.model_copy(
@@ -462,7 +545,11 @@ class V2UserReportService:
         the principal has no such report in this country. A saved report that
         names a detailed-save report after the update, and whose ``report_id``
         or ``last_run_at`` the update supplies, takes the owner's newest
-        request for one of that report's runs as ``last_run_at``, or null.
+        request for one of that report's runs as ``last_run_at``, or null. A
+        supplied ``current_run_id`` must be one of the runs of the report the
+        update leaves named, or AssociationCurrentRunConflictError is raised,
+        and null clears it; an update naming another report without one
+        clears the current run.
         """
         require_one_reference(
             "report",
@@ -515,6 +602,14 @@ class V2UserReportService:
                     )
             values = user_report_update_values(association_input)
             report_id = values.get("report_id", association.report_id)
+            values.update(
+                current_run_after_update(
+                    session,
+                    association=association,
+                    association_input=association_input,
+                    report_id=report_id,
+                )
+            )
             if (
                 report_id is not None
                 and {

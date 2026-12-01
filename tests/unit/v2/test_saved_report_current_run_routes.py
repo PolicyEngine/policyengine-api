@@ -30,8 +30,11 @@ def test_the_openapi_document_types_the_current_run_on_every_saved_report_model(
     ):
         current_run = schemas[schema_name]["properties"].get("current_run_id")
         assert current_run is not None, schema_name
-        assert {"type": "string", "format": "uuid"} in current_run["anyOf"], schema_name
-        assert {"type": "null"} in current_run["anyOf"], schema_name
+        # A UUID or null; the request models' UUID type also carries a description.
+        assert {
+            (option.get("type"), option.get("format"))
+            for option in current_run["anyOf"]
+        } == {("string", "uuid"), ("null", None)}, schema_name
     for schema_name in ("UserReportItem", "SharedUserReportItem"):
         assert "current_run_id" in schemas[schema_name]["required"], schema_name
 

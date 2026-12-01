@@ -177,6 +177,7 @@ def _saved_items() -> AccountExport:
                 validation=None,
                 budget_window_years=None,
                 last_run_at=None,
+                current_run_id=None,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),

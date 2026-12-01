@@ -1171,6 +1171,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1200,6 +1201,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1244,6 +1246,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.updated_at"
           ]
         },
@@ -1282,6 +1285,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1311,6 +1315,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1355,6 +1360,7 @@
             "result.item.validation",
             "result.item.budget_window_years",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.updated_at"
           ]
         },
@@ -1388,6 +1394,7 @@
             "result.item.budget_window_years",
             "result.item.baseline_reform",
             "result.item.last_run_at",
+            "result.item.current_run_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]

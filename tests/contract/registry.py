@@ -473,6 +473,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "validation",
                     "budget_window_years",
                     "last_run_at",
+                    "current_run_id",
                 ),
                 patch_fields=(
                     "report_id",
@@ -486,6 +487,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "validation",
                     "budget_window_years",
                     "last_run_at",
+                    "current_run_id",
                 ),
             ),
             # A saved report's ID is its shareable link: anyone can read it,
@@ -508,6 +510,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.item.budget_window_years",
                     "result.item.baseline_reform",
                     "result.item.last_run_at",
+                    "result.item.current_run_id",
                     "result.item.created_at",
                     "result.item.updated_at",
                 ),
