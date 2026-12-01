@@ -13,6 +13,7 @@ simulation service is a stand-in.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeVar
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -405,6 +406,34 @@ def test_variables_the_running_catalog_lacks_are_refused_by_name(
         "unknown_variables": ["not_a_variable", REMOVED_VARIABLE],
     }
     assert simulation.submissions == []
+
+
+def test_an_unknown_household_is_not_found_before_variables_are_checked(
+    client, sessions, simulation
+) -> None:
+    _store(sessions)
+
+    response = client.post(
+        CALCULATIONS,
+        json=_stored_fields(household_id=str(uuid4()), variables=["not_a_variable"]),
+    )
+
+    assert response.status_code == 404
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_an_empty_list_is_sent_as_given(
+    client, sessions, simulation, form: str
+) -> None:
+    _store(sessions)
+    _, fields = FORMS[form]
+
+    response = client.post(CALCULATIONS, json=fields(variables=[]))
+
+    assert response.status_code == 202, response.json()
+    (sent,) = simulation.submissions
+    assert sent.model_dump().get("variables") == []
 
 
 @pytest.mark.parametrize("form", list(FORMS))

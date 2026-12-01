@@ -303,14 +303,15 @@ are kept.
 `/v2/households`, under a policy stored through `/v2/policies` or under
 current law, on the simulation service's v2 household functions. It needs no
 account. The body names `country_id`, `household_id`, an optional
-`policy_id`, optional `axes` (at most 8 groups of at most 32 axes, one point
+`policy_id`, an optional `dynamic_id`, optional `axes` (at most 8 groups of at most 32 axes, one point
 count per group, at most 10,000 points in all), `add_missing_variables`,
 optional `variables` and optional `spm` settings. `variables` lists the
 variables to calculate instead of every variable `add_missing_variables`
 adds: the simulation service adds each, empty, wherever the household gives
 it no value for the year, keeps the household's own values, and calculates
-the values left empty. It holds at most 10,000 distinct names and is refused
-with 422 when given with `add_missing_variables` true. The year calculated
+the values left empty. It holds at most 10,000 distinct names of 1 to 255
+characters and is refused with 422 when given with `add_missing_variables`
+true. The year calculated
 is the household's `default_year`. A name holding a NUL character is refused
 with 422 too. Before anything is sent, API v1 checks, in order:
 

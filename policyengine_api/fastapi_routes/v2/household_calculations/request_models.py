@@ -40,8 +40,10 @@ class HouseholdCalculationRequest(HouseholdCalculationInput):
     ``variables`` instead names the variables to calculate: each is added,
     empty, wherever the household gives it no value for that year, and
     calculated, and the household's own values are kept. It holds at most
-    10,000 distinct names, each a variable of the running catalog version,
-    and is not given with ``add_missing_variables`` true. ``spm`` selects
+    10,000 distinct names of 1 to 255 characters with no NUL character, each
+    a variable of the running catalog version (unchecked when that version
+    has no published catalog for the country), and is not given with
+    ``add_missing_variables`` true; an empty list adds none. ``spm`` selects
     the SPM forecast scenario and geography for a US household. Each
     submission starts a new calculation.
     """

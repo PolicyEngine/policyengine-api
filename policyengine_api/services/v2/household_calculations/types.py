@@ -111,9 +111,11 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
     service adds each, empty, wherever the household gives it no value for
     the calculation's year, keeps every value the household gives, and
     calculates the values left empty, as without the list. It holds at most
-    10,000 distinct names, each checked against the running catalog version
-    before the calculation is sent, and is not given with
-    ``add_missing_variables`` true; null or none lists no variables.
+    10,000 distinct names of 1 to 255 characters with no NUL character, each
+    checked against the running catalog version before the calculation is
+    sent unless that version has no published catalog for the country, and
+    is not given with ``add_missing_variables`` true. Null or an omitted
+    field lists no variables; an empty list adds none.
     ``spm`` selects the SPM forecast scenario and geography for this
     calculation; omit it, rather than sending null, to send no settings.
     """
