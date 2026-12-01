@@ -13,6 +13,9 @@ import pytest
 
 from policyengine_api.libs.user_auth import UNAUTHENTICATED_USER_HEADER
 from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
+from policyengine_api.services.v2.stored_reports.budget_window_results.types import (
+    BudgetWindowResultUnreadableError,
+)
 from policyengine_api.services.v2.stored_reports.validators import (
     BudgetWindowYearNotFoundError,
     NotABudgetWindowError,
@@ -26,6 +29,11 @@ from tests.unit.v2.stored_report_support import (
     FakeReportService,
     report_read,
     report_route_client,
+)
+from tests.unit.v2.test_report_create_routes import (
+    ROUTE_SUPPORT_LOGGER,
+    enabled_route_support_logger,  # noqa: F401  # a fixture, used by name
+    logged_events,
 )
 
 YEAR_PATH = f"/v2/reports/{BUDGET_WINDOW_REPORT_ID}?country_id=us"
@@ -167,3 +175,44 @@ def test_openapi_declares_the_optional_year_query() -> None:
     )
     assert (integer_schema["minimum"], integer_schema["maximum"]) == (1900, 2200)
     assert {"type": "null"} in year_parameter["schema"]["anyOf"]
+
+
+@pytest.mark.usefixtures("enabled_route_support_logger")
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        BudgetWindowYearNotFoundError("Report's budget window covers 2026 to 2027"),
+        NotABudgetWindowError("Report is an economy report, not a budget window"),
+    ],
+    ids=["outside-the-window", "not-a-window"],
+)
+def test_a_refused_year_is_the_callers_to_act_on_and_is_not_logged(
+    caplog: pytest.LogCaptureFixture, refusal: Exception
+) -> None:
+    client = report_route_client(reports=FakeReportService(error=refusal))
+
+    with caplog.at_level("ERROR", logger=ROUTE_SUPPORT_LOGGER):
+        response = client.get(f"{YEAR_PATH}&year=2028")
+
+    assert response.json()["message"] == str(refusal)
+    assert logged_events(caplog) == []
+
+
+@pytest.mark.usefixtures("enabled_route_support_logger")
+def test_a_window_run_lacking_the_year_answers_500_and_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    error = BudgetWindowResultUnreadableError(
+        f"budget-window run {BUDGET_WINDOW_RUN_ID} has no report run for 2027"
+    )
+    client = report_route_client(reports=FakeReportService(error=error))
+
+    with caplog.at_level("ERROR", logger=ROUTE_SUPPORT_LOGGER):
+        response = client.get(f"{YEAR_PATH}&year=2027")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "status": "error",
+        "message": "The report's stored result cannot be read",
+    }
+    assert logged_events(caplog) == ["v2_report_operation_failed"]

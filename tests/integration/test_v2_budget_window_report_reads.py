@@ -914,3 +914,7 @@ def test_a_year_of_a_window_run_the_report_does_not_have_is_not_found(
     )
 
     assert response.status_code == 404
+    assert response.json() == {
+        "status": "error",
+        "message": f"Report {report.report_id} has no run {other_run_id}",
+    }

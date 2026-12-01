@@ -191,12 +191,13 @@ class ReportItem(ReportSummaryItem):
 
     A read with ``year`` answers one year of a budget window as this item:
     ``id`` and the definition are the window's, with that ``year``, and
-    ``run`` is that year's report run of the budget-window run read, which
-    ``run_id`` names, so ``run.id`` is not the ``run_id`` sent. ``cliffs``
-    are that year's simulation runs': a budget window never starts cliff
-    calculations, so they are there only when a single-year report sharing
-    those simulation runs started them. ``status`` is ``not_run`` only when
-    the window has no run.
+    ``run`` is that year's report run of the budget-window run read (the one
+    ``run_id`` names, else the one a read without ``year`` reads), so
+    ``run.id`` is never a budget-window run's ID. ``cliffs`` are that year's
+    simulation runs': a budget window never starts cliff calculations, so
+    each side is ``not_calculated`` unless a single-year report sharing those
+    simulation runs started them. ``status`` is ``not_run`` only when the
+    window has no run.
     """
 
     result: EconomyResult | None
@@ -530,8 +531,9 @@ READ_RESPONSES: dict[int | str, dict[str, Any]] = {
     500: error_response(
         "The run read succeeded but its stored result cannot be read (for a "
         "household report, a simulation run's calculated household; for a "
-        "budget window, a year has no succeeded run or no budget figures), or "
-        "the operation could not be completed."
+        "budget window, a year has no succeeded run or no budget figures); for "
+        "a read of one year of a budget window, the window run read has no run "
+        "for that year; or the operation could not be completed."
     ),
 }
 CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
