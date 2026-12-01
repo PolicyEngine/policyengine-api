@@ -68,14 +68,15 @@ class FakeMigrator:
 
     def migrate(self, options: MigrationOptions) -> MigrationRun:
         self.options.append(options)
-        results = (
-            SavedRecordResult(
-                kind=SavedRecordKind.SAVED_REFORM,
-                row_id=SAVED_ROW,
-                country_id="us",
-                legacy_id=12,
-                outcome=RowOutcome.MIGRATED,
-            ),
+        migrated_reform = SavedRecordResult(
+            kind=SavedRecordKind.SAVED_REFORM,
+            row_id=SAVED_ROW,
+            country_id="us",
+            legacy_id=12,
+            outcome=RowOutcome.MIGRATED,
+        )
+        results = tuple(
+            result for result in (migrated_reform,) if result.kind in options.kinds
         )
         remaining = {kind: set() for kind in SavedRecordKind}
         remaining[SavedRecordKind.SAVED_HOUSEHOLD] = self.remaining

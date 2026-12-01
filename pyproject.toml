@@ -410,6 +410,7 @@ banned-module-level-imports = [
     "policyengine_api.libs.postmark_email",
     "policyengine_api.libs.simulation_household_calculations",
     "policyengine_api.libs.simulation_reports",
+    "policyengine_api.libs.simulation_reports_without_runs",
     "policyengine_api.services.v2.countries.database_session",
     "policyengine_api.services.v2.countries.services",
     "policyengine_api.services.v2.dynamics.database_session",

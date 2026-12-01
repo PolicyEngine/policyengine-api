@@ -49,16 +49,24 @@ deployed API v1 does:
   and ``V2_SUPABASE_ENVIRONMENT``; a dry run's transactions are read only;
 - API v1's database read only, as ``policyengine_schema_reader`` through
   the Cloud SQL Auth Proxy on 127.0.0.1 (``POLICYENGINE_DB_READONLY_PASSWORD``,
-  and ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it).
+  and ``POLICYENGINE_DB_PROXY_PORT``, 3307 without it);
+- for a run that migrates saved reports, the Cloud Run simulation service at
+  ``SIMULATION_ENTRYPOINT_URL`` with the gateway credentials
+  (``GATEWAY_AUTH_*``). API v1's simulation client also reads the v1
+  economy routes' setting when loaded, so set
+  ``SIM_ENTRYPOINT=cloud_run_simulation_entrypoint`` too. Each saved report's
+  report is found or created through ``POST /reports/without-run``, which
+  starts no run: app v3 starts a report's first run when it is opened.
+  A dry run calls no other service.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
-from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
@@ -79,6 +87,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
     from contextlib import AbstractContextManager
 
+    from policyengine_api.libs.simulation_reports_without_runs import (
+        SimulationServiceReportSubmitter,
+    )
     from policyengine_api.services.v2.saved_record_migration.types import (
         MigrationRun,
         SampleComparison,
@@ -129,9 +140,42 @@ def v1_read_only_database_url(environ: Mapping[str, str]) -> URL:
     )
 
 
-@contextmanager
-def _migrator_from_environment(*, dry_run: bool) -> Iterator[SavedRecordMigrator]:
-    """Build the migration service on the deployed API v1's connections."""
+def _report_submitter_from_environment() -> SimulationServiceReportSubmitter:
+    """Build the simulation service's report client from the deployed settings.
+
+    Loading API v1's simulation client builds API v1's logging runtime, which
+    writes log records to the standard output it finds when it is built. It
+    is loaded with standard output sent to standard error, so the command's
+    JSON document is alone on standard output. Raise MissingSettingError when
+    loading it refuses the v1 economy routes' entrypoint settings, and
+    SimulationServiceUnavailableError when the simulation service isn't
+    configured.
+    """
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            from policyengine_api.libs.simulation_reports_without_runs import (
+                SimulationServiceReportSubmitter,
+            )
+    except ValueError as error:
+        msg = (
+            "API v1's simulation client can't be loaded; set "
+            "SIM_ENTRYPOINT=cloud_run_simulation_entrypoint with "
+            f"SIMULATION_ENTRYPOINT_URL: {error}"
+        )
+        raise MissingSettingError(msg) from error
+    return SimulationServiceReportSubmitter.from_environment()
+
+
+@contextlib.contextmanager
+def _migrator_from_environment(
+    *, dry_run: bool, submits_reports: bool
+) -> Iterator[SavedRecordMigrator]:
+    """Build the migration service on the deployed API v1's connections.
+
+    A run that ``submits_reports`` builds the simulation service's report
+    client first, so missing settings stop it before it connects to either
+    database.
+    """
     # These modules are imported only when the command runs, as they read the
     # database settings or need the connections.
     from policyengine_api.data.v2.database import (
@@ -146,18 +190,25 @@ def _migrator_from_environment(*, dry_run: bool) -> Iterator[SavedRecordMigrator
         V2SavedRecordMigrationService,
     )
 
-    v2_url = load_v2_runtime_database_settings().connection.url
-    v1_url = v1_read_only_database_url(os.environ)
-    open_v2_sessions = (
-        unpooled_v2_read_only_sessions if dry_run else unpooled_v2_sessions
-    )
-    with (
-        open_v2_sessions(v2_url) as v2_sessions,
-        unpooled_v1_sessions(v1_url) as v1_sessions,
-    ):
+    with contextlib.ExitStack() as resources:
+        report_submitter = (
+            resources.enter_context(
+                contextlib.closing(_report_submitter_from_environment())
+            )
+            if submits_reports
+            else None
+        )
+        v2_url = load_v2_runtime_database_settings().connection.url
+        v1_url = v1_read_only_database_url(os.environ)
+        open_v2_sessions = (
+            unpooled_v2_read_only_sessions if dry_run else unpooled_v2_sessions
+        )
+        v2_sessions = resources.enter_context(open_v2_sessions(v2_url))
+        v1_sessions = resources.enter_context(unpooled_v1_sessions(v1_url))
         yield V2SavedRecordMigrationService(
             SavedRecordMigrationDatabaseSession(v2_sessions),
             V1RecordDatabaseSession(v1_sessions),
+            report_submitter=report_submitter,
         )
 
 
@@ -290,14 +341,17 @@ def main(
             or arguments.kinds is not None
         ):
             parser.error("--compare-sample takes only --country")
-        with migrator_factory(dry_run=True) as migrator:
+        with migrator_factory(dry_run=True, submits_reports=False) as migrator:
             comparison = migrator.compare_sample(
                 size=arguments.compare_sample, country_ids=countries
             )
         print(json.dumps(sample_comparison_document(comparison), indent=2))
         return 0
     options = _options(arguments)
-    with migrator_factory(dry_run=arguments.dry_run) as migrator:
+    submits_reports = options.apply and SavedRecordKind.SAVED_REPORT in options.kinds
+    with migrator_factory(
+        dry_run=arguments.dry_run, submits_reports=submits_reports
+    ) as migrator:
         run = migrator.migrate(options)
     print(json.dumps(migration_document(run), indent=2))
     return 0 if run.closing_check.passed else 1

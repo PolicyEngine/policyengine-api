@@ -61,6 +61,9 @@ from typing import TYPE_CHECKING, Any
 from policyengine_api_simulation_client.api.default.create_report import (
     _get_kwargs as report_request_arguments,
 )
+from policyengine_api_simulation_client.api.default.create_report_without_run import (
+    _get_kwargs as report_without_run_request_arguments,
+)
 from policyengine_api_simulation_client.api.default.create_simulation import (
     _get_kwargs as simulation_request_arguments,
 )
@@ -86,8 +89,8 @@ if TYPE_CHECKING:
 
     import httpx
 
-# The generated model of each kind of report sent to POST /reports, by the
-# body's report_type.
+# The generated model of each kind of report sent to POST /reports and
+# POST /reports/without-run, by the body's report_type.
 REPORT_REQUEST_MODELS: dict[
     str,
     type[EconomyReportRequest | BudgetWindowReportRequest | HouseholdReportRequest],
@@ -179,6 +182,21 @@ def post_report(http_client: httpx.Client, body: dict[str, Any]) -> SimulationAn
     request = REPORT_REQUEST_MODELS[body["report_type"]].from_dict(body)
     return send_request_with_body(
         http_client, report_request_arguments(body=request), body
+    )
+
+
+def post_report_without_run(
+    http_client: httpx.Client, body: dict[str, Any]
+) -> SimulationAnswer:
+    """Find or create a report, starting no run (``POST /reports/without-run``).
+
+    The body is the one ``post_report`` sends for the same report, and its
+    ``report_type`` selects its generated model. Raise what
+    ``send_request_with_body`` raises.
+    """
+    request = REPORT_REQUEST_MODELS[body["report_type"]].from_dict(body)
+    return send_request_with_body(
+        http_client, report_without_run_request_arguments(body=request), body
     )
 
 
