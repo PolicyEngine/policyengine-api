@@ -61,6 +61,7 @@ if TYPE_CHECKING:
         ReportCreationInput,
     )
     from policyengine_api.services.v2.stored_reports.types import (
+        ReportRead,
         StoredReportRead,
         StoredReportRunsRead,
         StoredReportSummaryRead,
@@ -250,6 +251,26 @@ class V2StoredReportResourceService(Protocol):
         ``EconomyResultUnreadableError``, ``HouseholdResultUnreadableError`` or
         ``BudgetWindowResultUnreadableError`` when a succeeded run's result
         cannot be read.
+        """
+        ...
+
+    def get_budget_window_year(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        year: int,
+        run_id: UUID | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> ReportRead:
+        """Return one year of the country's budget window, as an economy report.
+
+        That is the year's report run of the window run ``get_report`` reads
+        (``run_id``, else the requester's newest recorded window run, else the
+        default one), with its full economy result once it has succeeded.
+        Raise ``NotABudgetWindowError`` when the report is not a budget window,
+        ``BudgetWindowYearNotFoundError`` when ``year`` is outside its window,
+        and otherwise what ``get_report`` raises.
         """
         ...
 
