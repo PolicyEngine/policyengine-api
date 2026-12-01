@@ -26,6 +26,7 @@ def _identity(**changes) -> HouseholdCalculationIdentity:
         "policy_hash": "policy-a",
         "country_package_version": "1.2.3",
         "policyengine_version": "4.5.6",
+        "report_cache_version": "r3abc12345",
     }
     values.update(changes)
     return HouseholdCalculationIdentity(**values)
@@ -68,12 +69,41 @@ def test_receipt_bearing_payload_supersedes_the_receiptless_schema() -> None:
     backend = InMemoryCacheBackend()
     cache = HouseholdCalculationCache(backend, _namespace())
     identity = _identity()
+    backend.set(
+        _namespace().key(
+            "household-calculation",
+            3,
+            {
+                name: value
+                for name, value in vars(identity).items()
+                if name not in {"spm", "report_cache_version"}
+            },
+        ),
+        encode_envelope(
+            "household-calculation",
+            3,
+            {"household": {"people": {}}, "warnings": []},
+        ),
+    )
+
+    assert cache.get(identity) is None
+
+
+def test_cache_requires_the_producer_runtime_in_its_key() -> None:
+    """Entries from before the full producer runtime was recorded are misses."""
+    backend = InMemoryCacheBackend()
+    cache = HouseholdCalculationCache(backend, _namespace())
+    identity = _identity()
     previous_version = HOUSEHOLD_CALCULATION_SCHEMA_VERSION - 1
     backend.set(
         _namespace().key(
             "household-calculation",
             previous_version,
-            {name: value for name, value in vars(identity).items() if name != "spm"},
+            {
+                name: value
+                for name, value in vars(identity).items()
+                if name != "report_cache_version"
+            },
         ),
         encode_envelope(
             "household-calculation",
@@ -83,6 +113,9 @@ def test_receipt_bearing_payload_supersedes_the_receiptless_schema() -> None:
     )
 
     assert cache.get(identity) is None
+    assert cache.cache_key(identity) != cache.cache_key(
+        _identity(report_cache_version="r300000000")
+    )
 
 
 SPM_CONFIG = {

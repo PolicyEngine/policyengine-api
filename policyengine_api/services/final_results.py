@@ -5,8 +5,9 @@ complete result is final, a PATCH can only repeat the stored state, as when a
 browser retries a completed save.
 """
 
-import json
 from collections.abc import Mapping
+
+from policyengine_api.runtime_cache.result_verification import result_digest
 
 
 def changes_stored_result(record: object, values: Mapping[str, object]) -> bool:
@@ -17,11 +18,10 @@ def changes_stored_result(record: object, values: Mapping[str, object]) -> bool:
     """
     for field, value in values.items():
         stored = getattr(record, field)
-        if stored != value:
-            return True
-        # Python equates JSON booleans with numbers, including inside containers.
-        if field == "output" and json.dumps(stored, sort_keys=True) != json.dumps(
-            value, sort_keys=True
-        ):
+        if field == "output":
+            digest = result_digest(stored)
+            if digest is None or digest != result_digest(value):
+                return True
+        elif stored != value:
             return True
     return False

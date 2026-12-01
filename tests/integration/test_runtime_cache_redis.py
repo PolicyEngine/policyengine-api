@@ -23,6 +23,10 @@ from policyengine_api.runtime_cache.reform_impacts import (
     ReformImpactScope,
     reform_impact_id,
 )
+from policyengine_api.runtime_cache.result_verification import (
+    HouseholdResultKey,
+    HouseholdResultVerificationCache,
+)
 
 RUNTIME_CACHE_TEST_URL = "RUNTIME_CACHE_TEST_URL"
 # Claim tokens are opaque ids that tell competing workers apart.
@@ -89,6 +93,7 @@ def test_cached_household_calculation_is_shared_between_connections(
         policy_hash="policy",
         country_package_version="1.2.3",
         policyengine_version="4.5.6",
+        report_cache_version="r3abc12345",
     )
     value = CachedHouseholdCalculation(
         household={"people": {"you": {}}},
@@ -122,6 +127,7 @@ def test_cached_calculation_receipts_survive_a_real_round_trip(redis_pair) -> No
         policy_hash="policy",
         country_package_version="1.2.3",
         policyengine_version="4.5.6",
+        report_cache_version="r3abc12345",
         spm=selection,
     )
     value = CachedHouseholdCalculation(
@@ -154,6 +160,26 @@ def test_cached_calculation_receipts_survive_a_real_round_trip(redis_pair) -> No
         **{**vars(identity), "spm": {**selection, "geography_kind": "county"}}
     )
     assert HouseholdCalculationCache(second, namespace).get(other) is None
+
+
+def test_household_verification_keeps_producer_evidence_across_connections(
+    redis_pair,
+) -> None:
+    first, second, namespace = redis_pair
+    current = HouseholdResultVerificationCache(first, namespace)
+    older = HouseholdResultVerificationCache(second, namespace)
+    key = HouseholdResultKey("us", "1", 2)
+    output = {"result": {"people": {}}, "policyengine_bundle": None}
+
+    current.record(key, output, "2.0.0", "r3bbbbbbbb")
+    older.record(key, output, "1.0.0", "r3aaaaaaaa")
+
+    current_result = older.find(key, output, "r3bbbbbbbb")
+    assert current_result is not None
+    assert current_result["model_version"] == "2.0.0"
+    older_result = current.find(key, output, "r3aaaaaaaa")
+    assert older_result is not None
+    assert older_result["model_version"] == "1.0.0"
 
 
 def test_real_claim_is_exclusive_token_safe_and_expires(redis_pair) -> None:

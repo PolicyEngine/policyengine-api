@@ -278,10 +278,10 @@ response shapes, has been removed; this section describes them.
 
 HTTP response cache identity includes the normalized selection and model/bundle
 versions, and validates certification before reading the cache. The stored
-calculated-household cache uses schema version 4, includes the selection in
-identity, and stores provenance atomically with the result and its
-warnings. Missing, old, rich or mismatched canonical receipts are cache misses
-and are recalculated rather than translated.
+calculated-household cache uses schema version 5. Its key includes the
+producing runtime and the SPM selection. It stores provenance atomically with
+the result and its warnings. Older cache entries miss and are recalculated.
+Missing, old, rich or mismatched canonical receipts also trigger recalculation.
 
 `PATCH /us/report` accepts an integer report ID or a decimal string and
 requires non-null output on completion, including after JSON decoding. An

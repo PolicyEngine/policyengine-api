@@ -149,7 +149,8 @@ class SimulationService:
                 population_id.lstrip("0") or "0",
                 simulation.policy_id,
             )
-            evidence = cache.find(key, output) or evidence
+            current_generation = get_report_output_cache_version(simulation.country_id)
+            evidence = cache.find(key, output, current_generation) or evidence
         simulation.output_verification = evidence
         if (
             evidence is not None

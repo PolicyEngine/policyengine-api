@@ -56,13 +56,14 @@ class HouseholdResultKey:
     household_id: str
     policy_id: int
 
-    def for_digest(self, digest: str) -> dict:
-        """Key the record independently of the revision that receives the save."""
+    def for_digest(self, digest: str, generation: str | None = None) -> dict:
+        """Key the evidence for an output, with an optional producer generation."""
         return {
             "country_id": self.country_id,
             "household_id": self.household_id,
             "policy_id": self.policy_id,
             "digest": digest,
+            "generation": generation,
         }
 
 
@@ -89,18 +90,22 @@ class HouseholdResultVerificationCache:
         """Record the output of a successful server calculation."""
         digest = result_digest(output)
         if digest is not None:
-            self._cache.set(
-                key.for_digest(digest),
-                {
-                    "digest": digest,
-                    "model_version": model_version,
-                    "report_cache_version": report_cache_version,
-                },
-            )
+            evidence = {
+                "digest": digest,
+                "model_version": model_version,
+                "report_cache_version": report_cache_version,
+            }
+            self._cache.set(key.for_digest(digest, report_cache_version), evidence)
+            self._cache.set(key.for_digest(digest), evidence)
 
-    def find(self, key: HouseholdResultKey, output: object) -> dict[str, str] | None:
-        """Find the producer's versions only for an exact result and input pair."""
+    def find(
+        self, key: HouseholdResultKey, output: object, current_generation: str
+    ) -> dict[str, str] | None:
+        """Prefer evidence for this generation, then look for another producer."""
         digest = result_digest(output)
         if digest is None:
             return None
-        return verified_result(output, self._cache.get(key.for_digest(digest)))
+        current = self._cache.get(key.for_digest(digest, current_generation))
+        return verified_result(output, current) or verified_result(
+            output, self._cache.get(key.for_digest(digest))
+        )

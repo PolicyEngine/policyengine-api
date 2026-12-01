@@ -35,6 +35,7 @@ from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import inspect, select
 
+from policyengine_api import constants
 from policyengine_api.constants import (
     COUNTRY_PACKAGE_VERSIONS,
     get_report_output_cache_version,
@@ -101,10 +102,13 @@ def economy_output(budgetary_impact: int) -> dict:
 
 
 @pytest.fixture
-def calculation_cache():
-    return HouseholdCalculationCache(
-        InMemoryCacheBackend(), CacheNamespace("test", "api")
-    )
+def calculation_backend():
+    return InMemoryCacheBackend()
+
+
+@pytest.fixture
+def calculation_cache(calculation_backend):
+    return HouseholdCalculationCache(calculation_backend, CacheNamespace("test", "api"))
 
 
 @pytest.fixture
@@ -427,7 +431,7 @@ def _seed_stored_inputs(session_factory):
         )
 
 
-def _calculate_household(session_factory, cache, income):
+def _calculate_household(session_factory, cache, income, *, cached=False):
     country = SimpleNamespace(
         metadata={
             "variables": {},
@@ -443,7 +447,7 @@ def _calculate_household(session_factory, cache, income):
         cache=cache,
         country_provider=lambda: {"us": country},
     ).calculate_stored_household("us", 1, 1)
-    assert not calculation.cached
+    assert calculation.cached == cached
     return {
         "result": calculation.household,
         "policyengine_bundle": None,
@@ -451,8 +455,9 @@ def _calculate_household(session_factory, cache, income):
     }
 
 
+@pytest.mark.parametrize("country_upgrade", [True, False])
 def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
-    client, orm_session_factory, calculation_cache, monkeypatch
+    client, orm_session_factory, calculation_cache, monkeypatch, country_upgrade
 ):
     _seed_stored_inputs(orm_session_factory)
     monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "1.0.0")
@@ -467,7 +472,10 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
     # JSON.parse/JSON.stringify in the browser serializes 42.0 as 42.
     older["result"]["people"]["you"]["net_income"]["2025"] = 42
 
-    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "2.0.0")
+    updated_model = "2.0.0" if country_upgrade else "1.0.0"
+    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", updated_model)
+    if not country_upgrade:
+        monkeypatch.setattr(constants, "POLICYENGINE_CORE_VERSION", "99.0.0")
     assert get_report_output_cache_version("us") != producer_generation
     saved_old_simulation = _patch(
         client, "simulation", simulation_id, status="complete", output=json.dumps(older)
@@ -499,7 +507,7 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
     )
     assert saved_new_simulation.status_code == 200
     row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
-    assert row["api_version"] == "2.0.0"
+    assert row["api_version"] == updated_model
     assert row["output_verification"] == result_evidence(newer)
     new_report_output = {str(simulation_id): newer}
     saved_new_report = _patch(
@@ -518,6 +526,65 @@ def test_rollout_between_calculation_and_save_keeps_old_results_correctable(
             client, resource, record_id, status="complete", output=older_output
         )
         assert rejected.status_code == 409
+
+
+def test_cached_calculation_renews_missing_verification_without_recomputing(
+    client, orm_session_factory, calculation_backend, calculation_cache
+):
+    _seed_stored_inputs(orm_session_factory)
+    simulation_id = _new_simulation(client, population_id="1")
+    calculated = _calculate_household(orm_session_factory, calculation_cache, 42.0)
+    keys = [
+        key
+        for key in calculation_backend._values
+        if ":household-result-verification:" in key
+    ]
+    assert len(keys) == 2
+    calculation_backend.delete(*keys)
+
+    cached = _calculate_household(
+        orm_session_factory, calculation_cache, 999, cached=True
+    )
+    assert cached == calculated
+    completed = _patch(
+        client, "simulation", simulation_id, status="complete", output=cached
+    )
+    assert completed.status_code == 200
+    row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
+    assert row["output_verification"] == result_evidence(calculated)
+
+    # The browser can read an earlier Python serialization and repeat it with
+    # an integral JSON number. A final result must still treat it as a retry.
+    cached["result"]["people"]["you"]["net_income"]["2025"] = 42
+    repeated = _patch(
+        client, "simulation", simulation_id, status="complete", output=cached
+    )
+    assert repeated.status_code == 200
+
+
+def test_older_identical_calculation_cannot_displace_current_evidence(
+    client, orm_session_factory, calculation_cache, monkeypatch
+):
+    _seed_stored_inputs(orm_session_factory)
+    monkeypatch.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "2.0.0")
+    simulation_id = _new_simulation(client, population_id="1")
+    current = _calculate_household(orm_session_factory, calculation_cache, 42)
+    with monkeypatch.context() as older_runtime:
+        older_runtime.setitem(COUNTRY_PACKAGE_VERSIONS, "us", "1.0.0")
+        older = _calculate_household(orm_session_factory, calculation_cache, 42)
+    assert current == older
+
+    saved = _patch(
+        client, "simulation", simulation_id, status="complete", output=current
+    )
+    assert saved.status_code == 200
+    row, _ = _snapshot(orm_session_factory, Simulation, simulation_id)
+    assert row["api_version"] == "2.0.0"
+    assert row["output_verification"] == result_evidence(current)
+    assert (
+        _patch(client, "simulation", simulation_id, output=FORGED_RESULT).status_code
+        == 409
+    )
 
 
 def test_completed_result_without_matching_server_evidence_is_correctable(

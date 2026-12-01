@@ -220,7 +220,6 @@ class HouseholdCalculationService:
         country_id: str,
         household: Household,
         policy: Policy,
-        api_version: str,
         spm: dict | None = None,
     ) -> HouseholdCalculationIdentity:
         return HouseholdCalculationIdentity(
@@ -229,8 +228,9 @@ class HouseholdCalculationService:
             policy_id=policy.id,
             household_hash=household.household_hash,
             policy_hash=policy.policy_hash,
-            country_package_version=api_version,
+            country_package_version=COUNTRY_PACKAGE_VERSIONS[country_id],
             policyengine_version=POLICYENGINE_VERSION,
+            report_cache_version=get_report_output_cache_version(country_id),
             spm=spm,
         )
 
@@ -271,6 +271,25 @@ class HouseholdCalculationService:
             ),
         )
 
+    def _record_result_verification(
+        self,
+        identity: HouseholdCalculationIdentity,
+        household: dict,
+        spm_provenance: dict | None,
+    ) -> None:
+        # Match the result that the existing v1 browser sends to PATCH.
+        output = {"result": household, "policyengine_bundle": None}
+        if spm_provenance is not None:
+            output["spm_provenance"] = spm_provenance
+        self._cache.verification.record(
+            HouseholdResultKey(
+                identity.country_id, str(identity.household_id), identity.policy_id
+            ),
+            output,
+            identity.country_package_version,
+            identity.report_cache_version,
+        )
+
     def calculate_stored_household(
         self,
         country_id: str,
@@ -286,8 +305,6 @@ class HouseholdCalculationService:
         ``on_accepted`` runs once the inputs have loaded, before the cache lookup and
         calculation.
         """
-        api_version = COUNTRY_PACKAGE_VERSIONS[country_id]
-        report_cache_version = get_report_output_cache_version(country_id)
         with observability_runtime.span(
             HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_LOAD_INPUTS)
         ):
@@ -314,7 +331,6 @@ class HouseholdCalculationService:
             country_id,
             household,
             policy,
-            api_version,
             spm,
         )
         with observability_runtime.span(
@@ -322,6 +338,11 @@ class HouseholdCalculationService:
         ):
             cached = self._cache.get(cache_identity)
         if cached is not None:
+            # This cache key includes the producing runtime, so a hit can renew
+            # the evidence without attributing an old result to this revision.
+            self._record_result_verification(
+                cache_identity, cached.household, cached.spm_provenance
+            )
             return HouseholdCalculationResult(
                 household=cached.household,
                 warnings=cached.warnings,
@@ -407,16 +428,8 @@ class HouseholdCalculationService:
             calculation,
             response_warnings,
         )
-        # This is the existing v1 browser output, derived from the calculation
-        # response. The browser's later PATCH supplies no producer version.
-        output = {"result": calculation.household, "policyengine_bundle": None}
-        if calculation.spm_provenance is not None:
-            output["spm_provenance"] = calculation.spm_provenance
-        self._cache.verification.record(
-            HouseholdResultKey(country_id, str(cache_identity.household_id), policy_id),
-            output,
-            api_version,
-            report_cache_version,
+        self._record_result_verification(
+            cache_identity, calculation.household, calculation.spm_provenance
         )
         return HouseholdCalculationResult(
             household=calculation.household,

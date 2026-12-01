@@ -3,7 +3,11 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    POLICYENGINE_VERSION,
+    get_report_output_cache_version,
+)
 from policyengine_api.data.v1_models import (
     Household,
     Policy,
@@ -59,6 +63,7 @@ def test_household_under_policy_returns_cached_json_object(orm_session_factory):
             policy_hash="policy-hash",
             country_package_version=COUNTRY_PACKAGE_VERSIONS["us"],
             policyengine_version=POLICYENGINE_VERSION,
+            report_cache_version=get_report_output_cache_version("us"),
             spm=INSTALLED_SPM_SELECTION,
         ),
         CachedHouseholdCalculation(
