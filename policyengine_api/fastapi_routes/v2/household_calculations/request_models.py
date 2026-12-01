@@ -36,8 +36,13 @@ class HouseholdCalculationRequest(HouseholdCalculationInput):
     the model's defaults, for the household's ``default_year``. Each group
     in ``axes`` varies its inputs together across ``count`` points; several
     groups form a grid of at most 10,000 points. ``add_missing_variables``
-    adds every variable the household lacks before calculating. ``spm``
-    selects the SPM forecast scenario and geography for a US household. Each
+    adds every variable the household lacks before calculating.
+    ``variables`` instead names the variables to calculate: each is added,
+    empty, wherever the household gives it no value for that year, and
+    calculated, and the household's own values are kept. It holds at most
+    10,000 distinct names, each a variable of the running catalog version,
+    and is not given with ``add_missing_variables`` true. ``spm`` selects
+    the SPM forecast scenario and geography for a US household. Each
     submission starts a new calculation.
     """
 
@@ -60,8 +65,8 @@ class InlineHouseholdCalculationRequest(InlineHouseholdCalculationInput):
     period, as ``/calculate``'s policy does; without it the household is
     calculated under current law. Each group in ``axes`` varies its inputs
     in ``year`` across ``count`` points; several groups form a grid of at
-    most 10,000 points. ``add_missing_variables`` and ``spm`` are as for a
-    stored household. Neither the household nor the policy is stored, and
+    most 10,000 points. ``add_missing_variables``, ``variables`` and ``spm``
+    are as for a stored household. Neither the household nor the policy is stored, and
     the calculation is answered with no household or policy ID. Each
     submission starts a new calculation.
     """

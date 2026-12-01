@@ -10,13 +10,14 @@ ID headers, transport and instrumentation as every other simulation call.
 
 The request names the country, the stored household and the stored policy
 (null for current law), ``add_missing_variables``, and the stored dynamic,
-the axes and the SPM settings only when the caller gave them: the
-simulation service's release before it took a dynamic refuses any request
-naming the field, so a calculation without one is accepted by either
-release. A household given in the request is sent instead as the
-simulation service's inline request: the country, the household as given,
-the year, the parameter values only when the caller gave some (none
-calculates current law), ``add_missing_variables``, and the axes and the
+the list of variables, the axes and the SPM settings only when the caller
+gave them: the simulation service's releases before it took a dynamic, or
+a list of variables, refuse any request naming the field, so a
+calculation without one is accepted by every release. A household given in
+the request is sent instead as the simulation service's inline request:
+the country, the household as given, the year, the parameter values only
+when the caller gave some (none calculates current law),
+``add_missing_variables``, and the list of variables, the axes and the
 SPM settings only when the caller gave them. The simulation service tells
 the two apart by which of ``household_id`` and ``household`` the body
 names. The simulation service's answers are read as follows.
@@ -220,11 +221,11 @@ def household_calculation_request(
 ) -> dict[str, Any]:
     """Return the simulation service's request body for the calculation.
 
-    For a stored household, ``dynamic_id``, ``axes`` and ``spm`` are sent
-    only when the caller gave them. A household given in the request is sent
-    as given, with its year, and ``policy``, ``axes`` and ``spm`` only when
-    the caller gave them. Each axis and the SPM settings keep only the
-    fields the caller gave.
+    For a stored household, ``dynamic_id``, ``variables``, ``axes`` and
+    ``spm`` are sent only when the caller gave them. A household given in the
+    request is sent as given, with its year, and ``policy``, ``variables``,
+    ``axes`` and ``spm`` only when the caller gave them. Each axis and the
+    SPM settings keep only the fields the caller gave.
     """
     body: dict[str, Any] = {"country": calculation.country_id}
     if isinstance(calculation, InlineHouseholdCalculationInput):
@@ -240,6 +241,8 @@ def household_calculation_request(
         if calculation.dynamic_id is not None:
             body["dynamic_id"] = str(calculation.dynamic_id)
     body["add_missing_variables"] = calculation.add_missing_variables
+    if calculation.variables is not None:
+        body["variables"] = list(calculation.variables)
     if calculation.axes is not None:
         body["axes"] = _axes_body(calculation.axes)
     if calculation.spm is not None:

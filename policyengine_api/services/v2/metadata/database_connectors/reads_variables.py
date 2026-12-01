@@ -11,6 +11,7 @@ from policyengine_api.data.v2.models import Variable
 from policyengine_api.services.v2.metadata.database_connectors.reads import read_rows
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from uuid import UUID
 
     from policyengine_api.data.v2.models.metadata import CatalogEnumValue
@@ -64,6 +65,27 @@ def read_variable(
         ),
     )
     return rows[0] if rows else None
+
+
+def read_variable_names(
+    session: Session, *, model_version_id: UUID, names: Collection[str]
+) -> set[str]:
+    """Return which of ``names`` the model version has as variables.
+
+    A calculation lists at most 10,000 names, well under PostgreSQL's limit
+    of 65,535 bound values in one statement.
+    """
+    if not names:
+        return set()
+    return set(
+        read_rows(
+            session,
+            select(Variable.name).where(
+                col(Variable.tax_benefit_model_version_id) == model_version_id,
+                col(Variable.name).in_(sorted(set(names))),
+            ),
+        )
+    )
 
 
 def read_all_variables(session: Session, *, model_version_id: UUID) -> list[Variable]:

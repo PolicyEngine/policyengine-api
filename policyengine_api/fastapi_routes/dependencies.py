@@ -246,6 +246,7 @@ def _default_v2_household_calculation_service_factory() -> (
         ),
         database_session=HouseholdCalculationDatabaseSession(get_v2_session_factory()),
         simulation_factory=process_simulation_household_calculation_client,
+        running_policyengine_version=_running_policyengine_version(),
     )
 
 
