@@ -6,14 +6,18 @@ from typing import TYPE_CHECKING, TypeVar
 
 from policyengine_api.data.v2.models import UserType
 from policyengine_api.services.v2.identity.validators import user_type_meets_minimum
+from policyengine_api.services.v2.stored_reports.budget_window_results.types import (
+    BudgetWindowResultUnreadableError,
+)
 from policyengine_api.services.v2.stored_reports.economy_results.types import (
     EconomyResultUnreadableError,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
-    from policyengine_api.data.v2.models import Report, ReportRun
+    from policyengine_api.data.v2.models import BudgetWindowRun, Report, ReportRun
     from policyengine_api.services.v2.report_run_records.types import (
         CheckedRequester,
     )
@@ -115,6 +119,25 @@ def require_budget_window_year(report: Report, *, kind: ReportKind, year: int) -
             f"{last_year}, not {year}"
         )
         raise BudgetWindowYearNotFoundError(msg)
+
+
+def require_window_year_run(
+    window_run: BudgetWindowRun | None, year_runs: Sequence[ReportRun], *, year: int
+) -> ReportRun | None:
+    """Return the window run's report run for ``year``, or None without a window run.
+
+    The simulation service stores every year's report run with its window
+    run, so a window run lacking the year is a stored state it never writes:
+    raise BudgetWindowResultUnreadableError for it, rather than read the year
+    as never run.
+    """
+    if window_run is None:
+        return None
+    year_run = next((run for run in year_runs if run.year == year), None)
+    if year_run is None:
+        msg = f"budget-window run {window_run.id} has no report run for {year}"
+        raise BudgetWindowResultUnreadableError(msg)
+    return year_run
 
 
 def require_cliffs_available(kind: ReportKind, *, include_cliffs: bool) -> None:

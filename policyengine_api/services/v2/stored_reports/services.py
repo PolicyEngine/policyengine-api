@@ -136,6 +136,7 @@ from policyengine_api.services.v2.stored_reports.validators import (
     require_reform_run,
     require_report,
     require_report_run,
+    require_window_year_run,
 )
 
 if TYPE_CHECKING:
@@ -424,7 +425,9 @@ class V2StoredReportService:
         NotABudgetWindowError when it is not a budget window,
         BudgetWindowYearNotFoundError when ``year`` is outside its window,
         ReportRunNotFoundError when it has no budget-window run ``run_id``,
-        and otherwise what ``get_report`` raises for an economy report.
+        BudgetWindowResultUnreadableError when the window run read has no
+        report run for ``year``, and otherwise what ``get_report`` raises for
+        an economy report.
         """
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
@@ -434,8 +437,8 @@ class V2StoredReportService:
             stored = _as_seen_with_run(
                 session, stored, run_id=run_id, requester=requester
             )
-            year_run = next(
-                (run for run in stored.budget_window_years if run.year == year), None
+            year_run = require_window_year_run(
+                stored.budget_window_run, stored.budget_window_years, year=year
             )
             read = self._economy_report(session, replace(stored, run=year_run))
         return replace(read, year=year)

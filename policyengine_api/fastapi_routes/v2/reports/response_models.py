@@ -188,6 +188,15 @@ class ReportItem(ReportSummaryItem):
     is ``succeeded``, and null otherwise. ``cliffs`` says how far their cliff
     calculations have got, whatever the run's status, and is null for a
     report with no run.
+
+    A read with ``year`` answers one year of a budget window as this item:
+    ``id`` and the definition are the window's, with that ``year``, and
+    ``run`` is that year's report run of the budget-window run read, which
+    ``run_id`` names, so ``run.id`` is not the ``run_id`` sent. ``cliffs``
+    are that year's simulation runs': a budget window never starts cliff
+    calculations, so they are there only when a single-year report sharing
+    those simulation runs started them. ``status`` is ``not_run`` only when
+    the window has no run.
     """
 
     result: EconomyResult | None

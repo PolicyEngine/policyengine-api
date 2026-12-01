@@ -105,10 +105,6 @@ DefaultYear = Annotated[
         description="Default year for values without explicit period keys",
     ),
 ]
-BudgetWindowYearQueryValue = Annotated[
-    int,
-    Field(ge=1900, le=2200, description="A year of the report's budget window"),
-]
 UserId = Annotated[
     UUID,
     Field(description="V2 user UUID; does not prove caller control"),
@@ -162,6 +158,14 @@ def parse_spm_query_value(value: object) -> dict[str, object] | SPMSelection:
 def parse_integer_query_value(value: object) -> object:
     """Preserve integer-string parsing; decimal spellings such as 2.0 are invalid."""
     return int(value) if isinstance(value, str) else value
+
+
+# The bounds come before the parsing, so the OpenAPI document names them.
+BudgetWindowYearQueryValue = Annotated[
+    int,
+    Field(ge=1900, le=2200, description="A year of the report's budget window"),
+    BeforeValidator(parse_integer_query_value),
+]
 
 
 EconomyRegion = Annotated[str, Field(min_length=1, description="Sub-national region")]
