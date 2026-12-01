@@ -78,6 +78,8 @@ EARLIER_VERSION = "0.0.1"
 RUNNING_VARIABLES = ("employment_income", "household_net_income", "snap")
 REMOVED_VARIABLE = "removed_benefit"
 MAXIMUM_LISTED_VARIABLES = 10_000
+# The longest variable name the simulation service's household contract takes.
+MAXIMUM_VARIABLE_NAME_LENGTH = 255
 INLINE_HOUSEHOLD = {
     "people": {"you": {"age": 40}},
     "households": {"your household": {"members": ["you"]}},
@@ -212,6 +214,22 @@ def test_an_empty_variable_name_is_refused() -> None:
 
     assert [(refusal["loc"], refusal["type"]) for refusal in refusals] == [
         (("variables", 0), "string_too_short")
+    ]
+
+
+def test_a_name_longer_than_the_simulation_service_takes_is_refused() -> None:
+    longest_name = "v" * MAXIMUM_VARIABLE_NAME_LENGTH
+
+    longest_refusals = _refusals(
+        HouseholdCalculationInput, _stored_fields(variables=[longest_name])
+    )
+    longer_refusals = _refusals(
+        HouseholdCalculationInput, _stored_fields(variables=[f"{longest_name}v"])
+    )
+
+    assert longest_refusals == []
+    assert [(refusal["loc"], refusal["type"]) for refusal in longer_refusals] == [
+        (("variables", 0), "string_too_long")
     ]
 
 
