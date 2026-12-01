@@ -63,7 +63,7 @@ from policyengine_api.services.v2.policies.database_session import (
     PolicyDatabaseSession,
 )
 from policyengine_api.services.v2.policies.services import V2PolicyService
-from tests.fixtures.database_sessions import sqlite_v2_sessions
+from tests.fixtures.database_sessions import drop_tables, sqlite_v2_sessions
 from tests.unit.v2.household_calculation_support import HOUSEHOLD_ID, FakeSimulation
 
 if TYPE_CHECKING:
@@ -231,6 +231,18 @@ def test_a_name_longer_than_the_simulation_service_takes_is_refused() -> None:
     assert [(refusal["loc"], refusal["type"]) for refusal in longer_refusals] == [
         (("variables", 0), "string_too_long")
     ]
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_name_holding_a_nul_character_is_refused(form: str) -> None:
+    # PostgreSQL text can't hold NUL, so no catalog variable is named with
+    # one, and the catalog query would fail on it as on a storage outage.
+    model, fields = FORMS[form]
+
+    refusals = _refusals(model, fields(variables=["snap", "sn\x00ap"]))
+
+    assert [refusal["loc"] for refusal in refusals] == [("variables",)]
+    assert "NUL" in refusals[0]["msg"]
 
 
 @pytest.mark.parametrize("form", list(FORMS))
@@ -410,7 +422,7 @@ def test_variables_are_sent_unchecked_when_the_running_version_has_no_catalog(
 
 
 @pytest.mark.parametrize("form", list(FORMS))
-def test_a_list_with_add_missing_variables_true_is_refused_before_anything_is_read(
+def test_a_list_with_add_missing_variables_true_is_refused_and_not_sent(
     client, sessions, simulation, form: str
 ) -> None:
     _store(sessions)
@@ -422,6 +434,26 @@ def test_a_list_with_add_missing_variables_true_is_refused_before_anything_is_re
 
     assert response.status_code == 422
     assert response.json() == INVALID_REQUEST
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize("form", list(FORMS))
+def test_a_variable_check_whose_catalog_cannot_be_queried_answers_503(
+    client, sessions, simulation, form: str
+) -> None:
+    _store(sessions)
+    # Only the variable check reads this table.
+    with sessions.begin() as session:
+        drop_tables(session, Variable)
+    _, fields = FORMS[form]
+
+    response = client.post(CALCULATIONS, json=fields(variables=["snap"]))
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "message": "V2 household calculation storage is unavailable",
+    }
     assert simulation.submissions == []
 
 
