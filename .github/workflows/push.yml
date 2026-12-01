@@ -547,6 +547,10 @@ jobs:
       CLOUD_RUN_MIN_INSTANCES: "0"
       CLOUD_RUN_SERVICE_MIN_INSTANCES: "0"
       CLOUD_RUN_MAX_INSTANCES: "1"
+      # Requests may run for 900 s here, so a slow household calculation
+      # answers instead of ending in a 504; production keeps cloud_run_env.sh's
+      # 300. Why: "Request timeout" in docs/migration/cloud-run-operations.md.
+      CLOUD_RUN_TIMEOUT: "900"
       # uv installs uv.lock on the Cloud Run image's Python, not the 3.14
       # that .python-version selects.
       UV_PYTHON: "3.12"
@@ -656,8 +660,11 @@ jobs:
     name: Run live simulations against the staging candidate
     runs-on: ubuntu-latest
     # The household calculation checks run after the other live tests and
-    # wait on Modal.
-    timeout-minutes: 30
+    # wait on Modal, and the parity check waits up to 920 s for each API v1
+    # answer. The two pytest runs together take about 20 minutes, so 45
+    # minutes leaves room for one answer that takes the full wait; two such
+    # answers in a row on one worker don't fit.
+    timeout-minutes: 45
     needs: deploy-cloud-run-staging
     if: |
       !cancelled()
