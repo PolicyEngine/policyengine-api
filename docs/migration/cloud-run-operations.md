@@ -157,11 +157,10 @@ Values measured and justified in
   previews' households, and a reform calculation took about 600s. Every attempt answered
   504 at 300s, and the retries added calculations until gunicorn reported a worker
   killed by SIGKILL, most likely for running out of memory. 900s lets such a calculation
-  answer. It does not
-  make one faster, and a caller with a shorter limit of its own, such as app v3's 240s
-  limit for a household calculation, still gives up first. Every deploy sets the
-  timeout on the new revision, so a change made by hand with `gcloud` lasts only until
-  the next release.
+  answer. It does not make one faster, and a caller with a shorter limit of its own,
+  such as app v3's 240s limit for a household calculation, still gives up first. Every
+  deploy sets the timeout on the new revision, so a change made by hand with `gcloud`
+  lasts only until the next release.
 - **Warm capacity is applied by CI on every deploy as a service-level `--min`**, via
   the `CLOUD_RUN_SERVICE_MIN_INSTANCES` env (production 2, staging 0). CI keeps the
   revision-level `--min-instances 0`, because a revision-level minimum keeps a warm

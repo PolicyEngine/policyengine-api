@@ -336,23 +336,49 @@ STAGING_DEPLOY_JOB = "deploy-cloud-run-staging"
 DEPLOY_CANDIDATE_COMMAND = "bash .github/scripts/deploy_cloud_run_candidate.sh"
 
 
-def deploy_step_environment(job_name: str) -> dict[str, str]:
+# How long Cloud Run lets a request run before it answers 504. The deploy
+# script passes it to gcloud as --timeout; cloud_run_env.sh defaults it to 300.
+REQUEST_TIMEOUT_VARIABLE = "CLOUD_RUN_TIMEOUT"
+
+
+def deploy_step_environment(job_name: str) -> dict[str, object]:
     """Return the env push.yml gives ``job_name``'s candidate deploy step.
 
     As in GitHub Actions, the job's env is laid over the workflow's, and the
-    step's own env over both. Values are as written, ``${{ }}`` expressions
-    included.
+    step's own env over both. Values are as YAML parses them, ``${{ }}``
+    expressions included.
     """
     workflow = yaml.safe_load(push_workflow())
     job = workflow["jobs"][job_name]
-    (deploy_step,) = [
+    deploy_steps = [
         step for step in job["steps"] if step.get("run") == DEPLOY_CANDIDATE_COMMAND
     ]
+    assert len(deploy_steps) == 1, (
+        f"expected one step of {job_name} to run {DEPLOY_CANDIDATE_COMMAND}"
+    )
     return {
         **(workflow.get("env") or {}),
         **(job.get("env") or {}),
-        **(deploy_step.get("env") or {}),
+        **(deploy_steps[0].get("env") or {}),
     }
+
+
+def deploy_step_request_timeout_setting(job_name: str) -> dict[str, str]:
+    """Return the request timeout ``job_name``'s deploy step gets, as script env.
+
+    Empty when nothing sets it, so cloud_run_env.sh's default applies. GitHub
+    Actions passes a number as its text, and so does this.
+    """
+    environment = deploy_step_environment(job_name)
+    if REQUEST_TIMEOUT_VARIABLE not in environment:
+        return {}
+    timeout_value = environment[REQUEST_TIMEOUT_VARIABLE]
+    unexpected_value = (
+        f"{job_name} sets {REQUEST_TIMEOUT_VARIABLE} to {timeout_value!r}"
+    )
+    assert isinstance(timeout_value, str | int), unexpected_value
+    assert not isinstance(timeout_value, bool), unexpected_value
+    return {REQUEST_TIMEOUT_VARIABLE: str(timeout_value)}
 
 
 def workflow_job_block(workflow: str, job_name: str) -> str:

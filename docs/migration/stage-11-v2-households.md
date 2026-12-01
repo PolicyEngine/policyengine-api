@@ -385,9 +385,9 @@ cycle, six calculations submitted at once (each accepted within
 points, and a parity set of three US and three UK households compared value
 by value with `/calculate` and `/calculate-full`. The parity set waits 920 s
 for each `/calculate` or `/calculate-full` answer, longer than the staging
-candidate's 900 s Cloud Run request timeout: `/calculate-full` calculates
-every variable the household leaves out, which took 224 s on staging. A unit
-test sends each
+candidate's 900 s Cloud Run request timeout, so it gets the candidate's own
+answer, a 504 included. `/calculate-full` calculates every variable the
+household leaves out, which took 224 s on staging. A unit test sends each
 parity household through those routes with the installed country models and
 replaces only the calculation, so a household the routes refuse before
 calculating, in their input checks or situation parsing, fails before a

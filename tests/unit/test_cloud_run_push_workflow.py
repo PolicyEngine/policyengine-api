@@ -10,9 +10,10 @@ import yaml
 from tests.unit.cloud_run_deploy_support import (
     PRODUCTION_CLOUD_RUN_SERVICE,
     REPO,
+    REQUEST_TIMEOUT_VARIABLE,
     STAGING_CLOUD_RUN_SERVICE,
     STAGING_DEPLOY_JOB,
-    deploy_step_environment,
+    deploy_step_request_timeout_setting,
     job_needs,
     job_step,
     push_workflow_jobs,
@@ -152,9 +153,6 @@ def test_push_workflow_pins_cloud_run_scaling_per_job():
 
 
 PRODUCTION_DEPLOY_JOB = "deploy-cloud-run-candidate"
-# How long Cloud Run lets a request run before it answers 504. The deploy
-# script passes it to gcloud as --timeout; cloud_run_env.sh defaults it to 300.
-REQUEST_TIMEOUT_VARIABLE = "CLOUD_RUN_TIMEOUT"
 STAGING_REQUEST_TIMEOUT_SECONDS = "900"
 DEFAULT_REQUEST_TIMEOUT_SECONDS = "300"
 
@@ -186,10 +184,9 @@ def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
     assert _names_of_jobs_that_set(REQUEST_TIMEOUT_VARIABLE, jobs) == {
         STAGING_DEPLOY_JOB
     }
-    assert (
-        jobs[STAGING_DEPLOY_JOB]["env"][REQUEST_TIMEOUT_VARIABLE]
-        == STAGING_REQUEST_TIMEOUT_SECONDS
-    )
+    assert deploy_step_request_timeout_setting(STAGING_DEPLOY_JOB) == {
+        REQUEST_TIMEOUT_VARIABLE: STAGING_REQUEST_TIMEOUT_SECONDS
+    }
 
 
 @pytest.mark.parametrize(
@@ -203,11 +200,7 @@ def test_each_deploy_job_passes_its_request_timeout_to_gcloud(
     deploy_job: str, expected_timeout_seconds: str
 ):
     """The deploy script, given the deploy step's timeout setting, deploys with it."""
-    timeout_setting = {
-        name: value
-        for name, value in deploy_step_environment(deploy_job).items()
-        if name == REQUEST_TIMEOUT_VARIABLE
-    }
+    timeout_setting = deploy_step_request_timeout_setting(deploy_job)
 
     result = run_script(
         ".github/scripts/deploy_cloud_run_candidate.sh",

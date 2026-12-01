@@ -34,7 +34,7 @@ from tests.fixtures.integration.live_household_calculations import (
 from tests.integration.test_live_v2_household_parity import parity_households
 from tests.unit.cloud_run_deploy_support import (
     STAGING_DEPLOY_JOB,
-    deploy_step_environment,
+    deploy_step_request_timeout_setting,
     run_bash,
     script_env,
 )
@@ -87,16 +87,11 @@ def candidate_request_timeout_seconds() -> float:
     deploys: cloud_run_env.sh's default, unless its deploy step's env sets
     ``CLOUD_RUN_TIMEOUT``.
     """
-    timeout_setting = {
-        name: value
-        for name, value in deploy_step_environment(STAGING_DEPLOY_JOB).items()
-        if name == "CLOUD_RUN_TIMEOUT"
-    }
     result = run_bash(
         "-c",
         "source .github/scripts/cloud_run_env.sh && cloud_run_set_defaults"
         ' && printf "%s" "$CLOUD_RUN_TIMEOUT"',
-        env=script_env(**timeout_setting),
+        env=script_env(**deploy_step_request_timeout_setting(STAGING_DEPLOY_JOB)),
     )
     assert result.returncode == 0, result.stderr
     return float(result.stdout)
