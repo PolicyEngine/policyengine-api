@@ -24,8 +24,8 @@ if TYPE_CHECKING:
         NativeDynamicCreationInput,
     )
     from policyengine_api.services.v2.household_calculations.types import (
-        HouseholdCalculationInput,
         HouseholdCalculationRead,
+        HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
     )
     from policyengine_api.services.v2.households.types import (
@@ -204,18 +204,22 @@ class V2HouseholdCalculationResourceService(Protocol):
     """Route-independent household calculation operations for one request."""
 
     def submit_calculation(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationSubmitted:
-        """Send a stored household's calculation to the simulation service.
+        """Send a household's calculation, stored or given, to the simulation service.
 
         Raise ``HouseholdCalculationCountryError`` for a country without
         household calculations, ``HouseholdNotFoundError``,
         ``PolicyNotFoundError`` or ``DynamicNotFoundError`` for a record not
         stored in that country, ``HouseholdCalculationYearError`` for a
-        household without a default year, ``PolicyParametersMissingError``
-        (``DynamicParametersMissingError`` for a dynamic) for one setting
-        parameters the running catalog version lacks, and the simulation
-        service errors when it refuses the calculation.
+        household without a default year, ``HouseholdCalculationInputError``
+        for a household given in the request that breaks a rule of that
+        form, ``PolicyParametersMissingError``
+        (``DynamicParametersMissingError`` for a dynamic,
+        ``InlinePolicyParametersMissingError`` for parameter values given in
+        the request) for one setting parameters the running catalog version
+        lacks, and the simulation service errors when it refuses the
+        calculation.
         """
         ...
 
