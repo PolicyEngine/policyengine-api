@@ -2981,7 +2981,7 @@ models = [
 
 [[package]]
 name = "policyengine-api"
-version = "5.64.0"
+version = "5.65.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2wsgi" },
@@ -3074,7 +3074,7 @@ requires-dist = [
     { name = "openai" },
     { name = "packaging", specifier = ">=24,<27" },
     { name = "policyengine", extras = ["models"], specifier = "==6.20.4" },
-    { name = "policyengine-api-simulation-client", specifier = "==0.20261201.450" },
+    { name = "policyengine-api-simulation-client", specifier = "==0.20261201.454" },
     { name = "policyengine-observability", extras = ["flask", "google", "httpx", "otlp-grpc"], specifier = ">=3.0.3,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
     { name = "pydantic" },
@@ -3103,15 +3103,15 @@ telemetry-error-issues = [{ name = "google-cloud-bigquery", specifier = ">=3.30,
 
 [[package]]
 name = "policyengine-api-simulation-client"
-version = "0.20261201.450"
+version = "0.20261201.454"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/40/60ed8e05bdc8c15cdc56eec982ea52a22de3b92e13f9638696c37ee8a38c/policyengine_api_simulation_client-0.20261201.450.tar.gz", hash = "sha256:184f279698c246382bc1ad4eda672ec2f68f5862c2c85b4ae0894f4b87dc013a", size = 74845, upload-time = "2026-12-01T01:19:03.464Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/44/e1/240821339fdca27a7db09f4e11467107ab5c4b77caa2a3f0cd96a68c6578/policyengine_api_simulation_client-0.20261201.454.tar.gz", hash = "sha256:9663c209fb2a1af41c4d7c0168a161a84ee71cf5484232c1f6d1edf8b374c266", size = 77171, upload-time = "2026-12-01T16:42:38.631Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/57/66/25ed2444fb94a160c52bbe2b52cd147ab662e2edb938882859bb4ef4cd1d/policyengine_api_simulation_client-0.20261201.450-py3-none-any.whl", hash = "sha256:d08dd5e705056fee906c4ce89137e58d6d4c60a1a618aa88b2723dc68a6100c5", size = 167982, upload-time = "2026-12-01T01:19:02.044Z" },
+    { url = "https://files.pythonhosted.org/packages/74/7f/1920dc8272813d8d4001666e3c7185818a4e0cd29407c81e24c27dc9ae83/policyengine_api_simulation_client-0.20261201.454-py3-none-any.whl", hash = "sha256:7b201b7df45e1967bcec4e8eddd26409b4e83b5e8bde22f443b8c2cae2576f98", size = 173233, upload-time = "2026-12-01T16:42:37.101Z" },
 ]
 
 [[package]]
