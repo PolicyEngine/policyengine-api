@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import re
 
+import pytest
+import yaml
+
 from tests.unit.cloud_run_deploy_support import (
     PRODUCTION_CLOUD_RUN_SERVICE,
     REPO,
@@ -11,6 +14,9 @@ from tests.unit.cloud_run_deploy_support import (
     job_needs,
     job_step,
     push_workflow_jobs,
+    required_runtime_env,
+    run_script,
+    script_env,
 )
 from tests.unit.cloud_run_deploy_support import (
     push_workflow as _push_workflow,
@@ -141,6 +147,83 @@ def test_push_workflow_pins_cloud_run_scaling_per_job():
     # may exist anywhere in this file.
     assert "CLOUD_RUN_CONCURRENCY" not in workflow
     assert "CLOUD_RUN_WEB_CONCURRENCY" not in workflow
+
+
+STAGING_DEPLOY_JOB = "deploy-cloud-run-staging"
+PRODUCTION_DEPLOY_JOB = "deploy-cloud-run-candidate"
+# How long Cloud Run lets a request run before it answers 504. The deploy
+# script passes it to gcloud as --timeout; cloud_run_env.sh defaults it to 300.
+REQUEST_TIMEOUT_VARIABLE = "CLOUD_RUN_TIMEOUT"
+STAGING_REQUEST_TIMEOUT_SECONDS = "900"
+DEFAULT_REQUEST_TIMEOUT_SECONDS = "300"
+
+
+def _names_of_jobs_that_set(variable_name: str, jobs: dict[str, dict]) -> set[str]:
+    """Return the jobs whose own env, or one of whose steps' env, sets it."""
+    job_names = set()
+    for job_name, job in jobs.items():
+        environment_blocks = [job.get("env") or {}]
+        environment_blocks.extend(
+            step.get("env") or {} for step in job.get("steps") or []
+        )
+        if any(variable_name in block for block in environment_blocks):
+            job_names.add(job_name)
+    return job_names
+
+
+def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
+    """Staging's revisions let a request run for 900 s; production's keep 300 s.
+
+    Staging runs one instance with two worker processes, which share app v3
+    previews' household calculations, and a reform calculation there took
+    about 600 s on 2026-11-30. At 300 s Cloud Run answered 504 while the worker
+    went on calculating, and retries added calculations until a worker ran out
+    of memory. No other job sets the timeout, so production keeps
+    cloud_run_env.sh's default.
+    """
+    workflow = yaml.safe_load(_push_workflow())
+    jobs = workflow["jobs"]
+
+    assert REQUEST_TIMEOUT_VARIABLE not in (workflow.get("env") or {})
+    assert _names_of_jobs_that_set(REQUEST_TIMEOUT_VARIABLE, jobs) == {
+        STAGING_DEPLOY_JOB
+    }
+    assert (
+        jobs[STAGING_DEPLOY_JOB]["env"][REQUEST_TIMEOUT_VARIABLE]
+        == STAGING_REQUEST_TIMEOUT_SECONDS
+    )
+
+
+@pytest.mark.parametrize(
+    ("deploy_job", "expected_timeout_seconds"),
+    [
+        (STAGING_DEPLOY_JOB, STAGING_REQUEST_TIMEOUT_SECONDS),
+        (PRODUCTION_DEPLOY_JOB, DEFAULT_REQUEST_TIMEOUT_SECONDS),
+    ],
+)
+def test_each_deploy_job_passes_its_request_timeout_to_gcloud(
+    deploy_job: str, expected_timeout_seconds: str
+):
+    """The deploy script, given the job's timeout setting, deploys with it."""
+    job_environment = push_workflow_jobs()[deploy_job]["env"]
+    timeout_setting = {
+        name: value
+        for name, value in job_environment.items()
+        if name == REQUEST_TIMEOUT_VARIABLE
+    }
+
+    result = run_script(
+        ".github/scripts/deploy_cloud_run_candidate.sh",
+        script_env(
+            **required_runtime_env(),
+            CLOUD_RUN_IMAGE_URI="us-central1-docker.pkg.dev/project/repo/api:sha",
+            CLOUD_RUN_TAG="stage3-test",
+            **timeout_setting,
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"--timeout {expected_timeout_seconds} " in result.stdout
 
 
 def _workflow_job_names(workflow: str) -> list[str]:
