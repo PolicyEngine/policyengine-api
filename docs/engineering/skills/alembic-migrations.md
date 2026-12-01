@@ -273,7 +273,7 @@ integration fixtures built on it (`tests/integration/conftest.py`):
 | Function or fixture | What it gives or does |
 | --- | --- |
 | `v2_owner_sessions(url)`; fixture `v2_owner_sessions` | Session factories of the disposable v2 PostgreSQL database's owner, its superuser. |
-| `v2_role_sessions(url, role)`; fixture `v2_sessions_as_role(role)` | Session factories whose every connection starts as `role` (PostgreSQL's `role` startup option), so every statement is checked against its privileges. |
+| `v2_role_sessions(url, role, *, read_only=False)`; fixture `v2_sessions_as_role(role)` | Session factories whose every connection starts as `role` (PostgreSQL's `role` startup option), so every statement is checked against its privileges. With `read_only`, every transaction is READ ONLY, as in a command's `unpooled_v2_read_only_sessions`. |
 | `v1_sessions(url)`; fixture `v1_sessions` | API v1's Session factories of the disposable MySQL database. |
 | `sqlite_v2_sessions(foreign_keys=False)` | Session factories of a new in-memory SQLite copy of the v2 schema, whose savepoints behave as on PostgreSQL (Python 3.12's sqlite3 `autocommit=False`); with `foreign_keys`, SQLite enforces the foreign keys. |
 | `sqlite_v1_sessions(json_serializer=None)` | API v1's Session factories of a new in-memory SQLite copy of its schema, with SQLite numbering policies. |
