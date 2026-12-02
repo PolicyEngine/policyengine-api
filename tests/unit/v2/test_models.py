@@ -642,13 +642,28 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
         "user_policies.id",
         "countries.id",
         "reports.id",
+        # The current run is a run of the saved report's report (D1 · 0a).
+        "report_runs.id",
+        "report_runs.report_id",
+        "budget_window_runs.id",
+        "budget_window_runs.report_id",
     }
     simulation_key = simulations.foreign_key("simulation_id")
     assert simulation_key.target == "simulations.id"
     assert simulation_key.ondelete == "RESTRICT"
-    report_key = reports.foreign_key("report_id")
-    assert report_key.target == "reports.id"
+    # report_id is also in the current-run keys; its own key names reports.
+    (report_key,) = (
+        reference
+        for reference in reports.foreign_keys_of("report_id")
+        if reference.target == "reports.id"
+    )
     assert report_key.ondelete == "RESTRICT"
+    for run_column, run_table in (
+        ("current_report_run_id", "report_runs"),
+        ("current_budget_window_run_id", "budget_window_runs"),
+    ):
+        run_key = reports.foreign_key(run_column)
+        assert (run_key.target, run_key.ondelete) == (f"{run_table}.id", "RESTRICT")
     user_policy_key = reports.foreign_keys_of("user_policy_id")[0]
     assert user_policy_key.ondelete == "SET NULL"
     for column_name in ("provisions", "validation"):

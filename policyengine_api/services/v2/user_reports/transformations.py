@@ -22,6 +22,27 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import UserPolicy, UserReportAssociation
 
 
+def current_run_id(association: UserReportAssociation) -> UUID | None:
+    """Return the run the saved report's page shows, from whichever column holds it."""
+    if association.current_report_run_id is not None:
+        return association.current_report_run_id
+    return association.current_budget_window_run_id
+
+
+def current_run_columns(
+    run_id: UUID | None, *, budget_window: bool
+) -> dict[str, UUID | None]:
+    """Return both current-run columns for ``run_id``, which one holds it.
+
+    A budget window's run is a budget-window run; any other report's is a
+    report run. A None ``run_id`` clears both.
+    """
+    return {
+        "current_report_run_id": None if budget_window else run_id,
+        "current_budget_window_run_id": run_id if budget_window else None,
+    }
+
+
 def user_report_read(association: UserReportAssociation) -> UserReportRead:
     """Convert a stored association row to the service's read model."""
     return UserReportRead(
@@ -39,6 +60,7 @@ def user_report_read(association: UserReportAssociation) -> UserReportRead:
         validation=association.validation,
         budget_window_years=association.budget_window_years,
         last_run_at=association.last_run_at,
+        current_run_id=current_run_id(association),
         created_at=association.created_at,
         updated_at=association.updated_at,
     )
@@ -71,6 +93,7 @@ def shared_user_report_read(
             else SharedBaselineReformRead(name=baseline_reform.name)
         ),
         last_run_at=association.last_run_at,
+        current_run_id=current_run_id(association),
         created_at=association.created_at,
         updated_at=association.updated_at,
     )
@@ -99,9 +122,13 @@ def owned_user_report_input(
     *,
     user_id: UUID,
 ) -> UserReportCreationInput:
-    """Add the resolved owner and serialize the provision and validation snapshots."""
+    """Add the resolved owner and serialize the provision and validation snapshots.
+
+    The current run is left out: the service stores it in the column for its
+    report's kind (``current_run_columns``).
+    """
     return UserReportCreationInput(
-        **fields.model_dump(exclude={"provisions", "validation"}),
+        **fields.model_dump(exclude={"provisions", "validation", "current_run_id"}),
         provisions=stored_provisions(fields.provisions),
         validation=stored_validation(fields.validation),
         user_id=user_id,
@@ -111,10 +138,14 @@ def owned_user_report_input(
 def user_report_update_values(
     association_input: UserReportUpdateInput,
 ) -> dict[str, Any]:
-    """Return explicitly supplied fields with JSON documents normalized."""
+    """Return explicitly supplied fields with JSON documents normalized.
+
+    The current run is left out: the service stores it in the column for its
+    report's kind (``current_run_columns``).
+    """
     values = association_input.model_dump(
         exclude_unset=True,
-        exclude={"provisions", "validation"},
+        exclude={"provisions", "validation", "current_run_id"},
     )
     if "provisions" in association_input.model_fields_set:
         values["provisions"] = stored_provisions(association_input.provisions)
