@@ -21,6 +21,7 @@ from policyengine_api.constants import (
     _resolve_distribution_version,
     get_economy_impact_cache_version,
     get_py_manifest,
+    get_report_output_cache_version,
 )
 
 # Prepended to a subprocess script: any import of .py (the ``policyengine``
@@ -147,15 +148,34 @@ class TestEconomyImpactCacheVersion:
     # fractions (PolicyEngine/policyengine-sim-api#827). Economy results
     # cached under schema version 3 can hold those values, and the cache key
     # does not change when the simulation API's code does, so version 4 makes
-    # every economy cache lookup miss them and recompute.
-    def test__economy_impact_schema_version_is_4(self):
-        assert RUNTIME_CACHE_SCHEMA_VERSIONS["economy_impact"] == 4
+    # every economy cache lookup miss them and recompute. Version 5 does the
+    # same for UK results whose budget headline leaves out employer National
+    # Insurance (PolicyEngine/policyengine-sim-api#1170).
+    def test__economy_impact_schema_version_is_5(self):
+        assert RUNTIME_CACHE_SCHEMA_VERSIONS["economy_impact"] == 5
 
     @pytest.mark.parametrize("country_id", ["us", "uk"])
-    def test__economy_impact_cache_version_carries_schema_version_4(self, country_id):
+    def test__economy_impact_cache_version_carries_schema_version_5(self, country_id):
         cache_version = get_economy_impact_cache_version(country_id)
 
-        assert cache_version.startswith("e4")
+        assert cache_version.startswith("e5")
+        assert len(cache_version) == RUNTIME_CACHE_VERSION_LENGTH
+
+
+class TestReportOutputCacheVersion:
+    # A report output is saved with the result the app computed, and is not read
+    # back from the economy cache, so a UK report saved with a budget headline
+    # that leaves out employer National Insurance
+    # (PolicyEngine/policyengine-sim-api#1170) keeps it until its own version
+    # changes.
+    def test__report_output_schema_version_is_4(self):
+        assert RUNTIME_CACHE_SCHEMA_VERSIONS["report_output"] == 4
+
+    @pytest.mark.parametrize("country_id", ["us", "uk"])
+    def test__report_output_cache_version_carries_schema_version_4(self, country_id):
+        cache_version = get_report_output_cache_version(country_id)
+
+        assert cache_version.startswith("r4")
         assert len(cache_version) == RUNTIME_CACHE_VERSION_LENGTH
 
 
