@@ -57,11 +57,13 @@ dependencies = [
     # (policyengine_api.libs.simulation_service_operations). The pin is a
     # release whose request models hold every field those requests send,
     # including the inline household calculation's
-    # (InlineHouseholdCalculationRequest, from 0.20261201.450), and that has
-    # create_report_without_run (from 0.20261201.454); moving it is its own
-    # change, tested by tests/unit/libs/test_simulation_generated_client.py and
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450) and the list
+    # of variables either household calculation names (variables, from
+    # 0.20261202.458), and that has create_report_without_run (from
+    # 0.20261201.454); moving it is its own change, tested by
+    # tests/unit/libs/test_simulation_generated_client.py and
     # tests/unit/libs/test_simulation_reports_without_runs.py.
-    "policyengine-api-simulation-client==0.20261201.454",
+    "policyengine-api-simulation-client==0.20261202.458",
     "pydantic",
     "pymysql",
     "python-dotenv",
