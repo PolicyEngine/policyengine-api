@@ -602,13 +602,11 @@ class V2UserReportService:
                     )
             values = user_report_update_values(association_input)
             report_id = values.get("report_id", association.report_id)
-            values.update(
-                current_run_after_update(
-                    session,
-                    association=association,
-                    association_input=association_input,
-                    report_id=report_id,
-                )
+            values |= current_run_after_update(
+                session,
+                association=association,
+                association_input=association_input,
+                report_id=report_id,
             )
             if (
                 report_id is not None
