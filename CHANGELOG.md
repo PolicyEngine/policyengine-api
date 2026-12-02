@@ -1,3 +1,10 @@
+## [5.67.1] - 2026-12-02
+
+### Fixed
+
+- Stored UK reports read their tax and benefit budget figures from the `gov_tax` and `gov_spending` rows the simulation service writes from PolicyEngine/policyengine-sim-api#1171, which count employer National Insurance, and fall back to `household_tax` and `household_benefits` for reports stored before it.
+
+
 ## [5.67.0] - 2026-12-02
 
 ### Added
