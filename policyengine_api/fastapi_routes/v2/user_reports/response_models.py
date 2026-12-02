@@ -134,6 +134,10 @@ class UserReportItem(StrictUserReportAPIModel):
     ``baseline_user_policy_id`` the saved reform it was compared with instead of
     current law; each is null when not set or once that reform is deleted.
     ``budget_window_years`` is null for a report without a budget window.
+    ``current_run_id`` is the run of the detailed-save report the saved
+    report's page shows, as ``GET /v2/reports/{id}?run_id=`` takes it: one of
+    its report runs, or a budget window's budget-window run; null when it has
+    none yet, which a saved report naming only a v1 report output never has.
     """
 
     id: UUID
@@ -150,6 +154,7 @@ class UserReportItem(StrictUserReportAPIModel):
     validation: ReportValidationItem | None
     budget_window_years: int | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -170,6 +175,8 @@ class SharedUserReportItem(StrictUserReportAPIModel):
 
     ``report_id`` is the detailed-save report it shows, and
     ``legacy_report_id`` the v1 report output; one of them is set.
+    ``current_run_id`` is the run of the detailed-save report its page shows,
+    as on the owner's read.
     """
 
     id: UUID
@@ -183,6 +190,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
 

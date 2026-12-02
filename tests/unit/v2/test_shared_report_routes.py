@@ -48,6 +48,7 @@ def _shared_report_read() -> SharedUserReportRead:
         budget_window_years=10,
         baseline_reform=SharedBaselineReformRead(name="Current plan"),
         last_run_at=LAST_RUN_AT,
+        current_run_id=None,
         created_at=CREATED_AT,
         updated_at=CREATED_AT + timedelta(seconds=1),
     )
@@ -86,6 +87,7 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner() -> None:
                 "budget_window_years": 10,
                 "baseline_reform": {"name": "Current plan"},
                 "last_run_at": "2026-02-01T12:00:00Z",
+                "current_run_id": None,
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:01Z",
             }

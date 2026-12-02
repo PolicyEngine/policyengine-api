@@ -304,6 +304,16 @@ class UserReportAssociation(TimestampedModel, table=True):
     owner's saved reform and is cleared when that reform is deleted. A saved
     report an author published (``published_reports``) can't be repointed
     to another report, and deleting it deletes the published page.
+
+    A saved report names the run of its report its page shows: a report run of
+    an economy or household report (``current_report_run_id``), or a budget
+    window's budget-window run (``current_budget_window_run_id``), never both,
+    and either only with ``report_id``. Each is a foreign key together with
+    ``report_id``, so the run must be one of that report's, with ``RESTRICT``,
+    so a run a saved report shows can't be deleted. The keys check the run's
+    report, not its kind: a budget window's years are report runs of the
+    window, so only API v2's write check refuses one as its current run. Both
+    are null for a saved report with no current run yet.
     """
 
     __tablename__ = "user_report_associations"
@@ -324,6 +334,31 @@ class UserReportAssociation(TimestampedModel, table=True):
             "budget_window_years IS NULL OR budget_window_years BETWEEN 2 AND "
             f"{BUDGET_WINDOW_MAX_YEARS}",
             name="ck_user_report_associations_budget_window_years",
+        ),
+        # The current run is one of the saved report's own report's runs. Named
+        # here: the naming convention's names are longer than PostgreSQL's
+        # 63-character limit.
+        sa.ForeignKeyConstraint(
+            ["current_report_run_id", "report_id"],
+            ["report_runs.id", "report_runs.report_id"],
+            name="fk_user_report_associations_current_report_run",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["current_budget_window_run_id", "report_id"],
+            ["budget_window_runs.id", "budget_window_runs.report_id"],
+            name="fk_user_report_associations_current_budget_window_run",
+            ondelete="RESTRICT",
+        ),
+        sa.CheckConstraint(
+            "current_report_run_id IS NULL OR current_budget_window_run_id IS NULL",
+            name="ck_user_report_associations_one_current_run",
+        ),
+        # A key with a null column isn't checked, so a run needs the report.
+        sa.CheckConstraint(
+            "(current_report_run_id IS NULL AND current_budget_window_run_id IS NULL)"
+            " OR report_id IS NOT NULL",
+            name="ck_user_report_associations_current_run_report",
         ),
         sa.Index(
             "ix_user_reports_country_user_created_id",
@@ -381,6 +416,9 @@ class UserReportAssociation(TimestampedModel, table=True):
         default=None,
         sa_type=sa.DateTime(timezone=True),
     )
+    # The run the saved report's page shows; see the class docstring.
+    current_report_run_id: UUID | None = Field(default=None, index=True)
+    current_budget_window_run_id: UUID | None = Field(default=None, index=True)
     # Retired; see the module docstring.
     country: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=255)

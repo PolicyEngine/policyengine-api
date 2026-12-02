@@ -1,3 +1,10 @@
+## [5.67.0] - 2026-12-02
+
+### Added
+
+- A saved report (`/v2/user-reports`) stores which run of its report its page shows, as `current_run_id`: one of the report's runs, or a budget window's budget-window run. The owner sets it when saving the report and with `PATCH`, which refuses a run of another report and clears it when naming another report without one of its runs; the owner's reads and `GET /v2/shared-reports/{id}` return it.
+
+
 ## [5.66.1] - 2026-12-02
 
 ### Changed
