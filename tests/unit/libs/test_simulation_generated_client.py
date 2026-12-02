@@ -292,6 +292,8 @@ HOUSEHOLD_CALCULATION_CHANGES = {
         ],
         "spm": NULL_SPM_OPTIONS,
     },
+    "a list of variables": {"variables": ["household_net_income", "snap"]},
+    "an empty list of variables": {"variables": []},
 }
 
 
@@ -441,6 +443,8 @@ INLINE_CALCULATION_CHANGES = {
         ],
         "spm": NULL_SPM_OPTIONS,
     },
+    "a list of variables": {"variables": ["household_net_income", "snap"]},
+    "an empty list of variables": {"variables": []},
 }
 
 
