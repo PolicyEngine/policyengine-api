@@ -117,6 +117,9 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from policyengine_api.libs.simulation_household_run_calculations import (
+    start_household_run_calculations,
+)
 from policyengine_api.libs.simulation_report_reruns import start_report_rerun
 from policyengine_api.libs.simulation_service_answers import (
     CALLER_ROW_REFUSAL_CODES,
@@ -138,6 +141,7 @@ from policyengine_api.libs.simulation_service_answers import (
     submit_again,
 )
 from policyengine_api.libs.simulation_service_operations import (
+    post_household_run_calculations,
     post_report,
     post_report_rerun,
     post_simulation,
@@ -159,10 +163,12 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.simulation_service.types import (
         BudgetWindowReportCreationInput,
+        CreatedHouseholdRunCalculations,
         EconomyReportCreationInput,
         EconomySimulationCreationInput,
         HouseholdPolicyChoice,
         HouseholdReportCreationInput,
+        HouseholdRunCalculationsInput,
         PolicyChoice,
         ReportRerunInput,
         StartedReportRun,
@@ -437,7 +443,7 @@ def _raise_for_refusal(answer: SimulationAnswer, record: RecordName) -> NoReturn
 
 
 class SimulationServiceReportClient:
-    """Create simulations and reports, and run reports again, through the service."""
+    """Create simulations and reports, run reports again, and calculate their runs."""
 
     def __init__(
         self,
@@ -452,8 +458,11 @@ class SimulationServiceReportClient:
         send_report_rerun: Callable[
             [httpx.Client, UUID, dict[str, Any]], SimulationAnswer
         ] = post_report_rerun,
+        send_household_run_calculations: Callable[
+            [httpx.Client, UUID, UUID, dict[str, Any]], SimulationAnswer
+        ] = post_household_run_calculations,
     ) -> None:
-        """Send through ``send_simulation``, ``send_report`` and ``send_report_rerun``.
+        """Send each kind of request through its ``send_`` function.
 
         Each sends on ``http_client``, which has the service's base URL.
         """
@@ -461,6 +470,7 @@ class SimulationServiceReportClient:
         self._send_simulation = send_simulation
         self._send_report = send_report
         self._send_report_rerun = send_report_rerun
+        self._send_household_run_calculations = send_household_run_calculations
 
     @classmethod
     def from_environment(
@@ -604,6 +614,19 @@ class SimulationServiceReportClient:
         """
         return start_report_rerun(
             self._http_client, rerun, send=self._send_report_rerun
+        )
+
+    def create_household_run_calculations(
+        self, request: HouseholdRunCalculationsInput
+    ) -> CreatedHouseholdRunCalculations:
+        """Have the service find or start each side's extra calculation of the run.
+
+        Raise the errors
+        ``policyengine_api.libs.simulation_household_run_calculations`` lists
+        for the service's answers.
+        """
+        return start_household_run_calculations(
+            self._http_client, request, send=self._send_household_run_calculations
         )
 
 

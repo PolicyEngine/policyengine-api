@@ -24,12 +24,14 @@ if TYPE_CHECKING:
         NativeDynamicCreationInput,
     )
     from policyengine_api.services.v2.household_calculations.types import (
+        HouseholdCalculationAxis,
         HouseholdCalculationRead,
         HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
     )
     from policyengine_api.services.v2.household_run_calculations.types import (
         HouseholdRunCalculationRead,
+        HouseholdRunCalculationsRead,
     )
     from policyengine_api.services.v2.households.types import (
         HouseholdPage,
@@ -248,6 +250,22 @@ class V2HouseholdRunCalculationResourceService(Protocol):
         one's result cannot be read, and
         ``HouseholdRunCalculationStorageError`` when the database cannot be
         read.
+        """
+        ...
+
+    def create_calculations(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        run_id: UUID,
+        variables: Sequence[str],
+        axes: list[list[HouseholdCalculationAxis]] | None,
+    ) -> HouseholdRunCalculationsRead:
+        """Request each side's extra calculation of the country's household report run.
+
+        Return both, read back by ID. Raise the errors
+        ``V2HouseholdRunCalculationService.create_calculations`` lists.
         """
         ...
 

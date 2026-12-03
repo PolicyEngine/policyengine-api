@@ -126,6 +126,33 @@ AxisGroup = Annotated[
 ]
 
 
+def require_axis_point_limits(
+    axes: list[list[HouseholdCalculationAxis]],
+) -> list[list[HouseholdCalculationAxis]]:
+    """Refuse groups of uneven point counts and grids of too many points.
+
+    The axes of one group vary together, so they share one point count, and
+    the groups form a grid of at most MAXIMUM_AXIS_POINTS points.
+    """
+    for group in axes:
+        if len({axis.count for axis in group}) != 1:
+            msg = "the axes of one group must share one point count"
+            raise ValueError(msg)
+    if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
+        msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+        raise ValueError(msg)
+    return axes
+
+
+# Up to MAXIMUM_AXIS_GROUPS groups of axes, as /v2/household-calculations and
+# an extra calculation of a household report's run take them.
+AxisGroups = Annotated[
+    list[AxisGroup],
+    Field(max_length=MAXIMUM_AXIS_GROUPS),
+    AfterValidator(require_axis_point_limits),
+]
+
+
 def _omit_spm_default(schema: dict[str, Any]) -> None:
     # Omitting spm sends no SPM settings; an explicit null is not a selection.
     schema.pop("default", None)
@@ -172,14 +199,7 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
         """Refuse groups of uneven point counts and grids of too many points."""
         if axes is None:
             return None
-        for group in axes:
-            if len({axis.count for axis in group}) != 1:
-                msg = "the axes of one group must share one point count"
-                raise ValueError(msg)
-        if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
-            msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
-            raise ValueError(msg)
-        return axes
+        return require_axis_point_limits(axes)
 
     @field_validator("variables")
     @classmethod

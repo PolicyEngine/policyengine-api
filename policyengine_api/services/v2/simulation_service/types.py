@@ -2,9 +2,11 @@
 
 The simulation service creates simulations, reports and their runs in the
 detailed-save tables, and starts their calculation on Modal. Its
-``POST /simulations``, ``POST /reports`` and ``POST
-/reports/{report_id}/runs``, which runs a stored report again, are reached
-through ``SimulationServiceClient``;
+``POST /simulations``, ``POST /reports``, ``POST
+/reports/{report_id}/runs``, which runs a stored report again, and ``POST
+/reports/{report_id}/runs/{report_run_id}/household-calculations``, which
+calculates more of a household report's run, are reached through
+``SimulationServiceClient``;
 ``policyengine_api.libs.simulation_reports`` implements it over HTTP, and
 tests replace it with a stand-in. Reading what it created needs no call: the
 Public API reads the tables.
@@ -47,6 +49,9 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.countries.types import CountryRead
     from policyengine_api.services.v2.dynamics.types import CheckedDynamicRead
+    from policyengine_api.services.v2.household_calculations.types import (
+        HouseholdCalculationAxis,
+    )
     from policyengine_api.services.v2.policies.types import CheckedPolicyRead
 
 # The bounds the simulation service and the tables accept.
@@ -151,13 +156,16 @@ class SimulationServiceInvalidRequestError(ValueError):
 
 
 class SimulationServiceConflictError(RuntimeError):
-    """The simulation service will not run the stored report again now.
+    """The simulation service refuses to run a stored report, or calculate a run, now.
 
     The report has a run pending or running, which ``run_id`` names, or it is
     one the service does not run again, such as a kind of report it cannot
-    re-run yet or one whose simulation, region or dataset is gone. The
-    service wrote nothing. The message gives the service's code and reason;
-    the route answers 409, naming ``run_id`` when the service named a run.
+    re-run yet or one whose simulation, region or dataset is gone. For extra
+    calculations of a household report's run, the run failed or calculated
+    on other versions than the service's default worker's, and the report
+    must be run again first. The service wrote nothing. The message gives
+    the service's code and reason; the route answers 409, naming ``run_id``
+    when the service named a run.
     """
 
     def __init__(self, message: str, *, run_id: UUID | None = None) -> None:
@@ -470,6 +478,38 @@ class ReportRerunInput:
     variables: tuple[str, ...] | None = None
 
 
+@dataclass(frozen=True)
+class HouseholdRunCalculationsInput:
+    """Extra calculations of each side of a household report run of the country.
+
+    The simulation service calculates ``variables`` (1 to 10,000 distinct
+    names, each a variable of the running catalog version) for each side's
+    simulation run of the report's run ``report_run_id``: for its stored
+    household as entered, or varied along ``axes``, as
+    ``/v2/household-calculations`` takes them for a stored household. Each
+    axis is sent with only the fields the caller gave.
+    """
+
+    country_id: str
+    report_id: UUID
+    report_run_id: UUID
+    variables: tuple[str, ...]
+    axes: list[list[HouseholdCalculationAxis]] | None = None
+
+
+@dataclass(frozen=True)
+class CreatedHouseholdRunCalculations:
+    """Each side's extra calculation the simulation service found or created.
+
+    ``reform_calculation_id`` is None for a report of the baseline alone; a
+    report comparing a policy with itself names one calculation on both
+    sides.
+    """
+
+    baseline_calculation_id: UUID
+    reform_calculation_id: UUID | None
+
+
 class SimulationServiceClient(Protocol):
     """The simulation service's routes that create and start calculations.
 
@@ -497,7 +537,9 @@ class SimulationServiceClient(Protocol):
     record, and SimulationServiceConflictError when the service will not run
     the report again now; a 409 that cannot be read is
     SimulationServiceUnavailableError, since the service answers 409 only
-    before writing anything.
+    before writing anything. ``create_household_run_calculations`` raises
+    the errors ``rerun_report`` raises, a conflict when the run failed or
+    calculated on other versions than the default worker's.
 
     ``SimulationSubmissionService``, which checks a submission before sending
     it through a client, also raises EconomyCalculationsUnsupportedError,
@@ -543,6 +585,17 @@ class SimulationServiceClient(Protocol):
 
         The run is a new one, or one already pending, running or succeeded on
         those versions that the request joined.
+        """
+        ...
+
+    def create_household_run_calculations(
+        self, request: HouseholdRunCalculationsInput
+    ) -> CreatedHouseholdRunCalculations:
+        """Find or start each side's extra calculation of the run; return them.
+
+        For each side's simulation run, the service finds the calculation of
+        the same variables and axes that hasn't failed, or creates and
+        starts one.
         """
         ...
 

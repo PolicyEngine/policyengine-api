@@ -60,6 +60,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from policyengine_api_simulation_client.api.default.create_household_run_calculations import (  # noqa: E501  # a module path can't be split across lines
+    _get_kwargs as household_run_calculations_request_arguments,
+)
 from policyengine_api_simulation_client.api.default.create_report import (
     _get_kwargs as report_request_arguments,
 )
@@ -81,6 +84,7 @@ from policyengine_api_simulation_client.models import (
     EconomySimulationRequest,
     HouseholdCalculationRequest,
     HouseholdReportRequest,
+    HouseholdRunCalculationRequest,
     InlineHouseholdCalculationRequest,
     ReportRerunRequest,
 )
@@ -221,4 +225,26 @@ def post_report_rerun(
     request = ReportRerunRequest.from_dict(body)
     return send_request_with_body(
         http_client, report_rerun_request_arguments(report_id, body=request), body
+    )
+
+
+def post_household_run_calculations(
+    http_client: httpx.Client,
+    report_id: UUID,
+    report_run_id: UUID,
+    body: dict[str, Any],
+) -> SimulationAnswer:
+    """Ask for extra calculations of a household report's run.
+
+    The route is ``POST
+    /reports/{report_id}/runs/{report_run_id}/household-calculations``. Raise
+    what ``send_request_with_body`` raises.
+    """
+    request = HouseholdRunCalculationRequest.from_dict(body)
+    return send_request_with_body(
+        http_client,
+        household_run_calculations_request_arguments(
+            report_id, report_run_id, body=request
+        ),
+        body,
     )

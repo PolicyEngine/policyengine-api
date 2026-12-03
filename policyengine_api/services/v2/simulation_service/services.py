@@ -32,6 +32,15 @@ simulations name, then the variables a household report's re-run lists.
 Its dynamics are not checked again: each was checked to be the country's
 when the report was created, and the simulation service refuses a re-run
 whose dynamic sets parameters its catalog version lacks.
+
+Asking for extra calculations of a household report's run (``POST
+/reports/{report_id}/runs/{report_run_id}/household-calculations``) checks
+that the country's row allows household calculations, then that every
+variable listed is a variable of the running catalog version, as a household
+report's are checked. The run's policies and dynamics are not checked
+again: the simulation service calculates only a run on its default worker's
+versions, and refuses one whose stored household or policies it cannot
+calculate.
 """
 
 from __future__ import annotations
@@ -72,10 +81,12 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.simulation_service.types import (
         BudgetWindowReportCreationInput,
         CountrySource,
+        CreatedHouseholdRunCalculations,
         DynamicSource,
         EconomyReportCreationInput,
         EconomySimulationCreationInput,
         HouseholdReportCreationInput,
+        HouseholdRunCalculationsInput,
         PolicySource,
         ReportRerunInput,
         ReportRerunKind,
@@ -336,6 +347,25 @@ class SimulationSubmissionService:
         )
         self._require_known_variables(rerun.country_id, rerun.variables)
         return self._client_factory().rerun_report(rerun)
+
+    def create_household_run_calculations(
+        self, request: HouseholdRunCalculationsInput
+    ) -> CreatedHouseholdRunCalculations:
+        """Check the extra calculations, then have the simulation service start them.
+
+        Return each side's calculation the service found or created. Raise
+        HouseholdCalculationCountryError unless the country's row allows
+        household calculations, then HouseholdCalculationVariablesUnknownError
+        naming the listed variables the running catalog version lacks,
+        SubmissionStorageError when the database or its catalog cannot be
+        read, then the simulation service's errors.
+        """
+        with _storage_failures():
+            require_household_country(
+                self._countries.list_countries(), request.country_id
+            )
+        self._require_known_variables(request.country_id, request.variables)
+        return self._client_factory().create_household_run_calculations(request)
 
 
 def _country_check(kind: ReportRerunKind) -> CountryCheck:

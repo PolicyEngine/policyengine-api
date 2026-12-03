@@ -1,7 +1,7 @@
 {
   "metadata": {
     "db_entity_count": 6,
-    "request_count": 120,
+    "request_count": 121,
     "route_group_count": 9,
     "sim_flow_count": 3,
     "workflow_count": 20
@@ -1721,6 +1721,22 @@
             "result.kind",
             "result.items",
             "result.current_versions"
+          ]
+        },
+        {
+          "expected_status": 201,
+          "headers": [],
+          "method": "POST",
+          "path": "/v2/reports/{report_id}/runs/{run_id}/household-calculations?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.baseline.id",
+            "result.baseline.status",
+            "result.baseline.variables",
+            "result.baseline.axes",
+            "result.reform"
           ]
         },
         {

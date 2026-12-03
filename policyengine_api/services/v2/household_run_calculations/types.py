@@ -44,3 +44,15 @@ class HouseholdRunCalculationRead:
     error_message: str | None
     created_at: datetime
     completed_at: datetime | None
+
+
+@dataclass(frozen=True)
+class HouseholdRunCalculationsRead:
+    """Each side's extra calculation of a household report run, as requested.
+
+    ``reform`` is None for a report of the baseline alone. A report comparing
+    a policy with itself has one calculation on both sides.
+    """
+
+    baseline: HouseholdRunCalculationRead
+    reform: HouseholdRunCalculationRead | None

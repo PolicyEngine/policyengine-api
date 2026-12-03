@@ -243,7 +243,8 @@ def _default_v2_household_run_calculation_service_factory() -> (
     )
 
     return V2HouseholdRunCalculationService(
-        HouseholdRunCalculationDatabaseSession(get_v2_session_factory())
+        HouseholdRunCalculationDatabaseSession(get_v2_session_factory()),
+        submissions=_default_simulation_submissions(),
     )
 
 

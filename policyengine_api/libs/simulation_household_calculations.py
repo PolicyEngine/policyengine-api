@@ -206,10 +206,14 @@ class _AcceptedJob(AnswerModel):
     status: HouseholdJobStatusName
 
 
-def _axes_body(
+def axes_request_body(
     axes: list[list[HouseholdCalculationAxis]],
 ) -> list[list[dict[str, Any]]]:
-    """Return the axes as sent: each axis keeps only the fields the caller gave."""
+    """Return the axes as sent: each axis keeps only the fields the caller gave.
+
+    Extra calculations of a household report's run send their axes so too
+    (``policyengine_api.libs.simulation_household_run_calculations``).
+    """
     return [
         [axis.model_dump(mode="json", exclude_unset=True) for axis in group]
         for group in axes
@@ -244,7 +248,7 @@ def household_calculation_request(
     if calculation.variables is not None:
         body["variables"] = list(calculation.variables)
     if calculation.axes is not None:
-        body["axes"] = _axes_body(calculation.axes)
+        body["axes"] = axes_request_body(calculation.axes)
     if calculation.spm is not None:
         body["spm"] = calculation.spm.model_dump(mode="json")
     return body
