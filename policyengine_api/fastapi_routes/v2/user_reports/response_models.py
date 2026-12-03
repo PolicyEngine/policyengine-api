@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict
 
 from policyengine_api.query_parameters import CountryId
 
@@ -34,46 +34,6 @@ class StoredSnapshotItem(BaseModel):
     """
 
     model_config = ConfigDict(extra="ignore", from_attributes=True)
-
-
-class ReportProvisionIntervalItem(StoredSnapshotItem):
-    """A provision's value for the dates from ``start_date`` to ``end_date``."""
-
-    # The contract makes this key optional rather than nullable.
-    parameter: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    start_date: str
-    end_date: str
-    value: JsonValue
-
-
-class ReportProvisionItem(StoredSnapshotItem):
-    """One parameter the report's reform changes, with its baseline and reform values.
-
-    ``intervals`` gives the reform's dated values when they vary over time. The
-    ``growth`` keys, present only when set, say how a value set from one year on
-    moves in later years and how grown values round.
-    """
-
-    path: str
-    breadcrumb: str
-    unit: str | None = None
-    baseline_value: JsonValue
-    value: JsonValue
-    intervals: list[ReportProvisionIntervalItem] | None = None
-    # Optional rather than nullable: absent unless the provision grows.
-    growth: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    growth_start: int | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-    growth_base: int | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-    growth_round_to: float | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-    growth_round: str | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
 
 
 class ReportCalibrationWorstItem(StoredSnapshotItem):
@@ -127,6 +87,9 @@ class ReportValidationItem(StoredSnapshotItem):
 class UserReportItem(StrictUserReportAPIModel):
     """A report saved by a user, with the user's name, notes and saved presentation.
 
+    It has no copy of the reform's changes: pages read the report's policy and
+    dynamic records.
+
     ``report_id`` is the detailed-save report it shows, and
     ``legacy_report_id`` the v1 report output; one of them is set, and only
     saved reports the production migration wrote hold both. ``user_policy_id`` is
@@ -150,7 +113,6 @@ class UserReportItem(StrictUserReportAPIModel):
     user_policy_id: UUID | None
     baseline_user_policy_id: UUID | None
     source_note: str | None
-    provisions: list[ReportProvisionItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     last_run_at: datetime | None
@@ -185,7 +147,6 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     legacy_report_id: int | None
     name: str | None
     source_note: str | None
-    provisions: list[ReportProvisionItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None

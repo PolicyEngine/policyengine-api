@@ -1,0 +1,1 @@
+Saved reports no longer keep a copy of their reform's changes: `/v2/user-reports`, `/v2/shared-reports/{id}`, `/v2/me/export` and published reports no longer return `provisions`, and API v1 stops mapping `user_report_associations.provisions`, which a later revision drops. Saves and updates still accept `provisions` from older app builds and discard it.

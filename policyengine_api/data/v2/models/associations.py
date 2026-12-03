@@ -14,7 +14,7 @@ them once that revision can no longer be deployed.
 """
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -314,10 +314,20 @@ class UserReportAssociation(TimestampedModel, table=True):
     report, not its kind: a budget window's years are report runs of the
     window, so only API v2's write check refuses one as its current run. Both
     are null for a saved report with no current run yet.
+
+    A saved report keeps no copy of its reform's changes: its pages read the
+    report's policy and dynamic records. The table's ``provisions`` column,
+    where saved reports used to keep that copy, is left out of this model, so
+    API v1 neither loads nor writes it, and a release keeps working while a
+    later revision (D1 · 10) drops it.
     """
 
     __tablename__ = "user_report_associations"
+    __mapper_args__: ClassVar[dict[str, Any]] = {"exclude_properties": ("provisions",)}
     __table_args__ = (
+        # Kept in the table, unmapped, until a revision drops it: rows saved
+        # before keep their copy of the reform's changes, which nothing reads.
+        sa.Column("provisions", _jsonb_type()),
         sa.UniqueConstraint(
             "id",
             "country_id",
@@ -408,7 +418,6 @@ class UserReportAssociation(TimestampedModel, table=True):
         index=True,
     )
     source_note: str | None = Field(default=None, sa_type=sa.Text)
-    provisions: list[Any] | None = Field(default=None, sa_type=_jsonb_type())
     validation: dict[str, Any] | None = Field(default=None, sa_type=_jsonb_type())
     # Years in the budget window run with the report, from the report's year.
     budget_window_years: int | None = Field(default=None, sa_type=sa.SmallInteger)

@@ -116,7 +116,6 @@ def _report_read() -> UserReportRead:
         user_policy_id=USER_POLICY_ID,
         baseline_user_policy_id=BASELINE_USER_POLICY_ID,
         source_note="from chat",
-        provisions=PROVISIONS,
         validation=VALIDATION,
         budget_window_years=10,
         last_run_at=LAST_RUN_AT,

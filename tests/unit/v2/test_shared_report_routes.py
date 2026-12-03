@@ -24,15 +24,6 @@ from tests.unit.v2.user_route_support import (
 REPORT_ASSOCIATION_ID = UUID("00000000-0000-0000-0000-000000000063")
 SHARED_PATH = f"/v2/shared-reports/{REPORT_ASSOCIATION_ID}"
 LAST_RUN_AT = datetime(2026, 2, 1, 12, tzinfo=UTC)
-PROVISIONS = [
-    {
-        "path": "gov.irs.credits.ctc.amount",
-        "breadcrumb": "Child Tax Credit amount",
-        "unit": "currency-USD",
-        "baseline_value": 2000,
-        "value": 3000,
-    }
-]
 
 
 def _shared_report_read() -> SharedUserReportRead:
@@ -43,7 +34,6 @@ def _shared_report_read() -> SharedUserReportRead:
         legacy_report_id=615,
         name="CTC report",
         source_note="from chat",
-        provisions=PROVISIONS,
         validation=None,
         budget_window_years=10,
         baseline_reform=SharedBaselineReformRead(name="Current plan"),

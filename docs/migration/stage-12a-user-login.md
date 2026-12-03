@@ -540,7 +540,8 @@ Concurrency on Postgres:
   body-validation error is reported and before any service or database work,
   which bounds what can be stored. Caller fields are also bounded:
   `description` and `source_note` at 10,000 characters, report `provisions` at
-  64 KiB serialized, and the report `validation` snapshot at 500 calibration
+  64 KiB serialized (checked, then discarded, since D1 · 5a), and the report
+  `validation` snapshot at 500 calibration
   matches and 200 scorecard programs, with bounded strings (64 to 1,024
   characters). `provenance` was already bounded (enumerated fields and a
   2,048-character `ref`). Every user-route float and JSON value also rejects
@@ -595,9 +596,8 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 A saved report's ID is its shareable link, so `GET /v2/shared-reports/{id}`
 takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
-legacy_report_id, name, source_note, provisions, validation,
-budget_window_years, baseline_reform, last_run_at, current_run_id,
-created_at, updated_at}`:
+legacy_report_id, name, source_note, validation, budget_window_years,
+baseline_reform, last_run_at, current_run_id, created_at, updated_at}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -609,9 +609,8 @@ created_at, updated_at}`:
   budget window's budget-window run, as `GET /v2/reports/{id}?run_id=` takes
   it. Only the owner sets it, saving the report or with `PATCH`; there is no
   re-run from a shared link.
-- Anyone holding the ID can read the report's name, source note, and
-  provisions. There is no shared list or search, and the owner routes stay
-  owner-scoped.
+- Anyone holding the ID can read the report's name and source note. There is
+  no shared list or search, and the owner routes stay owner-scoped.
 
 ### Published reports
 
@@ -655,8 +654,8 @@ report the saved report names. Every route takes `country_id`.
   can't be published (409). An edit sends at least one field, none as null.
 - **The public read** answers the page's title (the saved report's name),
   summary, author IDs, tags and content; the saved report's source note,
-  provisions, validation, budget window and the name of the reform it was
-  compared with; the version read and the versions a reader may open, each
+  validation, budget window and the name of the reform it was compared with;
+  the version read and the versions a reader may open, each
   with its run's versions and when the page moved to it; and the report
   with that version's run, as `GET /v2/reports/{id}?run_id=` answers it,
   labelled with the title. The owner, the saved report's `description` (the
@@ -780,7 +779,8 @@ from the final SQLModel metadata. It has no post-generation corrections.
   with, when not current law; the baseline's name is that reform's name, so no
   label is stored), `source_note`, `provisions jsonb` (each provision may carry
   optional `growth`, `growth_start`, `growth_base`, `growth_round_to` and
-  `growth_round` settings), `validation jsonb`, and `budget_window_years smallint`
+  `growth_round` settings; since D1 · 5a nothing reads or writes it, and D1 · 10
+  drops it), `validation jsonb`, and `budget_window_years smallint`
   (the years of the budget window run with the report, from its year; NULL for
   none, otherwise 2 to 75 by `ck_user_report_associations_budget_window_years`,
   matching the economy route's limit).
