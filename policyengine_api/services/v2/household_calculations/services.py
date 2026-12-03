@@ -85,7 +85,7 @@ from policyengine_api.services.v2.simulation_service.validators import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
     from uuid import UUID
 
     from policyengine_api.services.v2.household_calculations.database_session import (
@@ -185,7 +185,9 @@ class V2HouseholdCalculationService:
                 )
             )
         require_inline_policy_parameters_present(missing_parameters)
-        self._require_known_variables(country_id, calculation.variables)
+        self.require_known_variables(
+            country_id=country_id, variables=calculation.variables
+        )
         accepted = self._simulation_factory().submit(calculation)
         return household_calculation_submitted(
             calculation, accepted, year=calculation.year
@@ -224,18 +226,23 @@ class V2HouseholdCalculationService:
                 country_id=country_id,
                 dynamic_ids=(calculation.dynamic_id,),
             )
-        self._require_known_variables(country_id, calculation.variables)
+        self.require_known_variables(
+            country_id=country_id, variables=calculation.variables
+        )
         accepted = self._simulation_factory().submit(calculation)
         return household_calculation_submitted(calculation, accepted, year=year)
 
-    def _require_known_variables(
-        self, country_id: str, variables: list[str] | None
+    def require_known_variables(
+        self, *, country_id: str, variables: Sequence[str] | None
     ) -> None:
         """Raise HouseholdCalculationVariablesUnknownError for unknown listed names.
 
         The names are checked against the running catalog version; nothing is
         read for a calculation listing none, and nothing is checked when the
-        running .py version has no published catalog for the country.
+        running .py version has no published catalog for the country. A
+        household report's submission checks its list through this method
+        too. HouseholdCalculationStorageError means the database or catalog
+        could not be read.
         """
         if not variables:
             return

@@ -87,6 +87,39 @@ class CliffsNotAvailableError(ValueError):
     """
 
 
+# How a refusal names each kind of report.
+_REPORT_KIND_NAMES: dict[ReportKind, str] = {
+    "economy": "an economy report",
+    "household": "a household report",
+    "budget_window": "a budget window",
+}
+
+
+class VariablesNotAvailableError(ValueError):
+    """A re-run listed variables to calculate for a report that takes no list.
+
+    Only a household report's simulation runs calculate a household, so only
+    its re-run may list the variables to calculate: an economy report's and a
+    budget window's calculate a region's data.
+    """
+
+    def __init__(self, kind: ReportKind) -> None:
+        """Name the report's kind, ``kind``, in the message."""
+        super().__init__(
+            "Only a household report lists the variables to calculate; this "
+            f"report is {_REPORT_KIND_NAMES[kind]}"
+        )
+        self.kind = kind
+
+
+def require_variables_available(
+    kind: ReportKind, variables: Sequence[str] | None
+) -> None:
+    """Raise VariablesNotAvailableError when a re-run of a ``kind`` lists variables."""
+    if variables is not None and kind != "household":
+        raise VariablesNotAvailableError(kind)
+
+
 def require_budget_window_year(report: Report, *, kind: ReportKind, year: int) -> None:
     """Allow a read of ``year`` of the report only for a year of its budget window.
 

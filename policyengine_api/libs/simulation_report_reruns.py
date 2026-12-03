@@ -147,11 +147,15 @@ def report_rerun_request(rerun: ReportRerunInput) -> dict[str, Any]:
 
     ``include_cliffs`` is sent only when true: a simulation service that
     doesn't calculate cliffs per simulation run refuses the field, so a
-    re-run that doesn't ask for cliffs isn't refused for it.
+    re-run that doesn't ask for cliffs isn't refused for it. ``variables``
+    is sent only for a household report's re-run that lists them, for the
+    same reason.
     """
     body: dict[str, Any] = {"force": rerun.force}
     if rerun.include_cliffs:
         body["include_cliffs"] = True
+    if rerun.variables is not None:
+        body["variables"] = list(rerun.variables)
     return body
 
 

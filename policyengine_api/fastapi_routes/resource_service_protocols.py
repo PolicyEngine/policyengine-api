@@ -336,13 +336,14 @@ class V2StoredReportResourceService(Protocol):
         """
         ...
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report, then each option the body gives
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         """Run the country's report again; return it with the run the request ended on.
@@ -351,6 +352,11 @@ class V2StoredReportResourceService(Protocol):
         With ``include_cliffs``, it also starts the cliff calculations an
         economy report run's simulation runs lack; ``CliffsNotAvailableError``
         is raised, before anything is asked, for any other kind.
+        ``variables`` lists the variables a household report's new runs
+        calculate, None every variable; ``VariablesNotAvailableError`` is
+        raised, before anything is asked, for a list on any other kind, and
+        ``HouseholdCalculationVariablesUnknownError`` for names the running
+        catalog version lacks.
         With a ``requester``, the request is recorded for its user once the
         simulation service has answered, and
         ``StandardUserRequiresSignInError`` is raised, before anything is

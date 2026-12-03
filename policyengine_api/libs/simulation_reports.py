@@ -299,9 +299,10 @@ def household_report_request(report: HouseholdReportCreationInput) -> dict[str, 
     """Return the simulation service's request body for the household report.
 
     ``reform`` is null for a report of the baseline alone. Each side names
-    its dynamic only when it has one.
+    its dynamic only when it has one. ``variables`` is sent only for a
+    report that lists them; without it each side calculates every variable.
     """
-    return {
+    body: dict[str, Any] = {
         "country": report.country_id,
         "report_type": report.kind,
         "household_id": str(report.household_id),
@@ -310,6 +311,9 @@ def household_report_request(report: HouseholdReportCreationInput) -> dict[str, 
             None if report.reform is None else _household_policy_choice(report.reform)
         ),
     }
+    if report.variables is not None:
+        body["variables"] = list(report.variables)
+    return body
 
 
 def _refusal(answer: SimulationAnswer) -> _Refusal | None:

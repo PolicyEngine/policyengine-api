@@ -110,11 +110,15 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
     RerunReportUnreadableError,
     StoredReportNotFoundError,
+    VariablesNotAvailableError,
 )
 
-MAXIMUM_REPORT_REQUEST_BYTES = 16 * 1024
+# A household report's list of variables holds up to 10,000 names: a list
+# of that many names of 60 characters is about 615 KiB of JSON, within the
+# limit, though one of that many 255-character names (about 2.5 MiB) is not.
+MAXIMUM_REPORT_REQUEST_BYTES = 1024 * 1024
 enforce_report_request_size = request_size_limit(
-    MAXIMUM_REPORT_REQUEST_BYTES, label="16 KiB"
+    MAXIMUM_REPORT_REQUEST_BYTES, label="1 MiB"
 )
 ReportCreateQueryDependency = Annotated[
     ReportCreateQuery, Depends(query_dependency(ReportCreateQuery))
@@ -136,6 +140,7 @@ REPORT_REFUSALS: tuple[type[Exception], ...] = (
     BudgetWindowYearNotFoundError,
     ForcedRerunRequiresAdminError,
     CliffsNotAvailableError,
+    VariablesNotAvailableError,
     NotABudgetWindowError,
     *SUBMISSION_REFUSALS,
 )
@@ -149,7 +154,10 @@ REPORT_ERROR_MAPPINGS = (
         404,
     ),
     V2ErrorMapping((ForcedRerunRequiresAdminError,), 403),
-    V2ErrorMapping((CliffsNotAvailableError, NotABudgetWindowError), 422),
+    V2ErrorMapping(
+        (CliffsNotAvailableError, VariablesNotAvailableError, NotABudgetWindowError),
+        422,
+    ),
     *SUBMISSION_ERROR_MAPPINGS,
     V2ErrorMapping(
         (
@@ -386,6 +394,7 @@ def _rerun_report(
             report_id=report_id,
             force=body.force,
             include_cliffs=body.include_cliffs,
+            variables=body.variables,
             requester=requester,
         )
     except (StandardUserRequiresSignInError, ForcedRerunRequiresSignInError) as error:

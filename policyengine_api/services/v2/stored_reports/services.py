@@ -136,6 +136,7 @@ from policyengine_api.services.v2.stored_reports.validators import (
     require_reform_run,
     require_report,
     require_report_run,
+    require_variables_available,
     require_window_year_run,
 )
 
@@ -660,13 +661,14 @@ class V2StoredReportService:
                 country_id=report_input.country_id,
             ) from error
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report, then each option the body gives
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         """Run the country's report again; return it with the run the request ended on.
@@ -679,7 +681,8 @@ class V2StoredReportService:
         window's new run then recalculates each year). A household report's
         sides are always calculated again. Only an admin user may force a
         re-run; ``include_cliffs`` asks for an economy report run's cliffs
-        too. With a ``requester``, it is
+        too, and ``variables`` lists the variables a household report's new
+        runs calculate (None: every variable). With a ``requester``, it is
         checked before the simulation service is asked, and the request is
         recorded for its user (trigger ``manual``, forced or not) once the
         service has answered: that run, or each year's report run of a budget
@@ -687,6 +690,7 @@ class V2StoredReportService:
         report, ForcedRerunRequiresSignInError for a forced re-run naming no
         user, ForcedRerunRequiresAdminError for one by a user below admin and
         CliffsNotAvailableError for a household report's or window's cliffs,
+        VariablesNotAvailableError for another report's list of variables,
         each before the simulation service is asked, ReportStorageError when
         it cannot be read, the recorder's check's
         errors, the submission's checks' and the simulation service's errors
@@ -705,6 +709,7 @@ class V2StoredReportService:
         if force:
             require_admin_to_force(None if recording is None else recording.requester)
         require_cliffs_available(kind, include_cliffs=include_cliffs)
+        require_variables_available(kind, variables)
         started = submissions.rerun_report(
             ReportRerunInput(
                 country_id=country_id,
@@ -713,6 +718,7 @@ class V2StoredReportService:
                 force=force,
                 policy_ids=report_policy_ids(stored),
                 include_cliffs=include_cliffs,
+                variables=None if variables is None else tuple(variables),
             )
         )
         if kind != "budget_window":

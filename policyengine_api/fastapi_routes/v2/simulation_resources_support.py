@@ -21,10 +21,12 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     run_v2_operation,
     v2_missing_parameters_response,
+    v2_unknown_variables_response,
 )
 from policyengine_api.services.v2.dynamics.validators import DynamicNotFoundError
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationVariablesUnknownError,
     HouseholdCalculationYearError,
 )
 from policyengine_api.services.v2.households.validators import HouseholdNotFoundError
@@ -159,9 +161,11 @@ def simulation_resource_operation(
     """Run one service call and answer its failure with a typed v2 error.
 
     A policy or dynamic that sets parameters the running catalog version
-    lacks answers 422 with code ``missing_parameters``, naming them, whatever
-    the route. A failure of a type in ``refusals`` is the caller's to act on
-    and is not logged, nor is that 422; any other is logged under ``event``.
+    lacks answers 422 with code ``missing_parameters``, naming them, and a
+    household report listing variables it lacks answers 422 with code
+    ``unknown_variables``, naming those, whatever the route. A failure of a
+    type in ``refusals`` is the caller's to act on and is not logged, nor is
+    either 422; any other is logged under ``event``.
     """
 
     def logged() -> OperationT | JSONResponse:
@@ -169,6 +173,8 @@ def simulation_resource_operation(
             return operation()
         except PolicyParametersMissingError as error:
             return v2_missing_parameters_response(str(error), error.missing_parameters)
+        except HouseholdCalculationVariablesUnknownError as error:
+            return v2_unknown_variables_response(str(error), error.unknown_variables)
         except Exception as error:
             if not isinstance(error, refusals):
                 _log_failure(event, error)

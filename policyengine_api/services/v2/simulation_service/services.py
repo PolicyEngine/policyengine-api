@@ -21,14 +21,17 @@ must allow household calculations instead (a household-only country passes),
 and the household it names must be stored in the country, through the same
 service as ``/v2/households``, with a default year, which the report
 calculates; the household is checked before the policies, and the policies
-before the dynamics. These are the checks ``/v2/household-calculations``
-makes, with the same errors.
+before the dynamics. Last, every variable the report lists must be a
+variable of the running catalog version, unless that version has no
+published catalog for the country. These are the checks
+``/v2/household-calculations`` makes, with the same errors.
 
 Running a stored report again (``POST /reports/{report_id}/runs``) checks
 its country as a new report of its kind is checked, then the policies its
-simulations name. Its dynamics are not checked again: each was checked to be
-the country's when the report was created, and the simulation service refuses
-a re-run whose dynamic sets parameters its catalog version lacks.
+simulations name, then the variables a household report's re-run lists.
+Its dynamics are not checked again: each was checked to be the country's
+when the report was created, and the simulation service refuses a re-run
+whose dynamic sets parameters its catalog version lacks.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ from policyengine_api.services.v2.dynamics.validators import (
     require_dynamic_parameters_present,
 )
 from policyengine_api.services.v2.household_calculations.validators import (
+    HouseholdCalculationStorageError,
     require_default_year,
     require_household_country,
 )
@@ -58,7 +62,7 @@ from policyengine_api.services.v2.simulation_service.validators import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Sequence
     from uuid import UUID
 
     from policyengine_api.services.v2.countries.types import CountryRead
@@ -80,6 +84,7 @@ if TYPE_CHECKING:
         SubmittedBudgetWindow,
         SubmittedReport,
         SubmittedSimulation,
+        VariableSource,
     )
 
     # A check of a country's row, raising unless it allows a kind of calculation.
@@ -91,8 +96,9 @@ def _storage_failures() -> Iterator[None]:
     """Raise SubmissionStorageError for a read that failed.
 
     That includes the policy and dynamic checks' catalog query, which their
-    services report as MetadataCatalogUnavailableError, and the dynamic
-    service's DynamicStorageError.
+    services report as MetadataCatalogUnavailableError, the dynamic
+    service's DynamicStorageError, and the variable check's
+    HouseholdCalculationStorageError.
     """
     try:
         yield
@@ -100,6 +106,7 @@ def _storage_failures() -> Iterator[None]:
         SQLAlchemyError,
         MetadataCatalogUnavailableError,
         DynamicStorageError,
+        HouseholdCalculationStorageError,
     ) as error:
         msg = "V2 storage is unavailable to check the submission"
         raise SubmissionStorageError(msg) from error
@@ -154,7 +161,7 @@ def require_runnable_dynamics(
 class SimulationSubmissionService:
     """Check submissions, then send them to the simulation service."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913  # each source a check reads, then the client
         self,
         *,
         countries: CountrySource,
@@ -162,19 +169,40 @@ class SimulationSubmissionService:
         policies: PolicySource,
         dynamics: DynamicSource,
         client_factory: Callable[[], SimulationServiceClient],
+        variables: VariableSource | None = None,
     ) -> None:
         """Check through these sources; send through ``client_factory``'s client.
 
-        ``households`` is read only for a household report, and ``dynamics``
-        only for a submission that names a dynamic. The client is built only
-        once a submission passes the checks, so a refused submission gets its
-        own answer even when the simulation service is not configured.
+        ``households`` is read only for a household report, ``dynamics``
+        only for a submission that names a dynamic, and ``variables`` only
+        for a household report or re-run that lists variables; without
+        ``variables`` the names a list holds are sent unchecked. The client
+        is built only once a submission passes the checks, so a refused
+        submission gets its own answer even when the simulation service is
+        not configured.
         """
         self._countries = countries
         self._households = households
         self._policies = policies
         self._dynamics = dynamics
+        self._variables = variables
         self._client_factory = client_factory
+
+    def _require_known_variables(
+        self, country_id: str, variables: Sequence[str] | None
+    ) -> None:
+        """Raise for listed names the running catalog version doesn't have.
+
+        Raise HouseholdCalculationVariablesUnknownError naming them, and
+        SubmissionStorageError when the catalog cannot be read. Nothing is
+        read for no list, or without a variable source.
+        """
+        if variables is None or self._variables is None:
+            return
+        with _storage_failures():
+            self._variables.require_known_variables(
+                country_id=country_id, variables=variables
+            )
 
     def _check(
         self,
@@ -239,9 +267,11 @@ class SimulationSubmissionService:
         HouseholdCalculationYearError for one with no default year, then the
         policy checks' errors, then the dynamic checks' errors (in each, the
         baseline's first, and only the baseline's for a report of the
-        baseline alone), SubmissionStorageError when the database or its
-        catalog cannot be read, and then the simulation service's errors.
-        Each side keeps its own dynamic: nothing requires the two to match.
+        baseline alone), then HouseholdCalculationVariablesUnknownError
+        naming the listed variables the running catalog version lacks,
+        SubmissionStorageError when the database or its catalog cannot be
+        read, and then the simulation service's errors. Each side keeps its
+        own dynamic: nothing requires the two to match.
         """
         country_id = report.country_id
         with _storage_failures():
@@ -263,6 +293,7 @@ class SimulationSubmissionService:
             country_id=country_id,
             dynamic_ids=[side.dynamic_id for side in sides],
         )
+        self._require_known_variables(country_id, report.variables)
         return self._client_factory().submit_household_report(report)
 
     def submit_budget_window(
@@ -292,15 +323,18 @@ class SimulationSubmissionService:
         household report's country must allow household calculations (raise
         HouseholdCalculationCountryError otherwise); its household is not
         read again, since it stays stored while a report names it. Any other
-        report's country must allow economy calculations. Raise the checks'
-        errors, SubmissionStorageError when the database or its catalog
-        cannot be read, then the simulation service's errors.
+        report's country must allow economy calculations. The variables a
+        household report's re-run lists are checked last, as a new household
+        report's are. Raise the checks' errors, SubmissionStorageError when
+        the database or its catalog cannot be read, then the simulation
+        service's errors.
         """
         self._check(
             rerun.country_id,
             rerun.policy_ids,
             require_country=_country_check(rerun.kind),
         )
+        self._require_known_variables(rerun.country_id, rerun.variables)
         return self._client_factory().rerun_report(rerun)
 
 

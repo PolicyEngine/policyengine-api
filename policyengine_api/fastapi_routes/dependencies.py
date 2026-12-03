@@ -63,6 +63,9 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.associations.types import (
         LegacyReferenceChecker,
     )
+    from policyengine_api.services.v2.household_calculations.services import (
+        V2HouseholdCalculationService,
+    )
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
     )
@@ -221,6 +224,14 @@ def _default_v2_household_service_factory() -> V2HouseholdResourceService:
 def _default_v2_household_calculation_service_factory() -> (
     V2HouseholdCalculationResourceService
 ):
+    return _default_v2_household_calculation_service()
+
+
+def _default_v2_household_calculation_service() -> V2HouseholdCalculationService:
+    """Build the household calculation service on the v2 database.
+
+    Household report submissions check their variables through it too.
+    """
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
     )
@@ -272,6 +283,7 @@ def _default_simulation_submissions() -> SimulationServiceClient:
         households=_default_v2_household_service_factory(),
         policies=_default_v2_policy_service_factory(),
         dynamics=_default_v2_dynamic_service_factory(),
+        variables=_default_v2_household_calculation_service(),
         client_factory=process_simulation_service_client,
     )
 

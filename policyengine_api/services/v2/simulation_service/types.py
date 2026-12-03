@@ -36,9 +36,13 @@ from pydantic.json_schema import SkipJsonSchema
 
 from policyengine_api.data.v2.models.reports import LAST_YEAR, MAX_BUDGET_WINDOW_YEARS
 from policyengine_api.query_parameters import CountryId, ResourceId
+from policyengine_api.services.v2.household_calculations.types import (
+    NonEmptyVariableNames,
+)
 from policyengine_api.spm import SPMSelection
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
     from policyengine_api.services.v2.countries.types import CountryRead
@@ -321,13 +325,16 @@ class HouseholdReportFields(StrictSubmissionModel):
     year, the year its values name, as a household calculation does.
     ``reform`` is null, or omitted, for a report of the baseline alone. Each
     side names its own policy and dynamic, and nothing requires the two
-    sides' dynamics to match, as for an economy report. Each
-    simulation calculates every yearly, monthly and eternal variable the
-    household lacks, as ``/calculate-full`` does, so the report gives every
-    value; there is no option to fill in only the values the household asks
-    for, as ``/v2/household-calculations`` has. ``label`` and
-    ``description`` are optional and stored nowhere, as for an economy
-    report.
+    sides' dynamics to match, as for an economy report. ``variables``
+    lists the variables each side's run calculates: 1 to 10,000 distinct
+    names of 1 to 255 characters with no NUL character, each a variable of
+    the running catalog version unless that version has no published
+    catalog for the country. Null, or omitted, calculates every yearly,
+    monthly and eternal variable the household lacks, as ``/calculate-full``
+    does; an empty list is refused, because a run records the list it
+    calculated and stores none for every variable. A request that joins a
+    run already stored keeps that run's list. ``label`` and ``description``
+    are optional and stored nowhere, as for an economy report.
     """
 
     kind: Literal["household"]
@@ -340,6 +347,7 @@ class HouseholdReportFields(StrictSubmissionModel):
     household_id: ResourceId
     baseline: HouseholdPolicyChoice
     reform: HouseholdPolicyChoice | None = None
+    variables: NonEmptyVariableNames | None = None
 
 
 class HouseholdReportCreationInput(HouseholdReportFields):
@@ -447,7 +455,10 @@ class ReportRerunInput:
     report, asks the service to start a cliff calculation for each side's
     simulation run that has none, or whose newest one failed; it is sent
     only when true, and a service that doesn't calculate cliffs per
-    simulation run refuses it.
+    simulation run refuses it. ``variables``, only for a household report,
+    lists the variables each new run calculates, checked against the
+    running catalog version; None calculates every variable and is not
+    sent.
     """
 
     country_id: str
@@ -456,6 +467,7 @@ class ReportRerunInput:
     force: bool
     policy_ids: tuple[UUID | None, ...]
     include_cliffs: bool = False
+    variables: tuple[str, ...] | None = None
 
 
 class SimulationServiceClient(Protocol):
@@ -556,4 +568,18 @@ class DynamicSource(Protocol):
 
     def get_dynamic(self, *, country_id: str, dynamic_id: UUID) -> CheckedDynamicRead:
         """Return the country's dynamic, or raise ``DynamicNotFoundError``."""
+        ...
+
+
+class VariableSource(Protocol):
+    """The running catalog version's variables, which a household report lists."""
+
+    def require_known_variables(
+        self, *, country_id: str, variables: Sequence[str] | None
+    ) -> None:
+        """Raise for listed names the running catalog version doesn't have.
+
+        Raise ``HouseholdCalculationVariablesUnknownError`` naming them, or
+        ``HouseholdCalculationStorageError`` when the catalog cannot be read.
+        """
         ...
