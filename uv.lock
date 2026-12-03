@@ -2954,7 +2954,7 @@ wheels = [
 
 [[package]]
 name = "policyengine"
-version = "6.20.4"
+version = "6.20.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "h5py" },
@@ -2966,9 +2966,9 @@ dependencies = [
     { name = "pydantic" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/32/77/e2970d5839f497d6fefd06aeef99774859ca2f30bb5ee1691dfb458a7e2c/policyengine-6.20.4.tar.gz", hash = "sha256:4f253587872230fd55e8c045622ccd913ada304c1ead9b60dbc33cf4315685cf", size = 1868173, upload-time = "2026-12-01T01:43:30.923Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/6a/5d49a1844c5164ad88748237a75eb8d10df50cc70126d093b78f56a665d6/policyengine-6.20.6.tar.gz", hash = "sha256:6dbb7c86d1cd18a73f9c549e5ea8ca528cdb1bd623a5aaa23cfdc0fbac7f68a9", size = 1955448, upload-time = "2026-12-03T05:19:36.477Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fc/92/02d046bf927873476ebf3e54e3efd23acd7270b221bca00d972f69086312/policyengine-6.20.4-py3-none-any.whl", hash = "sha256:0b93ec55feab0edfde61dcf27ecb81c68e1f7a271bd328a0ddf0e92f54933301", size = 775042, upload-time = "2026-12-01T01:43:28.788Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/21/2c6c506e2a122188056e954ab97785cea84bb55e65f031e1ea48f834a453/policyengine-6.20.6-py3-none-any.whl", hash = "sha256:7a8ef055ed3d665774df51671a1baf1d6417cb0831d92c53a629cfbdd9eef6cb", size = 776740, upload-time = "2026-12-03T05:19:34.468Z" },
 ]
 
 [package.optional-dependencies]
@@ -3073,7 +3073,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.15,<2" },
     { name = "openai" },
     { name = "packaging", specifier = ">=24,<27" },
-    { name = "policyengine", extras = ["models"], specifier = "==6.20.4" },
+    { name = "policyengine", extras = ["models"], specifier = "==6.20.6" },
     { name = "policyengine-api-simulation-client", specifier = "==0.20261201.454" },
     { name = "policyengine-observability", extras = ["flask", "google", "httpx", "otlp-grpc"], specifier = ">=3.0.3,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
