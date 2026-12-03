@@ -159,13 +159,16 @@ class CalculatingService:
 
     It inserts a pending calculation of each side's simulation run of the
     stored report, as the simulation service does, and names them; with
-    ``insert`` false it names calculations that don't exist. With ``error``
-    it raises that instead.
+    ``insert`` false it names calculations that don't exist, and with
+    ``one_calculation`` it inserts the baseline's alone and names it on both
+    sides, as for a report comparing a policy with itself. With ``error`` it
+    raises that instead.
     """
 
     sessions: sessionmaker[Session]
     stored: StoredHouseholdReport
     insert: bool = True
+    one_calculation: bool = False
     error: Exception | None = None
     requests: list[Any] = field(default_factory=list)
 
@@ -192,6 +195,8 @@ class CalculatingService:
                 simulation_id=stored.baseline_simulation_id,
                 axes=axes,
             )
+            if self.one_calculation:
+                return _created(baseline_id, baseline_id)
             reform_id = None
             if stored.reform_run_id is not None:
                 assert stored.reform_simulation_id is not None
@@ -293,6 +298,17 @@ def test_a_report_of_the_baseline_alone_has_no_reform_calculation(
     created = _create(_service(sessions, CalculatingService(sessions, stored)), stored)
 
     assert created.reform is None
+
+
+def test_one_calculation_named_on_both_sides_is_read_for_both(
+    sessions: sessionmaker[Session],  # noqa: F811  # the fixture imported above
+) -> None:
+    stored = _store(sessions)
+    calculating = CalculatingService(sessions, stored, one_calculation=True)
+
+    created = _create(_service(sessions, calculating), stored)
+
+    assert created.reform == created.baseline
 
 
 def test_a_failed_run_is_refused_before_the_simulation_service_is_asked(
@@ -703,6 +719,30 @@ def test_calculations_that_cannot_be_read_back_answer_502_naming_them() -> None:
         "baseline_calculation_id": str(CALCULATION_ID),
         "reform_calculation_id": str(REFORM_CALCULATION_ID),
     }
+
+
+def test_one_calculation_that_cannot_be_read_back_is_named_once() -> None:
+    service = FakeCalculationCreates(
+        error=_validators().HouseholdRunCalculationsUnreadableError(
+            country_id="us",
+            report_id=REPORT_ID,
+            run_id=RUN_ID,
+            baseline_calculation_id=CALCULATION_ID,
+            reform_calculation_id=CALCULATION_ID,
+        )
+    )
+
+    response = calculation_route_client(service).post(
+        CALCULATIONS, json={"variables": VARIABLES}
+    )
+
+    assert response.status_code == 502
+    assert response.json()["message"] == (
+        "The simulation service created the extra calculations of report "
+        f"{REPORT_ID}'s run {RUN_ID}, but they could not be read back. Read "
+        f"them with GET /v2/household-run-calculations/{CALCULATION_ID}"
+        "?country_id=us rather than requesting them again."
+    )
 
 
 def test_the_openapi_document_describes_the_request() -> None:
