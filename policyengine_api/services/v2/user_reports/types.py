@@ -182,9 +182,9 @@ class _ReportPresentationFields(StrictUserReportModel):
     provisions: list[ReportProvision] | None = Field(
         default=None,
         description=(
-            "Ignored: a saved report keeps no copy of its reform's changes. "
-            "Older app builds still send it, so a request may include it, "
-            "and it is checked and discarded."
+            "Checked, then discarded: a saved report keeps no copy of its "
+            "reform's changes. Older app builds still send it, so a request "
+            "may include it."
         ),
         json_schema_extra={"deprecated": True},
     )

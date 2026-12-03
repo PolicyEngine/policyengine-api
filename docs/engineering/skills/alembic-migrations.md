@@ -314,9 +314,12 @@ and `refused(session, ...)`.
   per-user and cliff columns of `reports`, `report_runs` and
   `budget_window_runs` were until revision `4e30076d4b9f`, and
   `user_report_associations.provisions` is until D1 · 10's revision drops it,
-  has no statement through the model: `update(Model).values(column=...)` raises
-  `AttributeError`, a constructor value is never stored, and `Model.column`
-  is the table's Core column, which the rule rules out even in a `select`.
+  has no attribute on the model: a constructor value is never stored, and
+  `Model.column` is the table's Core column, which the rule rules out even in
+  a `select`. A Session running `update(Model).values(column=...)` refuses it
+  with `InvalidRequestError` under its default synchronization, but writes the
+  column with `synchronize_session=False`, so what keeps the column unwritten
+  is that no code names it.
   The model declares the column as a Core `sa.Column` in `__table_args__`, so
   the v2 metadata keeps it and Alembic finds no difference. The rule's check
   reports that declaration, so it takes a `no-orm-form` exception (see
