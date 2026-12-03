@@ -1,0 +1,1 @@
+Stop serving economy results and saved reports from before the UK budget headline counted employer National Insurance (PolicyEngine/policyengine-sim-api#1171). Each one is calculated again the next time it is requested, US ones included.
