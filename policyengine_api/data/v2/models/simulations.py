@@ -343,10 +343,11 @@ def _variable_list_check(table_name: str) -> sa.CheckConstraint:
 class HouseholdRunVariables(SQLModel, table=True):
     """The variables a household simulation run calculated, one row per run.
 
-    The simulation service records them when it creates the run, from the
-    names a household report's request lists, sorted and without repeats. A
-    household run with no row calculated every variable, as every run did
-    before requests could list them. The row is only for a household
+    A writer records the names a household report's request lists, sorted and
+    without repeats, when it creates the run; the database checks only that
+    they form a non-empty JSON array. A household run with no row calculated
+    every variable, as every run did before requests could list them. The
+    row is only for a household
     simulation's run (``_household_only_keys``) and is deleted with it.
     """
 
@@ -382,13 +383,14 @@ class HouseholdRunCalculation(TimestampedModel, table=True):
     null for the household as entered. ``calculation_key`` is the SHA-256 of
     the two, in the format ``key_version`` names. The household, policy,
     dynamic, year, catalog version and package versions are the run's, so a
-    calculation is made only for a run on the current versions.
+    writer should start a calculation only for a run on the current versions;
+    the database doesn't check that.
 
-    The simulation service inserts a pending calculation and records its
-    Modal call, or fails it when Modal refuses the call; the Modal worker
-    claims it under its call, then writes the calculated household
-    (``result``) with ``succeeded``, or ``failed`` with its ``code: message``
-    error, as for a cliff calculation (``CliffImpact``). A run has at most one
+    As for a cliff calculation (``CliffImpact``), the simulation service may
+    insert a pending calculation and record its Modal call, or fail it when
+    Modal refuses the call; the Modal worker may claim it under its call,
+    then write the calculated household (``result``) with ``succeeded``, or
+    ``failed`` with its ``code: message`` error. A run has at most one
     calculation of each request that hasn't failed, which identical requests
     join; a failed one never counts, and the next request starts another. The
     row is only for a household simulation's run (``_household_only_keys``)

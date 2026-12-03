@@ -55,14 +55,14 @@ def add_row(session: Session, model: type[Any], **values: object) -> None:
 
 
 def v2_model(table_name: str) -> type[Any]:
-    """Return the v2 mapped class of ``table_name``; fail when no class maps it."""
+    """Return the API v2 model that maps ``table_name``; fail when none does."""
     mapped_classes = [
         value
         for value in vars(v2_models).values()
         if isinstance(value, type)
         and getattr(value, "__tablename__", None) == table_name
     ]
-    assert len(mapped_classes) == 1, f"one v2 model should map {table_name}"
+    assert len(mapped_classes) == 1, f"one API v2 model should map {table_name}"
     return mapped_classes[0]
 
 

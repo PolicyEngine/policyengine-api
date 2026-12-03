@@ -86,7 +86,7 @@ EARNINGS_VARIATION = [
 
 
 def _revision_ids() -> set[str]:
-    """Return the ID of every revision in the v2 migration chain."""
+    """Return the ID of every revision in API v2's Alembic chain."""
     scripts = ScriptDirectory.from_config(alembic_v2_config())
     return {script.revision for script in scripts.walk_revisions()}
 

@@ -2087,6 +2087,16 @@ Deploying it:
   until its `Simulation` and `SimulationRun` gain `uq_simulations_id_type` and
   `uq_simulation_runs_id_simulation`, which D2 · 3b adds together with its
   models of the two household tables.
+- **Locks while it runs.** Each new unique constraint builds its index under
+  an `ACCESS EXCLUSIVE` lock, and the revision runs in one transaction, so
+  `simulation_runs`, then `simulations`, then `user_report_associations`
+  refuse every read and write until the migration commits, about as long as
+  the three index builds take together. API v1's and the simulation service's
+  statements, which time out after 5 seconds, fail meanwhile. A simulation
+  service transaction that has inserted a simulation and then inserts its run
+  can also deadlock with the migration, which PostgreSQL ends by aborting one
+  of the two. `7dcd2cd14330` locked only `report_runs` this way; deploy this
+  revision when few reports are running.
 
 `tests/unit/v2/test_alembic_v2_household_run_revisions.py` checks the
 revision file. `tests/integration/test_alembic_v2_household_run_tables.py`,

@@ -455,9 +455,9 @@ class UserReportHouseholdReport(TimestampedModel, table=True):
     owner and country. Both keys cascade deletes and updates: deleting either
     row, or the owner, deletes the link, and moving the rows to another owner,
     as signing in to an account that already has a user does, gives the link
-    that owner. API v2 checks the rows' kinds, policies, dynamics and
-    years when it links them, which the database can't, since kinds live on
-    ``reports``. A link joins two different rows, at most once; a household
+    that owner. The database can't check the rows' kinds, policies, dynamics
+    and years, since kinds live on ``reports``, so whatever writes a link must
+    check them. A link joins two different rows, at most once; a household
     row may be linked under several economy rows.
     """
 
