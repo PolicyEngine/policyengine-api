@@ -1,8 +1,9 @@
 """Run the simulation tables' writes as the roles that do them in production.
 
 The simulation service creates simulations, reports, their runs, budget-window
-runs, household jobs and simulation runs' cliff calculations; its Modal
-workers write their runs' and cliff calculations' status and results and their
+runs, household jobs, simulation runs' cliff calculations, the variables each
+household run calculated and household runs' extra calculations; its Modal
+workers write their runs' and calculations' status and results and their
 budget-window runs' status, and delete the finished jobs of households sent in
 the request when a deploy changes versions; API v1 reads them. Each role holds
 only its declared privileges (``policyengine_api/data/v2/privileges.py``), so
@@ -17,8 +18,9 @@ inserts, and refused updates of tables where the role may not update
 ``updated_at``, go through ``tests.integration.privilege_statements``' classes,
 which map only the columns they name. The other refused updates use the
 models: both simulation roles may update ``updated_at`` on the run, budget-window
-run and cliff calculation tables, and ``poverty`` and ``withheld_area_codes``
-have no ``updated_at``. A column a model's mapper leaves out
+run, cliff calculation and household run calculation tables, and ``poverty``,
+``withheld_area_codes`` and ``household_run_variables`` have no
+``updated_at``. A column a model's mapper leaves out
 (``exclude_properties``) would have no statement through the model, so its
 writes and refusals would go through a class that maps it; since revision
 ``4e30076d4b9f`` no model leaves a column out.
@@ -64,6 +66,8 @@ from tests.integration.privilege_statements import (
     BudgetWindowRunColumns,
     CliffImpactColumns,
     HouseholdColumns,
+    HouseholdRunCalculationColumns,
+    HouseholdRunVariablesColumns,
     LaborSupplyDecileResponseColumns,
     PolicyColumns,
     PovertyColumns,
@@ -79,6 +83,7 @@ from tests.integration.simulation_rows import (
     add_row,
     insert_public_api_rows,
     refused,
+    v2_model,
 )
 
 if TYPE_CHECKING:
@@ -639,6 +644,8 @@ def test_each_simulation_role_updates_exactly_its_declared_columns(
         HouseholdJob,
         BudgetWindowRun,
         CliffImpact,
+        v2_model("household_run_calculations"),
+        v2_model("household_run_variables"),
     ):
         updatable = {
             column
@@ -875,3 +882,248 @@ def test_only_the_modal_workers_delete_household_jobs(
     deleted = session.execute(deletion.returning(col(HouseholdJob.id))).scalars()
 
     assert list(deleted) == [job_id]
+
+
+# The earnings variation a household run's extra calculation asks for.
+EARNINGS_VARIATION = [
+    [{"name": "employment_income", "min": 0, "max": 200_000, "count": 401}]
+]
+CALCULATION_KEY = "ab" * 32
+
+
+def _create_household_run(
+    session: Session, public_api_rows: PublicApiRows
+) -> dict[str, UUID]:
+    """Create a household simulation and a pending run of it, as the service does."""
+    ids = {"simulation": uuid4(), "run": uuid4()}
+    add_row(
+        session,
+        Simulation,
+        id=ids["simulation"],
+        simulation_type="household",
+        household_id=public_api_rows.household_id,
+        tax_benefit_model_version_id=public_api_rows.version_id,
+        year=2026,
+    )
+    add_row(
+        session,
+        SimulationRun,
+        id=ids["run"],
+        simulation_id=ids["simulation"],
+        tax_benefit_model_version_id=public_api_rows.version_id,
+        year=2026,
+        status="pending",
+        **RUN_VERSIONS,
+    )
+    return ids
+
+
+def test_the_simulation_service_records_the_variables_a_household_run_calculates(
+    session: Session, managed_v2_roles: ManagedV2Roles, public_api_rows: PublicApiRows
+) -> None:
+    """The service inserts a household run's variables once; nobody changes them.
+
+    The Modal worker and API v1 read them; the catalog writer and the Stage
+    12 role can't.
+    """
+    run_variables = v2_model("household_run_variables")
+    act_as(session, managed_v2_roles.simulation_service)
+    ids = _create_household_run(session, public_api_rows)
+    add_row(
+        session,
+        run_variables,
+        simulation_run_id=ids["run"],
+        simulation_id=ids["simulation"],
+        simulation_type="household",
+        variables=["household_net_income"],
+    )
+    this_run = col(run_variables.simulation_run_id) == ids["run"]
+
+    for role in (
+        managed_v2_roles.simulation_service,
+        managed_v2_roles.modal_worker,
+        managed_v2_roles.runtime,
+    ):
+        act_as(session, role)
+        assert session.execute(
+            select(col(run_variables.variables)).where(this_run)
+        ).scalar_one() == ["household_net_income"]
+        for statement in (
+            update(HouseholdRunVariablesColumns)
+            .where(col(HouseholdRunVariablesColumns.simulation_run_id) == ids["run"])
+            .values(variables=["household_tax"]),
+            delete(run_variables).where(this_run),
+        ):
+            _refused(session, statement)
+    for role in (managed_v2_roles.modal_worker, managed_v2_roles.runtime):
+        act_as(session, role)
+        _refused(
+            session,
+            insert(HouseholdRunVariablesColumns).values(
+                simulation_run_id=uuid4(),
+                simulation_id=ids["simulation"],
+                variables=["household_tax"],
+            ),
+        )
+    for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
+        act_as(session, role)
+        _refused(session, _row_count(run_variables))
+
+
+def _start_household_calculation(
+    session: Session, run_ids: dict[str, UUID]
+) -> UUID | None:
+    """Start the run's earnings variation, unless one that hasn't failed exists.
+
+    This is what the simulation service inserts; return the new calculation's
+    ID, or None. Identical requests share the run and the key, and the
+    partial unique index's condition is sent as a literal, as in the index.
+    """
+    run_calculations = v2_model("household_run_calculations")
+    return session.execute(
+        postgresql.insert(run_calculations)
+        .values(
+            id=uuid4(),
+            simulation_run_id=run_ids["run"],
+            simulation_id=run_ids["simulation"],
+            simulation_type="household",
+            variables=["employment_income", "household_net_income"],
+            axes=EARNINGS_VARIATION,
+            key_version=1,
+            calculation_key=CALCULATION_KEY,
+            status="pending",
+        )
+        .on_conflict_do_nothing(
+            index_elements=[
+                col(run_calculations.simulation_run_id),
+                col(run_calculations.key_version),
+                col(run_calculations.calculation_key),
+            ],
+            index_where=unfailed(col(run_calculations.status), SimulationStatus.FAILED),
+        )
+        .returning(col(run_calculations.id))
+    ).scalar_one_or_none()
+
+
+def test_the_simulation_service_starts_household_run_calculations(
+    session: Session, managed_v2_roles: ManagedV2Roles, public_api_rows: PublicApiRows
+) -> None:
+    """The service inserts a calculation once per request, and records or fails it.
+
+    It never claims a calculation, writes its result, changes the run or the
+    request it calculates or deletes it.
+    """
+    run_calculations = v2_model("household_run_calculations")
+    act_as(session, managed_v2_roles.simulation_service)
+    ids = _create_household_run(session, public_api_rows)
+
+    calculation_id = _start_household_calculation(session, ids)
+    joined_calculation = _start_household_calculation(session, ids)
+    recorded = session.execute(
+        update(run_calculations)
+        .where(
+            col(run_calculations.id) == calculation_id,
+            col(run_calculations.status) == "pending",
+            col(run_calculations.modal_call_id).is_(None),
+        )
+        .values(modal_call_id="fc-household", updated_at=func.now())
+        .returning(col(run_calculations.id))
+    ).scalar_one()
+    failed = _update_from_status(
+        session,
+        run_calculations,
+        calculation_id,
+        "pending",
+        status="failed",
+        error_message="modal_refused: refused",
+        completed_at=func.now(),
+        updated_at=func.now(),
+    )
+
+    assert calculation_id is not None
+    assert joined_calculation is None
+    assert recorded == failed == calculation_id
+    for statement in (
+        update_row(run_calculations, calculation_id, started_at=func.now()),
+        update_row(run_calculations, calculation_id, result={"people": {}}),
+        update_row(
+            run_calculations,
+            calculation_id,
+            simulation_run_id=col(run_calculations.simulation_run_id),
+        ),
+        update_row(run_calculations, calculation_id, variables=["household_tax"]),
+        delete(run_calculations).where(col(run_calculations.id) == calculation_id),
+    ):
+        _refused(session, statement)
+
+
+def test_modal_workers_claim_household_run_calculations_and_write_results(
+    session: Session, managed_v2_roles: ManagedV2Roles, public_api_rows: PublicApiRows
+) -> None:
+    """A worker claims a pending calculation under its call and finishes it.
+
+    It never inserts a calculation, changes the run or request it calculates
+    or deletes one. API v1 reads the result and writes nothing; the catalog
+    writer and the Stage 12 role can't read it.
+    """
+    run_calculations = v2_model("household_run_calculations")
+    act_as(session, managed_v2_roles.simulation_service)
+    ids = _create_household_run(session, public_api_rows)
+    calculation_id = _start_household_calculation(session, ids)
+    act_as(session, managed_v2_roles.modal_worker)
+    result = {"people": {"you": {"household_net_income": {"2026": [0.0, 1.0]}}}}
+
+    claimed = _update_from_status(
+        session,
+        run_calculations,
+        calculation_id,
+        "pending",
+        status="running",
+        started_at=func.now(),
+        modal_call_id="fc-household",
+        updated_at=func.now(),
+    )
+    succeeded = _update_from_status(
+        session,
+        run_calculations,
+        calculation_id,
+        "running",
+        status="succeeded",
+        result=result,
+        completed_at=func.now(),
+        updated_at=func.now(),
+    )
+
+    assert claimed == succeeded == calculation_id
+    new_calculation = insert(HouseholdRunCalculationColumns).values(
+        id=uuid4(), simulation_run_id=ids["run"], status="pending"
+    )
+    for statement in (
+        new_calculation,
+        update_row(
+            run_calculations,
+            calculation_id,
+            simulation_run_id=col(run_calculations.simulation_run_id),
+        ),
+        update_row(run_calculations, calculation_id, axes=None),
+        delete(run_calculations).where(col(run_calculations.id) == calculation_id),
+    ):
+        _refused(session, statement)
+    act_as(session, managed_v2_roles.runtime)
+    assert (
+        session.execute(
+            select(col(run_calculations.result)).where(
+                col(run_calculations.simulation_run_id) == ids["run"],
+                col(run_calculations.status) == "succeeded",
+            )
+        ).scalar_one()
+        == result
+    )
+    _refused(session, new_calculation)
+    _refused(
+        session,
+        update_row(HouseholdRunCalculationColumns, calculation_id, result=None),
+    )
+    for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
+        act_as(session, role)
+        _refused(session, _row_count(run_calculations))

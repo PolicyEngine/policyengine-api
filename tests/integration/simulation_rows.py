@@ -2,8 +2,9 @@
 
 The statements run as whichever role the Session acts as, so a test can
 check what that role may do. Tests write inside a transaction they roll back.
-``add_row`` writes one row of a mapped class, and ``refused`` expects the
-statements inside it to fail.
+``add_row`` writes one row of a mapped class, ``refused`` expects the
+statements inside it to fail, and ``v2_model`` finds the mapped class of a
+table by the table's name.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from sqlalchemy import delete, insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
+from policyengine_api.data.v2 import models as v2_models
 from policyengine_api.data.v2.models import (
     Dataset,
     Household,
@@ -50,6 +52,18 @@ def add_row(session: Session, model: type[Any], **values: object) -> None:
     Columns not given take the model's defaults, then the database's.
     """
     session.execute(insert(model).values(**values))
+
+
+def v2_model(table_name: str) -> type[Any]:
+    """Return the v2 mapped class of ``table_name``; fail when no class maps it."""
+    mapped_classes = [
+        value
+        for value in vars(v2_models).values()
+        if isinstance(value, type)
+        and getattr(value, "__tablename__", None) == table_name
+    ]
+    assert len(mapped_classes) == 1, f"one v2 model should map {table_name}"
+    return mapped_classes[0]
 
 
 def insert_public_api_rows(session: Session) -> PublicApiRows:

@@ -22,6 +22,8 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "countries",
         "dynamic_parameter_values",
         "dynamic_parameters",
+        "household_run_calculations",
+        "household_run_variables",
         "legacy_household_mappings",
         "legacy_policy_mappings",
         "legacy_user_mappings",
@@ -39,6 +41,7 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "user_dynamics",
         "user_identities",
         "user_invitations",
+        "user_report_household_reports",
         "user_report_run_associations",
         "user_type_changes",
         "withheld_area_codes",
@@ -102,16 +105,22 @@ INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
 # and parent of the saved reports' current runs revision.
 PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 # The saved reports' current runs revision, on the published report images
-# revision: a saved report stores the run of its report its page shows.
+# revision: a saved report stores the run of its report its page shows. It is
+# the parent of the household run tables revision.
 SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
+# The household run tables revision, on the saved reports' current runs
+# revision: household runs' variables and extra calculations, and household
+# reports' saved rows linked to an economy report's.
+HOUSEHOLD_RUN_TABLES_REVISION = "6ec3d17299b6"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == SAVED_REPORT_CURRENT_RUNS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == HOUSEHOLD_RUN_TABLES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        HOUSEHOLD_RUN_TABLES_REVISION,
         SAVED_REPORT_CURRENT_RUNS_REVISION,
         PUBLISHED_REPORT_IMAGES_REVISION,
         INLINE_HOUSEHOLD_JOBS_REVISION,
