@@ -49,7 +49,6 @@ from policyengine_api.services.v2.user_reports.validators import (
 )
 from tests.fixtures.database_sessions import sqlite_v2_sessions
 from tests.unit.v2.published_report_support import (
-    PROVISIONS,
     RecordingReportReader,
     author_principal,
     publication_body,
@@ -407,7 +406,9 @@ def test_anyone_reads_the_page_with_its_newest_run_and_no_owner(sessions) -> Non
     assert page.content == published.content
     assert page.show_past_versions is False
     assert page.saved_report.source_note == "From the chat"
-    assert page.saved_report.provisions == PROVISIONS
+    # The saved report's row holds a copy of its reform's changes, which no
+    # read returns.
+    assert not hasattr(page.saved_report, "provisions")
     assert page.saved_report.budget_window_years is None
     assert page.saved_report.baseline_reform is not None
     assert page.saved_report.baseline_reform.name == "Plan A"

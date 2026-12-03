@@ -483,7 +483,6 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
                 "show_past_versions": False,
                 "saved_report": {
                     "source_note": "From the chat",
-                    "provisions": [{**PROVISIONS[0], "intervals": None}],
                     "validation": None,
                     "budget_window_years": None,
                     "baseline_reform": {"name": "Plan A"},

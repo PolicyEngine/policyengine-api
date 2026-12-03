@@ -41,6 +41,7 @@ from policyengine_api.data.v2.models import (
 )
 from tests.fixtures.database_sessions import v2_schema_statements
 from tests.unit.v2.v2_schema_reading import (
+    declared_column,
     declared_index,
     model_columns,
     stored_v2_schema,
@@ -666,13 +667,29 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
         assert (run_key.target, run_key.ondelete) == (f"{run_table}.id", "RESTRICT")
     user_policy_key = reports.foreign_keys_of("user_policy_id")[0]
     assert user_policy_key.ondelete == "SET NULL"
-    for column_name in ("provisions", "validation"):
-        column_type = report_columns[column_name].type
-        postgres_type = column_type.dialect_impl(postgresql.dialect())
-        assert isinstance(postgres_type, postgresql.JSONB)
+    validation_type = report_columns.validation.type
+    postgres_type = validation_type.dialect_impl(postgresql.dialect())
+    assert isinstance(postgres_type, postgresql.JSONB)
     assert set(sa.inspect(UserSimulationAssociation).relationships.keys()) == {"user"}
     assert set(sa.inspect(UserReportAssociation).relationships.keys()) == {"user"}
     assert "user_associations" not in sa.inspect(Simulation).relationships
+
+
+def test_saved_reports_keep_the_reform_copy_column_unmapped() -> None:
+    """The table keeps ``provisions``, the copy of the reform's changes, unmapped.
+
+    Saved reports no longer keep the copy, so API v1 neither loads nor writes
+    the column, and a release of this code keeps serving while D1 · 10's
+    revision drops it. Until then the column stays as it was, JSONB on
+    PostgreSQL and nullable, and rows saved before keep their copies.
+    """
+    assert "provisions" not in model_columns("user_report_associations")
+    assert stored_v2_table("user_report_associations").columns["provisions"].nullable
+    declared = declared_column(UserReportAssociation, "provisions")
+    assert declared is not None
+    assert isinstance(
+        declared.type.dialect_impl(postgresql.dialect()), postgresql.JSONB
+    )
 
 
 def test_user_policy_records_v3_reform_fields() -> None:

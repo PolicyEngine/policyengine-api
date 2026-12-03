@@ -82,7 +82,6 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner() -> None:
                 "legacy_report_id": 615,
                 "name": "CTC report",
                 "source_note": "from chat",
-                "provisions": [{**PROVISIONS[0], "intervals": None}],
                 "validation": None,
                 "budget_window_years": 10,
                 "baseline_reform": {"name": "Current plan"},
