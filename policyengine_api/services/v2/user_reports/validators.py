@@ -30,6 +30,10 @@ class AssociationBudgetWindowConflictError(AssociationReferenceConflictError):
     """A saved report's budget_window_years disagrees with the report it names."""
 
 
+class AssociationCurrentRunConflictError(AssociationReferenceConflictError):
+    """A saved report's current_run_id is not a run of the report it names (400)."""
+
+
 class PublishedUserReportRepointError(AssociationConflictError):
     """A published saved report can't name another report until withdrawn (409)."""
 
@@ -91,6 +95,38 @@ def require_matching_budget_window(
             "window of two or more years"
         )
         raise AssociationBudgetWindowConflictError(msg)
+
+
+def require_report_for_current_run(
+    *, report_id: UUID | None, current_run_id: UUID | None
+) -> None:
+    """Refuse a current run on a saved report that names no detailed-save report.
+
+    Only a detailed-save report has runs, so a saved report naming only a v1
+    report output has none. Raise AssociationCurrentRunConflictError.
+    """
+    if current_run_id is not None and report_id is None:
+        msg = (
+            f"current_run_id {current_run_id} needs a report_id: a saved report "
+            "naming only a v1 report output has no runs"
+        )
+        raise AssociationCurrentRunConflictError(msg)
+
+
+def require_run_of_report(
+    *, run_of_report: bool, run_id: UUID, report_id: UUID, budget_window: bool
+) -> None:
+    """Raise AssociationCurrentRunConflictError unless ``run_of_report``.
+
+    ``run_of_report`` says whether ``run_id`` is a run of the report: a
+    budget-window run of a budget window (``budget_window``), else a report
+    run of the report.
+    """
+    if run_of_report:
+        return
+    kind = "budget-window run" if budget_window else "report run"
+    msg = f"current_run_id {run_id} is not a {kind} of report {report_id}"
+    raise AssociationCurrentRunConflictError(msg)
 
 
 def require_user_report(

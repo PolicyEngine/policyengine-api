@@ -13,7 +13,7 @@ from policyengine_api.services.v2.household_calculations.types import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping
     from uuid import UUID
 
     from pydantic import JsonValue
@@ -70,6 +70,27 @@ class InlinePolicyParametersMissingError(ValueError):
         return (
             "The policy sets parameters the running catalog version does not "
             f"have: {', '.join(self.missing_parameters)}"
+        )
+
+
+class HouseholdCalculationVariablesUnknownError(ValueError):
+    """The calculation lists variables the running catalog version lacks.
+
+    A calculation refuses them before anything runs, as it refuses parameters
+    the catalog lacks; ``unknown_variables`` lists them, sorted.
+    """
+
+    def __init__(self, unknown_variables: tuple[str, ...]) -> None:
+        """Name the listed variables that are unknown."""
+        self.unknown_variables = unknown_variables
+        # The arguments, in order, so copy and pickle can rebuild the error.
+        super().__init__(unknown_variables)
+
+    def __str__(self) -> str:
+        """Name each unknown variable."""
+        return (
+            "The calculation lists variables the running catalog version does "
+            f"not have: {', '.join(self.unknown_variables)}"
         )
 
 
@@ -182,6 +203,23 @@ def require_inline_policy_parameters_present(
     """
     if missing_parameters:
         raise InlinePolicyParametersMissingError(missing_parameters)
+
+
+def require_known_variables(
+    listed_variables: Iterable[str], catalog_variables: Collection[str] | None
+) -> None:
+    """Raise HouseholdCalculationVariablesUnknownError for unknown listed names.
+
+    ``catalog_variables`` holds the listed names the running catalog version
+    has as variables. It is None when the running .py version has no
+    published catalog for the country, so nothing could be checked, which
+    passes, as it does for a policy's parameters.
+    """
+    if catalog_variables is None:
+        return
+    unknown_variables = tuple(sorted(set(listed_variables) - set(catalog_variables)))
+    if unknown_variables:
+        raise HouseholdCalculationVariablesUnknownError(unknown_variables)
 
 
 def require_axes_in_year(

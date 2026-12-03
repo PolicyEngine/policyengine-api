@@ -10,7 +10,11 @@ version lacks. A
 dynamic the calculation names is then checked as an economy simulation's
 is, by ``simulation_service.services.require_runnable_dynamics`` through the
 same service as ``/v2/dynamics``: stored in the country, and setting no
-parameter the running catalog version lacks. Only then does it send the
+parameter the running catalog version lacks. Last, every variable the
+calculation lists must be a variable of the running catalog version (the
+catalog of the .py version API v1 runs, as for parameters), unless that
+version has no published catalog for the country, when nothing can be
+checked. Only then does it send the
 simulation service the IDs and options. The simulation service reads the
 household, the policy's and the dynamic's parameter values and the catalog
 version from API v1's tables itself, inserts the job and calculates the
@@ -24,7 +28,8 @@ Then the country must allow household calculations, and the running
 catalog version must have every parameter the values set, as a policy or a
 dynamic parameter: ``/calculate``
 accepts the model's assumptions in a policy, and the inline form names no
-dynamic. Nothing is read from or written to the households and policies
+dynamic. The variables it lists are then checked as for a stored
+household. Nothing is read from or written to the households and policies
 tables; the simulation service is sent the household, the values, the year
 and the options, and records the job with no household or policy ID.
 
@@ -40,7 +45,9 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from policyengine_api.constants import POLICYENGINE_VERSION
 from policyengine_api.data.v2.catalog.catalog_selection_validation import (
+    MetadataCatalogNotPublishedError,
     MetadataCatalogUnavailableError,
 )
 from policyengine_api.services.v2.household_calculations.database_connectors import (
@@ -61,7 +68,14 @@ from policyengine_api.services.v2.household_calculations.validators import (
     require_household_country,
     require_inline_household_values,
     require_inline_policy_parameters_present,
+    require_known_variables,
     stored_household_outcome,
+)
+from policyengine_api.services.v2.metadata.database_connectors.reads import (
+    read_metadata_catalog,
+)
+from policyengine_api.services.v2.metadata.database_connectors.reads_variables import (
+    read_variable_names,
 )
 from policyengine_api.services.v2.policies.validators import (
     require_policy_parameters_present,
@@ -92,9 +106,9 @@ def _storage_failures() -> Iterator[None]:
     """Raise HouseholdCalculationStorageError for a failed database read.
 
     That includes the policy check's catalog query, which the policy service
-    reports as MetadataCatalogUnavailableError, and the dynamic check's
-    reads, which ``require_runnable_dynamics`` reports as
-    SubmissionStorageError.
+    reports as MetadataCatalogUnavailableError, as the variable check's
+    catalog reads do, and the dynamic check's reads, which
+    ``require_runnable_dynamics`` reports as SubmissionStorageError.
     """
     try:
         yield
@@ -116,10 +130,13 @@ class V2HouseholdCalculationService:
         sources: HouseholdCalculationSources,
         database_session: HouseholdCalculationDatabaseSession,
         simulation_factory: Callable[[], HouseholdCalculationSubmitter],
+        running_policyengine_version: str = POLICYENGINE_VERSION,
     ) -> None:
         """Read through these services and sessions for one request.
 
-        A submission is checked against ``sources``; a read reads only
+        A submission is checked against ``sources``, and the variables it
+        lists against the catalog of ``running_policyengine_version``, read
+        through ``database_session``; a read reads only
         ``database_session``. ``simulation_factory`` returns the simulation
         service's client only once a submission is sent to it, so a request
         the Public API refuses gets its own answer even when the simulation
@@ -128,6 +145,7 @@ class V2HouseholdCalculationService:
         self._sources = sources
         self._database_session = database_session
         self._simulation_factory = simulation_factory
+        self._running_policyengine_version = running_policyengine_version
 
     def submit_calculation(
         self, calculation: HouseholdCalculationSubmission
@@ -137,11 +155,12 @@ class V2HouseholdCalculationService:
         For a stored household, raise HouseholdCalculationCountryError,
         HouseholdNotFoundError, PolicyNotFoundError,
         HouseholdCalculationYearError, PolicyParametersMissingError,
-        DynamicNotFoundError or DynamicParametersMissingError, in that
-        order, before anything is sent. For a household given in the
-        request, raise HouseholdCalculationInputError,
-        HouseholdCalculationCountryError or
-        InlinePolicyParametersMissingError, in that order. Raise
+        DynamicNotFoundError, DynamicParametersMissingError or
+        HouseholdCalculationVariablesUnknownError, in that order, before
+        anything is sent. For a household given in the request, raise
+        HouseholdCalculationInputError, HouseholdCalculationCountryError,
+        InlinePolicyParametersMissingError or
+        HouseholdCalculationVariablesUnknownError, in that order. Raise
         HouseholdCalculationStorageError when the database cannot be read,
         and the simulation service's errors when it refuses the calculation.
         """
@@ -166,6 +185,7 @@ class V2HouseholdCalculationService:
                 )
             )
         require_inline_policy_parameters_present(missing_parameters)
+        self._require_known_variables(country_id, calculation.variables)
         accepted = self._simulation_factory().submit(calculation)
         return household_calculation_submitted(
             calculation, accepted, year=calculation.year
@@ -204,8 +224,38 @@ class V2HouseholdCalculationService:
                 country_id=country_id,
                 dynamic_ids=(calculation.dynamic_id,),
             )
+        self._require_known_variables(country_id, calculation.variables)
         accepted = self._simulation_factory().submit(calculation)
         return household_calculation_submitted(calculation, accepted, year=year)
+
+    def _require_known_variables(
+        self, country_id: str, variables: list[str] | None
+    ) -> None:
+        """Raise HouseholdCalculationVariablesUnknownError for unknown listed names.
+
+        The names are checked against the running catalog version; nothing is
+        read for a calculation listing none, and nothing is checked when the
+        running .py version has no published catalog for the country.
+        """
+        if not variables:
+            return
+        with _storage_failures(), self._database_session.read() as session:
+            try:
+                selected = read_metadata_catalog(
+                    session,
+                    country_id=country_id,
+                    running_policyengine_version=self._running_policyengine_version,
+                    policyengine_version=None,
+                )
+            except MetadataCatalogNotPublishedError:
+                catalog_variables = None
+            else:
+                catalog_variables = read_variable_names(
+                    session,
+                    model_version_id=selected.model_version.id,
+                    names=variables,
+                )
+        require_known_variables(variables, catalog_variables)
 
     def get_calculation(self, calculation_id: UUID) -> HouseholdCalculationRead:
         """Return the calculation household_jobs records.

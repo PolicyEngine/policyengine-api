@@ -98,16 +98,21 @@ PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
 # household job may hold a household sent in the request. It is the parent
 # of the published report images revision.
 INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
-# The published report images revision, on the inline household jobs revision.
+# The published report images revision, on the inline household jobs revision,
+# and parent of the saved reports' current runs revision.
 PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
+# The saved reports' current runs revision, on the published report images
+# revision: a saved report stores the run of its report its page shows.
+SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORT_IMAGES_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == SAVED_REPORT_CURRENT_RUNS_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        SAVED_REPORT_CURRENT_RUNS_REVISION,
         PUBLISHED_REPORT_IMAGES_REVISION,
         INLINE_HOUSEHOLD_JOBS_REVISION,
         PUBLISHED_REPORTS_REVISION,
@@ -1389,5 +1394,72 @@ def test_published_report_images_revision_is_generated_as_is() -> None:
             "op.create_index(",
             "op.create_unique_constraint(",
             "op.drop_constraint(",
+        ):
+            assert operation not in body, operation
+
+
+def test_saved_report_current_runs_revision_is_generated_as_is() -> None:
+    """The current runs revision adds two keyed columns and one constraint.
+
+    It is generated on the published report images revision, with its ID
+    chosen by ``--rev-id`` and no correction: two nullable run columns on
+    ``user_report_associations``, each indexed and a ``RESTRICT`` key with
+    ``report_id``, two checks, and the unique ``(id, report_id)`` on
+    ``report_runs`` the first key needs. It writes no data, and its downgrade
+    removes exactly those.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == PUBLISHED_REPORT_IMAGES_REVISION
+    ]
+    assert [child.revision for child in children] == [
+        SAVED_REPORT_CURRENT_RUNS_REVISION
+    ]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
+        f"--rev-id {SAVED_REPORT_CURRENT_RUNS_REVISION}" in revision
+    )
+    assert "The operations are exactly as generated." in " ".join(revision.split())
+    run_columns = ["current_report_run_id", "current_budget_window_run_id"]
+    assert (
+        re.findall(
+            r"op\.add_column\('user_report_associations', sa\.Column\('(\w+)'", upgrade
+        )
+        == run_columns
+    )
+    assert re.findall(
+        r"op\.drop_column\('user_report_associations', '(\w+)'", downgrade
+    ) == [
+        "current_budget_window_run_id",
+        "current_report_run_id",
+    ]
+    assert re.findall(r"op\.create_foreign_key\('(\w+)'", upgrade) == [
+        "fk_user_report_associations_current_budget_window_run",
+        "fk_user_report_associations_current_report_run",
+    ]
+    assert upgrade.count("ondelete='RESTRICT'") == 2
+    assert re.findall(r"op\.create_unique_constraint\('(\w+)', '(\w+)'", upgrade) == [
+        ("uq_report_runs_id_report", "report_runs")
+    ]
+    assert re.findall(r"op\.create_check_constraint\(op\.f\('(\w+)'\)", upgrade) == [
+        "ck_user_report_associations_current_run_report",
+        "ck_user_report_associations_one_current_run",
+    ]
+    assert len(re.findall(r"op\.drop_constraint\(", downgrade)) == 5
+    for body in (upgrade, downgrade):
+        for operation in (
+            "op.execute(",
+            "op.bulk_insert(",
+            "op.alter_column(",
+            "op.create_table(",
+            "op.drop_table(",
         ):
             assert operation not in body, operation

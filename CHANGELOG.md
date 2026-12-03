@@ -1,3 +1,49 @@
+## [5.68.0] - 2026-12-03
+
+### Added
+
+- `POST /v2/household-calculations` accepts `variables`, a list of at most 10,000 distinct variable names, for a stored household and for one given in the request: the simulation service adds each listed variable where the household has no value for the year and calculates it, as `add_missing_variables: true` does for every variable. API v1 refuses with a 422 (`code` `unknown_variables`, naming them) any listed name the running catalog version lacks, checking none when that .py version has no published catalog for the country; it refuses a list given with `add_missing_variables` true, and sends the list to the simulation service only when it is given.
+
+
+## [5.67.2] - 2026-12-03
+
+### Fixed
+
+- Stop serving economy results and saved reports from before the UK budget headline counted employer National Insurance (PolicyEngine/policyengine-sim-api#1171). Each one is calculated again the next time it is requested, US ones included.
+
+
+## [5.67.1] - 2026-12-02
+
+### Fixed
+
+- Stored UK reports read their tax and benefit budget figures from the `gov_tax` and `gov_spending` rows the simulation service writes from PolicyEngine/policyengine-sim-api#1171, which count employer National Insurance, and fall back to `household_tax` and `household_benefits` for reports stored before it.
+
+
+## [5.67.0] - 2026-12-02
+
+### Added
+
+- A saved report (`/v2/user-reports`) stores which run of its report its page shows, as `current_run_id`: one of the report's runs, or a budget window's budget-window run. The owner sets it when saving the report and with `PATCH`, which refuses a run of another report and clears it when naming another report without one of its runs; the owner's reads and `GET /v2/shared-reports/{id}` return it.
+
+
+## [5.66.1] - 2026-12-02
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.20.4. Its inequality outputs rank households with equal incomes in the order of their rows, so a report gives the same Gini coefficient and income shares on every host. It also brings in 6.20.1 to 6.20.3: policyengine-uk 2.179.2, policyengine-core 3.34.10 and a new certified UK data release, which change UK household calculations, UK metadata and UK economy results. policyengine-core's reform and caching fixes may also change some US household results, and the /v2/ model catalog gets a 6.20.4 version for both countries.
+
+
+## [5.66.0] - 2026-12-01
+
+### Added
+
+- Add API v1's one-time command that gives saved reforms, saved households and saved reports holding only an API v1 reference their API v2 records, splitting each API v1 policy's model assumptions into a dynamic, with a dry run, a mode that drops parameters the running catalog lacks, and a closing check. Each saved report's report is found or created through the simulation service's `POST /reports/without-run`, which starts no run.
+
+### Changed
+
+- API v1's staging Cloud Run service lets a request run for up to 900 seconds instead of 300, so a slow household calculation on staging answers instead of ending in a 504 while it keeps running. Production keeps 300 seconds.
+
+
 ## [5.65.0] - 2026-12-01
 
 ### Added

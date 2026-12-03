@@ -201,7 +201,9 @@ class UserReportCreateFields(_ReportPresentationFields):
     The saved report names a detailed-save report of the country
     (``report_id``) or a v1 report output (``legacy_report_id``); a request
     naming both is refused, since v1 report numbers are not connected to
-    detailed-save reports.
+    detailed-save reports. ``current_run_id`` is the run of the detailed-save
+    report the saved report's page shows: one of its report runs, or a budget
+    window's budget-window run; none when left out.
     """
 
     country_id: CountryId
@@ -209,6 +211,7 @@ class UserReportCreateFields(_ReportPresentationFields):
     legacy_report_id: LegacyRecordId | None = None
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
+    current_run_id: ResourceId | None = None
 
     @model_validator(mode="after")
     def require_report_reference(self) -> UserReportCreateFields:
@@ -233,6 +236,8 @@ class UserReportCreationInput(StrictUserReportModel):
     validation: StoredJSONObject | None = None
     budget_window_years: int | None = None
     last_run_at: AwareDatetime | None = None
+    current_report_run_id: ResourceId | None = None
+    current_budget_window_run_id: ResourceId | None = None
 
 
 class UserReportUpdateInput(_ReportPresentationFields):
@@ -241,13 +246,15 @@ class UserReportUpdateInput(_ReportPresentationFields):
     At least one field must be supplied. ``report_id`` repoints the saved
     report to another detailed-save report and ``legacy_report_id`` to another
     v1 report output; neither can be cleared, and a saved report never comes
-    to name both. The saved-reform links are cleared with null.
+    to name both. The saved-reform links are cleared with null, and so is
+    ``current_run_id``, the run of the detailed-save report the page shows.
     """
 
     report_id: ResourceId | None = None
     legacy_report_id: LegacyRecordId | None = None
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
+    current_run_id: ResourceId | None = None
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserReportUpdateInput:
@@ -264,6 +271,7 @@ class UserReportUpdateInput(_ReportPresentationFields):
             "validation",
             "budget_window_years",
             "last_run_at",
+            "current_run_id",
         }
         supplied = self.model_fields_set.intersection(mutable_fields)
         if not supplied:
@@ -281,7 +289,8 @@ class UserReportRead:
     """A stored user-report association as the service returns it to its owner.
 
     Unlike SharedUserReportRead, it includes the owner, the description and the
-    owner's saved-reform links.
+    owner's saved-reform links. ``current_run_id`` is the run of the
+    detailed-save report the saved report's page shows, or None.
     """
 
     id: UUID
@@ -298,6 +307,7 @@ class UserReportRead:
     validation: StoredJSONObject | None
     budget_window_years: int | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -314,7 +324,8 @@ class SharedUserReportRead:
     """What anyone holding a saved report's link may read.
 
     The owner and the owner's saved-reform IDs stay private; the reform the
-    report was compared with is named instead of linked.
+    report was compared with is named instead of linked. ``current_run_id`` is
+    the run of the detailed-save report the saved report's page shows.
     """
 
     id: UUID
@@ -328,6 +339,7 @@ class SharedUserReportRead:
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
 

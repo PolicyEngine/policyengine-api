@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 from sqlmodel import Session, col, select
 
 from policyengine_api.data.v2.models import (
+    BudgetWindowRun,
     Report,
+    ReportRun,
     UserPolicy,
     UserReportAssociation,
 )
@@ -181,3 +183,26 @@ def read_report_budget_window_size(
             Report.id == report_id, Report.country == country_id
         )
     ).one_or_none()
+
+
+def read_run_of_report_exists(
+    session: Session, *, report_id: UUID, run_id: UUID, budget_window: bool
+) -> bool:
+    """Return whether ``run_id`` is a run of the report.
+
+    A budget window's runs are its budget-window runs (``budget_window``);
+    any other report's are its report runs.
+    """
+    if budget_window:
+        found = session.exec(
+            select(BudgetWindowRun.id).where(
+                BudgetWindowRun.id == run_id, BudgetWindowRun.report_id == report_id
+            )
+        ).one_or_none()
+    else:
+        found = session.exec(
+            select(ReportRun.id).where(
+                ReportRun.id == run_id, ReportRun.report_id == report_id
+            )
+        ).one_or_none()
+    return found is not None

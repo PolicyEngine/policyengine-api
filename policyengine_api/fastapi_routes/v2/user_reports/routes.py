@@ -46,14 +46,17 @@ from policyengine_api.query_parameters import (
 )
 from policyengine_api.services.v2.identity.types import AccountPrincipal
 
-# Only a saved report's writes can refuse its budget window.
+# Only a saved report's writes can refuse its budget window or current run.
 SAVED_REPORT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
     400: {
         **USER_RESOURCE_ERROR_RESPONSES[400],
         "description": (
             f"{USER_RESOURCE_ERROR_RESPONSES[400]['description']} Or "
             "budget_window_years disagrees with the budget window of the "
-            "detailed-save report the saved report names."
+            "detailed-save report the saved report names. Or current_run_id "
+            "is not a run of that report (a budget window's budget-window run, "
+            "else one of its report runs), or the saved report names no "
+            "detailed-save report."
         ),
     },
 }
@@ -148,7 +151,12 @@ def build_v2_user_report_router(
             "the same country. A saved report naming a detailed-save report "
             "answers last_run_at as the owner's newest request for one of that "
             "report's runs through /v2/reports, or null, whatever the request "
-            "sends; one naming only a v1 report output keeps the value sent."
+            "sends; one naming only a v1 report output keeps the value sent. "
+            "An optional current_run_id is the run of the detailed-save report "
+            "the saved report's page shows, as GET /v2/reports/{id}?run_id= "
+            "takes it: one of its report runs, or a budget window's "
+            "budget-window run (400 otherwise); without it the saved report "
+            "has no current run."
         ),
     )
     def create_user_report(
@@ -210,7 +218,12 @@ def build_v2_user_report_router(
             "Updates the fields sent. A saved report that names a detailed-save "
             "report after the update, and whose report_id or last_run_at the "
             "request sends, answers last_run_at as the owner's newest request for "
-            "one of that report's runs through /v2/reports, or null. A published "
+            "one of that report's runs through /v2/reports, or null. "
+            "current_run_id sets the run of the detailed-save report the page "
+            "shows, which must be one of the runs of the report the update "
+            "leaves named (400 otherwise), and null clears it; an update naming "
+            "another report clears it unless it gives one of that report's "
+            "runs. Only the owner can change it. A published "
             "saved report (/v2/user-reports/{id}/publication) can't name another "
             "report, or have its name, the page's title, cleared, until the page "
             "is withdrawn (409)."
@@ -279,7 +292,8 @@ def build_v2_shared_report_router(
             "Needs no credential: a saved report's ID is its link, and anyone "
             "holding it can read the report. The owner and the owner's "
             "saved-reform IDs are left out; the reform the report was compared "
-            "with is named instead."
+            "with is named instead. current_run_id is the run of the "
+            "detailed-save report the page shows."
         ),
     )
     def get_shared_report(

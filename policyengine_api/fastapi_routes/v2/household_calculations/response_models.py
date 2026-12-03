@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     V2MissingParametersErrorResponse,
+    V2UnknownVariablesErrorResponse,
 )
 
 if TYPE_CHECKING:
@@ -208,7 +209,11 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
         ),
     },
     422: {
-        "model": V2MissingParametersErrorResponse | V2ErrorResponse,
+        "model": (
+            V2MissingParametersErrorResponse
+            | V2UnknownVariablesErrorResponse
+            | V2ErrorResponse
+        ),
         "description": (
             "The request does not match the schema; the country does not offer "
             "household calculations; the household has no default year; a "
@@ -218,8 +223,10 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
             "names; the policy or the "
             "dynamic sets parameters the "
             "running catalog version does not have (code missing_parameters, "
-            "which names them; the policy is checked first); or the simulation "
-            "service refuses the "
+            "which names them; the policy is checked first); the request lists "
+            "variables the running catalog version does not have (code "
+            "unknown_variables, which names them; checked last); or the "
+            "simulation service refuses the "
             "caller's data, with its reason in the message: its 422, such as a "
             "parameter both the policy and the dynamic set, or its 400 for a "
             "dynamic it does not find, with its code."

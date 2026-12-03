@@ -596,13 +596,19 @@ A saved report's ID is its shareable link, so `GET /v2/shared-reports/{id}`
 takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
 legacy_report_id, name, source_note, provisions, validation,
-budget_window_years, baseline_reform, last_run_at, created_at, updated_at}`:
+budget_window_years, baseline_reform, last_run_at, current_run_id,
+created_at, updated_at}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
 - `baseline_reform` is `{"name": ...}` when the report was compared with one
   of the owner's saved reforms, and null otherwise, including after that
   reform is deleted.
+- `current_run_id` is the run of the detailed-save report the report's page
+  shows, as on the owner's read (D1 · 0a): one of its report runs, or a
+  budget window's budget-window run, as `GET /v2/reports/{id}?run_id=` takes
+  it. Only the owner sets it, saving the report or with `PATCH`; there is no
+  re-run from a shared link.
 - Anyone holding the ID can read the report's name, source note, and
   provisions. There is no shared list or search, and the owner routes stay
   owner-scoped.

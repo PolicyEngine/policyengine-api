@@ -279,6 +279,8 @@ class ReportRun(TimestampedModel, table=True):
 
     __tablename__ = "report_runs"
     __table_args__ = (
+        # A saved report's current report run is a key to a run of its report.
+        sa.UniqueConstraint("id", "report_id", name="uq_report_runs_id_report"),
         sa.UniqueConstraint(
             "report_id",
             "idempotency_key",
