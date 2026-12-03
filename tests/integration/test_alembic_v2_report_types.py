@@ -6,9 +6,9 @@ adds ``ck_reports_type``: the type is ``economy``, ``household`` or
 report, and it has a budget window exactly when it is a budget window. Before
 it, the simulation service stored a budget window as ``economy`` and some
 reports had no type, so the revision first sets each report's type from its
-``household_id`` and ``budget_window_size``, the one data step Anthony
-approved for it (D1 · 8). The downgrade removes the check and makes the
-column optional again; the types it set stay.
+``household_id`` and ``budget_window_size``: its one data step, the user's
+explicit migration decision (D1 · 8). The downgrade removes the check and
+makes the column optional again; the types it set stay.
 """
 
 from __future__ import annotations

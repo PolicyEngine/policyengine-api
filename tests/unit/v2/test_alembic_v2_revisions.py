@@ -113,8 +113,9 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == SAVED_REPORT_CURRENT_RUNS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == REPORT_TYPES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        REPORT_TYPES_REVISION,
         SAVED_REPORT_CURRENT_RUNS_REVISION,
         PUBLISHED_REPORT_IMAGES_REVISION,
         INLINE_HOUSEHOLD_JOBS_REVISION,

@@ -301,7 +301,7 @@ def test_report_definition_and_run_columns_are_separated() -> None:
     report = model_columns("reports")
     report_run = model_columns("report_runs")
 
-    assert report.type.nullable
+    assert not report.type.nullable
     assert {
         "country",
         "type",

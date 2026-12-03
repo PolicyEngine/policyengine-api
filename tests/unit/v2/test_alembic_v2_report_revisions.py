@@ -259,8 +259,8 @@ def test_report_types_revision_is_generated_with_one_approved_data_step() -> Non
 
     It is generated, with its ID chosen through ``--rev-id``, after
     ``Report.type`` became required and ``ck_reports_type`` was added. Its one
-    hand-written step, which Anthony approved for it (D1 · 8), runs first and
-    sets each report's type from its ``household_id`` and
+    hand-written step, the user's explicit migration decision (D1 · 8), runs
+    first and sets each report's type from its ``household_id`` and
     ``budget_window_size``, since the simulation service stored a budget window
     as ``economy`` and some reports have none. The generated downgrade drops
     the check and makes the column optional again.
