@@ -977,9 +977,6 @@ HOUSEHOLD_RUN_CALCULATION_CHANGES = {
 def test_extra_calculations_are_sent_by_the_generated_operation(case: str) -> None:
     # Imported here: the client release that adds the operation is pinned
     # with the change these tests precede.
-    from policyengine_api.libs.simulation_household_run_calculations import (
-        household_run_calculations_request,
-    )
     from policyengine_api_simulation_client.api.default import (
         create_household_run_calculations,
     )
@@ -987,6 +984,9 @@ def test_extra_calculations_are_sent_by_the_generated_operation(case: str) -> No
         HouseholdRunCalculationRequest,
     )
 
+    from policyengine_api.libs.simulation_household_run_calculations import (
+        household_run_calculations_request,
+    )
     from tests.unit.libs.test_simulation_household_run_calculations import (
         CALCULATIONS_CREATED,
         REFORM_CALCULATION_ID,
@@ -1032,7 +1032,6 @@ def test_an_extra_calculation_body_the_generated_model_would_change_is_not_sent(
     from policyengine_api.libs.simulation_household_run_calculations import (
         household_run_calculations_request,
     )
-
     from policyengine_api.libs.simulation_service_operations import (
         post_household_run_calculations,
     )
