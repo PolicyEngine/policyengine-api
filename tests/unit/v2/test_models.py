@@ -606,11 +606,17 @@ def test_associations_are_v1_anchored_without_client_refs() -> None:
         assert reference_check == (
             f"{reference}_id IS NOT NULL OR legacy_{reference}_id IS NOT NULL"
         )
-        # No uniqueness involves the owner, so a merge at sign-in can move
+        # Each uniqueness includes the row's ID, so a merge at sign-in can move
         # any association to another user unchanged. A saved report's
-        # (id, report_id) is what a published report's key references.
+        # (id, report_id) is what a published report's key references, and
+        # its (id, user_id, country_id) what a household report link's keys
+        # reference.
         assert table.unique_column_sets == (
-            {("id", "country_id"), ("id", "report_id")}
+            {
+                ("id", "country_id"),
+                ("id", "report_id"),
+                ("id", "user_id", "country_id"),
+            }
             if reference == "report"
             else {("id", "country_id")}
         )
