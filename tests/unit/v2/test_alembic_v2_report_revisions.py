@@ -2,7 +2,8 @@
 
 The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
-images (50430a2da57f) and saved reports' current runs (7dcd2cd14330). As in
+images (50430a2da57f), saved reports' current runs (7dcd2cd14330) and report
+types (24b571d7d079). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -19,6 +20,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
     PUBLISHED_REPORT_IMAGES_REVISION,
     PUBLISHED_REPORTS_REVISION,
+    REPORT_TYPES_REVISION,
     SAVED_REPORT_CURRENT_RUNS_REVISION,
     SHARED_REPORTS_REVISION,
     WITHHELD_AREA_CODES_REVISION,
@@ -250,3 +252,63 @@ def test_saved_report_current_runs_revision_is_generated_as_is() -> None:
             "op.drop_table(",
         ):
             assert operation not in body, operation
+
+
+def test_report_types_revision_is_generated_with_one_approved_data_step() -> None:
+    """Every report names its type: ``reports.type`` becomes required, with a check.
+
+    It is generated, with its ID chosen through ``--rev-id``, after
+    ``Report.type`` became required and ``ck_reports_type`` was added. Its one
+    hand-written step, which Anthony approved for it (D1 · 8), runs first and
+    sets each report's type from its ``household_id`` and
+    ``budget_window_size``, since the simulation service stored a budget window
+    as ``economy`` and some reports have none. The generated downgrade drops
+    the check and makes the column optional again.
+    """
+    paths = sorted(
+        (REPO / "migrations/v2/versions").glob(f"{REPORT_TYPES_REVISION}_*.py")
+    )
+    assert len(paths) == 1
+    revision = paths[0].read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+    parent = SAVED_REPORT_CURRENT_RUNS_REVISION
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
+        f"--rev-id {REPORT_TYPES_REVISION}"
+    ) in revision
+    assert re.search(
+        rf"""down_revision: Union\[str, None\] = ["']{parent}["']""", revision
+    )
+    assert "D1 · 8" in revision
+    assert "correction" not in revision.lower()
+    assert sorted(re.findall(r"op\.\w+", upgrade)) == [
+        "op.alter_column",
+        "op.create_check_constraint",
+        "op.execute",
+        "op.f",
+    ]
+    assert re.search(
+        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'][^)]*nullable=False""",
+        upgrade,
+    )
+    assert re.search(
+        r"""op\.create_check_constraint\(\s*op\.f\(["']ck_reports_type["']\),\s*["']reports["']""",
+        upgrade,
+    )
+    # The data step runs before the generated operations that need it.
+    assert upgrade.count("Approved hand-written data step") == 1
+    assert upgrade.index("op.execute(") < upgrade.index("op.alter_column(")
+    assert sorted(re.findall(r"op\.\w+", downgrade)) == [
+        "op.alter_column",
+        "op.drop_constraint",
+        "op.f",
+    ]
+    assert re.search(
+        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'][^)]*nullable=True""",
+        downgrade,
+    )
+    assert "op.bulk_insert(" not in revision

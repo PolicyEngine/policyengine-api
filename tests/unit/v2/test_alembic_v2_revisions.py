@@ -104,6 +104,9 @@ PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 # The saved reports' current runs revision, on the published report images
 # revision: a saved report stores the run of its report its page shows.
 SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
+# The report types revision, on the saved reports' current runs revision:
+# every report names its type.
+REPORT_TYPES_REVISION = "24b571d7d079"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
