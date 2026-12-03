@@ -465,10 +465,14 @@ unauthenticated: a signed-in user's row is never locked.
 | No unauthenticated user with that ID | `none` | The identity's user is resolved, or provisioned, as on any request. |
 | The ID names a signed-in user (already converted, or anyone else's) | `none` | That user is never touched; the identity's user is resolved as on any request. |
 
-The association tables have no uniqueness involving the owner
+Every uniqueness on the association tables includes the row's ID
 (`client_ref` and its per-user constraints were removed), so a merge never
 conflicts. Association IDs do not change, so a report's `user_policy_id` link
-stays valid. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
+stays valid. All of the unauthenticated user's `user_report_associations`
+rows move in one `UPDATE`, and a household report link
+(`user_report_household_reports`) names its two saved reports together with
+their owner through keys with `ON UPDATE CASCADE`, so the link takes the new
+owner with them. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
 only to signed-in users and are untouched.
 
 Concurrency on Postgres:
