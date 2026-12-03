@@ -15,11 +15,12 @@ Postgres here:
 Both household tables name their run together with its simulation, and that
 simulation together with its type, which must be ``household``, so the
 database accepts them only for household runs; deleting the run or the
-simulation deletes them. Deleting either saved row deletes its links. The
-unique constraints ``simulations (id, simulation_type)``, ``simulation_runs
-(id, simulation_id)`` and ``user_report_associations (id, user_id,
-country_id)`` are what those keys refer to. Nothing else changes, and the
-downgrade removes exactly those.
+simulation deletes them. Deleting either saved row deletes its links, and
+moving the saved rows to another owner, as signing in to an existing account
+does, moves their links with them. The unique constraints ``simulations (id,
+simulation_type)``, ``simulation_runs (id, simulation_id)`` and
+``user_report_associations (id, user_id, country_id)`` are what those keys
+refer to. Nothing else changes, and the downgrade removes exactly those.
 """
 
 from __future__ import annotations
@@ -42,6 +43,9 @@ from policyengine_api.data.v2.models import (
     UserReportAssociation,
 )
 from policyengine_api.data.v2.privileges import declared_privileges
+from policyengine_api.services.v2.identity.database_connectors.updates import (
+    reassign_user_associations,
+)
 from tests.fixtures.database_sessions import (
     grant_declared_v2_privileges,
     schema_inspector,
@@ -110,6 +114,7 @@ def _schema_shape(sessions: sessionmaker[Session]) -> dict[str, dict[str, Any]]:
                         key["referred_table"],
                         tuple(key["referred_columns"]),
                         key["options"].get("ondelete"),
+                        key["options"].get("onupdate"),
                     )
                     for key in inspector.get_foreign_keys(table_name)
                 },
@@ -190,12 +195,14 @@ def _check_new_tables(revision: dict[str, Any]) -> None:
             "simulation_runs",
             ("id", "simulation_id"),
             "CASCADE",
+            None,
         ),
         "fk_household_run_variables_simulation": (
             simulation_key,
             "simulations",
             ("id", "simulation_type"),
             "CASCADE",
+            None,
         ),
     }
     assert set(variables["checks"]) == {
@@ -230,12 +237,14 @@ def _check_new_tables(revision: dict[str, Any]) -> None:
             "simulation_runs",
             ("id", "simulation_id"),
             "CASCADE",
+            None,
         ),
         "fk_household_run_calculations_simulation": (
             simulation_key,
             "simulations",
             ("id", "simulation_type"),
             "CASCADE",
+            None,
         ),
     }
     assert calculations["indexes"] == {
@@ -283,11 +292,13 @@ def _check_new_tables(revision: dict[str, Any]) -> None:
             "user_report_associations",
             ("id", "user_id", "country_id"),
             "CASCADE",
+            "CASCADE",
         ),
         "fk_user_report_household_reports_household_user_report": (
             ("household_user_report_id", "user_id", "country_id"),
             "user_report_associations",
             ("id", "user_id", "country_id"),
+            "CASCADE",
             "CASCADE",
         ),
     }
@@ -708,3 +719,38 @@ def test_links_join_one_owners_saved_reports_in_one_country(
     )
     session.execute(delete(User).where(col(User.id) == owner))
     assert _count(session, links) == 0
+
+
+def test_signing_in_moves_links_with_their_saved_reports(session: Session) -> None:
+    """Moving a browser's saved rows into an account moves their links too.
+
+    Signing in to an account that already has a user moves each of the
+    browser's saved rows to that user, one update per table. Each link names
+    its rows together with their owner, so it takes the new owner with them.
+    """
+    links = v2_model(HOUSEHOLD_REPORT_LINKS)
+    browser_user = _store_user(session)
+    account_user = _store_user(session)
+    economy_row = _store_saved_report(session, browser_user, "us")
+    household_row = _store_saved_report(session, browser_user, "us")
+    add_row(
+        session,
+        links,
+        id=uuid4(),
+        user_report_id=economy_row,
+        household_user_report_id=household_row,
+        user_id=browser_user,
+        country_id="us",
+    )
+
+    reassign_user_associations(
+        session, from_user_id=browser_user, to_user_id=account_user
+    )
+
+    assert session.execute(
+        select(
+            col(links.user_report_id),
+            col(links.household_user_report_id),
+            col(links.user_id),
+        )
+    ).all() == [(economy_row, household_row, account_user)]
