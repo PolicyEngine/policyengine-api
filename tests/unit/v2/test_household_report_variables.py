@@ -605,7 +605,7 @@ def test_a_rerun_listing_variables_of_a_report_that_takes_none_answers_422() -> 
 
 
 def test_the_openapi_document_describes_the_list_its_limit_and_its_refusal() -> None:
-    document = report_route_client().get("/openapi.json").json()
+    document = report_route_client().get("/v2/openapi.json").json()
     schemas = document["components"]["schemas"]
     create = document["paths"]["/v2/reports"]["post"]["responses"]
     rerun = document["paths"]["/v2/reports/{report_id}/runs"]["post"]["responses"]
