@@ -48,10 +48,8 @@ FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 
 # The first .py release whose US simulations built from a dataset list every
 # stored dataset column in ``input_variables``, so policyengine-us's
-# ``marginal_tax_rate`` recalculates net income with the household's inputs.
-# The fix isn't released yet: 6.20.5 is the expected version. The pin raise
-# sets this, and the versions in changelog.d/py-dataset-inputs.fixed.md, to the
-# release that contains it.
+# ``marginal_tax_rate`` recalculates net income with the household's inputs
+# (PolicyEngine/policyengine.py#783).
 FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
 
 
