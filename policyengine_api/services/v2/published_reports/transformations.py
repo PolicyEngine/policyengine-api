@@ -39,16 +39,14 @@ if TYPE_CHECKING:
         PublishedReportVersion,
         ReportRun,
     )
+    from policyengine_api.data.v2.models.reports import ReportType
     from policyengine_api.services.v2.published_reports.types import (
         PublicationFields,
         PublicationUpdateInput,
         PublishedReportCardRow,
         ShownVersions,
     )
-    from policyengine_api.services.v2.stored_reports.types import (
-        ReportKind,
-        StoredReportRead,
-    )
+    from policyengine_api.services.v2.stored_reports.types import StoredReportRead
     from policyengine_api.services.v2.user_reports.types import SharedUserReportRead
 
 
@@ -89,9 +87,9 @@ def publication_update_values(edit: PublicationUpdateInput) -> dict[str, Any]:
     return values
 
 
-def published_run(kind: ReportKind, run_id: UUID) -> PublishedRun:
+def published_run(report_type: ReportType, run_id: UUID) -> PublishedRun:
     """Return the run a version shows: a budget window's is a budget-window run."""
-    if kind == "budget_window":
+    if report_type == "budget_window":
         return PublishedRun(budget_window_run_id=run_id)
     return PublishedRun(report_run_id=run_id)
 

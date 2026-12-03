@@ -292,7 +292,7 @@ def test_report_types_revision_is_generated_with_one_approved_data_step() -> Non
         "op.f",
     ]
     assert re.search(
-        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'][^)]*nullable=False""",
+        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'],\s*existing_type=sa\.VARCHAR\(length=128\),\s*nullable=False\)""",
         upgrade,
     )
     assert re.search(
@@ -308,7 +308,7 @@ def test_report_types_revision_is_generated_with_one_approved_data_step() -> Non
         "op.f",
     ]
     assert re.search(
-        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'][^)]*nullable=True""",
+        r"""op\.alter_column\(\s*["']reports["'],\s*["']type["'],\s*existing_type=sa\.VARCHAR\(length=128\),\s*nullable=True\)""",
         downgrade,
     )
     assert "op.bulk_insert(" not in revision

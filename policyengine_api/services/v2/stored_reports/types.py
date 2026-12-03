@@ -46,11 +46,8 @@ if TYPE_CHECKING:
 # A report's status is its run's (the run a read answers), or not_run while it
 # has none, as a report migrated from v1 has none.
 ReportStatusName = Literal["not_run", "pending", "running", "succeeded", "failed"]
-# What a report compares: two economy simulations, two household simulations,
-# or two economy simulations in each year of a budget window.
-ReportKind = Literal["economy", "household", "budget_window"]
-# The kinds whose runs are their report runs; a budget window's are its
-# budget-window runs.
+# The report types whose runs are their report runs; a budget window's are its
+# budget-window runs. A report's type is ``reports.type`` (``ReportType``).
 ReportRunsKind = Literal["economy", "household"]
 # How far a side's cliff calculation has got: not_calculated while its
 # simulation run has none, else its calculation's status (failed once its

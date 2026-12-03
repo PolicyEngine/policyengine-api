@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
+    from policyengine_api.data.v2.models.reports import ReportType
+
 MAXIMUM_PROVISIONS_BYTES = 64 * 1024
 REPORT_SOURCE_NOTE_MAX_LENGTH = 10_000
 MAXIMUM_CALIBRATION_MATCHES = 500
@@ -342,6 +344,21 @@ class SharedUserReportRead:
     current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class NamedReport:
+    """The detailed-save report a saved report names, as a write checks it.
+
+    ``type`` is the report's stored ``reports.type``: a budget window's runs
+    are budget-window runs, any other report's report runs.
+    ``budget_window_size`` is the report's window, which the saved report's
+    ``budget_window_years`` must agree with.
+    """
+
+    id: UUID
+    type: ReportType
+    budget_window_size: int | None
 
 
 @dataclass(frozen=True)

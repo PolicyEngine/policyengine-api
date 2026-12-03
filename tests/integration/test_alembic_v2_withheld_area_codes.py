@@ -208,6 +208,7 @@ def _insert_report_run(session: Session) -> dict[str, UUID]:
     add_row(
         session,
         Report,
+        type="economy",
         id=ids["report"],
         country="uk",
         tax_benefit_model_id=public_api_rows.model_id,

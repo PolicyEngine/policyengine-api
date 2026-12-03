@@ -111,6 +111,7 @@ def _find_or_create_report(public_api_rows: PublicApiRows, key: str) -> Executab
         .values(
             id=uuid4(),
             country="us",
+            type="economy",
             tax_benefit_model_id=public_api_rows.model_id,
             year=2026,
             inputs={},
@@ -323,6 +324,7 @@ def _report(session: Session, public_api_rows: PublicApiRows) -> UUID:
     add_row(
         session,
         Report,
+        type="economy",
         id=report_id,
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,
@@ -697,6 +699,7 @@ def test_the_simulation_service_writes_shared_rows_without_per_user_columns(
     add_row(
         session,
         Report,
+        type="economy",
         id=report_id,
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,

@@ -7,12 +7,12 @@ results are in ``run_results``.
 
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from sqlmodel import Field, Relationship
+from sqlmodel import AutoString, Field, Relationship
 
 from policyengine_api.data.v2.models.base import (
     UNFAILED_UNFORCED_RUNS,
@@ -44,6 +44,13 @@ if TYPE_CHECKING:
         ProgramStatistics,
         WithheldAreaCode,
     )
+
+# What a report compares, as ``reports.type`` names it: two economy
+# simulations, two household simulations, or two economy simulations in each
+# year of a budget window.
+ReportType = Literal["economy", "household", "budget_window"]
+# The SQL list of every report type, for ``ck_reports_type``.
+REPORT_TYPES_SQL = ", ".join(f"'{report_type}'" for report_type in get_args(ReportType))
 
 # A budget window compares at most this many years, none after LAST_YEAR.
 MAX_BUDGET_WINDOW_YEARS = 75
@@ -82,6 +89,12 @@ class Report(TimestampedModel, table=True):
     A report is shared by everyone who asks for it, so it names no user. A
     report's name and description are on each user's saved report.
 
+    ``type`` says what the report compares (``ReportType``), and readers take
+    it from there. The simulation service sets it; ``ck_reports_type`` keeps
+    it in step with ``household_id`` and ``budget_window_size``. A budget
+    window's runs are its budget-window runs; any other report's, its report
+    runs.
+
     The simulation service finds a report by ``definition_key``, the SHA-256
     of what it compares (its country, type, each side's policy and dynamic,
     the dataset name, region code, year and SPM selection both sides share,
@@ -104,6 +117,15 @@ class Report(TimestampedModel, table=True):
             f"AND year IS NOT NULL AND year + budget_window_size - 1 <= {LAST_YEAR})",
             name="ck_reports_budget_window_size",
         ),
+        # A report's type is one of the three, and agrees with the columns its
+        # kind sets: a household report names its household, and a budget
+        # window has a size (one year or more).
+        sa.CheckConstraint(
+            f"type IN ({REPORT_TYPES_SQL}) "
+            "AND (type = 'household') = (household_id IS NOT NULL) "
+            "AND (type = 'budget_window') = (budget_window_size IS NOT NULL)",
+            name="ck_reports_type",
+        ),
         sa.Index("ix_reports_country_type_created_at", "country", "type", "created_at"),
         sa.UniqueConstraint("key_version", "definition_key"),
         sa.CheckConstraint("key_version > 0", name="ck_reports_key_version"),
@@ -122,7 +144,7 @@ class Report(TimestampedModel, table=True):
     )
 
     country: str = Field(max_length=16)
-    type: str | None = Field(default=None, max_length=128)
+    type: ReportType = Field(sa_type=AutoString(length=128))
     tax_benefit_model_id: UUID = Field(
         foreign_key="tax_benefit_models.id",
         ondelete="RESTRICT",

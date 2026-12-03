@@ -182,6 +182,7 @@ def _create_simulation_rows(
     add_row(
         session,
         Report,
+        type="budget_window",
         id=ids["report"],
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,

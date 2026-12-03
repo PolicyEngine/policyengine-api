@@ -103,6 +103,7 @@ def store_economy_report(
     stored = Report(
         id=uuid4() if report.report_id is None else report.report_id,
         country=place.country,
+        type="economy" if report.budget_window_size is None else "budget_window",
         tax_benefit_model_id=place.model_id,
         baseline_simulation_id=simulations[0].id,
         reform_simulation_id=simulations[1].id,

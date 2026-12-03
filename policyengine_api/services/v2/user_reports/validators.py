@@ -15,7 +15,10 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from policyengine_api.data.v2.models import UserReportAssociation
-    from policyengine_api.services.v2.user_reports.types import UserReportUpdateInput
+    from policyengine_api.services.v2.user_reports.types import (
+        NamedReport,
+        UserReportUpdateInput,
+    )
 
 
 class UserReportNotFoundError(AssociationNotFoundError):
@@ -58,10 +61,13 @@ def report_not_found(
     )
 
 
-def require_stored_report(*, stored: bool, report_id: UUID, country_id: str) -> None:
-    """Raise AssociationReportNotFoundError unless the report is ``stored``."""
-    if not stored:
+def require_stored_report(
+    report: NamedReport | None, *, report_id: UUID, country_id: str
+) -> NamedReport:
+    """Return the report, or raise AssociationReportNotFoundError if it is None."""
+    if report is None:
         raise report_not_found(report_id=report_id, country_id=country_id)
+    return report
 
 
 def require_matching_budget_window(

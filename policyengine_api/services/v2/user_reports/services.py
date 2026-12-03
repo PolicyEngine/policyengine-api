@@ -60,11 +60,10 @@ from policyengine_api.services.v2.user_reports.database_connectors.deletes impor
 from policyengine_api.services.v2.user_reports.database_connectors.reads import (
     lock_owned_user_report_row,
     read_all_user_report_rows,
+    read_named_report,
     read_owned_user_policy_exists,
     read_owned_user_policy_row,
     read_owned_user_report_row,
-    read_report_budget_window_size,
-    read_report_exists,
     read_run_of_report_exists,
     read_user_report_row,
     read_user_report_rows,
@@ -103,6 +102,7 @@ if TYPE_CHECKING:
         UserReportDatabaseSession,
     )
     from policyengine_api.services.v2.user_reports.types import (
+        NamedReport,
         SharedUserReportRead,
         UserReportCreateFields,
         UserReportPage,
@@ -156,68 +156,86 @@ def validate_linked_user_policy(
     )
 
 
-def validate_stored_report(
+def read_stored_report(
     session: Session, *, country_id: str, report_id: UUID | None
-) -> None:
-    """Check, in the write's transaction, that a named report is stored in the country.
+) -> NamedReport | None:
+    """Read, in the write's transaction, the detailed-save report a saved report names.
 
-    A None ``report_id`` passes; otherwise raise AssociationReportNotFoundError.
+    This is the write's one read of the report: its budget window and current
+    run are checked against what it returns. A None ``report_id`` returns
+    None; otherwise raise AssociationReportNotFoundError unless the country
+    stores the report.
     """
     if report_id is None:
-        return
-    require_stored_report(
-        stored=read_report_exists(session, country_id=country_id, report_id=report_id),
+        return None
+    return require_stored_report(
+        read_named_report(session, country_id=country_id, report_id=report_id),
         report_id=report_id,
         country_id=country_id,
     )
 
 
-def validate_saved_budget_window(
+def report_after_update(
     session: Session,
     *,
-    country_id: str,
-    report_id: UUID | None,
-    budget_window_years: int | None,
-) -> None:
-    """Check, in the write's transaction, the saved window against the report's.
+    association: UserReportAssociation,
+    association_input: UserReportUpdateInput,
+) -> NamedReport | None:
+    """Read the detailed-save report the update leaves named, if the update checks it.
 
-    A None ``report_id`` passes: a v1 report output stores no window of its
-    own. Otherwise raise AssociationBudgetWindowConflictError unless
+    A supplied ``report_id`` is read, and must be stored in the country
+    (``read_stored_report``). The saved report's own report is read only
+    when the update supplies a field checked against it,
+    ``budget_window_years`` or ``current_run_id``. None means the update
+    leaves no report named, or checks nothing against it.
+    """
+    supplied = association_input.model_fields_set
+    if "report_id" in supplied:
+        report_id = association_input.report_id
+    elif supplied.intersection({"budget_window_years", "current_run_id"}):
+        report_id = association.report_id
+    else:
+        return None
+    return read_stored_report(
+        session, country_id=association.country_id, report_id=report_id
+    )
+
+
+def validate_saved_budget_window(
+    report: NamedReport | None, *, budget_window_years: int | None
+) -> None:
+    """Check the saved window against the named report's.
+
+    A None ``report`` passes: a v1 report output stores no window of its own.
+    Otherwise raise AssociationBudgetWindowConflictError unless
     ``budget_window_years`` agrees with the report's budget window.
     """
-    if report_id is None:
+    if report is None:
         return
     require_matching_budget_window(
-        report_id=report_id,
-        budget_window_size=read_report_budget_window_size(
-            session, country_id=country_id, report_id=report_id
-        ),
+        report_id=report.id,
+        budget_window_size=report.budget_window_size,
         budget_window_years=budget_window_years,
     )
 
 
 def validate_saved_budget_window_after_update(
-    session: Session,
+    report: NamedReport | None,
     *,
     association: UserReportAssociation,
     association_input: UserReportUpdateInput,
 ) -> None:
     """Check the window the update leaves against the report it leaves named.
 
-    Only an update that names a report or a window is checked, so a record
-    saved before the check can still be renamed.
+    ``report`` is that report (``report_after_update``). Only an update that
+    names a report or a window is checked, so a record saved before the check
+    can still be renamed.
     """
     supplied = association_input.model_fields_set
     if not supplied.intersection({"report_id", "budget_window_years"}):
         return
     validate_saved_budget_window(
-        session,
-        country_id=association.country_id,
-        report_id=(
-            association_input.report_id
-            if "report_id" in supplied
-            else association.report_id
-        ),
+        report,
         budget_window_years=(
             association_input.budget_window_years
             if "budget_window_years" in supplied
@@ -229,36 +247,34 @@ def validate_saved_budget_window_after_update(
 def validate_current_run(
     session: Session,
     *,
-    country_id: str,
-    report_id: UUID | None,
+    report: NamedReport | None,
     current_run_id: UUID | None,
 ) -> dict[str, UUID | None]:
     """Check, in the write's transaction, that a current run is one of the report's.
 
-    Return both current-run columns, the run in the one for the report's kind:
-    a budget window's run is a budget-window run, any other report's a report
-    run. A None ``current_run_id`` clears both. Raise
-    AssociationCurrentRunConflictError for a run without a ``report_id`` or
-    one that isn't a run of that report. The report was checked already.
+    ``report`` is the detailed-save report the saved report names, already
+    read (``read_stored_report``). Return both current-run columns, the run
+    in the one for the report's type: a budget window's run is a
+    budget-window run, any other report's a report run. A None
+    ``current_run_id`` clears both. Raise AssociationCurrentRunConflictError
+    for a run without a report or one that isn't a run of that report.
     """
-    require_report_for_current_run(report_id=report_id, current_run_id=current_run_id)
-    if report_id is None or current_run_id is None:
-        return current_run_columns(None, budget_window=False)
-    budget_window = (
-        read_report_budget_window_size(
-            session, country_id=country_id, report_id=report_id
-        )
-        is not None
+    require_report_for_current_run(
+        report_id=None if report is None else report.id,
+        current_run_id=current_run_id,
     )
+    if report is None or current_run_id is None:
+        return current_run_columns(None, budget_window=False)
+    budget_window = report.type == "budget_window"
     require_run_of_report(
         run_of_report=read_run_of_report_exists(
             session,
-            report_id=report_id,
+            report_id=report.id,
             run_id=current_run_id,
             budget_window=budget_window,
         ),
         run_id=current_run_id,
-        report_id=report_id,
+        report_id=report.id,
         budget_window=budget_window,
     )
     return current_run_columns(current_run_id, budget_window=budget_window)
@@ -269,24 +285,22 @@ def current_run_after_update(
     *,
     association: UserReportAssociation,
     association_input: UserReportUpdateInput,
-    report_id: UUID | None,
+    report: NamedReport | None,
 ) -> dict[str, UUID | None]:
     """Return the current-run columns an update sets; empty keeps them.
 
-    ``report_id`` is the report the update leaves named. A supplied
-    ``current_run_id`` is checked against it (``validate_current_run``);
-    naming another report without one clears the current run, which was a run
-    of the report named before.
+    ``report`` is the report the update leaves named (``report_after_update``),
+    read whenever the update supplies ``report_id`` or ``current_run_id``. A
+    supplied ``current_run_id`` is checked against it
+    (``validate_current_run``); naming another report without one clears the
+    current run, which was a run of the report named before.
     """
     supplied = association_input.model_fields_set
     if "current_run_id" in supplied:
         return validate_current_run(
-            session,
-            country_id=association.country_id,
-            report_id=report_id,
-            current_run_id=association_input.current_run_id,
+            session, report=report, current_run_id=association_input.current_run_id
         )
-    if "report_id" in supplied and report_id != association.report_id:
+    if "report_id" in supplied and association_input.report_id != association.report_id:
         return current_run_columns(None, budget_window=False)
     return {}
 
@@ -392,14 +406,11 @@ class V2UserReportService:
                 principal,
                 country_id=country_id,
             )
-            validate_stored_report(
+            report = read_stored_report(
                 session, country_id=country_id, report_id=association_input.report_id
             )
             validate_saved_budget_window(
-                session,
-                country_id=country_id,
-                report_id=association_input.report_id,
-                budget_window_years=association_input.budget_window_years,
+                report, budget_window_years=association_input.budget_window_years
             )
             for linked_user_policy_id in (
                 association_input.user_policy_id,
@@ -416,8 +427,7 @@ class V2UserReportService:
             ).model_copy(
                 update=validate_current_run(
                     session,
-                    country_id=country_id,
-                    report_id=association_input.report_id,
+                    report=report,
                     current_run_id=association_input.current_run_id,
                 )
             )
@@ -586,11 +596,11 @@ class V2UserReportService:
                     )
                     is not None,
                 )
-            validate_stored_report(
-                session, country_id=country_id, report_id=association_input.report_id
+            report = report_after_update(
+                session, association=association, association_input=association_input
             )
             validate_saved_budget_window_after_update(
-                session, association=association, association_input=association_input
+                report, association=association, association_input=association_input
             )
             for link_field in ("user_policy_id", "baseline_user_policy_id"):
                 if link_field in association_input.model_fields_set:
@@ -606,7 +616,7 @@ class V2UserReportService:
                 session,
                 association=association,
                 association_input=association_input,
-                report_id=report_id,
+                report=report,
             )
             if (
                 report_id is not None
