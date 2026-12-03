@@ -47,6 +47,12 @@ sys.meta_path.insert(0, BlockPolicyEngineImports())
 # incomes in the order of their rows (PolicyEngine/policyengine.py#777).
 FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 
+# The first .py release whose US simulations built from a dataset list every
+# stored dataset column in ``input_variables``, so policyengine-us's
+# ``marginal_tax_rate`` recalculates net income with the household's inputs
+# (PolicyEngine/policyengine.py#783).
+FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
+
 
 class TestBundleDatasetDisplayLabels:
     @pytest.mark.parametrize(
@@ -342,6 +348,24 @@ print(
 
         assert installed_version == POLICYENGINE_VERSION
         assert Version(installed_version) >= FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT
+
+    def test__requests_name_a_release_that_records_dataset_inputs(self):
+        """API v1's economy requests run on a .py release that records dataset inputs.
+
+        Economy requests send ``POLICYENGINE_VERSION`` as
+        ``policyengine_version``, and the simulation service runs each request
+        on the app it deployed for that version. From 6.0.0 up to the release
+        in ``FIRST_RELEASE_RECORDING_DATASET_INPUTS``, .py built a US
+        simulation from a dataset without listing most of the dataset's
+        columns in ``input_variables``. policyengine-us's ``marginal_tax_rate``
+        raises the earnings of each of the household's two adults with the
+        highest market income in a branch of the simulation that deletes every
+        variable not in that list, then recalculates household net income.
+        The branch lost the household's income other than earnings, its age
+        and its location, so marginal tax rates were wrong, and
+        ``target=cliff`` results counted the lost income as cliff gaps.
+        """
+        assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
 
     def test__uses_policyengine_bundle_versions_for_us_uk_and_core(self):
         expected_versions = self._expected_bundle_versions()
