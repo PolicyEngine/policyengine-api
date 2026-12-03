@@ -122,15 +122,23 @@ HOUSEHOLD_RUN_CALCULATIONS_CREATE_ERROR_MAPPINGS = (
 
 
 def _unreadable_message(error: HouseholdRunCalculationsUnreadableError) -> str:
-    """Say where to read the calculations the simulation service named."""
-    reads = " and ".join(
-        f"GET /v2/household-run-calculations/{calculation_id}"
-        f"?country_id={error.country_id}"
+    """Say where to read the calculations the simulation service named.
+
+    A report comparing a policy with itself names one calculation on both
+    sides, so its read is named once.
+    """
+    calculation_ids = dict.fromkeys(
+        calculation_id
         for calculation_id in (
             error.baseline_calculation_id,
             error.reform_calculation_id,
         )
         if calculation_id is not None
+    )
+    reads = " and ".join(
+        f"GET /v2/household-run-calculations/{calculation_id}"
+        f"?country_id={error.country_id}"
+        for calculation_id in calculation_ids
     )
     return (
         "The simulation service created the extra calculations of report "
