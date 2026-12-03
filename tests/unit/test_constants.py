@@ -21,6 +21,7 @@ from policyengine_api.constants import (
     _resolve_distribution_version,
     get_economy_impact_cache_version,
     get_py_manifest,
+    get_report_output_cache_version,
 )
 
 # Prepended to a subprocess script: any import of .py (the ``policyengine``
@@ -45,6 +46,12 @@ sys.meta_path.insert(0, BlockPolicyEngineImports())
 # the top 10%, top 1% and bottom 50% income shares) rank households with equal
 # incomes in the order of their rows (PolicyEngine/policyengine.py#777).
 FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
+
+# The first .py release whose US simulations built from a dataset list every
+# stored dataset column in ``input_variables``, so policyengine-us's
+# ``marginal_tax_rate`` recalculates net income with the household's inputs
+# (PolicyEngine/policyengine.py#783).
+FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
 
 
 class TestBundleDatasetDisplayLabels:
@@ -147,15 +154,34 @@ class TestEconomyImpactCacheVersion:
     # fractions (PolicyEngine/policyengine-sim-api#827). Economy results
     # cached under schema version 3 can hold those values, and the cache key
     # does not change when the simulation API's code does, so version 4 makes
-    # every economy cache lookup miss them and recompute.
-    def test__economy_impact_schema_version_is_4(self):
-        assert RUNTIME_CACHE_SCHEMA_VERSIONS["economy_impact"] == 4
+    # every economy cache lookup miss them and recompute. Version 5 does the
+    # same for UK results whose budget headline leaves out employer National
+    # Insurance (PolicyEngine/policyengine-sim-api#1170).
+    def test__economy_impact_schema_version_is_5(self):
+        assert RUNTIME_CACHE_SCHEMA_VERSIONS["economy_impact"] == 5
 
     @pytest.mark.parametrize("country_id", ["us", "uk"])
-    def test__economy_impact_cache_version_carries_schema_version_4(self, country_id):
+    def test__economy_impact_cache_version_carries_schema_version_5(self, country_id):
         cache_version = get_economy_impact_cache_version(country_id)
 
-        assert cache_version.startswith("e4")
+        assert cache_version.startswith("e5")
+        assert len(cache_version) == RUNTIME_CACHE_VERSION_LENGTH
+
+
+class TestReportOutputCacheVersion:
+    # A report output is saved with the result the app computed, and is not read
+    # back from the economy cache, so a UK report saved with a budget headline
+    # that leaves out employer National Insurance
+    # (PolicyEngine/policyengine-sim-api#1170) keeps it until its own version
+    # changes.
+    def test__report_output_schema_version_is_4(self):
+        assert RUNTIME_CACHE_SCHEMA_VERSIONS["report_output"] == 4
+
+    @pytest.mark.parametrize("country_id", ["us", "uk"])
+    def test__report_output_cache_version_carries_schema_version_4(self, country_id):
+        cache_version = get_report_output_cache_version(country_id)
+
+        assert cache_version.startswith("r4")
         assert len(cache_version) == RUNTIME_CACHE_VERSION_LENGTH
 
 
@@ -322,6 +348,24 @@ print(
 
         assert installed_version == POLICYENGINE_VERSION
         assert Version(installed_version) >= FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT
+
+    def test__requests_name_a_release_that_records_dataset_inputs(self):
+        """API v1's economy requests run on a .py release that records dataset inputs.
+
+        Economy requests send ``POLICYENGINE_VERSION`` as
+        ``policyengine_version``, and the simulation service runs each request
+        on the app it deployed for that version. From 6.0.0 up to the release
+        in ``FIRST_RELEASE_RECORDING_DATASET_INPUTS``, .py built a US
+        simulation from a dataset without listing most of the dataset's
+        columns in ``input_variables``. policyengine-us's ``marginal_tax_rate``
+        raises the earnings of each of the household's two adults with the
+        highest market income in a branch of the simulation that deletes every
+        variable not in that list, then recalculates household net income.
+        The branch lost the household's income other than earnings, its age
+        and its location, so marginal tax rates were wrong, and
+        ``target=cliff`` results counted the lost income as cliff gaps.
+        """
+        assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
 
     def test__uses_policyengine_bundle_versions_for_us_uk_and_core(self):
         expected_versions = self._expected_bundle_versions()

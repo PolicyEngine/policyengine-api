@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.67.1"
+version = "5.68.1"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -50,18 +50,20 @@ dependencies = [
     # versions certified by this PolicyEngine bundle. Cloud Run installs the
     # complete frozen environment from uv.lock; the generic image installs
     # this requirement directly.
-    "policyengine[models]==6.20.4",
+    "policyengine[models]==6.20.5",
     # The simulation service's generated client, which builds the requests of
     # API v2's household calculation, simulation and report routes, and the
     # one-time migration command's run-free report create
     # (policyengine_api.libs.simulation_service_operations). The pin is a
     # release whose request models hold every field those requests send,
     # including the inline household calculation's
-    # (InlineHouseholdCalculationRequest, from 0.20261201.450), and that has
-    # create_report_without_run (from 0.20261201.454); moving it is its own
-    # change, tested by tests/unit/libs/test_simulation_generated_client.py and
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450) and the list
+    # of variables either household calculation names (variables, from
+    # 0.20261202.458), and that has create_report_without_run (from
+    # 0.20261201.454); moving it is its own change, tested by
+    # tests/unit/libs/test_simulation_generated_client.py and
     # tests/unit/libs/test_simulation_reports_without_runs.py.
-    "policyengine-api-simulation-client==0.20261201.454",
+    "policyengine-api-simulation-client==0.20261202.458",
     "pydantic",
     "pymysql",
     "python-dotenv",

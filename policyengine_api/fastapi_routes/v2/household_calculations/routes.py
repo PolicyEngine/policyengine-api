@@ -25,6 +25,7 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorMapping,
     run_v2_operation,
     v2_missing_parameters_response,
+    v2_unknown_variables_response,
 )
 from policyengine_api.fastapi_routes.v2.household_calculations.request_models import (
     HouseholdCalculationBody,
@@ -48,6 +49,7 @@ from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationNotFoundError,
     HouseholdCalculationResultUnreadableError,
     HouseholdCalculationStorageError,
+    HouseholdCalculationVariablesUnknownError,
     HouseholdCalculationYearError,
     InlinePolicyParametersMissingError,
 )
@@ -161,6 +163,10 @@ def build_v2_household_calculation_router(
             ) as error:
                 return v2_missing_parameters_response(
                     str(error), error.missing_parameters
+                )
+            except HouseholdCalculationVariablesUnknownError as error:
+                return v2_unknown_variables_response(
+                    str(error), error.unknown_variables
                 )
             return HouseholdCalculationSubmittedResponse(
                 result=HouseholdCalculationSubmittedResult(

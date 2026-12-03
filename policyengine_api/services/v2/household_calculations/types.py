@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from policyengine_api.query_parameters import CountryId
@@ -29,6 +37,13 @@ if TYPE_CHECKING:
 MAXIMUM_AXIS_POINTS = 10_000
 MAXIMUM_AXIS_GROUPS = 8
 MAXIMUM_PARALLEL_AXES = 32
+# The most variables one calculation may list, as the simulation service's
+# household requests limit them.
+MAXIMUM_LISTED_VARIABLES = 10_000
+
+# A listed variable's name, as long as the simulation service's household
+# contract takes variable names.
+ListedVariableName = Annotated[str, Field(min_length=1, max_length=255)]
 
 # A household job's status, as household_jobs stores it: the simulation
 # service inserts the job pending, its household function sets it running,
@@ -92,6 +107,15 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
     so they share one point count, and the groups form a grid of at most
     10,000 points. ``add_missing_variables`` adds every yearly, monthly and
     eternal variable the household lacks, as ``/calculate-full`` does.
+    ``variables`` instead names the variables to calculate: the simulation
+    service adds each, empty, wherever the household gives it no value for
+    the calculation's year, keeps every value the household gives, and
+    calculates the values left empty, as without the list. It holds at most
+    10,000 distinct names of 1 to 255 characters with no NUL character, each
+    checked against the running catalog version before the calculation is
+    sent unless that version has no published catalog for the country, and
+    is not given with ``add_missing_variables`` true. Null or an omitted
+    field lists no variables; an empty list adds none.
     ``spm`` selects the SPM forecast scenario and geography for this
     calculation; omit it, rather than sending null, to send no settings.
     """
@@ -100,6 +124,11 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
         None
     )
     add_missing_variables: bool = False
+    # After add_missing_variables, whose value its check reads.
+    variables: (
+        Annotated[list[ListedVariableName], Field(max_length=MAXIMUM_LISTED_VARIABLES)]
+        | None
+    ) = None
     spm: SPMSelection | SkipJsonSchema[None] = Field(
         default=None, json_schema_extra=_omit_spm_default
     )
@@ -120,6 +149,38 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
             msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
             raise ValueError(msg)
         return axes
+
+    @field_validator("variables")
+    @classmethod
+    def refuse_repeated_or_redundant_variables(
+        cls, variables: list[str] | None, info: ValidationInfo
+    ) -> list[str] | None:
+        """Refuse a list given with ``add_missing_variables`` true, or naming one twice.
+
+        ``add_missing_variables`` calculates every variable, which a list
+        would contradict, as the simulation service refuses it. A name
+        holding a NUL character is refused too: PostgreSQL text can't hold
+        one, so no catalog variable has such a name, and the catalog query
+        would fail on it.
+        """
+        if variables is None:
+            return None
+        if info.data.get("add_missing_variables"):
+            msg = (
+                "variables can't be given with add_missing_variables true, "
+                "which calculates every variable"
+            )
+            raise ValueError(msg)
+        if any("\x00" in name for name in variables):
+            msg = "variables can't name a variable with a NUL character"
+            raise ValueError(msg)
+        repeated = sorted(
+            name for name, count in Counter(variables).items() if count > 1
+        )
+        if repeated:
+            msg = f"variables names {', '.join(repeated)} more than once"
+            raise ValueError(msg)
+        return variables
 
     @field_validator("spm", mode="before")
     @classmethod
