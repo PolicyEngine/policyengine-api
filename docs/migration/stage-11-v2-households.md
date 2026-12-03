@@ -303,10 +303,17 @@ are kept.
 `/v2/households`, under a policy stored through `/v2/policies` or under
 current law, on the simulation service's v2 household functions. It needs no
 account. The body names `country_id`, `household_id`, an optional
-`policy_id`, optional `axes` (at most 8 groups of at most 32 axes, one point
-count per group, at most 10,000 points in all), `add_missing_variables` and
-optional `spm` settings. The year calculated is the household's
-`default_year`. Before anything is sent, the Public API checks, in order:
+`policy_id`, an optional `dynamic_id`, optional `axes` (at most 8 groups of at most 32 axes, one point
+count per group, at most 10,000 points in all), `add_missing_variables`,
+optional `variables` and optional `spm` settings. `variables` lists the
+variables to calculate instead of every variable `add_missing_variables`
+adds: the simulation service adds each, empty, wherever the household gives
+it no value for the year, keeps the household's own values, and calculates
+the values left empty. It holds at most 10,000 distinct names of 1 to 255
+characters and is refused with 422 when given with `add_missing_variables`
+true. The year calculated
+is the household's `default_year`. A name holding a NUL character is refused
+with 422 too. Before anything is sent, API v1 checks, in order:
 
 1. that the country's `countries` row has `household_enabled` (422 otherwise);
 2. that the household, and the policy when one is named, exist in that
@@ -316,9 +323,16 @@ optional `spm` settings. The year calculated is the household's
    with `code` `missing_parameters` and the parameters' names in
    `missing_parameters`). A policy no published catalog of the running
    PolicyEngine.py version can check passes.
+5. that the dynamic, when one is named, is stored in that country (404
+   otherwise) and sets no parameter the running catalog version lacks (422
+   with `code` `missing_parameters`);
+6. that every variable `variables` lists is a variable of the running
+   catalog version (422 with `code` `unknown_variables` and the names in
+   `unknown_variables`, sorted). When the running .py version has no
+   published catalog for the country, API v1 checks no names.
 
 It then sends the simulation service's `POST /household-calculations` the
-IDs and options, with the request's ID and observability ID headers. The
+IDs and options, `variables` only when given, with the request's ID and observability ID headers. The
 answer is 202 with the new job's `calculation_id` and `status`; each
 submission creates a new job. The simulation service's 422 reasons reach the
 caller as 422.
@@ -327,7 +341,7 @@ caller as 422.
 
 Instead of naming a stored household, the body may give one: `country_id`,
 `year` (1900 to 2200), `household`, an optional `policy`, and the same
-`axes`, `add_missing_variables` and `spm` options. A body naming both
+`axes`, `add_missing_variables`, `variables` and `spm` options. A body naming both
 `household_id` and `household` is refused with 422, and so is one naming
 `policy_id` or `dynamic_id` with `household`. `household` is the situation
 `/calculate` takes, without axes: people and groups by plural, each record
@@ -349,11 +363,14 @@ is sent, API v1 checks, in order:
    policy parameter or as a dynamic parameter, since `/calculate` accepts the
    model's assumptions in a policy (422 with `code` `missing_parameters`). As
    for a stored policy, a policy no published catalog of the running .py
-   version can check passes.
+   version can check passes;
+4. that every variable `variables` lists is a variable of the running
+   catalog version, as for a stored household (422 with `code`
+   `unknown_variables`).
 
 It then sends the simulation service the country, the household as given,
 the year, the policy when one was given, `add_missing_variables`, and the
-axes and SPM settings when given. Nothing is written to `households`,
+list of variables, axes and SPM settings when given. Nothing is written to `households`,
 `policies` or the user-household associations. The 202 answer and `GET`
 name no household, policy or dynamic: `household_id`, `policy_id` and
 `dynamic_id` are null, and `year` is the year given. A variable the country
@@ -367,7 +384,8 @@ rate limits, before its route runs), its own 503, which names its code (it
 isn't configured, its manifest or database can't be read, or Modal refused
 the call, after which it fails the job it had created), a refusal the Public
 API can't read, a connection never made, missing configuration and a gateway
-token it can't fetch. A failed catalog query in the policy check is 503 too.
+token it can't fetch. A failed catalog query in the policy check or the variable check is 503
+too.
 
 Answers that may come after it created the job are 502: a 202 whose body the
 Public API can't read, its 500 (`internal_error`), any status not named
