@@ -99,6 +99,7 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
         path_segments=(
             "report",
             "reports",
+            "household-run-calculations",
             "user-reports",
             "shared-reports",
             "published-reports",

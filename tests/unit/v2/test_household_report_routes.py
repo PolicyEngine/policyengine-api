@@ -99,6 +99,7 @@ def household_report_read(**changes: Any) -> HouseholdReportRead:
             ),
         ),
         "failure": None,
+        "calculated_variables": None,
         **household_summary_fields(),
         **changes,
     }

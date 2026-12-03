@@ -540,6 +540,10 @@ class ReportRunsQuery(CountryQuery):
     """Query contract for a report's runs in a country: listing or starting one."""
 
 
+class HouseholdRunCalculationQuery(CountryQuery):
+    """Query contract for an extra calculation of one of a country's household runs."""
+
+
 class ReportCollectionQuery(CountryQuery):
     """Query contract for listing chosen reports of a country, or finding them.
 

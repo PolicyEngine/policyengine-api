@@ -21,6 +21,7 @@ from policyengine_api.fastapi_routes.resource_service_protocols import (
     V2DynamicResourceService,
     V2HouseholdCalculationResourceService,
     V2HouseholdResourceService,
+    V2HouseholdRunCalculationResourceService,
     V2PolicyResourceService,
     V2PublishedReportResourceService,
     V2StoredReportResourceService,
@@ -84,6 +85,7 @@ __all__ = [
     "V2DynamicResourceService",
     "V2HouseholdCalculationResourceService",
     "V2HouseholdResourceService",
+    "V2HouseholdRunCalculationResourceService",
     "V2MetadataResourceReader",
     "V2PolicyResourceService",
     "V2PublishedReportResourceService",
@@ -225,6 +227,24 @@ def _default_v2_household_calculation_service_factory() -> (
     V2HouseholdCalculationResourceService
 ):
     return _default_v2_household_calculation_service()
+
+
+def _default_v2_household_run_calculation_service_factory() -> (
+    V2HouseholdRunCalculationResourceService
+):
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.household_run_calculations.database_session import (  # noqa: E501  # a module path can't be split across lines
+        HouseholdRunCalculationDatabaseSession,
+    )
+    from policyengine_api.services.v2.household_run_calculations.services import (
+        V2HouseholdRunCalculationService,
+    )
+
+    return V2HouseholdRunCalculationService(
+        HouseholdRunCalculationDatabaseSession(get_v2_session_factory())
+    )
 
 
 def _default_v2_household_calculation_service() -> V2HouseholdCalculationService:
@@ -642,6 +662,9 @@ class NativeRouteDependencies:
     v2_household_calculation_service_factory: (
         Callable[[], V2HouseholdCalculationResourceService] | None
     ) = None
+    v2_household_run_calculation_service_factory: (
+        Callable[[], V2HouseholdRunCalculationResourceService] | None
+    ) = None
     v2_stored_report_service_factory: (
         Callable[[], V2StoredReportResourceService] | None
     ) = None
@@ -696,6 +719,9 @@ class NativeRouteDependencies:
             v2_household_service_factory=_default_v2_household_service_factory,
             v2_household_calculation_service_factory=(
                 _default_v2_household_calculation_service_factory
+            ),
+            v2_household_run_calculation_service_factory=(
+                _default_v2_household_run_calculation_service_factory
             ),
             v2_stored_report_service_factory=_default_v2_stored_report_service_factory,
             v2_stored_simulation_service_factory=(

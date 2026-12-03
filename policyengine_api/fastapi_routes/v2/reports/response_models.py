@@ -272,16 +272,34 @@ class HouseholdReportFailureItem(StrictReportAPIModel):
     reform: HouseholdReportSideFailureItem | None
 
 
+class CalculatedVariablesItem(StrictReportAPIModel):
+    """The variables each side's simulation run calculates, sorted.
+
+    A side is null when its run calculates every variable: one created before
+    a household report could list variables, or by a request that listed
+    none. ``reform`` is also null for a report of the baseline alone. A view
+    that reads a variable a side doesn't list asks for it as an extra
+    calculation of the run
+    (``POST /v2/reports/{report_id}/runs/{run_id}/household-calculations``).
+    """
+
+    baseline: list[str] | None
+    reform: list[str] | None
+
+
 class HouseholdReportItem(HouseholdReportSummaryItem):
     """A household report with its run's outcome.
 
     ``result`` holds the calculated households once the run read has
     succeeded, and ``failure`` each side's error once it has failed; each is
-    null otherwise.
+    null otherwise. ``calculated_variables`` names the variables each side's
+    run calculates, whatever its status, and is null for a report with no
+    run.
     """
 
     result: HouseholdReportResultItem | None
     failure: HouseholdReportFailureItem | None
+    calculated_variables: CalculatedVariablesItem | None
 
     @classmethod
     def from_read(cls, read: HouseholdReportRead) -> HouseholdReportItem:

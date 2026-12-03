@@ -1,7 +1,7 @@
 {
   "metadata": {
     "db_entity_count": 6,
-    "request_count": 119,
+    "request_count": 120,
     "route_group_count": 9,
     "sim_flow_count": 3,
     "workflow_count": 20
@@ -98,6 +98,7 @@
       "path_segments": [
         "report",
         "reports",
+        "household-run-calculations",
         "user-reports",
         "shared-reports",
         "published-reports"
@@ -1720,6 +1721,25 @@
             "result.kind",
             "result.items",
             "result.current_versions"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [],
+          "method": "GET",
+          "path": "/v2/household-run-calculations/{calculation_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.status",
+            "result.item.variables",
+            "result.item.axes",
+            "result.item.result",
+            "result.item.error_message",
+            "result.item.created_at",
+            "result.item.completed_at"
           ]
         },
         {

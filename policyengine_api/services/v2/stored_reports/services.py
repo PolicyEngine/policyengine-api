@@ -28,7 +28,8 @@ an economy report: that year's report run of the window run read, with its
 full economy result once it has succeeded. A household report's result is
 instead each of its simulation runs' calculated household
 (``simulation_runs.household_result``), read once its report run has
-succeeded, and each side's failure once it has failed. Lists name at most 25
+succeeded, and each side's failure once it has failed, with the variables
+each side's run calculates (``household_results.services``). Lists name at most 25
 reports and read them as a read without a run does, with any window's
 years, without results: two queries, and with a user three or four more for
 their labels and their newest recorded runs. A search finds the country's
@@ -82,9 +83,6 @@ from policyengine_api.services.v2.stored_reports.database_connectors import (
     reads_budget_window_results as window_result_reads,
 )
 from policyengine_api.services.v2.stored_reports.database_connectors import (
-    reads_household_results as household_result_reads,
-)
-from policyengine_api.services.v2.stored_reports.database_connectors import (
     reads_results as result_reads,
 )
 from policyengine_api.services.v2.stored_reports.database_connectors.reads import (
@@ -101,11 +99,8 @@ from policyengine_api.services.v2.stored_reports.database_connectors.reads_runs 
 from policyengine_api.services.v2.stored_reports.economy_results import (
     transformations as result_transformations,
 )
-from policyengine_api.services.v2.stored_reports.household_results import (
-    transformations as household_result_transformations,
-)
-from policyengine_api.services.v2.stored_reports.household_results.validators import (
-    require_household_report_result,
+from policyengine_api.services.v2.stored_reports.household_results.services import (
+    household_report_outcome,
 )
 from policyengine_api.services.v2.stored_reports.requester_views.services import (
     requesters_view,
@@ -504,29 +499,14 @@ class V2StoredReportService:
     ) -> HouseholdReportRead:
         """Return a household report with the outcome of the run read.
 
-        Its calculated households are read once that run has succeeded, and
-        each side's failure once it has failed.
+        The variables each side's run calculates are read whatever its
+        status, its calculated households once it has succeeded, and each
+        side's failure once it has failed (``household_report_outcome``).
         """
-        run = stored.run
-        result = failure = None
-        if run is not None and run.status in {
-            ReportRunStatus.SUCCEEDED,
-            ReportRunStatus.FAILED,
-        }:
-            rows = household_result_reads.read_household_result_rows(
-                session, report_run=run
-            )
-            if run.status is ReportRunStatus.SUCCEEDED:
-                result = require_household_report_result(run, rows)
-            else:
-                failure = household_result_transformations.household_report_failure(
-                    run, rows
-                )
         return household_report_read(
             stored,
             current_versions=self._current_versions(stored.report.country),
-            result=result,
-            failure=failure,
+            outcome=household_report_outcome(session, stored.run),
         )
 
     def list_reports(

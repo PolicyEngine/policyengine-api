@@ -28,6 +28,9 @@ if TYPE_CHECKING:
         HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
     )
+    from policyengine_api.services.v2.household_run_calculations.types import (
+        HouseholdRunCalculationRead,
+    )
     from policyengine_api.services.v2.households.types import (
         HouseholdPage,
         HouseholdRead,
@@ -227,6 +230,24 @@ class V2HouseholdCalculationResourceService(Protocol):
         """Return the calculation household_jobs records.
 
         Raise ``HouseholdCalculationNotFoundError`` when there is no such job.
+        """
+        ...
+
+
+class V2HouseholdRunCalculationResourceService(Protocol):
+    """Route-independent operations on extra calculations of household report runs."""
+
+    def get_calculation(
+        self, *, country_id: str, calculation_id: UUID
+    ) -> HouseholdRunCalculationRead:
+        """Return the country's extra calculation of a household report's run.
+
+        Raise ``HouseholdRunCalculationNotFoundError`` when no calculation of
+        that ID is of one of the country's runs,
+        ``HouseholdRunCalculationResultUnreadableError`` when a succeeded
+        one's result cannot be read, and
+        ``HouseholdRunCalculationStorageError`` when the database cannot be
+        read.
         """
         ...
 
