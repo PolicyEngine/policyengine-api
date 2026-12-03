@@ -54,7 +54,6 @@ from policyengine_api.services.v2.user_types.validators import (
     UserTypeBelowMinimumError,
 )
 from tests.unit.v2.published_report_support import (
-    PROVISIONS,
     publication_body,
     without_run,
 )
@@ -145,7 +144,6 @@ def _published_report() -> PublishedReportRead:
         show_past_versions=False,
         saved_report=PublishedSavedReportRead(
             source_note="From the chat",
-            provisions=PROVISIONS,
             validation=None,
             budget_window_years=None,
             baseline_reform=SharedBaselineReformRead(name="Plan A"),
@@ -483,7 +481,6 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
                 "show_past_versions": False,
                 "saved_report": {
                     "source_note": "From the chat",
-                    "provisions": [{**PROVISIONS[0], "intervals": None}],
                     "validation": None,
                     "budget_window_years": None,
                     "baseline_reform": {"name": "Plan A"},

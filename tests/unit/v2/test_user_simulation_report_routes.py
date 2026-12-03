@@ -116,7 +116,6 @@ def _report_read() -> UserReportRead:
         user_policy_id=USER_POLICY_ID,
         baseline_user_policy_id=BASELINE_USER_POLICY_ID,
         source_note="from chat",
-        provisions=PROVISIONS,
         validation=VALIDATION,
         budget_window_years=10,
         last_run_at=LAST_RUN_AT,
@@ -234,10 +233,13 @@ def test_report_routes_round_trip_v3_fields() -> None:
     assert item["report_id"] is None
     assert item["user_policy_id"] == str(USER_POLICY_ID)
     assert item["baseline_user_policy_id"] == str(BASELINE_USER_POLICY_ID)
-    assert item["provisions"] == PROVISIONS
     assert item["validation"] == VALIDATION
     assert item["budget_window_years"] == 10
     assert item["last_run_at"] == "2026-02-01T12:00:00Z"
+    # A saved report keeps no copy of its reform's changes, so it returns
+    # none. Builds from before D1 · 5 still send one; the request takes it
+    # as before, and the service discards it.
+    assert "provisions" not in item
     fields = reports.calls[0][1]["association_input"]
     assert fields.provisions[0].intervals[0].value == 3000
     assert fields.baseline_user_policy_id == BASELINE_USER_POLICY_ID
@@ -335,23 +337,10 @@ def test_report_patch_accepts_only_contract_fields() -> None:
     }
 
 
-def test_report_snapshots_echo_stored_keys_with_contract_nulls() -> None:
-    sparse_provision = {
-        "path": "gov.irs.credits.ctc.amount",
-        "breadcrumb": "Child Tax Credit amount",
-        "baseline_value": 2000,
-        "value": 3000,
-        "intervals": [
-            {"start_date": "2026-01-01", "end_date": "2026-12-31", "value": 3000}
-        ],
-    }
+def test_report_validation_echoes_stored_keys_with_contract_nulls() -> None:
     sparse_validation = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
     reports = RecordingService(
-        lambda _name, _kwargs: replace(
-            _report_read(),
-            provisions=[sparse_provision],
-            validation=sparse_validation,
-        )
+        lambda _name, _kwargs: replace(_report_read(), validation=sparse_validation)
     )
     client, _flask_calls = user_route_client(
         v2_user_report_service_factory=lambda: reports
@@ -361,35 +350,12 @@ def test_report_snapshots_echo_stored_keys_with_contract_nulls() -> None:
         "result"
     ]["item"]
 
-    # Nullable contract keys are present; the optional interval parameter
-    # stays absent rather than null.
-    assert item["provisions"] == [{**sparse_provision, "unit": None}]
-    assert "parameter" not in item["provisions"][0]["intervals"][0]
+    # Nullable contract keys are present.
     assert item["validation"] == {
         **sparse_validation,
         "calibration": None,
         "scorecard": None,
     }
-
-
-def test_report_provisions_echo_growth_only_when_stored() -> None:
-    reports = RecordingService(
-        lambda _name, _kwargs: replace(
-            _report_read(), provisions=[*PROVISIONS, GROWING_PROVISION]
-        )
-    )
-    client, _flask_calls = user_route_client(
-        v2_user_report_service_factory=lambda: reports
-    )
-
-    item = client.get(f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us").json()[
-        "result"
-    ]["item"]
-
-    fixed_provision, growing_provision = item["provisions"]
-    assert growing_provision == {**GROWING_PROVISION, "intervals": None}
-    # The growth keys are optional, not nullable: a fixed value has none.
-    assert not any(key.startswith("growth") for key in fixed_provision)
 
 
 def test_openapi_types_report_and_policy_snapshots() -> None:
@@ -409,9 +375,12 @@ def test_openapi_types_report_and_policy_snapshots() -> None:
 
     report_item = next(name for name in schemas if name.startswith("UserReportItem"))
     policy_item = next(name for name in schemas if name.startswith("UserPolicyItem"))
-    assert {
-        name.split("-")[0] for name in property_refs(report_item, "provisions")
-    } == {"ReportProvisionItem"}
+    # A saved report returns no copy of its reform's changes. Requests still
+    # take one, from builds before D1 · 5, and say that it is ignored.
+    assert "provisions" not in schemas[report_item]["properties"]
+    assert not any(name.startswith("ReportProvisionItem") for name in schemas)
+    for request in ("UserReportCreateRequest", "UserReportPatchRequest"):
+        assert schemas[request]["properties"]["provisions"]["deprecated"] is True
     assert {
         name.split("-")[0] for name in property_refs(report_item, "validation")
     } == {"ReportValidationItem"}

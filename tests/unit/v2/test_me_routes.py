@@ -285,15 +285,6 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         user_policy_id=None,
         baseline_user_policy_id=None,
         source_note=long_text,
-        provisions=[
-            {
-                "path": long_text,
-                "breadcrumb": "b",
-                "baseline_value": 1,
-                "value": 2,
-                "retired_key": True,
-            }
-        ],
         validation={"matched_at": long_text, "map_model_version": "1"},
         budget_window_years=None,
         last_run_at=None,
@@ -325,8 +316,9 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         "ref": long_text,
         "confidence": None,
     }
-    assert body["reports"][0]["provisions"][0]["path"] == long_text
-    assert "retired_key" not in body["reports"][0]["provisions"][0]
+    assert body["reports"][0]["source_note"] == long_text
+    # A saved report returns no copy of its reform's changes.
+    assert "provisions" not in body["reports"][0]
 
 
 def test_unauthenticated_principals_reach_every_account_operation() -> None:
