@@ -30,21 +30,21 @@ Roles and what decides their privileges:
   deploy check, not the connector analysis, covers it.
 - ``policyengine_v2_simulation_service``: the simulation API on Cloud Run. It
   creates simulations, reports, their runs, budget-window runs, household
-  jobs, simulation runs' cliff calculations, and household runs' variable
-  lists and extra calculations, and reads the policy, dynamic, household and
-  catalog rows a run needs. It starts the Modal calls of runs, household
-  jobs, cliff calculations and household runs' extra calculations, so it may
-  update their
-  status, Modal call ID, error and completion columns: it records a call's ID
-  once Modal accepts the call, and fails the run when Modal refuses it. It
+  jobs and simulation runs' cliff calculations, and reads the policy,
+  dynamic, household and catalog rows a run needs; it may also create
+  household runs' variable lists and extra calculations. It starts the Modal
+  calls of runs, household jobs and cliff calculations, and may start those
+  of household runs' extra calculations, so it may update their status,
+  Modal call ID, error and completion columns: it records a call's ID once
+  Modal accepts the call, and fails the run when Modal refuses it. It
   starts a budget-window run's first years at submit, so it may update the
   window run's status, error and completion columns, to fail it at once when
   Modal refuses those years' calls.
 - ``policyengine_v2_modal_worker``: the simulation API's Modal workers. They
-  write the status of the runs, household jobs, cliff calculations and
-  household runs' extra calculations they were given, and their results, and
-  read the rows a run needs. They also
-  write a budget-window run's status, error and times: each year's
+  write the status of the runs, household jobs and cliff calculations they
+  were given, and their results, and read the rows a run needs; they may
+  also write a household run's extra calculation's status and result. They
+  also write a budget-window run's status, error and times: each year's
   coordinator starts the window's next unstarted year when its own year
   finishes, the last year to finish marks the window succeeded, and a failed
   year fails it. They may also delete household jobs: a simulation API deploy

@@ -390,9 +390,10 @@ class HouseholdRunCalculation(TimestampedModel, table=True):
     insert a pending calculation and record its Modal call, or fail it when
     Modal refuses the call; the Modal worker may claim it under its call,
     then write the calculated household (``result``) with ``succeeded``, or
-    ``failed`` with its ``code: message`` error. A run has at most one
-    calculation of each request that hasn't failed, which identical requests
-    join; a failed one never counts, and the next request starts another. The
+    ``failed`` with its ``code: message`` error. The partial unique index
+    allows a run at most one calculation of each request that hasn't failed,
+    so a writer can have identical requests join it; a failed one doesn't
+    count, so a later request can start another. The
     row is only for a household simulation's run (``_household_only_keys``)
     and is deleted with it. This model writes an absent ``axes`` or
     ``result`` as SQL NULL, not JSON ``null``.

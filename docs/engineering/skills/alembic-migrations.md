@@ -2087,16 +2087,24 @@ Deploying it:
   until its `Simulation` and `SimulationRun` gain `uq_simulations_id_type` and
   `uq_simulation_runs_id_simulation`, which D2 · 3b adds together with its
   models of the two household tables.
-- **Locks while it runs.** Each new unique constraint builds its index under
-  an `ACCESS EXCLUSIVE` lock, and the revision runs in one transaction, so
-  `simulation_runs`, then `simulations`, then `user_report_associations`
-  refuse every read and write until the migration commits, about as long as
-  the three index builds take together. API v1's and the simulation service's
-  statements, which time out after 5 seconds, fail meanwhile. A simulation
-  service transaction that has inserted a simulation and then inserts its run
-  can also deadlock with the migration, which PostgreSQL ends by aborting one
-  of the two. `7dcd2cd14330` locked only `report_runs` this way; deploy this
-  revision when few reports are running.
+- **Locks while it runs.** The revision runs in one transaction, and each new
+  unique constraint takes an `ACCESS EXCLUSIVE` lock on its table to build its
+  index: `simulation_runs`, then `simulations`, then
+  `user_report_associations`. Each lock is held until the migration commits,
+  so every read and write of a locked table waits in a queue for that long:
+  the three index builds, plus however long the migration waits for each
+  next table's lock, which nothing bounds (it sets no `lock_timeout`).
+  Statements with a statement timeout fail once they reach it (API v1's is
+  set in `policyengine_api/data/v2/database.py`); statements without one,
+  such as some of the simulation service's and the Modal workers' updates of
+  `simulation_runs`, wait until the commit. A transaction that has already
+  used `simulations` and then needs `simulation_runs` can deadlock with the
+  migration: for example the simulation service inserting a simulation and
+  then its run, or an API v1 request that reads a simulation and then its
+  runs in one transaction. PostgreSQL then aborts one of the two
+  transactions; when it aborts the migration, the upgrade rolls back whole
+  and the deploy's migration step fails, and it can be run again. Deploy it
+  when few reports are running.
 
 `tests/unit/v2/test_alembic_v2_household_run_revisions.py` checks the
 revision file. `tests/integration/test_alembic_v2_household_run_tables.py`,
