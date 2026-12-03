@@ -30,6 +30,7 @@ from policyengine_api.services.v2.published_reports.database_session import (
 from policyengine_api.services.v2.published_reports.services import (
     V2PublishedReportService,
 )
+from tests.unit.v2.saved_report_reform_copies import store_reform_copy
 from tests.unit.v2.stored_report_support import report_read, report_run_read
 
 if TYPE_CHECKING:
@@ -145,13 +146,14 @@ def store_saved_report(  # noqa: PLR0913  # the session, then each column a test
         name=name,
         description="My own notes",
         source_note="From the chat",
-        provisions=PROVISIONS,
         user_policy_id=uuid4(),
         baseline_user_policy_id=baseline_user_policy_id,
         last_run_at=FINISHED_AT,
     )
     session.add(saved)
     session.flush()
+    # A copy of the reform's changes, as saves before D1 · 5a stored.
+    store_reform_copy(session, saved.id, PROVISIONS)
     return SavedReportRows(
         principal=owner,
         user_id=user_id,

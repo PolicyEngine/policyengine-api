@@ -14,7 +14,7 @@ them once that revision can no longer be deployed.
 """
 
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -318,9 +318,19 @@ class UserReportAssociation(TimestampedModel, table=True):
     The unique ``(id, user_id, country_id)`` is what a household report link's
     two keys refer to (``UserReportHouseholdReport``), so both saved reports a
     link joins have one owner and one country.
+
+    A saved report keeps no copy of its reform's changes: its pages read the
+    report's policy and dynamic records. The table's ``provisions`` column,
+    where saved reports used to keep that copy, stays a SQLModel field, as rule
+    ``api.data.orm-only`` requires of every column, and ``exclude_properties``
+    leaves it out of the mapper, so API v1 neither loads nor writes it: a value
+    given to the constructor is never stored, and the class attribute is the
+    table's column, not a value to read. A release keeps working while a later
+    revision (D1 · 10) drops it.
     """
 
     __tablename__ = "user_report_associations"
+    __mapper_args__: ClassVar[dict[str, Any]] = {"exclude_properties": ("provisions",)}
     __table_args__ = (
         sa.UniqueConstraint(
             "id",
@@ -418,6 +428,9 @@ class UserReportAssociation(TimestampedModel, table=True):
         index=True,
     )
     source_note: str | None = Field(default=None, sa_type=sa.Text)
+    # In the table but left out of the mapper (``exclude_properties``) until a
+    # revision drops it: rows saved before keep their copy of the reform's
+    # changes, which nothing reads.
     provisions: list[Any] | None = Field(default=None, sa_type=_jsonb_type())
     validation: dict[str, Any] | None = Field(default=None, sa_type=_jsonb_type())
     # Years in the budget window run with the report, from the report's year.

@@ -331,9 +331,8 @@ def test_report_policy_links_require_the_same_owner_and_survive_deletion(
     assert compared.baseline_user_policy_id == alice_policy.id
 
     assert report.user_policy_id == alice_policy.id
-    assert report.provisions == [
-        {"path": "gov.x", "breadcrumb": "X", "baseline_value": 1, "value": 2}
-    ]
+    # The request's copy of the reform's changes is taken and never returned.
+    assert not hasattr(report, "provisions")
     policies.delete_user_policy(
         principal=ALICE, country_id="us", association_id=alice_policy.id
     )
@@ -383,11 +382,12 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner(store) -> Non
         "CTC report",
         "from chat",
     )
-    assert shared.provisions == report.provisions
     assert shared.budget_window_years == 10
     assert shared.baseline_reform == SharedBaselineReformRead(name="Current plan")
     for private_field in ("user_id", "user_policy_id", "baseline_user_policy_id"):
         assert not hasattr(shared, private_field)
+    # Nor does a shared read return a copy of the reform's changes.
+    assert not hasattr(shared, "provisions")
     with pytest.raises(UserReportNotFoundError):
         reports.get_shared_user_report(country_id="uk", association_id=report.id)
 

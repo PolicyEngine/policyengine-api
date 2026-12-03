@@ -348,7 +348,6 @@ class PublishedSavedReportRead:
     """
 
     source_note: str | None
-    provisions: list[StoredJSONObject] | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None

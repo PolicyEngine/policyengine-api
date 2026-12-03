@@ -202,7 +202,6 @@ def published_saved_report_read(
     """Return the shared view's presentation fields a published report shows."""
     return PublishedSavedReportRead(
         source_note=shared.source_note,
-        provisions=shared.provisions,
         validation=shared.validation,
         budget_window_years=shared.budget_window_years,
         baseline_reform=shared.baseline_reform,

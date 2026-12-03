@@ -173,7 +173,6 @@ def _saved_items() -> AccountExport:
                 user_policy_id=SAVED_POLICY_ID,
                 baseline_user_policy_id=None,
                 source_note=None,
-                provisions=None,
                 validation=None,
                 budget_window_years=None,
                 last_run_at=None,

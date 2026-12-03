@@ -51,7 +51,7 @@ class ReportProvisionInterval(StrictUserReportModel):
     """One dated value in a provision's schedule, from ``start_date`` to ``end_date``.
 
     Dates are ``YYYY-MM-DD`` strings and ``value`` is any finite JSON value.
-    ``parameter`` is optional, and is left out of the stored report when unset.
+    ``parameter`` is optional.
     """
 
     # The contract makes this key optional rather than nullable.
@@ -63,6 +63,10 @@ class ReportProvisionInterval(StrictUserReportModel):
 
 class ReportProvision(StrictUserReportModel):
     """One provision of the report's reform: a parameter's baseline and reform values.
+
+    App v3 builds from before D1 · 5 still send these as a copy of the reform's
+    changes. A saved report keeps no such copy, so a request's provisions are
+    checked and discarded, until D1 · 10 stops taking them.
 
     ``path`` is the parameter path and ``breadcrumb`` its readable label, and
     ``intervals`` optionally gives a dated schedule. ``growth`` says how a value
@@ -146,21 +150,18 @@ class ReportValidation(StrictUserReportModel):
 StoredJSONObject = dict[str, JsonValue]
 
 
-def stored_provisions(
-    provisions: list[ReportProvision] | None,
-) -> list[StoredJSONObject] | None:
-    """Serialize provisions exactly as supplied, enforcing the 64 KiB cap."""
+def require_provisions_within_cap(provisions: list[ReportProvision] | None) -> None:
+    """Refuse provisions over 64 KiB serialized, as saves always have."""
     if provisions is None:
-        return None
-    stored = [
+        return
+    supplied = [
         provision.model_dump(mode="json", exclude_unset=True)
         for provision in provisions
     ]
-    encoded = json.dumps(stored, separators=(",", ":"), ensure_ascii=False)
+    encoded = json.dumps(supplied, separators=(",", ":"), ensure_ascii=False)
     if len(encoded.encode("utf-8")) > MAXIMUM_PROVISIONS_BYTES:
         msg = "provisions must not exceed 64 KiB when serialized"
         raise ValueError(msg)
-    return stored
 
 
 def stored_validation(
@@ -176,14 +177,24 @@ class _ReportPresentationFields(StrictUserReportModel):
     name: AssociationName | None = None
     description: AssociationDescription | None = None
     source_note: ReportSourceNote | None = None
-    provisions: list[ReportProvision] | None = None
+    # App v3 builds from before D1 · 5 still send a copy of the reform's
+    # changes. It is checked as before and discarded; D1 · 10 removes it.
+    provisions: list[ReportProvision] | None = Field(
+        default=None,
+        description=(
+            "Checked, then discarded: a saved report keeps no copy of its "
+            "reform's changes. Older app builds still send it, so a request "
+            "may include it."
+        ),
+        json_schema_extra={"deprecated": True},
+    )
     validation: ReportValidation | None = None
     budget_window_years: BudgetWindowYears | None = None
     last_run_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def bound_provisions(self) -> _ReportPresentationFields:
-        stored_provisions(self.provisions)
+        require_provisions_within_cap(self.provisions)
         return self
 
 
@@ -232,7 +243,6 @@ class UserReportCreationInput(StrictUserReportModel):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     source_note: str | None = None
-    provisions: list[StoredJSONObject] | None = None
     validation: StoredJSONObject | None = None
     budget_window_years: int | None = None
     last_run_at: AwareDatetime | None = None
@@ -248,6 +258,9 @@ class UserReportUpdateInput(_ReportPresentationFields):
     v1 report output; neither can be cleared, and a saved report never comes
     to name both. The saved-reform links are cleared with null, and so is
     ``current_run_id``, the run of the detailed-save report the page shows.
+    ``provisions`` counts as a supplied field, so an update from an app build
+    that sends only that succeeds, but it changes no stored field except
+    ``updated_at``, as every update sets.
     """
 
     report_id: ResourceId | None = None
@@ -290,7 +303,9 @@ class UserReportRead:
 
     Unlike SharedUserReportRead, it includes the owner, the description and the
     owner's saved-reform links. ``current_run_id`` is the run of the
-    detailed-save report the saved report's page shows, or None.
+    detailed-save report the saved report's page shows, or None. It has no
+    copy of the reform's changes: pages read the report's policy and dynamic
+    records.
     """
 
     id: UUID
@@ -303,7 +318,6 @@ class UserReportRead:
     user_policy_id: UUID | None
     baseline_user_policy_id: UUID | None
     source_note: str | None
-    provisions: list[StoredJSONObject] | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     last_run_at: datetime | None
@@ -334,7 +348,6 @@ class SharedUserReportRead:
     legacy_report_id: int | None
     name: str | None
     source_note: str | None
-    provisions: list[StoredJSONObject] | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None
