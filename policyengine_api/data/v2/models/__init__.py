@@ -23,6 +23,7 @@ from policyengine_api.data.v2.models.associations import (  # noqa: E402
     UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
+    UserReportHouseholdReport,
     UserReportRunAssociation,
     UserSimulationAssociation,
 )
@@ -104,6 +105,8 @@ from policyengine_api.data.v2.models.run_results import (  # noqa: E402  # table
     WithheldAreaCode,
 )
 from policyengine_api.data.v2.models.simulations import (  # noqa: E402
+    HouseholdRunCalculation,
+    HouseholdRunVariables,
     Simulation,
     SimulationRun,
     SimulationStatus,
@@ -157,6 +160,8 @@ __all__ = [
     "Household",
     "HouseholdJob",
     "HouseholdJobStatus",
+    "HouseholdRunCalculation",
+    "HouseholdRunVariables",
     "Inequality",
     "IntraDecileImpact",
     "LaborSupplyDecileResponse",
@@ -204,6 +209,7 @@ __all__ = [
     "UserInvitation",
     "UserPolicy",
     "UserReportAssociation",
+    "UserReportHouseholdReport",
     "UserReportRunAssociation",
     "UserSimulationAssociation",
     "UserType",

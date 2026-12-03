@@ -314,6 +314,10 @@ class UserReportAssociation(TimestampedModel, table=True):
     report, not its kind: a budget window's years are report runs of the
     window, so only API v2's write check refuses one as its current run. Both
     are null for a saved report with no current run yet.
+
+    The unique ``(id, user_id, country_id)`` is what a household report link's
+    two keys refer to (``UserReportHouseholdReport``), so both saved reports a
+    link joins have one owner and one country.
     """
 
     __tablename__ = "user_report_associations"
@@ -359,6 +363,12 @@ class UserReportAssociation(TimestampedModel, table=True):
             "(current_report_run_id IS NULL AND current_budget_window_run_id IS NULL)"
             " OR report_id IS NOT NULL",
             name="ck_user_report_associations_current_run_report",
+        ),
+        sa.UniqueConstraint(
+            "id",
+            "user_id",
+            "country_id",
+            name="uq_user_report_associations_id_user_country",
         ),
         sa.Index(
             "ix_user_reports_country_user_created_id",
@@ -424,6 +434,68 @@ class UserReportAssociation(TimestampedModel, table=True):
     label: str | None = Field(default=None, max_length=255)
 
     user: User = Relationship(back_populates="report_associations")
+
+
+# The saved report a link names, by its ID, owner and country.
+_SAVED_REPORT_KEY_COLUMNS = (
+    "user_report_associations.id",
+    "user_report_associations.user_id",
+    "user_report_associations.country_id",
+)
+
+
+class UserReportHouseholdReport(TimestampedModel, table=True):
+    """A household report's saved row, linked to an economy report's saved row.
+
+    ``user_report_id`` is the saved row of an economy report or a budget
+    window, and ``household_user_report_id`` the saved row of a household
+    report shown with it, such as on its Household tab. A link joins saved
+    rows, never bare reports or households. Each is a foreign key together
+    with the link's ``user_id`` and ``country_id``, so both rows have that
+    owner and country. Both keys cascade deletes and updates: deleting either
+    row, or the owner, deletes the link, and moving the rows to another owner,
+    as signing in to an account that already has a user does, gives the link
+    that owner. API v2 checks the rows' kinds, policies, dynamics and
+    years when it links them, which the database can't, since kinds live on
+    ``reports``. A link joins two different rows, at most once; a household
+    row may be linked under several economy rows.
+    """
+
+    __tablename__ = "user_report_household_reports"
+    __table_args__ = (
+        # Named here: the naming convention's names are longer than
+        # PostgreSQL's 63-character limit.
+        sa.ForeignKeyConstraint(
+            ["user_report_id", "user_id", "country_id"],
+            list(_SAVED_REPORT_KEY_COLUMNS),
+            name="fk_user_report_household_reports_user_report",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["household_user_report_id", "user_id", "country_id"],
+            list(_SAVED_REPORT_KEY_COLUMNS),
+            name="fk_user_report_household_reports_household_user_report",
+            ondelete="CASCADE",
+            onupdate="CASCADE",
+        ),
+        sa.UniqueConstraint(
+            "user_report_id",
+            "household_user_report_id",
+            name="uq_user_report_household_reports_link",
+        ),
+        sa.CheckConstraint(
+            "user_report_id <> household_user_report_id",
+            name="ck_user_report_household_reports_two_rows",
+        ),
+    )
+
+    user_report_id: UUID
+    # Indexed for deleting a household report's saved row, which deletes its
+    # links, and for finding the rows linked under another.
+    household_user_report_id: UUID = Field(index=True)
+    user_id: UUID
+    country_id: str = Field(max_length=2)
 
 
 # A user asks for a report run by creating the report or by running it again;

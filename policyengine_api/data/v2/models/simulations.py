@@ -6,13 +6,14 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlmodel import Field, Relationship
+from sqlmodel import Field, Relationship, SQLModel
 
 from policyengine_api.data.v2.models.base import (
     UNFAILED_UNFORCED_RUNS,
     TimestampedModel,
     enum_type,
     sha256_digest_check,
+    utc_now,
 )
 from policyengine_api.data.v2.models.households import Household
 from policyengine_api.data.v2.models.metadata import (
@@ -63,6 +64,9 @@ class Simulation(TimestampedModel, table=True):
     selection, or its household), in the format ``key_version`` names;
     identical requests share the row. Simulations created before the keys
     have none and are never found by key.
+
+    The unique ``(id, simulation_type)`` is what a household-only table's key
+    refers to, so that table accepts only household simulations' runs.
     """
 
     __tablename__ = "simulations"
@@ -89,6 +93,7 @@ class Simulation(TimestampedModel, table=True):
             "(key_version IS NULL) = (definition_key IS NULL)",
             name="ck_simulations_keys_complete",
         ),
+        sa.UniqueConstraint("id", "simulation_type", name="uq_simulations_id_type"),
     )
 
     simulation_type: SimulationType = Field(
@@ -180,6 +185,11 @@ class SimulationRun(TimestampedModel, table=True):
     version and pair of package versions, which identical requests join; a
     failed run never counts. ``forced`` marks a run a forced re-run created:
     an extra run, outside that rule, that nothing joins.
+
+    The unique ``(id, simulation_id)`` is what a household-only table's key
+    refers to, together with its simulation's ``(id, simulation_type)``: a
+    household run's recorded variables (``HouseholdRunVariables``) and its
+    extra calculations (``HouseholdRunCalculation``).
     """
 
     __tablename__ = "simulation_runs"
@@ -211,6 +221,9 @@ class SimulationRun(TimestampedModel, table=True):
             "id",
         ),
         sa.Index("ix_simulation_runs_status_started_at", "status", "started_at"),
+        sa.UniqueConstraint(
+            "id", "simulation_id", name="uq_simulation_runs_id_simulation"
+        ),
         sa.Index(
             "uq_simulation_runs_unfailed_unforced_versions",
             "simulation_id",
@@ -277,4 +290,172 @@ class SimulationRun(TimestampedModel, table=True):
     cliff_impacts: list["CliffImpact"] = Relationship(
         back_populates="simulation_run",
         cascade_delete=True,
+    )
+
+
+# The calculations a new request may join: a failed one never counts.
+UNFAILED_HOUSEHOLD_CALCULATIONS = "status <> 'failed'"
+
+
+def _household_only_keys(
+    table_name: str,
+) -> tuple[sa.ForeignKeyConstraint | sa.CheckConstraint, ...]:
+    """Keys and a check that hold a household-only table's row to a household run.
+
+    The row names its run together with the run's simulation, and that
+    simulation together with its type, which must be ``household``. Deleting
+    the run or the simulation deletes the row. Named here: the naming
+    convention's names are longer than PostgreSQL's 63-character limit.
+    """
+    return (
+        sa.ForeignKeyConstraint(
+            ["simulation_run_id", "simulation_id"],
+            ["simulation_runs.id", "simulation_runs.simulation_id"],
+            name=f"fk_{table_name}_run",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["simulation_id", "simulation_type"],
+            ["simulations.id", "simulations.simulation_type"],
+            name=f"fk_{table_name}_simulation",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "simulation_type = 'household'", name=f"ck_{table_name}_household"
+        ),
+    )
+
+
+def _variable_list_check(table_name: str) -> sa.CheckConstraint:
+    """Require ``variables`` to be a JSON array of at least one name.
+
+    json_typeof and json_array_length are PostgreSQL's; SQLite, which only the
+    unit tests' copy of the schema uses, creates no such check. The CASE keeps
+    json_array_length from reading anything but an array.
+    """
+    return sa.CheckConstraint(
+        "CASE WHEN json_typeof(variables) = 'array' "
+        "THEN json_array_length(variables) > 0 ELSE false END",
+        name=f"ck_{table_name}_variables",
+    ).ddl_if(dialect="postgresql")
+
+
+class HouseholdRunVariables(SQLModel, table=True):
+    """The variables a household simulation run calculated, one row per run.
+
+    The simulation service records them when it creates the run, from the
+    names a household report's request lists, sorted and without repeats. A
+    household run with no row calculated every variable, as every run did
+    before requests could list them. The row is only for a household
+    simulation's run (``_household_only_keys``) and is deleted with it.
+    """
+
+    __tablename__ = "household_run_variables"
+    __table_args__ = (
+        *_household_only_keys("household_run_variables"),
+        _variable_list_check("household_run_variables"),
+    )
+
+    simulation_run_id: UUID = Field(primary_key=True)
+    simulation_id: UUID
+    simulation_type: SimulationType = Field(
+        default=SimulationType.HOUSEHOLD,
+        sa_type=enum_type(SimulationType, "v2_simulation_type"),
+    )
+    variables: list[str] = Field(sa_type=sa.JSON)
+    # Kept as the base models declare it, without the base's ``id``: the run's
+    # ID is this row's.
+    created_at: datetime = Field(
+        default_factory=utc_now,
+        sa_type=sa.DateTime(timezone=True),
+        sa_column_kwargs={"server_default": sa.func.now()},
+    )
+
+
+class HouseholdRunCalculation(TimestampedModel, table=True):
+    """One extra calculation of a household simulation run, and its result.
+
+    A household report's run calculates the variables its default view needs;
+    its other views ask for more, such as ``marginal_tax_rate`` or an earnings
+    variation, as extra calculations of each side's run. ``variables`` are
+    the sorted, distinct names to calculate, and ``axes`` the variation, or
+    null for the household as entered. ``calculation_key`` is the SHA-256 of
+    the two, in the format ``key_version`` names. The household, policy,
+    dynamic, year, catalog version and package versions are the run's, so a
+    calculation is made only for a run on the current versions.
+
+    The simulation service inserts a pending calculation and records its
+    Modal call, or fails it when Modal refuses the call; the Modal worker
+    claims it under its call, then writes the calculated household
+    (``result``) with ``succeeded``, or ``failed`` with its ``code: message``
+    error, as for a cliff calculation (``CliffImpact``). A run has at most one
+    calculation of each request that hasn't failed, which identical requests
+    join; a failed one never counts, and the next request starts another. The
+    row is only for a household simulation's run (``_household_only_keys``)
+    and is deleted with it. This model writes an absent ``axes`` or
+    ``result`` as SQL NULL, not JSON ``null``.
+    """
+
+    __tablename__ = "household_run_calculations"
+    __table_args__ = (
+        *_household_only_keys("household_run_calculations"),
+        _variable_list_check("household_run_calculations"),
+        sa.CheckConstraint(
+            "axes IS NULL OR json_typeof(axes) = 'array'",
+            name="ck_household_run_calculations_axes",
+        ).ddl_if(dialect="postgresql"),
+        sa.CheckConstraint(
+            "key_version > 0", name="ck_household_run_calculations_key_version"
+        ),
+        sha256_digest_check(
+            "calculation_key", "ck_household_run_calculations_calculation_key"
+        ),
+        sa.CheckConstraint(
+            "status NOT IN ('succeeded', 'failed') OR completed_at IS NOT NULL",
+            name="ck_household_run_calculations_finished_completion",
+        ),
+        sa.CheckConstraint(
+            "(status = 'succeeded') = (result IS NOT NULL)",
+            name="ck_household_run_calculations_result_when_succeeded",
+        ),
+        sa.Index(
+            "ix_household_run_calculations_status_started_at", "status", "started_at"
+        ),
+        sa.Index(
+            "uq_household_run_calculations_unfailed",
+            "simulation_run_id",
+            "key_version",
+            "calculation_key",
+            unique=True,
+            postgresql_where=sa.text(UNFAILED_HOUSEHOLD_CALCULATIONS),
+            sqlite_where=sa.text(UNFAILED_HOUSEHOLD_CALCULATIONS),
+        ),
+    )
+
+    simulation_run_id: UUID = Field(index=True)
+    simulation_id: UUID
+    simulation_type: SimulationType = Field(
+        default=SimulationType.HOUSEHOLD,
+        sa_type=enum_type(SimulationType, "v2_simulation_type"),
+    )
+    variables: list[str] = Field(sa_type=sa.JSON)
+    axes: list[Any] | None = Field(default=None, sa_type=sa.JSON(none_as_null=True))
+    key_version: int
+    calculation_key: str = Field(max_length=64)
+    status: SimulationStatus = Field(
+        default=SimulationStatus.PENDING,
+        sa_type=enum_type(SimulationStatus, "v2_simulation_status"),
+    )
+    modal_call_id: str | None = Field(default=None, max_length=255)
+    error_message: str | None = None
+    result: dict[str, Any] | None = Field(
+        default=None, sa_type=sa.JSON(none_as_null=True)
+    )
+    started_at: datetime | None = Field(
+        default=None,
+        sa_type=sa.DateTime(timezone=True),
+    )
+    completed_at: datetime | None = Field(
+        default=None,
+        sa_type=sa.DateTime(timezone=True),
     )

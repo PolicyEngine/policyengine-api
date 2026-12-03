@@ -289,6 +289,13 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # and the Modal worker claims it and writes its cliff gap and share. Neither
     # may change the run a calculation names.
     "cliff_impacts": _run_table("cliff_gap", "cliff_share"),
+    # The variables a household run calculated, which the simulation service
+    # records with the run and nobody changes; the Modal worker reads them.
+    "household_run_variables": _SIMULATION_DEFINITION,
+    # A household run's extra calculations, started and finished as cliff
+    # calculations are: the Modal worker claims one and writes its result.
+    # Neither may change the run or the request a calculation names.
+    "household_run_calculations": _run_table("result"),
     # Results of simulation runs and report runs.
     "labor_supply_decile_responses": _RESULT,
     "labor_supply_responses": _RESULT,
@@ -376,6 +383,9 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     "user_identities": _access(runtime=READ_WRITE),
     "user_policies": _access(runtime=READ_WRITE),
     "user_report_associations": _access(runtime=READ_WRITE),
+    # Household reports' saved rows linked to an economy report's saved row,
+    # which API v1 links, reads and unlinks.
+    "user_report_household_reports": _access(runtime=READ_WRITE),
     # Each user's request for a report run, which the Public API records when
     # the user creates or re-runs a report, reads, and deletes; nothing
     # changes one afterwards.
