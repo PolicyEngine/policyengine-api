@@ -314,22 +314,14 @@ and `refused(session, ...)`.
   per-user and cliff columns of `reports`, `report_runs` and
   `budget_window_runs` were until revision `4e30076d4b9f`, and
   `user_report_associations.provisions` is until D1 · 10's revision drops it,
-  has no attribute on the model: a constructor value is never stored, and
-  `Model.column` is the table's Core column, which the rule rules out even in
-  a `select`. A Session running `update(Model).values(column=...)` refuses it
-  with `InvalidRequestError` under its default synchronization, but writes the
-  column with `synchronize_session=False`, so what keeps the column unwritten
-  is that no code names it.
-  The model declares the column as a Core `sa.Column` in `__table_args__`, so
-  the v2 metadata keeps it and Alembic finds no difference. The rule's check
-  reports that declaration, so it takes a `no-orm-form` exception (see
-  [ORM-only exceptions](#orm-only-exceptions)), which the revision that drops
-  the column removes. A test that sets or selects one maps it on a column-only
-  class of a registry of its own, of the kind
-  `tests.integration.privilege_statements` holds, and reads its declaration
-  from SQLite's copy of the schema (`StoredTable.columns` in
-  `tests.unit.v2.v2_schema_reading`), from the database's `Inspector`, or, for
-  its PostgreSQL type, from the model's `__table_args__` (`declared_column`).
+  has no statement through the model: `update(Model).values(column=...)` and
+  `insert(Model).values(column=...)` raise `AttributeError` whatever their
+  synchronization, a constructor value is never stored, and `Model.column`
+  is the table's Core column, which the rule rules out even in a `select`. A
+  test that sets or selects one maps it on a column-only class of a registry
+  of its own, of the kind `tests.integration.privilege_statements` holds, and
+  reads its declaration from SQLite's copy of the schema (`StoredTable.columns`
+  in `tests.unit.v2.v2_schema_reading`) or from the database's `Inspector`.
 - **Postgres functions**: `func`, as in
   `session.execute(select(func.current_database(), func.current_user()))`,
   `func.pg_backend_pid()` and `func.has_table_privilege(...)`.
@@ -404,10 +396,9 @@ and `REVOKE`, `ALTER DEFAULT PRIVILEGES`, `CREATE`, `ALTER` and `DROP ROLE`
 (with `DROP OWNED BY`), `CREATE VIEW` and `CREATE MATERIALIZED VIEW`, `DROP
 TABLE`, `TRUNCATE`, `COPY`, `EXPLAIN`, `ANALYZE`, Alembic's need for a
 Connection, and connection settings no SQL function sets, such as SQLite's
-`foreign_keys` and `BEGIN IMMEDIATE`. So does the Core declaration of a
-column a mapper leaves out until a revision drops it. Roles and Postgres
-settings inside a transaction need none: `set_config` sets them. Keep the
-entries in as few modules as possible. The entries:
+`foreign_keys` and `BEGIN IMMEDIATE`. Roles and Postgres settings inside a
+transaction need none: `set_config` sets them. Keep the entries in as few
+modules as possible. The entries:
 
 1. **Alembic environments and revisions** (`migration-revision`),
    `migrations/**/*.py`. The environments run Alembic's migration context on
@@ -463,14 +454,6 @@ entries in as few modules as possible. The entries:
    `CREATE VIEW` and `CREATE MATERIALIZED VIEW` in `create_view`, which
    SQLAlchemy has no construct for. The reconciliation's catalog reads are
    tested on those grants.
-9. **A column a mapper leaves out** (`no-orm-form`), in
-   `policyengine_api/data/v2/models/associations.py`'s
-   `UserReportAssociation`: `user_report_associations.provisions`, a copy of
-   a saved report's reform changes that nothing reads or writes. The ORM has
-   no form for a column a table keeps but its class doesn't map, so the class
-   declares it as a Core column in `__table_args__` (see "Columns a mapper
-   leaves out" above). D1 · 10's revision drops the column and removes this
-   entry.
 
 A new exception is a rule change: add a `[[rule.exception]]` entry to the rule
 in `rules/registry.toml`, explain here why the ORM can't express the

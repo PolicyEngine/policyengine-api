@@ -11,9 +11,8 @@ structural tests read the schema two ways:
   rule, check condition and index the models declare. Its columns also hold
   any a mapper leaves out (``exclude_properties``) until a revision drops it.
 
-What only PostgreSQL receives is read from the model's ``__table_args__``: a
-partial index's PostgreSQL condition (``declared_index``), and the PostgreSQL
-type of a column the mapper leaves out (``declared_column``).
+What only PostgreSQL receives, such as a partial index's PostgreSQL condition,
+is read from the model's ``__table_args__`` (``declared_index``).
 """
 
 from __future__ import annotations
@@ -289,20 +288,4 @@ def declared_index(model: type[Any], index_name: str) -> sa.Index:
         argument
         for argument in model.__table_args__
         if isinstance(argument, sa.Index) and argument.name == index_name
-    )
-
-
-def declared_column(model: type[Any], column_name: str) -> sa.Column[Any] | None:
-    """Return the column called ``column_name`` in the model's ``__table_args__``.
-
-    A model declares there a column its mapper leaves out (``exclude_properties``)
-    until a revision drops it. None when it declares no such column.
-    """
-    return next(
-        (
-            argument
-            for argument in model.__table_args__
-            if isinstance(argument, sa.Column) and argument.name == column_name
-        ),
-        None,
     )

@@ -19,8 +19,8 @@ which map only the columns they name. The other refused updates use the
 models: both simulation roles may update ``updated_at`` on the run, budget-window
 run and cliff calculation tables, and ``poverty`` and ``withheld_area_codes``
 have no ``updated_at``. A column a model's mapper leaves out
-(``exclude_properties``) has no attribute on the model, so its writes and
-refusals would go through a class that maps it; since revision
+(``exclude_properties``) has no statement through the model, so its writes
+and refusals would go through a class that maps it; since revision
 ``4e30076d4b9f`` no model of the simulation tables leaves a column out.
 """
 
