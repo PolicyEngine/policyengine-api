@@ -183,7 +183,8 @@ class _ReportPresentationFields(StrictUserReportModel):
         default=None,
         description=(
             "Ignored: a saved report keeps no copy of its reform's changes. "
-            "Accepted only from app builds that still send it."
+            "Older app builds still send it, so a request may include it, "
+            "and it is checked and discarded."
         ),
         json_schema_extra={"deprecated": True},
     )
@@ -258,7 +259,8 @@ class UserReportUpdateInput(_ReportPresentationFields):
     to name both. The saved-reform links are cleared with null, and so is
     ``current_run_id``, the run of the detailed-save report the page shows.
     ``provisions`` counts as a supplied field, so an update from an app build
-    that sends only that succeeds, but it changes nothing.
+    that sends only that succeeds, but it changes no stored field except
+    ``updated_at``, as every update sets.
     """
 
     report_id: ResourceId | None = None

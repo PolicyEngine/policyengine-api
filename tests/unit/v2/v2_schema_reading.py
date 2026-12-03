@@ -11,8 +11,9 @@ structural tests read the schema two ways:
   rule, check condition and index the models declare. Its columns also hold
   any a mapper leaves out (``exclude_properties``) until a revision drops it.
 
-What only PostgreSQL receives, such as a partial index's PostgreSQL condition,
-is read from the model's ``__table_args__`` (``declared_index``).
+What only PostgreSQL receives is read from the model's ``__table_args__``: a
+partial index's PostgreSQL condition (``declared_index``), and the PostgreSQL
+type of a column the mapper leaves out (``declared_column``).
 """
 
 from __future__ import annotations

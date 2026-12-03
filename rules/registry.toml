@@ -750,6 +750,13 @@ category = "no-orm-form"
 reason = "Reads the dialect's name, to skip PostgreSQL's advisory lock on the SQLite test databases, which have none. It runs no statement on the engine."
 
 [[rule.exception]]
+path = "policyengine_api/data/v2/models/associations.py"
+match = "sa.Column('provisions', ...)"
+function = "UserReportAssociation"
+category = "no-orm-form"
+reason = "A saved report keeps no copy of its reform's changes, so UserReportAssociation leaves user_report_associations.provisions out of its mapper (exclude_properties), and no statement reads or writes it. The ORM has no form for a column a table keeps but its class doesn't map, so the class declares it as a Core column in __table_args__, which keeps it in the v2 metadata: Alembic then finds no difference from the database, and the test databases built from the metadata keep it. D1 · 10's revision drops the column, and with it this entry."
+
+[[rule.exception]]
 path = "tests/fixtures/database_sessions.py"
 match = "sqlite_connection.execute('PRAGMA foreign_keys = ON')"
 category = "no-orm-form"
