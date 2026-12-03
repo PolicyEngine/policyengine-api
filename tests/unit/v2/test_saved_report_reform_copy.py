@@ -10,9 +10,12 @@ nothing reads, until D1 · 10's revision drops the column.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 
+from policyengine_api.data.v2.models import UserReportAssociation
 from policyengine_api.services.v2.user_accounts.database_session import (
     AccountDatabaseSession,
 )
@@ -37,8 +40,10 @@ from tests.unit.v2.user_service_support import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from uuid import UUID
+
+    from sqlalchemy.sql.dml import Insert, Update
 
 REFORM_COPY = [
     {
@@ -152,3 +157,48 @@ def test_no_read_returns_a_stored_copy(store: V2Store) -> None:
     )
     assert [name for name, read in reads.items() if hasattr(read, "provisions")] == []
     assert _stored_copy(store, user_report_id) == REFORM_COPY
+
+
+def _update_naming_the_copy(user_report_id: UUID, owner_id: UUID) -> Update:
+    del owner_id
+    return (
+        sa.update(UserReportAssociation)
+        .where(UserReportAssociation.id == user_report_id)
+        .values(provisions=REFORM_COPY)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _insert_naming_the_copy(user_report_id: UUID, owner_id: UUID) -> Insert:
+    del user_report_id
+    return sa.insert(UserReportAssociation).values(
+        id=uuid4(),
+        country_id="us",
+        user_id=owner_id,
+        legacy_report_id=615,
+        provisions=REFORM_COPY,
+    )
+
+
+@pytest.mark.parametrize(
+    "statement_naming_the_copy",
+    [_update_naming_the_copy, _insert_naming_the_copy],
+    ids=["update", "insert"],
+)
+def test_no_statement_through_the_model_writes_a_copy(
+    store: V2Store, statement_naming_the_copy: Callable[[UUID, UUID], Update | Insert]
+) -> None:
+    """No update or insert through the model can name ``provisions``.
+
+    Its mapper leaves the column out, so a statement naming it fails before it
+    reaches the database, whatever its synchronization. Only the column-only
+    test class reaches the copies that rows saved before still hold.
+    """
+    user_report_id = _save_report(store, name="CTC report")
+
+    with store.sessions() as session:
+        saved = session.get(UserReportAssociation, user_report_id)
+        assert saved is not None
+        owner_id = saved.user_id
+        with pytest.raises(AttributeError):
+            session.execute(statement_naming_the_copy(user_report_id, owner_id))
