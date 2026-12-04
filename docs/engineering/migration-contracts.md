@@ -8,7 +8,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | --- | ---: |
 | route group count | 9 |
 | workflow count | 20 |
-| request count | 119 |
+| request count | 121 |
 | db entity count | 6 |
 | sim flow count | 3 |
 
@@ -23,7 +23,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | `household` | `household`, `households`, `household-calculations`, `user-household`, `user-households`, `calculate`, `calculate-full` | `household` | `household` |
 | `economy` | `economy` | `simulation` | `economy` |
 | `simulation` | `simulation`, `simulations`, `user-simulations` | `simulation` | `economy` |
-| `report` | `report`, `reports`, `user-reports`, `shared-reports`, `published-reports` | `report` | `report` |
+| `report` | `report`, `reports`, `household-run-calculations`, `user-reports`, `shared-reports`, `published-reports` | `report` | `report` |
 | `user_profile` | `user-profile`, `me`, `admin` | `user` | `none` |
 
 ## App V2 Workflow Contracts
@@ -239,6 +239,8 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | `GET` | `/v2/reports/{report_id}?country_id=us` | 200 | `report` | none | `status`, `message`, `result.item.id`, `result.item.kind`, `result.item.status`, `result.item.run`, `result.item.current_versions`, `result.item.result` |
 | `POST` | `/v2/reports/{report_id}/runs?country_id=us` | 201 | `report` | none | `status`, `message`, `result.item.id`, `result.item.status`, `result.item.run`, `result.item.current_versions` |
 | `GET` | `/v2/reports/{report_id}/runs?country_id=us` | 200 | `report` | none | `status`, `message`, `result.report_id`, `result.kind`, `result.items`, `result.current_versions` |
+| `POST` | `/v2/reports/{report_id}/runs/{run_id}/household-calculations?country_id=us` | 201 | `report` | none | `status`, `message`, `result.baseline.id`, `result.baseline.status`, `result.baseline.variables`, `result.baseline.axes`, `result.reform` |
+| `GET` | `/v2/household-run-calculations/{calculation_id}?country_id=us` | 200 | `report` | none | `status`, `message`, `result.item.id`, `result.item.status`, `result.item.variables`, `result.item.axes`, `result.item.result`, `result.item.error_message`, `result.item.created_at`, `result.item.completed_at` |
 | `POST` | `/v2/simulations?country_id=us` | 201 | `simulation` | none | `status`, `message`, `result.item.id`, `result.item.kind`, `result.item.status`, `result.item.run` |
 | `GET` | `/v2/simulations/{simulation_id}?country_id=us` | 200 | `simulation` | none | `status`, `message`, `result.item.id`, `result.item.status`, `result.item.run`, `result.item.current_versions` |
 

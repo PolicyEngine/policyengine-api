@@ -23,6 +23,9 @@ from policyengine_api.fastapi_routes.v2.errors_support import V2ErrorResponse
 from policyengine_api.fastapi_routes.v2.household_calculations.routes import (
     build_v2_household_calculation_router,
 )
+from policyengine_api.fastapi_routes.v2.household_run_calculations.routes import (
+    build_v2_household_run_calculation_router,
+)
 from policyengine_api.fastapi_routes.v2.households.routes import (
     build_v2_household_router,
 )
@@ -104,6 +107,7 @@ def build_v2_router(
     router.include_router(build_v2_user_dynamic_router(dependencies))
     router.include_router(build_v2_household_router(dependencies))
     router.include_router(build_v2_household_calculation_router(dependencies))
+    router.include_router(build_v2_household_run_calculation_router(dependencies))
     router.include_router(build_v2_policy_router(dependencies))
     router.include_router(build_v2_dynamic_router(dependencies))
     router.include_router(build_v2_report_router(dependencies))

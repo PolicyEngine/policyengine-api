@@ -24,9 +24,14 @@ if TYPE_CHECKING:
         NativeDynamicCreationInput,
     )
     from policyengine_api.services.v2.household_calculations.types import (
+        HouseholdCalculationAxis,
         HouseholdCalculationRead,
         HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
+    )
+    from policyengine_api.services.v2.household_run_calculations.types import (
+        HouseholdRunCalculationRead,
+        HouseholdRunCalculationsRead,
     )
     from policyengine_api.services.v2.households.types import (
         HouseholdPage,
@@ -231,6 +236,40 @@ class V2HouseholdCalculationResourceService(Protocol):
         ...
 
 
+class V2HouseholdRunCalculationResourceService(Protocol):
+    """Route-independent operations on extra calculations of household report runs."""
+
+    def get_calculation(
+        self, *, country_id: str, calculation_id: UUID
+    ) -> HouseholdRunCalculationRead:
+        """Return the country's extra calculation of a household report's run.
+
+        Raise ``HouseholdRunCalculationNotFoundError`` when no calculation of
+        that ID is of one of the country's runs,
+        ``HouseholdRunCalculationResultUnreadableError`` when a succeeded
+        one's result cannot be read, and
+        ``HouseholdRunCalculationStorageError`` when the database cannot be
+        read.
+        """
+        ...
+
+    def create_calculations(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        run_id: UUID,
+        variables: Sequence[str],
+        axes: list[list[HouseholdCalculationAxis]] | None,
+    ) -> HouseholdRunCalculationsRead:
+        """Request each side's extra calculation of the country's household report run.
+
+        Return both, read back by ID. Raise the errors
+        ``V2HouseholdRunCalculationService.create_calculations`` lists.
+        """
+        ...
+
+
 class V2StoredReportResourceService(Protocol):
     """Route-independent report operations for one request."""
 
@@ -336,13 +375,14 @@ class V2StoredReportResourceService(Protocol):
         """
         ...
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report, then each option the body gives
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         """Run the country's report again; return it with the run the request ended on.
@@ -351,6 +391,11 @@ class V2StoredReportResourceService(Protocol):
         With ``include_cliffs``, it also starts the cliff calculations an
         economy report run's simulation runs lack; ``CliffsNotAvailableError``
         is raised, before anything is asked, for any other kind.
+        ``variables`` lists the variables a household report's new runs
+        calculate, None every variable; ``VariablesNotAvailableError`` is
+        raised, before anything is asked, for a list on any other kind, and
+        ``HouseholdCalculationVariablesUnknownError`` for names the running
+        catalog version lacks.
         With a ``requester``, the request is recorded for its user once the
         simulation service has answered, and
         ``StandardUserRequiresSignInError`` is raised, before anything is

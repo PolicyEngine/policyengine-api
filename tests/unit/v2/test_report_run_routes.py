@@ -248,6 +248,7 @@ def test_running_a_report_again_answers_the_report_with_its_new_run(
                 "report_id": REPORT_ID,
                 "force": force,
                 "include_cliffs": False,
+                "variables": None,
             },
         )
     ]
@@ -326,11 +327,11 @@ def test_a_rerun_needs_a_country() -> None:
     assert service.calls == []
 
 
-def test_a_rerun_body_over_16_kib_is_refused() -> None:
+def test_a_rerun_body_over_1_mib_is_refused() -> None:
     service = FakeReportRunService()
 
     response = report_route_client(reports=service).post(
-        RUNS_PATH, json={"force": True, "padding": "x" * (17 * 1024)}
+        RUNS_PATH, json={"force": True, "padding": "x" * (1024 * 1024)}
     )
 
     assert response.status_code == 413

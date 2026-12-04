@@ -110,11 +110,15 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
     RerunReportUnreadableError,
     StoredReportNotFoundError,
+    VariablesNotAvailableError,
 )
 
-MAXIMUM_REPORT_REQUEST_BYTES = 16 * 1024
+# A household report's list of variables holds up to 10,000 names: a list
+# of that many names of 60 characters is about 615 KiB of JSON, within the
+# limit, though one of that many 255-character names (about 2.5 MiB) is not.
+MAXIMUM_REPORT_REQUEST_BYTES = 1024 * 1024
 enforce_report_request_size = request_size_limit(
-    MAXIMUM_REPORT_REQUEST_BYTES, label="16 KiB"
+    MAXIMUM_REPORT_REQUEST_BYTES, label="1 MiB"
 )
 ReportCreateQueryDependency = Annotated[
     ReportCreateQuery, Depends(query_dependency(ReportCreateQuery))
@@ -136,6 +140,7 @@ REPORT_REFUSALS: tuple[type[Exception], ...] = (
     BudgetWindowYearNotFoundError,
     ForcedRerunRequiresAdminError,
     CliffsNotAvailableError,
+    VariablesNotAvailableError,
     NotABudgetWindowError,
     *SUBMISSION_REFUSALS,
 )
@@ -149,7 +154,10 @@ REPORT_ERROR_MAPPINGS = (
         404,
     ),
     V2ErrorMapping((ForcedRerunRequiresAdminError,), 403),
-    V2ErrorMapping((CliffsNotAvailableError, NotABudgetWindowError), 422),
+    V2ErrorMapping(
+        (CliffsNotAvailableError, VariablesNotAvailableError, NotABudgetWindowError),
+        422,
+    ),
     *SUBMISSION_ERROR_MAPPINGS,
     V2ErrorMapping(
         (
@@ -386,6 +394,7 @@ def _rerun_report(
             report_id=report_id,
             force=body.force,
             include_cliffs=body.include_cliffs,
+            variables=body.variables,
             requester=requester,
         )
     except (StandardUserRequiresSignInError, ForcedRerunRequiresSignInError) as error:
@@ -436,8 +445,16 @@ def _add_report_run_routes(
             "side reuses a run of its own simulation that succeeded on those "
             "versions; with force, both simulations are calculated again. A "
             "household report's sides are always calculated again, so force "
-            "changes nothing for it. With include_cliffs, the simulation "
-            "service also starts a cliff calculation for each of an economy "
+            "changes nothing for it. A household report's re-run may list the "
+            "variables its new runs calculate (variables), checked as a new "
+            "household report's are; any other report listing variables "
+            "answers 422 before anything is asked. A run the re-run joins keeps "
+            "the variables it was created with, which the report read's "
+            "calculated_variables names; request others with POST "
+            "/v2/reports/{report_id}/runs/{run_id}/household-calculations. With "
+            "include_cliffs, the "
+            "simulation service also starts a cliff calculation for each of an "
+            "economy "
             "report run's simulation runs that has none, or whose newest one "
             "failed, and the answer's cliffs says how far they have got. A "
             "simulation service that doesn't calculate cliffs per simulation "
@@ -538,7 +555,10 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "household calculations instead (a household-only country does), "
             "and the household it names must be stored in the country, with a "
             "default year; its simulations each calculate that household in its "
-            "default year. A budget window (kind budget_window) is checked as an "
+            "default year. A household report may list the variables its runs "
+            "calculate (variables), each checked last against the running "
+            "catalog version; without a list, its runs calculate every "
+            "variable. A budget window (kind budget_window) is checked as an "
             "economy report is; the simulation service creates a budget-window "
             "run with a report run for each year, and starts its years. label "
             "and description are optional and stored nowhere: a report's name and "
@@ -627,7 +647,11 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "once both have succeeded. A household report's "
             "result is each simulation's calculated household, as "
             "/v2/household-calculations answers one, and a failed run gives each "
-            "side's error. A budget window's run is a budget-window run with a "
+            "side's error, and calculated_variables names the variables each "
+            "side's run calculates, whatever its status (a side is null when it "
+            "calculates every variable); request others with POST "
+            "/v2/reports/{report_id}/runs/{run_id}/household-calculations. A "
+            "budget window's run is a budget-window run with a "
             "report run per year, and its result today's budget-window format: "
             "each year's budget figures and their totals. With year, a budget "
             "window answers that year as an economy report (kind economy): the "
