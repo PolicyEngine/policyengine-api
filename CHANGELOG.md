@@ -1,3 +1,10 @@
+## [5.71.0] - 2026-12-04
+
+### Added
+
+- API v2's database stores the variables each household simulation run calculated, household runs' stored extra calculations, and links from an economy report's saved row to household reports' saved rows of the same owner and country.
+
+
 ## [5.70.1] - 2026-12-04
 
 ### Changed
