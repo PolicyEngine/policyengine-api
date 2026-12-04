@@ -48,6 +48,7 @@ from tests.integration.stored_report_rows import (
     LOCAL_AREA_DATASET_NAME,
     REGION_CODES,
     STARTED_AT,
+    US_LOCAL_AREA_DATASET_NAME,
     RunSettings,
     delete_catalog,
     store_catalog,
@@ -569,6 +570,37 @@ def test_a_local_area_report_reads_its_areas_and_withheld_codes(
     assert item["data_source"] == "local_area_dataset"
     assert item["region_code"] == "uk"
     assert item["dataset_name"] == LOCAL_AREA_DATASET_NAME
+    assert item["result"] == expected
+
+
+def test_a_us_nationwide_report_on_the_local_area_dataset_reads_as_a_local_area_report(
+    owner_sessions: sessionmaker[Session],
+    catalogs: dict[str, CatalogRows],
+    client: TestClient,
+) -> None:
+    # Its result lists congressional districts. Constituencies, local
+    # authorities and their withheld codes are the UK's, so it has none.
+    output = us_economy_result()
+    with owner_sessions.begin() as session:
+        local_areas = store_local_area_catalog(session, catalogs["us"])
+        report = store_report(session, local_areas)
+        store_report_run(
+            session,
+            local_areas,
+            report,
+            RunSettings(versions=CURRENT_VERSIONS),
+            result=output,
+        )
+
+    response = client.get(f"/v2/reports/{report.report_id}?country_id=us")
+
+    assert response.status_code == 200, response.text
+    item = response.json()["result"]["item"]
+    expected = _as_json(output)
+    expected["model_version"] = CURRENT_VERSIONS["country_package_version"]
+    assert item["data_source"] == "local_area_dataset"
+    assert item["region_code"] == "us"
+    assert item["dataset_name"] == US_LOCAL_AREA_DATASET_NAME
     assert item["result"] == expected
 
 

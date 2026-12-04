@@ -16,8 +16,9 @@ run, as a report migrated from v1 has none, answers its definition with no
 result.
 
 The result is rebuilt from the run's result rows once it has succeeded; a
-local-area report's (a UK-wide or nation report on the dataset its catalog
-version gives local areas) also lists its withheld area codes. An economy
+UK local-area report's (a UK-wide or nation report on the dataset its
+catalog version gives local areas) also lists its withheld area codes, and
+a US one's (a US nationwide report on that dataset) lists none. An economy
 report's read also gives its run's cliffs (``ReportCliffsRead``). A
 budget-window report's run is a budget-window run, read with its years;
 once that run has succeeded, its result is the budget-window format,

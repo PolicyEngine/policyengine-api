@@ -5,15 +5,16 @@ a budget-window report's are budget-window runs, each with a report run per
 year. A report's default run, the one a read answers without naming one, is
 its newest succeeded run that wasn't forced (a window's: not recalculated),
 else its newest such run of any status; a forced run is never the default.
-A report read also says whether it is a local-area report: a UK-wide or
-nation report on the dataset its catalog version gives local areas.
+A report read also says whether it is a local-area report: a UK-wide,
+nation or US nationwide report on the dataset its catalog version gives
+local areas.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlmodel import col
 
@@ -30,16 +31,31 @@ from policyengine_api.data.v2.models import (
 from policyengine_api.services.v2.stored_reports.types import StoredReportRows
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Collection, Mapping, Sequence
     from uuid import UUID
 
     from sqlalchemy import ColumnElement, Label
     from sqlmodel import Session
 
-# The regions a report on the local-area dataset may cover: UK-wide and the
-# nations. A constituency's or local authority's own report is on that
-# dataset too, but calculates only its one area.
-LOCAL_AREA_REPORT_REGION_TYPES = (RegionType.NATIONAL, RegionType.COUNTRY)
+# By country, the region types a local-area report may cover, then the two
+# levels of area region whose shared default dataset is the country's
+# local-area dataset. The UK's covers UK-wide or a nation, over its
+# constituencies and local authorities; the US's covers US nationwide, over
+# its states and congressional districts. An area region's own report is on
+# the local-area dataset too, but calculates only its own area: a
+# constituency or local authority alone, or a state with its own districts.
+LOCAL_AREA_REPORTS: Mapping[
+    str, tuple[tuple[RegionType, ...], tuple[RegionType, RegionType]]
+] = {
+    "uk": (
+        (RegionType.NATIONAL, RegionType.COUNTRY),
+        (RegionType.CONSTITUENCY, RegionType.LOCAL_AUTHORITY),
+    ),
+    "us": (
+        (RegionType.NATIONAL,),
+        (RegionType.STATE, RegionType.CONGRESSIONAL_DISTRICT),
+    ),
+}
 
 
 def _default_first(run_model: type[ReportRun | BudgetWindowRun]) -> Label[int]:
@@ -81,17 +97,31 @@ def _is_default_dataset_of_a(region_type: RegionType) -> ColumnElement[bool]:
 def _on_local_area_dataset() -> Label[bool]:
     """Label whether the report is a local-area report.
 
-    It is when its region is UK-wide or a nation and its dataset is the one
-    its catalog version gives both the constituency and the local-authority
-    regions, as the simulation service decides which dataset local areas use.
-    A release whose two levels name different datasets has no local-area
-    dataset. Datasets belong to one catalog version, as the regions naming
-    them do. A report whose region is gone reads NULL, which is not one.
+    It is when ``LOCAL_AREA_REPORTS`` gives its country its region's type,
+    and its dataset is the one its catalog version gives both of the
+    country's area levels there (UK constituencies and local authorities,
+    or US states and congressional districts), as the simulation service
+    decides which dataset local areas use. A release whose two levels name
+    different datasets has no local-area dataset, and neither has one whose
+    national region uses the same dataset as both levels: .py 6.5.0 gives
+    US states and districts the national dataset, and on 6.2.1 the catalog
+    falls back to it. Datasets belong to one catalog version, as the
+    regions naming them do. A report whose region is gone reads NULL, which
+    is not one.
     """
+    country_reports = (
+        and_(
+            col(Report.country) == country_id,
+            col(Region.region_type).in_(report_region_types),
+            *(_is_default_dataset_of_a(level) for level in area_levels),
+        )
+        for country_id, (report_region_types, area_levels) in (
+            LOCAL_AREA_REPORTS.items()
+        )
+    )
     return and_(
-        col(Region.region_type).in_(LOCAL_AREA_REPORT_REGION_TYPES),
-        _is_default_dataset_of_a(RegionType.CONSTITUENCY),
-        _is_default_dataset_of_a(RegionType.LOCAL_AUTHORITY),
+        or_(*country_reports),
+        ~_is_default_dataset_of_a(RegionType.NATIONAL),
     ).label("on_local_area_dataset")
 
 

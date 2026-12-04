@@ -546,6 +546,22 @@ def test_a_local_area_report_with_every_area_of_a_level_withheld_reads_it_empty(
     assert rebuilt.model_dump(mode="json", by_alias=True) == as_json(output)
 
 
+def test_a_us_local_area_reports_result_has_no_uk_areas_or_withheld_codes() -> None:
+    # A US nationwide report on the local-area dataset lists congressional
+    # districts. Constituencies and local authorities are the UK's, so its
+    # result has neither level and leaves both withheld-code lists out, as
+    # the simulation service's result does.
+    output = us_economy_result()
+
+    rebuilt = result_transformations.economy_result(
+        stored_rows(output, country="us", on_local_area_dataset=True)
+    )
+
+    assert rebuilt.constituency_impact is None
+    assert rebuilt.local_authority_impact is None
+    assert rebuilt.model_dump(mode="json", by_alias=True) == as_json(output)
+
+
 def test_another_reports_result_reports_no_withheld_codes() -> None:
     rebuilt = result_transformations.economy_result(
         stored_rows(uk_economy_result(), country="uk")

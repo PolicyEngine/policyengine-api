@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from sqlalchemy import case
@@ -93,8 +94,8 @@ def read_economy_result_rows(  # noqa: PLR0913  # the session, then each part of
 
     The comparison tables' rows are the report run's; the poverty and
     inequality rows are those of its baseline and reform simulation runs.
-    The withheld area codes are read only for a local-area report's run
-    (``on_local_area_dataset``), whose writer records them.
+    The withheld area codes are read only for a UK local-area report's run
+    (``EconomyResultRows.lists_uk_areas``), whose writer records them.
     ``cliff_calculations`` are its simulation runs' cliff calculations, as
     ``read_cliff_calculations`` read them.
     """
@@ -103,7 +104,7 @@ def read_economy_result_rows(  # noqa: PLR0913  # the session, then each part of
         report_run.baseline_simulation_run_id,
         reform_simulation_run_id,
     )
-    return EconomyResultRows(
+    rows = EconomyResultRows(
         country_id=country_id,
         report_run=ReportRunResultColumns(
             country_package_version=report_run.country_package_version,
@@ -189,15 +190,16 @@ def read_economy_result_rows(  # noqa: PLR0913  # the session, then each part of
         ),
         cliff_calculations=cliff_calculations,
         on_local_area_dataset=on_local_area_dataset,
-        withheld_area_codes=(
-            tuple(
-                session.exec(
-                    select(WithheldAreaCode).where(
-                        WithheldAreaCode.report_run_id == report_run_id
-                    )
+    )
+    if not rows.lists_uk_areas:
+        return rows
+    return replace(
+        rows,
+        withheld_area_codes=tuple(
+            session.exec(
+                select(WithheldAreaCode).where(
+                    WithheldAreaCode.report_run_id == report_run_id
                 )
             )
-            if on_local_area_dataset
-            else ()
         ),
     )

@@ -58,6 +58,29 @@ REGION_CODES = {"us": "state/ca", "uk": "country/wales"}
 DATASET_NAMES = {"us": "enhanced_cps_2024", "uk": "enhanced_frs_2023_24"}
 # The dataset .py 6.17.1's UK bundle gives constituencies and local authorities.
 LOCAL_AREA_DATASET_NAME = "microcosm_uk_2024_25_dense"
+# The dataset .py 6.22.2's US bundle gives states and congressional districts.
+US_LOCAL_AREA_DATASET_NAME = "populace_us_2024_acs_local"
+# What ``store_local_area_catalog`` stores for each country: its local-area
+# dataset's name, its national region's code, and a region of each area
+# level by code, with the level's region type.
+LOCAL_AREA_CATALOGS: dict[str, tuple[str, str, dict[str, str]]] = {
+    "uk": (
+        LOCAL_AREA_DATASET_NAME,
+        "uk",
+        {
+            "constituency/W07000081": "constituency",
+            "local_authority/W06000015": "local_authority",
+        },
+    ),
+    "us": (
+        US_LOCAL_AREA_DATASET_NAME,
+        "us",
+        {
+            "state/ny": "state",
+            "congressional_district/NY-01": "congressional_district",
+        },
+    ),
+}
 STARTED_AT = datetime(2026, 11, 1, 9, tzinfo=UTC)
 # The year of a report store_report stores, unless it is given another.
 STORED_REPORT_YEAR = 2026
@@ -171,29 +194,35 @@ def store_catalog(session: Session, country: str) -> CatalogRows:
 
 
 def store_local_area_catalog(session: Session, catalog: CatalogRows) -> CatalogRows:
-    """Give a UK catalog version its UK-wide region and local areas, as .py 6.17.1.
+    """Give a catalog version its national region and local areas.
 
-    UK-wide uses the catalog's national dataset; a constituency and a local
-    authority use the local-area dataset, which this stores. Return the
-    catalog with the UK-wide region and the local-area dataset in place of
-    its own, for storing a local-area report; it records what it stores in
-    ``catalog``'s lists, so ``delete_catalog(catalog)`` deletes it.
+    As .py 6.17.1's UK bundle and 6.22.2's US bundle do, the national region
+    (UK-wide, or US nationwide) uses the catalog's national dataset, and one
+    region of each area level (a constituency and a local authority, or a
+    state and a congressional district) the local-area dataset, which this
+    stores. Return the catalog with the national region and the local-area
+    dataset in place of its own, for storing a local-area report; it records
+    what it stores in ``catalog``'s lists, so ``delete_catalog(catalog)``
+    deletes it.
     """
+    dataset_name, national_code, area_regions = LOCAL_AREA_CATALOGS[catalog.country]
     local_area_dataset_id = uuid4()
     add_row(
         session,
         Dataset,
         id=local_area_dataset_id,
-        name=LOCAL_AREA_DATASET_NAME,
+        name=dataset_name,
         year=2026,
         is_output_dataset=False,
         tax_benefit_model_version_id=catalog.version_id,
     )
     catalog.area_dataset_ids.append(local_area_dataset_id)
     regions = {
-        "uk": ("national", catalog.dataset_id),
-        "constituency/W07000081": ("constituency", local_area_dataset_id),
-        "local_authority/W06000015": ("local_authority", local_area_dataset_id),
+        national_code: ("national", catalog.dataset_id),
+        **{
+            code: (region_type, local_area_dataset_id)
+            for code, region_type in area_regions.items()
+        },
     }
     region_ids = {}
     for code, (region_type, dataset_id) in regions.items():
@@ -211,7 +240,7 @@ def store_local_area_catalog(session: Session, catalog: CatalogRows) -> CatalogR
         )
         catalog.area_region_ids.append(region_ids[code])
     return replace(
-        catalog, dataset_id=local_area_dataset_id, region_id=region_ids["uk"]
+        catalog, dataset_id=local_area_dataset_id, region_id=region_ids[national_code]
     )
 
 

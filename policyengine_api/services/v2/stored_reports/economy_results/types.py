@@ -8,12 +8,12 @@ store each result as rows of the result tables
 ``EconomyResultRows`` holds the rows of one report run, and
 ``economy_results.transformations`` builds the result from them again.
 
-A local-area report's result (a UK-wide or nation report on the dataset the
-catalog version gives local areas) also lists the codes of the areas
+A UK local-area report's result (a UK-wide or nation report on the dataset
+the catalog version gives local areas) also lists the codes of the areas
 disclosure control withheld at each level, from ``withheld_area_codes``, as
 ``SingleYearMacroOutput``'s ``constituency_withheld_codes`` and
-``local_authority_withheld_codes`` do; every other result leaves the two
-lists out.
+``local_authority_withheld_codes`` do; every other result, a US local-area
+report's included, leaves the two lists out.
 """
 
 from __future__ import annotations
@@ -321,12 +321,13 @@ class EconomyResult(EconomyResultModel):
     keys), or null. ``wealth_decile`` and ``intra_wealth_decile`` are UK-only;
     ``poverty_by_race`` and ``congressional_district_impact`` US-only; the
     constituency and local-authority impacts are UK-only and null when the
-    run did not compute them; a local-area report's run computes both, so a
-    level whose every area was withheld is empty. ``constituency_withheld_codes``
-    and ``local_authority_withheld_codes`` are a local-area report's sorted
-    codes of the areas each level withheld, empty when it withheld none; for
-    every other report they are null and left out of the JSON, as the
-    simulation service leaves them out. ``labor_supply_response`` is null
+    run did not compute them; a UK local-area report's run computes both, so
+    a level whose every area was withheld is empty.
+    ``constituency_withheld_codes`` and ``local_authority_withheld_codes``
+    are a UK local-area report's sorted codes of the areas each level
+    withheld, empty when it withheld none; for every other report they are
+    null and left out of the JSON, as the simulation service leaves them
+    out. ``labor_supply_response`` is null
     when the run did not compute it, and ``cliff_impact`` until both
     simulation runs' cliff calculations have succeeded: a run's cliffs are
     calculated apart from it, and the report's ``cliffs`` says how far they
@@ -392,9 +393,9 @@ class EconomyResultRows:
     The comparison tables' rows are the report run's; the poverty and
     inequality rows, and the cliff calculations, are those of its baseline
     and reform simulation runs. ``on_local_area_dataset`` says whether the
-    run is a local-area report's, whose ``withheld_area_codes`` rows are
-    read and list every area its writer withheld; for any other run they are
-    not read.
+    run is a local-area report's. A UK one's (``lists_uk_areas``) also has
+    its ``withheld_area_codes`` rows read, listing every area its writer
+    withheld; for any other run they are not read.
     """
 
     country_id: str
@@ -415,3 +416,15 @@ class EconomyResultRows:
     cliff_calculations: ReportRunCliffRows
     on_local_area_dataset: bool = False
     withheld_area_codes: tuple[WithheldAreaCodeRow, ...] = ()
+
+    @property
+    def lists_uk_areas(self) -> bool:
+        """Whether the run is a UK local-area report's.
+
+        Such a run calculates every constituency and local authority, so a
+        level without rows had every area withheld, and the codes of the
+        areas it withheld are read and listed. A US local-area report's run
+        calculates congressional districts, not these levels, and its writer
+        records no withheld codes.
+        """
+        return self.on_local_area_dataset and self.country_id == "uk"

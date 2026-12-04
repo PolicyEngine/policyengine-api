@@ -5,7 +5,10 @@ The tables are SQLite's copy of the v2 schema. A report created with
 dataset the catalog version gives local areas, and nothing stores the
 request's field. So a UK-wide or nation report is a local-area report when
 its dataset is the default dataset of both the constituency and the
-local-authority regions, as the simulation service decides it.
+local-authority regions, and a US nationwide report when it is the default
+dataset of both the state and the congressional-district regions, as the
+simulation service decides it. Neither is when the national region uses that
+dataset too: such a release gives local areas no dataset of their own.
 """
 
 from __future__ import annotations
@@ -42,6 +45,13 @@ if TYPE_CHECKING:
     )
 
 DATASET_INDEPENDENT_KEY = "bcabc98b4e0d3eff" * 4
+# The datasets .py's bundles give each country's national region and, from
+# .py 6.10.0, its local areas.
+NATIONAL_DATASETS = {"uk": "microcosm_uk_2024_25", "us": "populace_us_2024"}
+LOCAL_AREA_DATASETS = {
+    "uk": "microcosm_uk_2024_25_dense",
+    "us": "populace_us_2024_acs_local",
+}
 
 
 @pytest.fixture
@@ -55,25 +65,25 @@ def reports(sessions: sessionmaker[Session]) -> V2StoredReportService:
 
 
 @dataclass(frozen=True)
-class UKCatalog:
-    """A UK catalog version: its datasets and regions by code."""
+class Catalog:
+    """A catalog version of one country's model: its datasets and regions by code."""
 
+    country: str
     model_id: UUID
     version_id: UUID
     datasets: dict[str, UUID]
     regions: dict[str, UUID]
 
 
-def store_uk_catalog(
-    session: Session, *, local_authority_dataset: str = "microcosm_uk_2024_25_dense"
-) -> UKCatalog:
-    """Store a UK catalog version as .py 6.17.1's bundle describes it.
+def store_catalog(
+    session: Session, country: str, region_rows: list[tuple[str, RegionType, str]]
+) -> Catalog:
+    """Store a catalog version of the country's model with the regions given.
 
-    UK-wide and the nations use the national dataset; constituencies use the
-    local-area dataset, and local authorities ``local_authority_dataset``,
-    the local-area dataset unless a test names another.
+    Each region row is its code, its type and the name of its default
+    dataset; the version gets one dataset per name.
     """
-    model = TaxBenefitModel(name="policyengine-uk")
+    model = TaxBenefitModel(name=f"policyengine-{country}")
     version = TaxBenefitModelVersion(
         model=model,
         version=f"local-areas-{uuid4().hex[:8]}",
@@ -84,28 +94,10 @@ def store_uk_catalog(
     session.flush()
     datasets = {
         name: Dataset(name=name, year=2026, tax_benefit_model_version_id=version.id)
-        for name in {
-            "microcosm_uk_2024_25",
-            "microcosm_uk_2024_25_dense",
-            local_authority_dataset,
-        }
+        for name in {dataset_name for *_, dataset_name in region_rows}
     }
     session.add_all(datasets.values())
     session.flush()
-    region_rows = [
-        ("uk", RegionType.NATIONAL, "microcosm_uk_2024_25"),
-        ("country/wales", RegionType.COUNTRY, "microcosm_uk_2024_25"),
-        (
-            "constituency/W07000081",
-            RegionType.CONSTITUENCY,
-            "microcosm_uk_2024_25_dense",
-        ),
-        (
-            "local_authority/W06000015",
-            RegionType.LOCAL_AUTHORITY,
-            local_authority_dataset,
-        ),
-    ]
     regions = {
         code: Region(
             code=code,
@@ -118,7 +110,8 @@ def store_uk_catalog(
     }
     session.add_all(regions.values())
     session.commit()
-    return UKCatalog(
+    return Catalog(
+        country=country,
         model_id=model.id,
         version_id=version.id,
         datasets={name: dataset.id for name, dataset in datasets.items()},
@@ -126,14 +119,74 @@ def store_uk_catalog(
     )
 
 
+def store_uk_catalog(
+    session: Session,
+    *,
+    constituency_dataset: str = LOCAL_AREA_DATASETS["uk"],
+    local_authority_dataset: str = LOCAL_AREA_DATASETS["uk"],
+) -> Catalog:
+    """Store a UK catalog version as .py 6.17.1's bundle describes it.
+
+    UK-wide and the nations use the national dataset; constituencies and
+    local authorities the datasets named, the local-area dataset unless a
+    test names another.
+    """
+    return store_catalog(
+        session,
+        "uk",
+        [
+            ("uk", RegionType.NATIONAL, NATIONAL_DATASETS["uk"]),
+            ("country/wales", RegionType.COUNTRY, NATIONAL_DATASETS["uk"]),
+            ("constituency/W07000081", RegionType.CONSTITUENCY, constituency_dataset),
+            (
+                "local_authority/W06000015",
+                RegionType.LOCAL_AUTHORITY,
+                local_authority_dataset,
+            ),
+        ],
+    )
+
+
+def store_us_catalog(
+    session: Session,
+    *,
+    state_dataset: str = LOCAL_AREA_DATASETS["us"],
+    district_dataset: str = LOCAL_AREA_DATASETS["us"],
+) -> Catalog:
+    """Store a US catalog version as .py 6.22.2's bundle describes it.
+
+    The nationwide region uses the national dataset; states and
+    congressional districts the datasets named, the local-area dataset
+    unless a test names another.
+    """
+    return store_catalog(
+        session,
+        "us",
+        [
+            ("us", RegionType.NATIONAL, NATIONAL_DATASETS["us"]),
+            ("state/ca", RegionType.STATE, state_dataset),
+            (
+                "congressional_district/CA-01",
+                RegionType.CONGRESSIONAL_DISTRICT,
+                district_dataset,
+            ),
+        ],
+    )
+
+
+def store_country_catalog(session: Session, country: str) -> Catalog:
+    """Store the country's catalog version as its bundle describes it."""
+    return store_uk_catalog(session) if country == "uk" else store_us_catalog(session)
+
+
 def store_report(
-    session: Session, catalog: UKCatalog, *, region_code: str, dataset_name: str
+    session: Session, catalog: Catalog, *, region_code: str, dataset_name: str
 ) -> UUID:
-    """Store a UK economy report of current law on the region and dataset named."""
+    """Store an economy report of current law on the region and dataset named."""
     return store_economy_report(
         session,
         ReportPlace(
-            country="uk",
+            country=catalog.country,
             model_id=catalog.model_id,
             version_id=catalog.version_id,
             dataset_id=catalog.datasets[dataset_name],
@@ -143,79 +196,143 @@ def store_report(
     )
 
 
-@pytest.mark.parametrize("region_code", ["uk", "country/wales"], ids=["uk", "nation"])
-def test_a_uk_wide_or_nation_report_on_the_local_area_dataset_is_a_local_area_report(
-    sessions: sessionmaker[Session], reports: V2StoredReportService, region_code: str
+@pytest.mark.parametrize(
+    ("country", "region_code"),
+    [("uk", "uk"), ("uk", "country/wales"), ("us", "us")],
+    ids=["uk", "nation", "us"],
+)
+def test_a_national_or_nation_report_on_the_local_area_dataset_is_a_local_area_report(
+    sessions: sessionmaker[Session],
+    reports: V2StoredReportService,
+    country: str,
+    region_code: str,
 ) -> None:
     with sessions() as session:
-        catalog = store_uk_catalog(session)
         report_id = store_report(
             session,
-            catalog,
+            store_country_catalog(session, country),
             region_code=region_code,
-            dataset_name="microcosm_uk_2024_25_dense",
+            dataset_name=LOCAL_AREA_DATASETS[country],
         )
 
-    read = reports.get_report(country_id="uk", report_id=report_id)
-    (listed,) = reports.list_reports(country_id="uk", report_ids=[report_id])
+    read = reports.get_report(country_id=country, report_id=report_id)
+    (listed,) = reports.list_reports(country_id=country, report_ids=[report_id])
     (found,) = reports.search_reports(
-        country_id="uk", dataset_independent_key=DATASET_INDEPENDENT_KEY
+        country_id=country, dataset_independent_key=DATASET_INDEPENDENT_KEY
     )
 
     assert read.data_source == "local_area_dataset"
-    assert read.dataset_name == "microcosm_uk_2024_25_dense"
+    assert read.dataset_name == LOCAL_AREA_DATASETS[country]
     assert listed.data_source == "local_area_dataset"
     assert found.data_source == "local_area_dataset"
 
 
-@pytest.mark.parametrize("region_code", ["uk", "country/wales"], ids=["uk", "nation"])
+@pytest.mark.parametrize(
+    ("country", "region_code"),
+    [("uk", "uk"), ("uk", "country/wales"), ("us", "us")],
+    ids=["uk", "nation", "us"],
+)
 def test_a_report_on_its_regions_own_dataset_is_not_a_local_area_report(
-    sessions: sessionmaker[Session], reports: V2StoredReportService, region_code: str
+    sessions: sessionmaker[Session],
+    reports: V2StoredReportService,
+    country: str,
+    region_code: str,
 ) -> None:
     with sessions() as session:
         report_id = store_report(
             session,
-            store_uk_catalog(session),
+            store_country_catalog(session, country),
             region_code=region_code,
-            dataset_name="microcosm_uk_2024_25",
+            dataset_name=NATIONAL_DATASETS[country],
         )
 
-    read = reports.get_report(country_id="uk", report_id=report_id)
+    read = reports.get_report(country_id=country, report_id=report_id)
 
     assert read.data_source is None
 
 
+@pytest.mark.parametrize(
+    ("country", "region_code"),
+    [
+        ("uk", "constituency/W07000081"),
+        ("us", "state/ca"),
+        ("us", "congressional_district/CA-01"),
+    ],
+    ids=["constituency", "state", "district"],
+)
 def test_a_local_area_regions_own_report_is_not_a_local_area_report(
-    sessions: sessionmaker[Session], reports: V2StoredReportService
+    sessions: sessionmaker[Session],
+    reports: V2StoredReportService,
+    country: str,
+    region_code: str,
 ) -> None:
-    # A constituency's own report runs on the local-area dataset filtered to
-    # that constituency, so it has no other areas to list.
+    # A constituency's, state's or district's own report runs on the
+    # local-area dataset filtered to that area: a state's calculates only its
+    # own districts, and the others no other area.
     with sessions() as session:
         report_id = store_report(
             session,
-            store_uk_catalog(session),
-            region_code="constituency/W07000081",
-            dataset_name="microcosm_uk_2024_25_dense",
+            store_country_catalog(session, country),
+            region_code=region_code,
+            dataset_name=LOCAL_AREA_DATASETS[country],
         )
 
-    read = reports.get_report(country_id="uk", report_id=report_id)
+    read = reports.get_report(country_id=country, report_id=report_id)
 
     assert read.data_source is None
 
 
+@pytest.mark.parametrize("country", ["uk", "us"])
 def test_a_dataset_only_one_level_of_area_uses_is_not_the_local_area_dataset(
-    sessions: sessionmaker[Session], reports: V2StoredReportService
+    sessions: sessionmaker[Session], reports: V2StoredReportService, country: str
 ) -> None:
     # A release whose two area levels name different datasets doesn't route
     # areas to their own dataset, so it has no local-area dataset.
     with sessions() as session:
+        catalog = (
+            store_uk_catalog(session, local_authority_dataset="microcosm_uk_la_only")
+            if country == "uk"
+            else store_us_catalog(session, district_dataset="populace_us_districts")
+        )
         report_id = store_report(
             session,
-            store_uk_catalog(session, local_authority_dataset="microcosm_uk_la_only"),
-            region_code="uk",
-            dataset_name="microcosm_uk_2024_25_dense",
+            catalog,
+            region_code=country,
+            dataset_name=LOCAL_AREA_DATASETS[country],
         )
 
-    read = reports.get_report(country_id="uk", report_id=report_id)
+    read = reports.get_report(country_id=country, report_id=report_id)
+
+    assert read.data_source is None
+
+
+@pytest.mark.parametrize("country", ["uk", "us"])
+def test_a_report_on_the_dataset_its_national_region_shares_with_areas_is_not_one(
+    sessions: sessionmaker[Session], reports: V2StoredReportService, country: str
+) -> None:
+    # .py 6.5.0 gives US states and congressional districts the national
+    # dataset, and 6.2.1 names them none, so the catalog gives them the
+    # default dataset: such a release has no local-area dataset, and a
+    # national report on its national dataset is an ordinary one.
+    national_dataset = NATIONAL_DATASETS[country]
+    with sessions() as session:
+        catalog = (
+            store_uk_catalog(
+                session,
+                constituency_dataset=national_dataset,
+                local_authority_dataset=national_dataset,
+            )
+            if country == "uk"
+            else store_us_catalog(
+                session,
+                state_dataset=national_dataset,
+                district_dataset=national_dataset,
+            )
+        )
+        report_id = store_report(
+            session, catalog, region_code=country, dataset_name=national_dataset
+        )
+
+    read = reports.get_report(country_id=country, report_id=report_id)
 
     assert read.data_source is None
