@@ -21,9 +21,9 @@ models: both simulation roles may update ``updated_at`` on the run, budget-windo
 run, cliff calculation and household run calculation tables, and ``poverty``,
 ``withheld_area_codes`` and ``household_run_variables`` have no
 ``updated_at``. A column a model's mapper leaves out
-(``exclude_properties``) would have no statement through the model, so its
-writes and refusals would go through a class that maps it; since revision
-``4e30076d4b9f`` no model leaves a column out.
+(``exclude_properties``) has no statement through the model, so its writes
+and refusals would go through a class that maps it; since revision
+``4e30076d4b9f`` no model of the simulation tables leaves a column out.
 """
 
 from __future__ import annotations
@@ -187,6 +187,7 @@ def _create_simulation_rows(
     add_row(
         session,
         Report,
+        type="budget_window",
         id=ids["report"],
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,
@@ -618,7 +619,7 @@ def test_the_public_api_reads_runs_and_results_but_writes_neither(
 
 
 # The class that maps the columns each model's mapper leaves out. Since
-# revision 4e30076d4b9f no model leaves a column out.
+# revision 4e30076d4b9f no model of the simulation tables leaves a column out.
 UNMAPPED_COLUMN_CLASSES: dict[type[Any], type[Any]] = {}
 
 

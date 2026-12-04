@@ -1,7 +1,7 @@
 """add household run tables and household report links
 
 Revision ID: 6ec3d17299b6
-Revises: 7dcd2cd14330
+Revises: 24b571d7d079
 Create Date: 2026-12-03 21:27:35.977414
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id 6ec3d17299b6
 
@@ -51,7 +51,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision: str = '6ec3d17299b6'
-down_revision: Union[str, None] = '7dcd2cd14330'
+down_revision: Union[str, None] = '24b571d7d079'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

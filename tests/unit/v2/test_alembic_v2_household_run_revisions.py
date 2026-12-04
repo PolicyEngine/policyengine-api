@@ -16,7 +16,7 @@ from alembic.script import ScriptDirectory
 from policyengine_api.constants import REPO
 from tests.unit.v2.test_alembic_v2_revisions import (
     HOUSEHOLD_RUN_TABLES_REVISION,
-    SAVED_REPORT_CURRENT_RUNS_REVISION,
+    REPORT_TYPES_REVISION,
 )
 
 NEW_TABLES = [
@@ -34,12 +34,12 @@ NEW_UNIQUE_CONSTRAINTS = [
 
 
 def _revision_text() -> str:
-    """Return the text of the one revision whose parent is the current runs one."""
+    """Return the text of the one revision whose parent is the report types one."""
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
     children = [
         revision
         for revision in script.walk_revisions()
-        if revision.down_revision == SAVED_REPORT_CURRENT_RUNS_REVISION
+        if revision.down_revision == REPORT_TYPES_REVISION
     ]
     assert [child.revision for child in children] == [HOUSEHOLD_RUN_TABLES_REVISION]
     assert children[0].path is not None

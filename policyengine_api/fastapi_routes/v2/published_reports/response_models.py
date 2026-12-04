@@ -18,7 +18,6 @@ from policyengine_api.fastapi_routes.v2.reports.response_models import (
     report_item,
 )
 from policyengine_api.fastapi_routes.v2.user_reports.response_models import (
-    ReportProvisionItem,
     ReportValidationItem,
     SharedBaselineReformItem,
 )
@@ -133,7 +132,6 @@ class PublishedSavedReportItem(StrictPublishedReportAPIModel):
     """The saved report's presentation: as a shared report shows it, without IDs."""
 
     source_note: str | None
-    provisions: list[ReportProvisionItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None

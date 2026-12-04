@@ -100,6 +100,7 @@ from tests.integration.simulation_rows import (
     delete_public_api_rows,
     insert_public_api_rows,
 )
+from tests.unit.v2.saved_report_reform_copies import stored_reform_copy
 from tests.unit.v2.user_service_support import default_legacy_references
 
 if TYPE_CHECKING:
@@ -663,10 +664,10 @@ def test_non_finite_numbers_never_reach_jsonb(sessions) -> None:
             }
         )
 
+    # A saved report keeps no copy of its reform's changes: the copy is
+    # checked, then discarded.
     with sessions() as session:
-        row = session.get(UserReportAssociation, stored.id)
-    assert row is not None
-    assert row.provisions == [provision]
+        assert stored_reform_copy(session, stored.id) is None
 
 
 def test_report_budget_windows_persist_within_the_api_window_limit(sessions) -> None:
@@ -783,6 +784,7 @@ def test_account_deletion_leaves_reports_which_name_no_user(
         add_row(
             session,
             Report,
+            type="economy",
             id=report_id,
             country="us",
             tax_benefit_model_id=public_api_rows.model_id,

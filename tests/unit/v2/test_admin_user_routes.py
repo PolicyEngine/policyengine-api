@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -64,6 +65,9 @@ SAVED_SIMULATION_ID = UUID("00000000-0000-0000-0000-000000000085")
 SAVED_REPORT_ID = UUID("00000000-0000-0000-0000-000000000086")
 SAVED_DYNAMIC_ID = UUID("00000000-0000-0000-0000-000000000087")
 DYNAMIC_ID = UUID("00000000-0000-0000-0000-000000000088")
+# The detailed-save report a saved report names, and its current run.
+REPORT_ID = UUID("00000000-0000-0000-0000-000000000089")
+CURRENT_RUN_ID = UUID("00000000-0000-0000-0000-00000000008a")
 LAST_SEEN_AT = datetime(2026, 2, 1, tzinfo=UTC)
 SAVED_ITEMS_PATH = f"/v2/admin/users/{TARGET_ID}/saved-items"
 
@@ -173,7 +177,6 @@ def _saved_items() -> AccountExport:
                 user_policy_id=SAVED_POLICY_ID,
                 baseline_user_policy_id=None,
                 source_note=None,
-                provisions=None,
                 validation=None,
                 budget_window_years=None,
                 last_run_at=None,
@@ -332,6 +335,32 @@ def test_admins_read_a_users_saved_items_as_its_own_export_returns_them() -> Non
         ),
         ("get_user_saved_items", {"principal": PRINCIPAL, "user_id": TARGET_ID}),
     ]
+
+
+def test_admins_read_the_current_run_of_each_saved_report() -> None:
+    """A saved detailed-save report's current run reaches the admin read as stored."""
+    (saved_report,) = _saved_items().reports
+    with_run = replace(
+        saved_report,
+        report_id=REPORT_ID,
+        legacy_report_id=None,
+        current_run_id=CURRENT_RUN_ID,
+    )
+
+    def result(name: str, kwargs: dict):
+        if name == "get_user_saved_items":
+            return replace(_saved_items(), reports=(with_run,))
+        return _result(name, kwargs)
+
+    client, _service = _client(RecordingService(result))
+
+    response = client.get(SAVED_ITEMS_PATH)
+
+    assert response.status_code == 200
+    assert [
+        (item["id"], item["report_id"], item["current_run_id"])
+        for item in response.json()["result"]["reports"]
+    ] == [(str(SAVED_REPORT_ID), str(REPORT_ID), str(CURRENT_RUN_ID))]
 
 
 def test_saved_items_of_an_unauthenticated_or_absent_user_are_not_found() -> None:

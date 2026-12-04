@@ -7,6 +7,7 @@ uv run --frozen --extra dev pytest -q \
   tests/unit/v2/test_alembic_v2_revisions.py \
   tests/unit/v2/test_alembic_v2_dynamic_revisions.py \
   tests/unit/v2/test_alembic_v2_household_job_revisions.py \
+  tests/unit/v2/test_alembic_v2_report_revisions.py \
   tests/unit/v2/test_alembic_v2_household_run_revisions.py \
   tests/integration/test_alembic_v2_lifecycle.py \
   tests/integration/test_alembic_v2_catalog_tables.py \
@@ -25,4 +26,5 @@ uv run --frozen --extra dev pytest -q \
   tests/integration/test_alembic_v2_inline_household_jobs.py \
   tests/integration/test_alembic_v2_published_report_images.py \
   tests/integration/test_alembic_v2_saved_report_current_runs.py \
+  tests/integration/test_alembic_v2_report_types.py \
   tests/integration/test_alembic_v2_household_run_tables.py

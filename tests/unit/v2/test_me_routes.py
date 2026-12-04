@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -54,6 +55,9 @@ from tests.unit.v2.user_route_support import (
 )
 
 RECORD_ID = UUID("00000000-0000-0000-0000-000000000065")
+# The detailed-save report a saved report names, and its current run.
+REPORT_ID = UUID("00000000-0000-0000-0000-000000000067")
+CURRENT_RUN_ID = UUID("00000000-0000-0000-0000-000000000068")
 UNAUTHENTICATED_HEADERS = {"PolicyEngine-Unauthenticated-User": str(BROWSER_USER_ID)}
 
 
@@ -285,15 +289,6 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         user_policy_id=None,
         baseline_user_policy_id=None,
         source_note=long_text,
-        provisions=[
-            {
-                "path": long_text,
-                "breadcrumb": "b",
-                "baseline_value": 1,
-                "value": 2,
-                "retired_key": True,
-            }
-        ],
         validation={"matched_at": long_text, "map_model_version": "1"},
         budget_window_years=None,
         last_run_at=None,
@@ -325,8 +320,47 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         "ref": long_text,
         "confidence": None,
     }
-    assert body["reports"][0]["provisions"][0]["path"] == long_text
-    assert "retired_key" not in body["reports"][0]["provisions"][0]
+    assert body["reports"][0]["source_note"] == long_text
+    # A saved report returns no copy of its reform's changes.
+    assert "provisions" not in body["reports"][0]
+
+
+def test_export_answers_the_current_run_of_each_saved_report() -> None:
+    """A saved detailed-save report's current run reaches the export as stored."""
+    saved_report = UserReportRead(
+        id=RECORD_ID,
+        country_id="us",
+        user_id=OWNER_ID,
+        report_id=REPORT_ID,
+        legacy_report_id=None,
+        name="Child benefit",
+        description=None,
+        user_policy_id=None,
+        baseline_user_policy_id=None,
+        source_note=None,
+        provisions=None,
+        validation=None,
+        budget_window_years=None,
+        last_run_at=None,
+        current_run_id=CURRENT_RUN_ID,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    def result(name: str, kwargs: dict):
+        if name == "export_account":
+            return replace(_result(name, kwargs), reports=(saved_report,))
+        return _result(name, kwargs)
+
+    client, _service = _client(RecordingService(result))
+
+    exported = client.get("/v2/me/export?country_id=us")
+
+    assert exported.status_code == 200
+    assert [
+        (item["report_id"], item["current_run_id"])
+        for item in exported.json()["result"]["reports"]
+    ] == [(str(REPORT_ID), str(CURRENT_RUN_ID))]
 
 
 def test_unauthenticated_principals_reach_every_account_operation() -> None:

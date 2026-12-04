@@ -853,6 +853,7 @@ def test_baseline_uses_native_uuid_report_run_idempotency(
             add_row(
                 session,
                 Report,
+                type="economy",
                 id=report_id,
                 country="us",
                 tax_benefit_model_id=public_api_rows.model_id,

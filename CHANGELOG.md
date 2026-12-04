@@ -1,3 +1,10 @@
+## [5.69.0] - 2026-12-03
+
+### Removed
+
+- Saved reports no longer store a copy of their reform's changes: `/v2/user-reports`, `/v2/shared-reports/{id}`, `/v2/me/export`, `/v2/admin/users/{user_id}/saved-items` and published reports no longer return `provisions`, and API v1 stops mapping `user_report_associations.provisions`. Rows saved before keep their copies, which nothing reads, until a later revision drops the column. Saves and updates still accept `provisions` from older app builds and discard it.
+
+
 ## [5.68.1] - 2026-12-03
 
 ### Fixed

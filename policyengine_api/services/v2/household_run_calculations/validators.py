@@ -14,7 +14,6 @@ from policyengine_api.data.v2.models import ReportRunStatus, SimulationStatus
 from policyengine_api.services.v2.household_calculations.types import (
     StoredExecutionResult,
 )
-from policyengine_api.services.v2.stored_reports.transformations import report_kind
 from policyengine_api.services.v2.stored_reports.validators import (
     ReportRunNotFoundError,
     StoredReportNotFoundError,
@@ -90,12 +89,12 @@ def require_household_report(
     """Return the country's household report.
 
     Raise StoredReportNotFoundError when the country has no such report, and
-    HouseholdCalculationsNotAvailableError for any other kind of report.
+    HouseholdCalculationsNotAvailableError for any other type of report.
     """
     if report is None:
         msg = f"Report {report_id} was not found in country {country_id!r}"
         raise StoredReportNotFoundError(msg)
-    if report_kind(report) != "household":
+    if report.type != "household":
         msg = (
             "Only a household report's runs have extra calculations; report "
             f"{report_id} is not a household report."

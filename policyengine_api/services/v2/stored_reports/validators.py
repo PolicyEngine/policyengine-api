@@ -18,13 +18,11 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from policyengine_api.data.v2.models import BudgetWindowRun, Report, ReportRun
+    from policyengine_api.data.v2.models.reports import ReportType
     from policyengine_api.services.v2.report_run_records.types import (
         CheckedRequester,
     )
-    from policyengine_api.services.v2.stored_reports.types import (
-        ReportKind,
-        StoredReportRows,
-    )
+    from policyengine_api.services.v2.stored_reports.types import StoredReportRows
 
 # A report run, or a budget window's budget-window run.
 RunT = TypeVar("RunT")
@@ -87,8 +85,8 @@ class CliffsNotAvailableError(ValueError):
     """
 
 
-# How a refusal names each kind of report.
-_REPORT_KIND_NAMES: dict[ReportKind, str] = {
+# How a refusal names each type of report.
+_REPORT_TYPE_NAMES: dict[ReportType, str] = {
     "economy": "an economy report",
     "household": "a household report",
     "budget_window": "a budget window",
@@ -103,42 +101,43 @@ class VariablesNotAvailableError(ValueError):
     budget window's calculate a region's data.
     """
 
-    def __init__(self, kind: ReportKind) -> None:
-        """Name the report's kind, ``kind``, in the message."""
+    def __init__(self, report_type: ReportType) -> None:
+        """Name the report's type, ``report_type``, in the message."""
         super().__init__(
             "Only a household report lists the variables to calculate; this "
-            f"report is {_REPORT_KIND_NAMES[kind]}"
+            f"report is {_REPORT_TYPE_NAMES[report_type]}"
         )
-        self.kind = kind
+        self.report_type = report_type
 
 
 def require_variables_available(
-    kind: ReportKind, variables: Sequence[str] | None
+    report_type: ReportType, variables: Sequence[str] | None
 ) -> None:
-    """Raise VariablesNotAvailableError when a re-run of a ``kind`` lists variables."""
-    if variables is not None and kind != "household":
-        raise VariablesNotAvailableError(kind)
+    """Raise VariablesNotAvailableError when a non-household re-run lists variables."""
+    if variables is not None and report_type != "household":
+        raise VariablesNotAvailableError(report_type)
 
 
-def require_budget_window_year(report: Report, *, kind: ReportKind, year: int) -> None:
+def require_budget_window_year(report: Report, *, year: int) -> None:
     """Allow a read of ``year`` of the report only for a year of its budget window.
 
     The window is ``report.budget_window_size`` years from its first year,
-    ``report.year``. Raise NotABudgetWindowError when the report, of
-    ``kind``, is an economy or household report, and
-    BudgetWindowYearNotFoundError when ``year`` is outside the window or the
-    window names no first year.
+    ``report.year``. Raise NotABudgetWindowError when the report's type is
+    economy or household, and BudgetWindowYearNotFoundError when ``year`` is
+    outside the window or the window names no first year.
     """
-    if kind != "budget_window":
-        described = "an economy report" if kind == "economy" else "a household report"
+    if report.type != "budget_window":
+        described = (
+            "an economy report" if report.type == "economy" else "a household report"
+        )
         msg = (
             f"Report {report.id} is {described}, not a budget window, so it has "
             f"no year {year}"
         )
         raise NotABudgetWindowError(msg)
     first_year, window_size = report.year, report.budget_window_size
-    # A window's size is what makes it one (report_kind), so only its first
-    # year can be missing.
+    # The database requires a budget window's size (ck_reports_type), so only
+    # its first year can be missing.
     if first_year is None or window_size is None:
         msg = (
             f"Report {report.id}'s budget window names no first year, so it has "
@@ -173,10 +172,13 @@ def require_window_year_run(
     return year_run
 
 
-def require_cliffs_available(kind: ReportKind, *, include_cliffs: bool) -> None:
-    """Raise CliffsNotAvailableError when a re-run of a ``kind`` asks for cliffs."""
-    if include_cliffs and kind != "economy":
-        name = "a household report" if kind == "household" else "a budget window"
+def require_cliffs_available(report_type: ReportType, *, include_cliffs: bool) -> None:
+    """Raise CliffsNotAvailableError when a re-run asks for cliffs it can't have.
+
+    Only an economy report's simulation runs have cliff calculations.
+    """
+    if include_cliffs and report_type != "economy":
+        name = "a household report" if report_type == "household" else "a budget window"
         msg = f"include_cliffs: {name} has no cliff impacts, so it cannot be true"
         raise CliffsNotAvailableError(msg)
 
