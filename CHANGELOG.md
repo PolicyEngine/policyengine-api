@@ -1,3 +1,10 @@
+## [5.69.1] - 2026-12-04
+
+### Changed
+
+- Every API v2 report now names its type in `reports.type`: `economy`, `household` or `budget_window`. A v2 revision sets each stored report's type from whether it names a household or has a budget window (the simulation service stored budget windows as `economy` before), then makes the column required and adds the check `ck_reports_type`, which refuses a type that disagrees with those columns. API v1 reads the stored type to tell report types apart, and saving or updating a saved report reads the report it names once.
+
+
 ## [5.69.0] - 2026-12-03
 
 ### Removed
