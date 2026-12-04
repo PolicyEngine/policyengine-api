@@ -338,7 +338,6 @@ def test_export_answers_the_current_run_of_each_saved_report() -> None:
         user_policy_id=None,
         baseline_user_policy_id=None,
         source_note=None,
-        provisions=None,
         validation=None,
         budget_window_years=None,
         last_run_at=None,
