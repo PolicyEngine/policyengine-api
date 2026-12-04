@@ -1,3 +1,10 @@
+## [5.70.1] - 2026-12-04
+
+### Changed
+
+- Test catalog publication of installed US bracket scales on the American Opportunity Credit schedule instead of the IRS premium tax credit phase-out folder, which policyengine-us is removing.
+
+
 ## [5.70.0] - 2026-12-04
 
 ### Added
