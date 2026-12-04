@@ -12,6 +12,8 @@ from policyengine_api.services.v2.user_reports.types import (
     UserReportPage,
     UserReportRead,
     UserReportUpdateInput,
+    indexed_growth_settings,
+    stored_growth_settings,
     stored_validation,
 )
 
@@ -55,6 +57,7 @@ def user_report_read(association: UserReportAssociation) -> UserReportRead:
         user_policy_id=association.user_policy_id,
         baseline_user_policy_id=association.baseline_user_policy_id,
         source_note=association.source_note,
+        provisions=indexed_growth_settings(association.provisions),
         validation=association.validation,
         budget_window_years=association.budget_window_years,
         last_run_at=association.last_run_at,
@@ -82,6 +85,7 @@ def shared_user_report_read(
         legacy_report_id=association.legacy_report_id,
         name=association.name,
         source_note=association.source_note,
+        provisions=indexed_growth_settings(association.provisions),
         validation=association.validation,
         budget_window_years=association.budget_window_years,
         baseline_reform=(
@@ -119,14 +123,14 @@ def owned_user_report_input(
     *,
     user_id: UUID,
 ) -> UserReportCreationInput:
-    """Add the resolved owner and serialize the validation snapshot.
+    """Add the resolved owner and serialize the growth settings and validation.
 
     The current run is left out: the service stores it in the column for its
-    report's kind (``current_run_columns``). So is a copy of the reform's
-    changes (``provisions``), which a saved report doesn't keep.
+    report's kind (``current_run_columns``).
     """
     return UserReportCreationInput(
         **fields.model_dump(exclude={"provisions", "validation", "current_run_id"}),
+        provisions=stored_growth_settings(fields.provisions),
         validation=stored_validation(fields.validation),
         user_id=user_id,
     )
@@ -138,14 +142,14 @@ def user_report_update_values(
     """Return explicitly supplied fields with JSON documents normalized.
 
     The current run is left out: the service stores it in the column for its
-    report's kind (``current_run_columns``). So is a copy of the reform's
-    changes (``provisions``), which a saved report doesn't keep: a copy stored
-    before stays as it is.
+    report's kind (``current_run_columns``).
     """
     values = association_input.model_dump(
         exclude_unset=True,
         exclude={"provisions", "validation", "current_run_id"},
     )
+    if "provisions" in association_input.model_fields_set:
+        values["provisions"] = stored_growth_settings(association_input.provisions)
     if "validation" in association_input.model_fields_set:
         values["validation"] = stored_validation(association_input.validation)
     return values

@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from policyengine_api.query_parameters import CountryId
 
@@ -34,6 +34,33 @@ class StoredSnapshotItem(BaseModel):
     """
 
     model_config = ConfigDict(extra="ignore", from_attributes=True)
+
+
+class ReportGrowthSettingsItem(StoredSnapshotItem):
+    """How one indexed change in the report's reform grows, under app v3's names.
+
+    ``path`` is the parameter path. ``growth`` is ``current_law`` or an
+    index's parameter path, which moves the value set from one year on in
+    later years. ``growth_start`` is the first year it moves, ``growth_base``
+    the year the index is measured from, and ``growth_round_to`` and
+    ``growth_round`` how grown values round; each is present only when set.
+    """
+
+    path: str
+    growth: str
+    # Optional rather than nullable: present only when set.
+    growth_start: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    growth_base: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    growth_round_to: float | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    growth_round: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class ReportCalibrationWorstItem(StoredSnapshotItem):
@@ -87,9 +114,6 @@ class ReportValidationItem(StoredSnapshotItem):
 class UserReportItem(StrictUserReportAPIModel):
     """A report saved by a user, with the user's name, notes and saved presentation.
 
-    It has no copy of the reform's changes: pages read the report's policy and
-    dynamic records.
-
     ``report_id`` is the detailed-save report it shows, and
     ``legacy_report_id`` the v1 report output; one of them is set, and only
     saved reports the production migration wrote hold both. ``user_policy_id`` is
@@ -101,6 +125,9 @@ class UserReportItem(StrictUserReportAPIModel):
     report's page shows, as ``GET /v2/reports/{id}?run_id=`` takes it: one of
     its report runs, or a budget window's budget-window run; null when it has
     none yet, which a saved report naming only a v1 report output never has.
+    ``provisions`` holds the growth settings of each indexed change in the
+    report's reform, which app v3 reads to reopen the change as indexed; a
+    policy keeps only the yearly values that growth gives.
     """
 
     id: UUID
@@ -113,6 +140,7 @@ class UserReportItem(StrictUserReportAPIModel):
     user_policy_id: UUID | None
     baseline_user_policy_id: UUID | None
     source_note: str | None
+    provisions: list[ReportGrowthSettingsItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     last_run_at: datetime | None
@@ -138,7 +166,8 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     ``report_id`` is the detailed-save report it shows, and
     ``legacy_report_id`` the v1 report output; one of them is set.
     ``current_run_id`` is the run of the detailed-save report its page shows,
-    as on the owner's read.
+    and ``provisions`` the growth settings of its reform's indexed changes, as
+    on the owner's read.
     """
 
     id: UUID
@@ -147,6 +176,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     legacy_report_id: int | None
     name: str | None
     source_note: str | None
+    provisions: list[ReportGrowthSettingsItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None

@@ -253,9 +253,11 @@ def test_every_read_returns_the_settings_of_a_row_saved_before_d1_5(
         ).reports[0],
     }
 
-    assert {name: read.provisions for name, read in reads.items()} == dict.fromkeys(
-        reads, [INDEXED_SETTINGS, CURRENT_LAW_SETTINGS]
-    )
+    assert [
+        name
+        for name, read in reads.items()
+        if read.provisions != [INDEXED_SETTINGS, CURRENT_LAW_SETTINGS]
+    ] == []
     assert _stored_settings(store, user_report_id) == full_copy
 
 

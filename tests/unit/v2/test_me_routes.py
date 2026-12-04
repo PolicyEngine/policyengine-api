@@ -289,9 +289,7 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         user_policy_id=None,
         baseline_user_policy_id=None,
         source_note=long_text,
-        provisions=[
-            {"path": long_text, "growth": "current_law", "retired_key": True}
-        ],
+        provisions=[{"path": long_text, "growth": "current_law", "retired_key": True}],
         validation={"matched_at": long_text, "map_model_version": "1"},
         budget_window_years=None,
         last_run_at=None,

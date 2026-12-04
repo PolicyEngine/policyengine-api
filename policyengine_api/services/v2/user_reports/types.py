@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import (
     AwareDatetime,
@@ -64,24 +64,24 @@ class ReportProvisionInterval(StrictUserReportModel):
 
 
 class ReportProvision(StrictUserReportModel):
-    """One provision of the report's reform: a parameter's baseline and reform values.
+    """One change in the report's reform, as app v3 sends it.
 
-    App v3 builds from before D1 · 5 still send these as a copy of the reform's
-    changes. A saved report keeps no such copy, so a request's provisions are
-    checked and discarded, until D1 · 10 stops taking them.
+    ``path`` is the parameter path. ``growth`` says how a value set from one
+    year on moves in later years (``fixed``, ``current_law`` or an index's
+    parameter path); the other ``growth_*`` fields say when it moves and how
+    grown values round. They are absent for a hand-set schedule.
 
-    ``path`` is the parameter path and ``breadcrumb`` its readable label, and
-    ``intervals`` optionally gives a dated schedule. ``growth`` says how a value
-    set from one year on moves in later years (``fixed``, ``current_law`` or an
-    index's parameter path); the other ``growth_*`` fields say when it moves and
-    how grown values round. They are absent for a hand-set schedule.
+    A saved report keeps only an indexed change's ``path`` and growth settings
+    (``stored_growth_settings``). App v3 builds from before D1 · 5 also send
+    the change's readable label (``breadcrumb``), ``unit``, baseline and reform
+    values and dated schedule (``intervals``), which are checked and discarded.
     """
 
     path: str
-    breadcrumb: str
+    breadcrumb: str | None = None
     unit: str | None = None
-    baseline_value: FiniteJsonValue
-    value: FiniteJsonValue
+    baseline_value: FiniteJsonValue = None
+    value: FiniteJsonValue = None
     intervals: list[ReportProvisionInterval] | None = None
     # How a value set from one year on moves after it: 'fixed',
     # 'current_law', or an index's parameter path. The rest say when it
@@ -150,6 +150,66 @@ class ReportValidation(StrictUserReportModel):
 
 
 StoredJSONObject = dict[str, JsonValue]
+# The keys of a change's growth settings, under the names app v3 sends.
+GROWTH_SETTING_KEYS = (
+    "growth",
+    "growth_start",
+    "growth_base",
+    "growth_round_to",
+    "growth_round",
+)
+
+
+def _grows_with_an_index(growth: object) -> bool:
+    """Say whether ``growth`` moves a value with an index or with current law."""
+    return isinstance(growth, str) and growth not in {"", "fixed"}
+
+
+def stored_growth_settings(
+    provisions: list[ReportProvision] | None,
+) -> list[StoredJSONObject] | None:
+    """Return the growth settings a saved report keeps of a request's changes.
+
+    Each indexed change gives its ``path`` and the growth keys it sets. A change
+    held fixed, or with no growth, gives nothing, and values, labels and dated
+    schedules are discarded. A request that sends no list keeps none.
+    """
+    if provisions is None:
+        return None
+    return [
+        provision.model_dump(
+            mode="json", include={"path", *GROWTH_SETTING_KEYS}, exclude_none=True
+        )
+        for provision in provisions
+        if _grows_with_an_index(provision.growth)
+    ]
+
+
+def indexed_growth_settings(
+    stored: list[Any] | None,
+) -> list[StoredJSONObject] | None:
+    """Read a saved report's ``provisions`` down to its growth settings.
+
+    Rows saved before D1 · 5 hold full copies of the reform's changes, each as
+    the request gave it, so a read keeps each indexed change's ``path`` and the
+    growth keys it sets, and skips every other item.
+    """
+    if stored is None:
+        return None
+    return [
+        {
+            "path": item["path"],
+            **{
+                key: item[key]
+                for key in GROWTH_SETTING_KEYS
+                if item.get(key) is not None
+            },
+        }
+        for item in stored
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and _grows_with_an_index(item.get("growth"))
+    ]
 
 
 def require_provisions_within_cap(provisions: list[ReportProvision] | None) -> None:
@@ -179,16 +239,13 @@ class _ReportPresentationFields(StrictUserReportModel):
     name: AssociationName | None = None
     description: AssociationDescription | None = None
     source_note: ReportSourceNote | None = None
-    # App v3 builds from before D1 · 5 still send a copy of the reform's
-    # changes. It is checked as before and discarded; D1 · 10 removes it.
     provisions: list[ReportProvision] | None = Field(
         default=None,
         description=(
-            "Checked, then discarded: a saved report keeps no copy of its "
-            "reform's changes. Older app builds still send it, so a request "
-            "may include it."
+            "The changes in the report's reform. The saved report keeps the "
+            "path and growth settings of each indexed change; other changes, "
+            "values, labels and dated schedules are checked, then discarded."
         ),
-        json_schema_extra={"deprecated": True},
     )
     validation: ReportValidation | None = None
     budget_window_years: BudgetWindowYears | None = None
@@ -245,6 +302,7 @@ class UserReportCreationInput(StrictUserReportModel):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     source_note: str | None = None
+    provisions: list[StoredJSONObject] | None = None
     validation: StoredJSONObject | None = None
     budget_window_years: int | None = None
     last_run_at: AwareDatetime | None = None
@@ -260,9 +318,8 @@ class UserReportUpdateInput(_ReportPresentationFields):
     v1 report output; neither can be cleared, and a saved report never comes
     to name both. The saved-reform links are cleared with null, and so is
     ``current_run_id``, the run of the detailed-save report the page shows.
-    ``provisions`` counts as a supplied field, so an update from an app build
-    that sends only that succeeds, but it changes no stored field except
-    ``updated_at``, as every update sets.
+    ``provisions`` replaces the growth settings the saved report keeps, and
+    null clears them.
     """
 
     report_id: ResourceId | None = None
@@ -305,9 +362,9 @@ class UserReportRead:
 
     Unlike SharedUserReportRead, it includes the owner, the description and the
     owner's saved-reform links. ``current_run_id`` is the run of the
-    detailed-save report the saved report's page shows, or None. It has no
-    copy of the reform's changes: pages read the report's policy and dynamic
-    records.
+    detailed-save report the saved report's page shows, or None.
+    ``provisions`` holds the growth settings of each indexed change in the
+    report's reform (``indexed_growth_settings``), or None.
     """
 
     id: UUID
@@ -320,6 +377,7 @@ class UserReportRead:
     user_policy_id: UUID | None
     baseline_user_policy_id: UUID | None
     source_note: str | None
+    provisions: list[StoredJSONObject] | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     last_run_at: datetime | None
@@ -341,7 +399,8 @@ class SharedUserReportRead:
 
     The owner and the owner's saved-reform IDs stay private; the reform the
     report was compared with is named instead of linked. ``current_run_id`` is
-    the run of the detailed-save report the saved report's page shows.
+    the run of the detailed-save report the saved report's page shows, and
+    ``provisions`` the growth settings of each indexed change in its reform.
     """
 
     id: UUID
@@ -350,6 +409,7 @@ class SharedUserReportRead:
     legacy_report_id: int | None
     name: str | None
     source_note: str | None
+    provisions: list[StoredJSONObject] | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None

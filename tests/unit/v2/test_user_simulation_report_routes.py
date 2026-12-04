@@ -427,9 +427,9 @@ def test_openapi_types_report_and_policy_snapshots() -> None:
     # A saved report returns the growth settings of its reform's indexed
     # changes, and requests take them, as before D1 · 5.
     for item in (report_item, shared_item):
-        assert {
-            name.split("-")[0] for name in property_refs(item, "provisions")
-        } == {"ReportGrowthSettingsItem"}
+        assert {name.split("-")[0] for name in property_refs(item, "provisions")} == {
+            "ReportGrowthSettingsItem"
+        }
     for request in ("UserReportCreateRequest", "UserReportPatchRequest"):
         assert "deprecated" not in schemas[request]["properties"]["provisions"]
     assert {
