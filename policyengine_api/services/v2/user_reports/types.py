@@ -72,10 +72,10 @@ class ReportProvision(StrictUserReportModel):
     parameter path); the other ``growth_*`` fields say when it moves and how
     grown values round. They are absent for a hand-set schedule.
 
-    A saved report keeps only an indexed change's ``path`` and growth settings
-    (``stored_growth_settings``). App v3 builds from before D1 · 5 also send
-    the change's readable label (``breadcrumb``), ``unit``, baseline and reform
-    values and dated schedule (``intervals``), which are checked and discarded.
+    A saved report keeps only an indexed change's ``path`` and growth settings.
+    App v3 builds from before D1 · 5 also send the change's readable label
+    (``breadcrumb``), ``unit``, baseline and reform values and dated schedule
+    (``intervals``), which are checked and discarded.
     """
 
     path: str
