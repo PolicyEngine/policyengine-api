@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import (
     AwareDatetime,
@@ -150,14 +150,16 @@ class ReportValidation(StrictUserReportModel):
 
 
 StoredJSONObject = dict[str, JsonValue]
-# The keys of a change's growth settings, under the names app v3 sends.
-GROWTH_SETTING_KEYS = (
-    "growth",
-    "growth_start",
-    "growth_base",
-    "growth_round_to",
-    "growth_round",
-)
+# The keys of a change's growth settings, under the names app v3 sends, and
+# the JSON types each holds.
+GROWTH_SETTING_TYPES: dict[str, tuple[type, ...]] = {
+    "growth": (str,),
+    "growth_start": (int,),
+    "growth_base": (int,),
+    "growth_round_to": (int, float),
+    "growth_round": (str,),
+}
+GROWTH_SETTING_KEYS = tuple(GROWTH_SETTING_TYPES)
 
 
 def _grows_with_an_index(growth: object) -> bool:
@@ -185,30 +187,42 @@ def stored_growth_settings(
     ]
 
 
-def indexed_growth_settings(
-    stored: list[Any] | None,
-) -> list[StoredJSONObject] | None:
+def _stored_growth_settings_of(item: object) -> StoredJSONObject | None:
+    """Return a stored item's ``path`` and the growth keys it sets, or None.
+
+    An item has settings when it is an object with a string ``path`` and an
+    indexed ``growth``, and every growth key it sets holds its JSON type (a
+    boolean is not a number here).
+    """
+    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+        return None
+    if not _grows_with_an_index(item.get("growth")):
+        return None
+    settings: StoredJSONObject = {"path": item["path"]}
+    for key, expected_types in GROWTH_SETTING_TYPES.items():
+        value = item.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, expected_types):
+            return None
+        settings[key] = value
+    return settings
+
+
+def indexed_growth_settings(stored: object) -> list[StoredJSONObject] | None:
     """Read a saved report's ``provisions`` down to its growth settings.
 
     Rows saved before D1 · 5 hold full copies of the reform's changes, each as
     the request gave it, so a read keeps each indexed change's ``path`` and the
-    growth keys it sets, and skips every other item.
+    growth keys it sets, and skips every other item. A column that holds no
+    list gives no settings, so one row can never fail a list or an export.
     """
-    if stored is None:
+    if not isinstance(stored, list):
         return None
     return [
-        {
-            "path": item["path"],
-            **{
-                key: item[key]
-                for key in GROWTH_SETTING_KEYS
-                if item.get(key) is not None
-            },
-        }
+        settings
         for item in stored
-        if isinstance(item, dict)
-        and isinstance(item.get("path"), str)
-        and _grows_with_an_index(item.get("growth"))
+        if (settings := _stored_growth_settings_of(item)) is not None
     ]
 
 
