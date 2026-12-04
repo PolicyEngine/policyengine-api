@@ -21,7 +21,7 @@ code creates tables from these classes: Alembic creates them from the models.
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Update, bindparam, update
+from sqlalchemy import JSON, ColumnElement, Update, bindparam, update
 from sqlalchemy.orm import Mapped, class_mapper, mapped_column, registry
 from sqlalchemy.types import TypeEngine
 from sqlmodel import SQLModel
@@ -99,6 +99,29 @@ class CliffImpactColumns:
     simulation_run_id: Mapped[UUID]
     status: Mapped[str] = mapped_column(_type_of(CliffImpact, "status"))
     cliff_gap: Mapped[float | None]
+
+
+@named_column_tables.mapped
+class HouseholdRunVariablesColumns:
+    """A household run's recorded variables, without its simulation's type."""
+
+    __tablename__ = "household_run_variables"
+
+    simulation_run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    simulation_id: Mapped[UUID]
+    variables: Mapped[list[str]] = mapped_column(JSON)
+
+
+@named_column_tables.mapped
+class HouseholdRunCalculationColumns:
+    """A new extra calculation of a household run, and its result."""
+
+    __tablename__ = "household_run_calculations"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    simulation_run_id: Mapped[UUID]
+    status: Mapped[str] = mapped_column(_type_of(CliffImpact, "status"))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 @named_column_tables.mapped

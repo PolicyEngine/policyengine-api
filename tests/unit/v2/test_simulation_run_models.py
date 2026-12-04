@@ -85,6 +85,8 @@ SIMULATION_SIDE_TABLES = frozenset(
         "labor_supply_responses",
         "labor_supply_decile_responses",
         "household_jobs",
+        "household_run_variables",
+        "household_run_calculations",
         "aggregates",
         "change_aggregates",
         *PER_SIMULATION_RESULT_TABLES,

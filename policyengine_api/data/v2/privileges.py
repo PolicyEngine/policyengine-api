@@ -31,17 +31,20 @@ Roles and what decides their privileges:
 - ``policyengine_v2_simulation_service``: the simulation API on Cloud Run. It
   creates simulations, reports, their runs, budget-window runs, household
   jobs and simulation runs' cliff calculations, and reads the policy,
-  dynamic, household and catalog rows a run needs. It starts the Modal calls
-  of runs, household jobs and cliff calculations, so it may update their
-  status, Modal call ID, error and completion columns: it records a call's ID
-  once Modal accepts the call, and fails the run when Modal refuses it. It
+  dynamic, household and catalog rows a run needs; it may also create
+  household runs' variable lists and extra calculations. It starts the Modal
+  calls of runs, household jobs and cliff calculations, and may start those
+  of household runs' extra calculations, so it may update their status,
+  Modal call ID, error and completion columns: it records a call's ID once
+  Modal accepts the call, and fails the run when Modal refuses it. It
   starts a budget-window run's first years at submit, so it may update the
   window run's status, error and completion columns, to fail it at once when
   Modal refuses those years' calls.
 - ``policyengine_v2_modal_worker``: the simulation API's Modal workers. They
   write the status of the runs, household jobs and cliff calculations they
-  were given, and their results, and read the rows a run needs. They also
-  write a budget-window run's status, error and times: each year's
+  were given, and their results, and read the rows a run needs; they may
+  also write a household run's extra calculation's status and result. They
+  also write a budget-window run's status, error and times: each year's
   coordinator starts the window's next unstarted year when its own year
   finishes, the last year to finish marks the window succeeded, and a failed
   year fails it. They may also delete household jobs: a simulation API deploy
@@ -289,6 +292,13 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # and the Modal worker claims it and writes its cliff gap and share. Neither
     # may change the run a calculation names.
     "cliff_impacts": _run_table("cliff_gap", "cliff_share"),
+    # The variables a household run calculated, which the simulation service
+    # records with the run and nobody changes; the Modal worker reads them.
+    "household_run_variables": _SIMULATION_DEFINITION,
+    # A household run's extra calculations, started and finished as cliff
+    # calculations are: the Modal worker claims one and writes its result.
+    # Neither may change the run or the request a calculation names.
+    "household_run_calculations": _run_table("result"),
     # Results of simulation runs and report runs.
     "labor_supply_decile_responses": _RESULT,
     "labor_supply_responses": _RESULT,
@@ -376,6 +386,9 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     "user_identities": _access(runtime=READ_WRITE),
     "user_policies": _access(runtime=READ_WRITE),
     "user_report_associations": _access(runtime=READ_WRITE),
+    # Household reports' saved rows linked to an economy report's saved row,
+    # which API v1 links, reads and unlinks.
+    "user_report_household_reports": _access(runtime=READ_WRITE),
     # Each user's request for a report run, which the Public API records when
     # the user creates or re-runs a report, reads, and deletes; nothing
     # changes one afterwards.

@@ -370,16 +370,17 @@ def _assert_stage_12a_association_shape(sessions: sessionmaker[Session]) -> None
         assert columns[f"legacy_{reference}_id"]["nullable"]
         assert not columns["country_id"]["nullable"]
         assert "client_ref" not in columns
-        # No uniqueness involves the owner, so a merge can move any row. A
-        # saved report's (id, report_id) is what a published report's key
-        # references.
+        # Each uniqueness includes the row's ID, so a merge can move any row.
+        # A saved report's (id, report_id) is what a published report's key
+        # references, and its (id, user_id, country_id) what a household
+        # report link's keys reference.
         assert sorted(
             constraint["column_names"]
             for constraint in schema_inspector(sessions).get_unique_constraints(
                 table_name
             )
         ) == (
-            [["id", "country_id"], ["id", "report_id"]]
+            [["id", "country_id"], ["id", "report_id"], ["id", "user_id", "country_id"]]
             if reference == "report"
             else [["id", "country_id"]]
         )

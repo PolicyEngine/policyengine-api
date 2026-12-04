@@ -47,7 +47,9 @@ PROOF_FIXTURES = PROJECT_ROOT / "rules/fixtures/api.v2.runtime-privileges-declar
 STAGE12_PACKAGES = frozenset({"comparison_runs"})
 TEST_ENVIRONMENT = "staging"
 # The rows the simulation service creates, and the run tables among them. A
-# simulation run's cliff calculation is started and finished like a run.
+# simulation run's cliff calculation, and a household run's extra
+# calculation, are started and finished like a run; the variables a household
+# run calculated are recorded once, with the run.
 SIMULATION_SERVICE_CREATES = frozenset(
     {
         "simulations",
@@ -57,10 +59,18 @@ SIMULATION_SERVICE_CREATES = frozenset(
         "budget_window_runs",
         "household_jobs",
         "cliff_impacts",
+        "household_run_variables",
+        "household_run_calculations",
     }
 )
 RUN_STATUS_TABLES = frozenset(
-    {"simulation_runs", "report_runs", "household_jobs", "cliff_impacts"}
+    {
+        "simulation_runs",
+        "report_runs",
+        "household_jobs",
+        "cliff_impacts",
+        "household_run_calculations",
+    }
 )
 # The run columns the Modal workers update: a run's state and its results.
 WORKER_RUN_STATE_COLUMNS = frozenset(
@@ -83,6 +93,7 @@ WORKER_RESULT_COLUMNS = {
     ),
     "household_jobs": frozenset({"result"}),
     "cliff_impacts": frozenset({"cliff_gap", "cliff_share"}),
+    "household_run_calculations": frozenset({"result"}),
 }
 # The run columns the simulation service updates: it records a Modal call's ID
 # when Modal accepts the call, and fails the run when Modal refuses it.
@@ -154,6 +165,21 @@ RUN_DEFINITION_COLUMNS = {
     ),
     # A cliff calculation always calculates the run it was inserted for.
     "cliff_impacts": frozenset({"simulation_run_id"}),
+    # A household run's variables, and an extra calculation's run and request.
+    "household_run_variables": frozenset(
+        {"simulation_run_id", "simulation_id", "simulation_type", "variables"}
+    ),
+    "household_run_calculations": frozenset(
+        {
+            "simulation_run_id",
+            "simulation_id",
+            "simulation_type",
+            "variables",
+            "axes",
+            "key_version",
+            "calculation_key",
+        }
+    ),
 }
 # The policy, dynamic, household and catalog rows a run needs.
 RUN_INPUT_TABLES = frozenset(
@@ -646,3 +672,54 @@ def test_api_v1_stores_published_reports_card_images() -> None:
     for role, tables in declared.items():
         if role != RUNTIME_ROLE:
             assert tables["published_report_images"] == NO_ACCESS, role
+
+
+def test_household_runs_variables_are_recorded_once_by_the_simulation_service() -> None:
+    """The service inserts a household run's variables with the run.
+
+    The Modal worker and API v1 read them, nobody changes or deletes them, and
+    the catalog writer and the Stage 12 role can't read them.
+    """
+    assert "household_run_variables" in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[SIMULATION_SERVICE_ROLE]["household_run_variables"] == READ_INSERT
+    assert declared[MODAL_WORKER_ROLE]["household_run_variables"] == READ
+    assert declared[RUNTIME_ROLE]["household_run_variables"] == READ
+    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
+        assert declared[role]["household_run_variables"] == NO_ACCESS, role
+
+
+def test_household_run_calculations_are_granted_as_cliff_calculations_are() -> None:
+    """The service inserts an extra calculation and records its call.
+
+    The Modal worker claims it and writes its result or the failure, and never
+    inserts one; API v1 reads it. The catalog writer and the Stage 12 role
+    can do neither.
+    """
+    assert "household_run_calculations" in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[SIMULATION_SERVICE_ROLE][
+        "household_run_calculations"
+    ] == READ_INSERT | {update_columns(*SERVICE_RUN_STATE_COLUMNS)}
+    assert declared[MODAL_WORKER_ROLE]["household_run_calculations"] == READ | {
+        update_columns(*WORKER_RUN_STATE_COLUMNS, "result")
+    }
+    assert declared[RUNTIME_ROLE]["household_run_calculations"] == READ
+    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
+        assert declared[role]["household_run_calculations"] == NO_ACCESS, role
+
+
+def test_api_v1_alone_links_household_reports_to_saved_reports() -> None:
+    """API v1 links, reads and unlinks a saved report's household reports.
+
+    No other role reads the links.
+    """
+    assert "user_report_household_reports" in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["user_report_household_reports"] == READ_WRITE
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["user_report_household_reports"] == NO_ACCESS, role

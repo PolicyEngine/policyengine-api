@@ -88,12 +88,19 @@ CHANGED_TABLES = frozenset(
     }
 )
 # The tables the simulation service and its Modal workers write; API v1
-# writes every other table. withheld_area_codes and cliff_impacts came in later
-# revisions.
+# writes every other table. withheld_area_codes, cliff_impacts and the two
+# household run tables came in later revisions.
 SIMULATION_SIDE_TABLES = (
     CHANGED_TABLES
     | NEW_TABLES
-    | {"aggregates", "change_aggregates", "withheld_area_codes", "cliff_impacts"}
+    | {
+        "aggregates",
+        "change_aggregates",
+        "withheld_area_codes",
+        "cliff_impacts",
+        "household_run_variables",
+        "household_run_calculations",
+    }
 )
 # The foreign keys from the simulation service's tables to API v1's
 # rows, with their delete rules.
@@ -262,6 +269,7 @@ def test_head_keeps_the_foreign_keys_to_the_public_api_tables(
     """Each service writes only its own tables; the keys between them stay."""
     command.upgrade(config, "head")
     inspector = schema_inspector(sessions)
+    assert set(inspector.get_table_names(schema="public")) >= SIMULATION_SIDE_TABLES
 
     public_api_keys = {
         (table_name, column_name): (key["referred_table"], key["options"]["ondelete"])
