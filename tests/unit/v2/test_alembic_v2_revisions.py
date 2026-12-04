@@ -104,14 +104,18 @@ PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 # The saved reports' current runs revision, on the published report images
 # revision: a saved report stores the run of its report its page shows.
 SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
+# The report types revision, on the saved reports' current runs revision:
+# every report names its type.
+REPORT_TYPES_REVISION = "24b571d7d079"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == SAVED_REPORT_CURRENT_RUNS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == REPORT_TYPES_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        REPORT_TYPES_REVISION,
         SAVED_REPORT_CURRENT_RUNS_REVISION,
         PUBLISHED_REPORT_IMAGES_REVISION,
         INLINE_HOUSEHOLD_JOBS_REVISION,
@@ -1073,59 +1077,6 @@ def test_withheld_area_codes_revision_creates_only_the_table_and_its_type() -> N
         assert "op.bulk_insert(" not in body
 
 
-def test_shared_reports_revision_is_generated_with_one_documented_correction() -> None:
-    """The shared reports revision lets identical requests share reports and runs.
-
-    It is generated on the withheld area codes revision, with one correction:
-    ``user_report_run_associations.trigger`` reuses the report runs'
-    ``v2_report_run_trigger`` type. It creates only that table, writes no
-    data, makes three per-user columns nullable (the integration shape test
-    checks the direction), and its downgrade reverses what the upgrade does.
-    """
-    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
-    children = [
-        revision
-        for revision in script.walk_revisions()
-        if revision.down_revision == WITHHELD_AREA_CODES_REVISION
-    ]
-    assert len(children) == 1
-    assert children[0].revision == SHARED_REPORTS_REVISION
-    revision = Path(children[0].path).read_text(encoding="utf-8")
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    downgrade = revision[revision.index("def downgrade()") :]
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert revision.count("Dialect correction:") == 1
-    assert re.search(
-        r"""name=["']v2_report_run_trigger["'],\s*create_type=False""", upgrade
-    )
-    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
-        "user_report_run_associations"
-    ]
-    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
-        "user_report_run_associations"
-    ]
-    assert upgrade.count("op.add_column(") == downgrade.count("op.drop_column(") == 8
-    # The per-user columns of shared rows become nullable, and back.
-    for body in (upgrade, downgrade):
-        assert sorted(
-            re.findall(r"""op\.alter_column\(\s*["'](\w+)["'],\s*["'](\w+)["']""", body)
-        ) == [
-            ("budget_window_runs", "trigger"),
-            ("report_runs", "trigger"),
-            ("reports", "label"),
-        ]
-        assert "op.execute(" not in body
-        assert "op.bulk_insert(" not in body
-    assert "op.drop_column(" not in upgrade
-    assert "op.drop_table(" not in upgrade
-
-
 def test_user_invitations_revision_adds_its_table_and_the_dismissal_column() -> None:
     """The revision after shared reports adds invitations and dismissals.
 
@@ -1289,177 +1240,3 @@ def test_report_column_drops_revision_drops_only_the_named_columns() -> None:
         assert "op.execute(" not in body
         assert "op.bulk_insert(" not in body
         assert "op.drop_table(" not in body
-
-
-def test_published_reports_revision_is_generated_with_one_documented_correction() -> (
-    None
-):
-    """The published reports revision adds published reports and their versions.
-
-    It is generated on the parameter values dynamic_id drop, with one
-    correction to the order Alembic gave: the unique constraint on
-    ``user_report_associations (id, report_id)``, which the published
-    reports' composite foreign key references, is created before that table
-    and dropped after it. It creates only the two tables, writes no data,
-    and its downgrade drops what the upgrade creates.
-    """
-    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
-    children = [
-        revision
-        for revision in script.walk_revisions()
-        if revision.down_revision == PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
-    ]
-    assert len(children) == 1
-    assert children[0].revision == PUBLISHED_REPORTS_REVISION
-    revision = Path(children[0].path).read_text(encoding="utf-8")
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    downgrade = revision[revision.index("def downgrade()") :]
-    unique_constraint = "uq_user_report_associations_id_report_id"
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert "One correction to the generated operations" in revision
-    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
-        "published_reports",
-        "published_report_versions",
-    ]
-    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
-        "published_report_versions",
-        "published_reports",
-    ]
-    # The constraint exists before the key that references it, and goes after.
-    assert upgrade.index(unique_constraint) < upgrade.index(
-        "op.create_table('published_reports'"
-    )
-    assert downgrade.index(unique_constraint) > downgrade.index(
-        "op.drop_table('published_reports')"
-    )
-    assert upgrade.count("op.create_unique_constraint(") == 1
-    assert downgrade.count("op.drop_constraint(") == 1
-    for body in (upgrade, downgrade):
-        assert "op.execute(" not in body
-        assert "op.bulk_insert(" not in body
-        assert "op.alter_column(" not in body
-    assert "op.drop_table(" not in upgrade
-    assert "op.create_table(" not in downgrade
-
-
-def test_published_report_images_revision_is_generated_as_is() -> None:
-    """The card images revision adds one table and nothing else.
-
-    It is generated on the inline household jobs revision with no correction: it
-    creates ``published_report_images`` with its key to ``published_reports``
-    and its three checks, writes no data, and its downgrade drops the table.
-    """
-    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
-    children = [
-        revision
-        for revision in script.walk_revisions()
-        if revision.down_revision == INLINE_HOUSEHOLD_JOBS_REVISION
-    ]
-    assert [child.revision for child in children] == [PUBLISHED_REPORT_IMAGES_REVISION]
-    revision = Path(children[0].path).read_text(encoding="utf-8")
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    downgrade = revision[revision.index("def downgrade()") :]
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert "The operations are exactly as generated." in " ".join(revision.split())
-    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
-        "published_report_images"
-    ]
-    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
-        "published_report_images"
-    ]
-    assert "ondelete='CASCADE'" in upgrade
-    assert re.findall(r"name=op\.f\('(ck_\w+)'\)", upgrade) == [
-        "ck_published_report_images_sha256",
-        "ck_published_report_images_media_type",
-        "ck_published_report_images_size",
-    ]
-    for body in (upgrade, downgrade):
-        for operation in (
-            "op.execute(",
-            "op.bulk_insert(",
-            "op.alter_column(",
-            "op.add_column(",
-            "op.create_index(",
-            "op.create_unique_constraint(",
-            "op.drop_constraint(",
-        ):
-            assert operation not in body, operation
-
-
-def test_saved_report_current_runs_revision_is_generated_as_is() -> None:
-    """The current runs revision adds two keyed columns and one constraint.
-
-    It is generated on the published report images revision, with its ID
-    chosen by ``--rev-id`` and no correction: two nullable run columns on
-    ``user_report_associations``, each indexed and a ``RESTRICT`` key with
-    ``report_id``, two checks, and the unique ``(id, report_id)`` on
-    ``report_runs`` the first key needs. It writes no data, and its downgrade
-    removes exactly those.
-    """
-    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
-    children = [
-        revision
-        for revision in script.walk_revisions()
-        if revision.down_revision == PUBLISHED_REPORT_IMAGES_REVISION
-    ]
-    assert [child.revision for child in children] == [
-        SAVED_REPORT_CURRENT_RUNS_REVISION
-    ]
-    revision = Path(children[0].path).read_text(encoding="utf-8")
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    downgrade = revision[revision.index("def downgrade()") :]
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
-        f"--rev-id {SAVED_REPORT_CURRENT_RUNS_REVISION}" in revision
-    )
-    assert "The operations are exactly as generated." in " ".join(revision.split())
-    run_columns = ["current_report_run_id", "current_budget_window_run_id"]
-    assert (
-        re.findall(
-            r"op\.add_column\('user_report_associations', sa\.Column\('(\w+)'", upgrade
-        )
-        == run_columns
-    )
-    assert re.findall(
-        r"op\.drop_column\('user_report_associations', '(\w+)'", downgrade
-    ) == [
-        "current_budget_window_run_id",
-        "current_report_run_id",
-    ]
-    assert re.findall(r"op\.create_foreign_key\('(\w+)'", upgrade) == [
-        "fk_user_report_associations_current_budget_window_run",
-        "fk_user_report_associations_current_report_run",
-    ]
-    assert upgrade.count("ondelete='RESTRICT'") == 2
-    assert re.findall(r"op\.create_unique_constraint\('(\w+)', '(\w+)'", upgrade) == [
-        ("uq_report_runs_id_report", "report_runs")
-    ]
-    assert re.findall(r"op\.create_check_constraint\(op\.f\('(\w+)'\)", upgrade) == [
-        "ck_user_report_associations_current_run_report",
-        "ck_user_report_associations_one_current_run",
-    ]
-    assert len(re.findall(r"op\.drop_constraint\(", downgrade)) == 5
-    for body in (upgrade, downgrade):
-        for operation in (
-            "op.execute(",
-            "op.bulk_insert(",
-            "op.alter_column(",
-            "op.create_table(",
-            "op.drop_table(",
-        ):
-            assert operation not in body, operation

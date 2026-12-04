@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import (
         BudgetWindowRun,
         CliffImpact,
-        Report,
         ReportRun,
         Simulation,
     )
@@ -51,20 +50,10 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.stored_reports.types import (
         CliffCalculationStatusName,
-        ReportKind,
         ReportRunsKind,
         ReportStatusName,
         StoredReportRows,
     )
-
-
-def report_kind(report: Report) -> ReportKind:
-    """Return what the report compares, from the columns its kind sets."""
-    if report.household_id is not None:
-        return "household"
-    if report.budget_window_size is not None:
-        return "budget_window"
-    return "economy"
 
 
 def report_run_read(run: ReportRun) -> ReportRunRead:

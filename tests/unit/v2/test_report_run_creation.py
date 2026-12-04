@@ -49,6 +49,7 @@ def _create_report(session: Session) -> Report:
     session.flush()
     report = Report(
         country="us",
+        type="economy",
         tax_benefit_model_id=model.id,
         inputs={},
     )

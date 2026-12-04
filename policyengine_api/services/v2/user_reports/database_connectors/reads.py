@@ -13,6 +13,7 @@ from policyengine_api.data.v2.models import (
     UserPolicy,
     UserReportAssociation,
 )
+from policyengine_api.services.v2.user_reports.types import NamedReport
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -158,31 +159,21 @@ def read_owned_user_policy_exists(
     )
 
 
-def read_report_exists(session: Session, *, country_id: str, report_id: UUID) -> bool:
-    """Return whether a detailed-save report with this id is stored in the country."""
-    return (
-        session.exec(
-            select(Report.id).where(
-                Report.id == report_id, Report.country == country_id
-            )
-        ).one_or_none()
-        is not None
-    )
-
-
-def read_report_budget_window_size(
+def read_named_report(
     session: Session, *, country_id: str, report_id: UUID
-) -> int | None:
-    """Return the country's report's budget window size, or None.
-
-    None means the report has no budget window, or the country has no such
-    report.
-    """
-    return session.exec(
-        select(Report.budget_window_size).where(
+) -> NamedReport | None:
+    """Return the country's report's type and budget window, or None if it has none."""
+    row = session.exec(
+        select(col(Report.type), col(Report.budget_window_size)).where(
             Report.id == report_id, Report.country == country_id
         )
     ).one_or_none()
+    if row is None:
+        return None
+    report_type, budget_window_size = row
+    return NamedReport(
+        id=report_id, type=report_type, budget_window_size=budget_window_size
+    )
 
 
 def read_run_of_report_exists(

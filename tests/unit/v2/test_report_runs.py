@@ -29,13 +29,11 @@ from policyengine_api.data.v2.report_runs import (
     ReportRunPackageVersions,
     ReportRunSimulationRuns,
     ReportRunStateError,
-    ReportTypeImmutableError,
     begin_report_run,
     complete_report_run,
     create_report_run,
     fail_report_run,
     select_current_report_run,
-    set_report_type,
 )
 from tests.fixtures.database_sessions import (
     sqlite_v2_file_sessions,
@@ -59,13 +57,13 @@ def sessions() -> Iterator[sessionmaker[Session]]:
         yield session_factory
 
 
-def _create_report(session: Session, *, report_type: str | None = None) -> Report:
+def _create_report(session: Session) -> Report:
     model = TaxBenefitModel(name=f"model-{uuid4()}")
     session.add(model)
     session.flush()
     report = Report(
         country="us",
-        type=report_type,
+        type="economy",
         tax_benefit_model_id=model.id,
         inputs={"reform": {"gov.example": 1}},
     )
@@ -116,41 +114,15 @@ def _create_forced_run(session: Session, report: Report) -> ReportRun:
     return run
 
 
-def test_untyped_and_typed_report_definitions_store_no_execution_versions(
+def test_report_definitions_store_their_type_and_no_execution_versions(
     sessions,
 ) -> None:
     with sessions(expire_on_commit=True) as session:
-        untyped = _create_report(session)
-        typed = _create_report(session, report_type="marginal_tax_rate")
+        report = _create_report(session)
 
-        assert untyped.type is None
-        assert typed.type == "marginal_tax_rate"
+        assert report.type == "economy"
         assert "country_package_version" not in model_columns(Report)
         assert "policyengine_version" not in model_columns(Report)
-
-
-def test_report_type_can_change_before_first_run_but_not_after(sessions) -> None:
-    with sessions(expire_on_commit=True) as session:
-        report = _create_report(session)
-        set_report_type(
-            session,
-            report_id=report.id,
-            report_type="marginal_tax_rate",
-        )
-        _create_run(session, report)
-
-        unchanged = set_report_type(
-            session,
-            report_id=report.id,
-            report_type="marginal_tax_rate",
-        )
-        assert unchanged.id == report.id
-        with pytest.raises(ReportTypeImmutableError):
-            set_report_type(
-                session,
-                report_id=report.id,
-                report_type="economy_comparison",
-            )
 
 
 def test_new_keys_create_a_same_version_run_once_the_last_one_failed(

@@ -92,7 +92,6 @@ from policyengine_api.services.v2.published_reports.validators import (
     require_unpublished,
     require_versions,
 )
-from policyengine_api.services.v2.stored_reports.transformations import report_kind
 from policyengine_api.services.v2.user_reports.database_connectors.reads import (
     lock_owned_user_report_row,
     read_owned_user_policy_row,
@@ -211,15 +210,13 @@ def _succeeded_run(session: Session, *, report_id: UUID, run_id: UUID) -> Publis
     has no such run, and PublicationRunNotSucceededError unless it has
     succeeded.
     """
-    kind = report_kind(
-        require_report_row(
-            publication_reads.read_report_row(session, report_id=report_id),
-            report_id=report_id,
-        )
-    )
+    report_type = require_report_row(
+        publication_reads.read_report_row(session, report_id=report_id),
+        report_id=report_id,
+    ).type
     read_status = (
         publication_reads.read_budget_window_run_status
-        if kind == "budget_window"
+        if report_type == "budget_window"
         else publication_reads.read_report_run_status
     )
     require_succeeded_run(
@@ -227,7 +224,7 @@ def _succeeded_run(session: Session, *, report_id: UUID, run_id: UUID) -> Publis
         report_id=report_id,
         run_id=run_id,
     )
-    return published_run(kind, run_id)
+    return published_run(report_type, run_id)
 
 
 class V2PublishedReportService:

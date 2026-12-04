@@ -339,6 +339,7 @@ def _insert_report_run(
     add_row(
         session,
         Report,
+        type="economy",
         id=report_id,
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,
@@ -663,10 +664,18 @@ def test_a_report_runs_labor_supply_and_spm_receipt_are_typed(
 def _insert_report(
     session: Session, public_api_rows: PublicApiRows, **values: object
 ) -> UUID:
+    """Store a report whose type is the one its household and window give."""
     report_id = uuid4()
+    if values.get("household_id") is not None:
+        report_type = "household"
+    elif values.get("budget_window_size") is not None:
+        report_type = "budget_window"
+    else:
+        report_type = "economy"
     add_row(
         session,
         Report,
+        type=report_type,
         id=report_id,
         country="us",
         tax_benefit_model_id=public_api_rows.model_id,
