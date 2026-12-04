@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from policyengine_api.data.v2.models import UserReportAssociation
+from policyengine_api.fastapi_routes.v2.user_reports.response_models import (
+    UserReportItem,
+)
 from policyengine_api.services.v2.user_accounts.database_session import (
     AccountDatabaseSession,
 )
@@ -273,6 +276,12 @@ def test_reads_skip_stored_items_that_are_not_indexed_changes(
             {"growth": "gov.bls.cpi.cpi_u"},
             {"path": 5, "growth": "gov.bls.cpi.cpi_u"},
             {"path": "gov.irs.credits.ctc.amount", "growth": ""},
+            # Growth keys that don't hold their types: the response item
+            # couldn't carry them.
+            {**INDEXED_SETTINGS, "growth_round": 5},
+            {**INDEXED_SETTINGS, "growth_start": 2027.5},
+            {**INDEXED_SETTINGS, "growth_base": True},
+            {**INDEXED_SETTINGS, "growth_round_to": "100"},
             {**INDEXED_CHANGE, "retired_key": True},
         ],
     )
@@ -282,3 +291,25 @@ def test_reads_skip_stored_items_that_are_not_indexed_changes(
     )
 
     assert read.provisions == [INDEXED_SETTINGS]
+    assert UserReportItem.from_read(read).model_dump(mode="json")["provisions"] == [
+        INDEXED_SETTINGS
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [5, "gov.irs.credits.ctc.amount", CURRENT_LAW_SETTINGS],
+    ids=["number", "string", "object"],
+)
+def test_reads_return_no_settings_from_a_column_holding_no_list(
+    store: V2Store, stored: object
+) -> None:
+    user_report_id = _save_report(store, name="CTC report")
+    _store_column(store, user_report_id, stored)
+
+    read = _reports(store).get_user_report(
+        principal=ALICE, country_id="us", association_id=user_report_id
+    )
+
+    assert read.provisions is None
+    assert UserReportItem.from_read(read).provisions is None
