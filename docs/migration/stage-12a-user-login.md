@@ -544,10 +544,10 @@ Concurrency on Postgres:
   body-validation error is reported and before any service or database work,
   which bounds what can be stored. Caller fields are also bounded:
   `description` and `source_note` at 10,000 characters, report `provisions` at
-  64 KiB serialized (checked, then discarded, since D1 · 5a), and the report
-  `validation` snapshot at 500 calibration
-  matches and 200 scorecard programs, with bounded strings (64 to 1,024
-  characters). `provenance` was already bounded (enumerated fields and a
+  64 KiB serialized (a saved report keeps only the path and growth settings of
+  each indexed change, since D1 · 10), and the report `validation` snapshot at
+  500 calibration matches and 200 scorecard programs, with bounded strings (64
+  to 1,024 characters). `provenance` was already bounded (enumerated fields and a
   2,048-character `ref`). Every user-route float and JSON value also rejects
   NaN and Infinity with 422: Python's JSON parser accepts them but Postgres
   JSONB cannot store them.
@@ -600,8 +600,9 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 A saved report's ID is its shareable link, so `GET /v2/shared-reports/{id}`
 takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
-legacy_report_id, name, source_note, validation, budget_window_years,
-baseline_reform, last_run_at, current_run_id, created_at, updated_at}`:
+legacy_report_id, name, source_note, provisions, validation,
+budget_window_years, baseline_reform, last_run_at, current_run_id,
+created_at, updated_at}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -613,8 +614,9 @@ baseline_reform, last_run_at, current_run_id, created_at, updated_at}`:
   budget window's budget-window run, as `GET /v2/reports/{id}?run_id=` takes
   it. Only the owner sets it, saving the report or with `PATCH`; there is no
   re-run from a shared link.
-- Anyone holding the ID can read the report's name and source note. There is
-  no shared list or search, and the owner routes stay owner-scoped.
+- Anyone holding the ID can read the report's name, source note, and the
+  growth settings of its reform's indexed changes (`provisions`). There is no
+  shared list or search, and the owner routes stay owner-scoped.
 
 ### Published reports
 
@@ -786,13 +788,16 @@ from the final SQLModel metadata. It has no post-generation corrections.
   reform the report was run from), `baseline_user_policy_id` →
   `user_policies.id` ON DELETE SET NULL (the saved reform it was compared
   with, when not current law; the baseline's name is that reform's name, so no
-  label is stored), `source_note`, `provisions jsonb` (each provision may carry
-  optional `growth`, `growth_start`, `growth_base`, `growth_round_to` and
-  `growth_round` settings; since D1 · 5a nothing reads or writes it, and D1 · 10
-  drops it), `validation jsonb`, and `budget_window_years smallint`
-  (the years of the budget window run with the report, from its year; NULL for
-  none, otherwise 2 to 75 by `ck_user_report_associations_budget_window_years`,
-  matching the economy route's limit).
+  label is stored), `source_note`, `provisions jsonb` (the growth settings of
+  each indexed change in the report's reform: its `path` and its `growth`,
+  `growth_start`, `growth_base`, `growth_round_to` and `growth_round` keys,
+  which app v3 reads to reopen the change as indexed; rows saved before D1 · 5
+  hold full copies of the reform's changes, which reads return as those
+  settings; project 17 moves the settings into policies and drops the column),
+  `validation jsonb`, and `budget_window_years smallint` (the years of the
+  budget window run with the report, from its year; NULL for none, otherwise 2
+  to 75 by `ck_user_report_associations_budget_window_years`, matching the
+  economy route's limit).
 - The old `country` and `label` columns on those two tables are retired but
   kept: `country` becomes nullable and nothing reads or writes either column.
   The previous Public API revision still maps them, so dropping them would

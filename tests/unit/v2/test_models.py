@@ -680,22 +680,19 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
     assert "user_associations" not in sa.inspect(Simulation).relationships
 
 
-def test_saved_reports_keep_the_reform_copy_column_unmapped() -> None:
-    """The table keeps ``provisions``, the copy of the reform's changes, unmapped.
+def test_saved_reports_map_the_growth_settings_column() -> None:
+    """Saved reports keep their indexed changes' growth settings in ``provisions``.
 
-    Saved reports no longer keep the copy, so API v1 neither loads nor writes
-    the column, and a release of this code keeps serving while D1 · 10's
-    revision drops it. Until then the column stays as it was, JSONB on
-    PostgreSQL and nullable, and rows saved before keep their copies.
+    API v2 maps the column again (D1 · 10), JSONB on PostgreSQL and nullable,
+    until project 17's back-end stage moves the settings into policies and
+    drops it.
     """
-    assert "provisions" not in model_columns("user_report_associations")
+    columns = model_columns("user_report_associations")
+    assert "provisions" in columns
+    assert columns.provisions.nullable
+    postgres_type = columns.provisions.type.dialect_impl(postgresql.dialect())
+    assert isinstance(postgres_type, postgresql.JSONB)
     assert stored_v2_table("user_report_associations").columns["provisions"].nullable
-    # The column stays a SQLModel field, which declares its PostgreSQL type.
-    field = UserReportAssociation.model_fields.get("provisions")
-    assert field is not None
-    assert isinstance(
-        field.sa_type.dialect_impl(postgresql.dialect()), postgresql.JSONB
-    )
 
 
 def test_user_policy_records_v3_reform_fields() -> None:

@@ -63,6 +63,15 @@ GROWING_PROVISION = {
     "growth_round_to": 100,
     "growth_round": "down",
 }
+# What a saved report keeps of that change: its path and growth settings.
+GROWTH_SETTINGS = {
+    "path": "gov.irs.credits.ctc.refundable.individual_max",
+    "growth": "gov.irs.uprating",
+    "growth_start": 2027,
+    "growth_base": 2026,
+    "growth_round_to": 100,
+    "growth_round": "down",
+}
 VALIDATION = {
     "matched_at": "2026-02-01T12:00:00Z",
     "map_model_version": "1",
@@ -116,6 +125,7 @@ def _report_read() -> UserReportRead:
         user_policy_id=USER_POLICY_ID,
         baseline_user_policy_id=BASELINE_USER_POLICY_ID,
         source_note="from chat",
+        provisions=[GROWTH_SETTINGS],
         validation=VALIDATION,
         budget_window_years=10,
         last_run_at=LAST_RUN_AT,
@@ -233,13 +243,10 @@ def test_report_routes_round_trip_v3_fields() -> None:
     assert item["report_id"] is None
     assert item["user_policy_id"] == str(USER_POLICY_ID)
     assert item["baseline_user_policy_id"] == str(BASELINE_USER_POLICY_ID)
+    assert item["provisions"] == [GROWTH_SETTINGS]
     assert item["validation"] == VALIDATION
     assert item["budget_window_years"] == 10
     assert item["last_run_at"] == "2026-02-01T12:00:00Z"
-    # A saved report keeps no copy of its reform's changes, so it returns
-    # none. Builds from before D1 · 5 still send one; the request takes it
-    # as before, and the service discards it.
-    assert "provisions" not in item
     fields = reports.calls[0][1]["association_input"]
     assert fields.provisions[0].intervals[0].value == 3000
     assert fields.baseline_user_policy_id == BASELINE_USER_POLICY_ID
@@ -254,7 +261,7 @@ def test_report_routes_round_trip_v3_fields() -> None:
         {"legacy_report_id": None},
         {"user_id": str(OWNER_ID)},
         {"last_run_at": "2026-02-01T12:00:00"},
-        {"provisions": [{"path": "x", "breadcrumb": "y"}]},
+        {"provisions": [{"breadcrumb": "y", "growth": "gov.irs.uprating"}]},
         {"provisions": [{**PROVISIONS[0], "extra": True}]},
         {
             "provisions": [
@@ -280,6 +287,23 @@ def test_report_create_rejects_invalid_v3_payloads(changes: dict) -> None:
 
     assert response.status_code == 422
     assert reports.calls == []
+
+
+def test_report_create_takes_growth_settings_without_values_or_labels() -> None:
+    client, _simulations, reports = _clients()
+
+    response = client.post(
+        "/v2/user-reports?country_id=us",
+        json={
+            "country_id": "us",
+            "legacy_report_id": 615,
+            "provisions": [GROWTH_SETTINGS],
+        },
+    )
+
+    assert response.status_code == 201
+    fields = reports.calls[0][1]["association_input"]
+    assert fields.provisions[0].model_dump(exclude_unset=True) == GROWTH_SETTINGS
 
 
 @pytest.mark.parametrize(
@@ -358,6 +382,28 @@ def test_report_validation_echoes_stored_keys_with_contract_nulls() -> None:
     }
 
 
+def test_report_growth_settings_echo_only_the_keys_stored() -> None:
+    current_law_settings = {
+        "path": "gov.irs.income.bracket.thresholds.1.single",
+        "growth": "current_law",
+    }
+    reports = RecordingService(
+        lambda _name, _kwargs: replace(
+            _report_read(), provisions=[GROWTH_SETTINGS, current_law_settings]
+        )
+    )
+    client, _flask_calls = user_route_client(
+        v2_user_report_service_factory=lambda: reports
+    )
+
+    item = client.get(f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us").json()[
+        "result"
+    ]["item"]
+
+    # The growth keys other than ``growth`` are optional, not nullable.
+    assert item["provisions"] == [GROWTH_SETTINGS, current_law_settings]
+
+
 def test_openapi_types_report_and_policy_snapshots() -> None:
     client, _simulations, _reports = _clients()
 
@@ -374,13 +420,18 @@ def test_openapi_types_report_and_policy_snapshots() -> None:
         return refs
 
     report_item = next(name for name in schemas if name.startswith("UserReportItem"))
+    shared_item = next(
+        name for name in schemas if name.startswith("SharedUserReportItem")
+    )
     policy_item = next(name for name in schemas if name.startswith("UserPolicyItem"))
-    # A saved report returns no copy of its reform's changes. Requests still
-    # take one, from builds before D1 · 5, and say that it is ignored.
-    assert "provisions" not in schemas[report_item]["properties"]
-    assert not any(name.startswith("ReportProvisionItem") for name in schemas)
+    # A saved report returns the growth settings of its reform's indexed
+    # changes, and requests take them, as before D1 · 5.
+    for item in (report_item, shared_item):
+        assert {name.split("-")[0] for name in property_refs(item, "provisions")} == {
+            "ReportGrowthSettingsItem"
+        }
     for request in ("UserReportCreateRequest", "UserReportPatchRequest"):
-        assert schemas[request]["properties"]["provisions"]["deprecated"] is True
+        assert "deprecated" not in schemas[request]["properties"]["provisions"]
     assert {
         name.split("-")[0] for name in property_refs(report_item, "validation")
     } == {"ReportValidationItem"}
