@@ -282,6 +282,7 @@ def test_reads_skip_stored_items_that_are_not_indexed_changes(
             {**INDEXED_SETTINGS, "growth_start": 2027.5},
             {**INDEXED_SETTINGS, "growth_base": True},
             {**INDEXED_SETTINGS, "growth_round_to": "100"},
+            {**INDEXED_SETTINGS, "growth_round_to": 10**400},
             {**INDEXED_CHANGE, "retired_key": True},
         ],
     )
