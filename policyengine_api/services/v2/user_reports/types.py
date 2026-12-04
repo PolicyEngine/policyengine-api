@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -187,12 +188,28 @@ def stored_growth_settings(
     ]
 
 
+def _holds_json_type(value: object, expected_types: tuple[type, ...]) -> bool:
+    """Say whether a stored value holds one of ``expected_types``.
+
+    A boolean is not a number here, and a number for a float key must convert
+    to a finite float, as the response item requires.
+    """
+    if isinstance(value, bool) or not isinstance(value, expected_types):
+        return False
+    if float in expected_types and isinstance(value, int | float):
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    return True
+
+
 def _stored_growth_settings_of(item: object) -> StoredJSONObject | None:
     """Return a stored item's ``path`` and the growth keys it sets, or None.
 
     An item has settings when it is an object with a string ``path`` and an
-    indexed ``growth``, and every growth key it sets holds its JSON type (a
-    boolean is not a number here).
+    indexed ``growth``, and every growth key it sets holds its JSON type
+    (``_holds_json_type``).
     """
     if not isinstance(item, dict) or not isinstance(item.get("path"), str):
         return None
@@ -203,7 +220,7 @@ def _stored_growth_settings_of(item: object) -> StoredJSONObject | None:
         value = item.get(key)
         if value is None:
             continue
-        if isinstance(value, bool) or not isinstance(value, expected_types):
+        if not _holds_json_type(value, expected_types):
             return None
         settings[key] = value
     return settings

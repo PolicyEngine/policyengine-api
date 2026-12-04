@@ -127,7 +127,8 @@ class UserReportItem(StrictUserReportAPIModel):
     none yet, which a saved report naming only a v1 report output never has.
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform, which app v3 reads to reopen the change as indexed; a
-    policy keeps only the yearly values that growth gives.
+    policy keeps only the yearly values that growth gives. It is temporary:
+    the settings will move into policies.
     """
 
     id: UUID
