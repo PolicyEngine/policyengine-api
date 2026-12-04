@@ -37,20 +37,24 @@ if TYPE_CHECKING:
     from sqlalchemy import ColumnElement, Label
     from sqlmodel import Session
 
-# The regions a local-area report may cover, by country: UK-wide and the
-# nations, or US nationwide. An area region's own report is on the
-# local-area dataset too, but calculates only its own area: a constituency
-# or local authority alone, or a state with its own districts.
-LOCAL_AREA_REPORT_REGION_TYPES: Mapping[str, tuple[RegionType, ...]] = {
-    "uk": (RegionType.NATIONAL, RegionType.COUNTRY),
-    "us": (RegionType.NATIONAL,),
-}
-# The two levels of area region, by country, whose shared default dataset is
-# the country's local-area dataset: constituencies and local authorities, or
-# states and congressional districts.
-LOCAL_AREA_LEVELS: Mapping[str, tuple[RegionType, RegionType]] = {
-    "uk": (RegionType.CONSTITUENCY, RegionType.LOCAL_AUTHORITY),
-    "us": (RegionType.STATE, RegionType.CONGRESSIONAL_DISTRICT),
+# By country, the region types a local-area report may cover, then the two
+# levels of area region whose shared default dataset is the country's
+# local-area dataset. The UK's covers UK-wide or a nation, over its
+# constituencies and local authorities; the US's covers US nationwide, over
+# its states and congressional districts. An area region's own report is on
+# the local-area dataset too, but calculates only its own area: a
+# constituency or local authority alone, or a state with its own districts.
+LOCAL_AREA_REPORTS: Mapping[
+    str, tuple[tuple[RegionType, ...], tuple[RegionType, RegionType]]
+] = {
+    "uk": (
+        (RegionType.NATIONAL, RegionType.COUNTRY),
+        (RegionType.CONSTITUENCY, RegionType.LOCAL_AUTHORITY),
+    ),
+    "us": (
+        (RegionType.NATIONAL,),
+        (RegionType.STATE, RegionType.CONGRESSIONAL_DISTRICT),
+    ),
 }
 
 
@@ -93,28 +97,27 @@ def _is_default_dataset_of_a(region_type: RegionType) -> ColumnElement[bool]:
 def _on_local_area_dataset() -> Label[bool]:
     """Label whether the report is a local-area report.
 
-    It is when its region is one ``LOCAL_AREA_REPORT_REGION_TYPES`` gives
-    its country, and its dataset is the one its catalog version gives both
-    of the country's ``LOCAL_AREA_LEVELS`` (UK constituencies and local
-    authorities, or US states and congressional districts), as the
-    simulation service decides which dataset local areas use. A release
-    whose two levels name different datasets has no local-area dataset, and
-    neither has one whose national region uses the same dataset as both
-    levels: .py 6.5.0 gives US states and districts the national dataset,
-    and on 6.2.1 the catalog falls back to it. Datasets belong to one
-    catalog version, as the regions naming them do. A report whose region
-    is gone reads NULL, which is not one.
+    It is when ``LOCAL_AREA_REPORTS`` gives its country its region's type,
+    and its dataset is the one its catalog version gives both of the
+    country's area levels there (UK constituencies and local authorities,
+    or US states and congressional districts), as the simulation service
+    decides which dataset local areas use. A release whose two levels name
+    different datasets has no local-area dataset, and neither has one whose
+    national region uses the same dataset as both levels: .py 6.5.0 gives
+    US states and districts the national dataset, and on 6.2.1 the catalog
+    falls back to it. Datasets belong to one catalog version, as the
+    regions naming them do. A report whose region is gone reads NULL, which
+    is not one.
     """
     country_reports = (
         and_(
             col(Report.country) == country_id,
             col(Region.region_type).in_(report_region_types),
-            *(
-                _is_default_dataset_of_a(level)
-                for level in LOCAL_AREA_LEVELS[country_id]
-            ),
+            *(_is_default_dataset_of_a(level) for level in area_levels),
         )
-        for country_id, report_region_types in LOCAL_AREA_REPORT_REGION_TYPES.items()
+        for country_id, (report_region_types, area_levels) in (
+            LOCAL_AREA_REPORTS.items()
+        )
     )
     return and_(
         or_(*country_reports),

@@ -393,9 +393,9 @@ class EconomyResultRows:
     The comparison tables' rows are the report run's; the poverty and
     inequality rows, and the cliff calculations, are those of its baseline
     and reform simulation runs. ``on_local_area_dataset`` says whether the
-    run is a local-area report's, whose ``withheld_area_codes`` rows are
-    read and list every area its writer withheld (a US local-area report's
-    writer withholds none); for any other run they are not read.
+    run is a local-area report's. A UK one's (``lists_uk_areas``) also has
+    its ``withheld_area_codes`` rows read, listing every area its writer
+    withheld; for any other run they are not read.
     """
 
     country_id: str
@@ -421,9 +421,10 @@ class EconomyResultRows:
     def lists_uk_areas(self) -> bool:
         """Whether the run is a UK local-area report's.
 
-        Such a run calculates every constituency and local authority, and
-        lists the codes of those it withheld. A US local-area report's run
-        lists congressional districts instead, so its UK levels are null, as
-        in every other run.
+        Such a run calculates every constituency and local authority, so a
+        level without rows had every area withheld, and the codes of the
+        areas it withheld are read and listed. A US local-area report's run
+        calculates congressional districts, not these levels, and its writer
+        records no withheld codes.
         """
         return self.on_local_area_dataset and self.country_id == "uk"
