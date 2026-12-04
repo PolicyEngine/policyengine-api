@@ -118,10 +118,11 @@ class ReportSummaryRead(ReportDefinitionRead):
 
     ``region_code`` and ``dataset_name`` are the region and dataset both
     simulations use, null when the report names none. ``data_source`` is
-    ``local_area_dataset`` for a local-area report, a UK-wide or nation
-    report on the dataset its catalog version gives local areas, and None
-    for every other. It is read from the report's region and dataset rows,
-    since nothing stores the creation request's ``data_source``.
+    ``local_area_dataset`` for a local-area report, a UK-wide, nation or US
+    nationwide report on the dataset its catalog version gives local areas,
+    and None for every other. It is read from the report's region and
+    dataset rows, since nothing stores the creation request's
+    ``data_source``.
     """
 
     kind: Literal["economy"]

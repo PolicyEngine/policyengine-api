@@ -26,7 +26,7 @@ This reverses the simulation service's writer
   ``local_authority_impact`` from their tables, in district or area code
   order.
 - ``constituency_withheld_codes`` and ``local_authority_withheld_codes``,
-  for a local-area report only, from ``withheld_area_codes``, sorted.
+  for a UK local-area report only, from ``withheld_area_codes``, sorted.
 - ``cliff_impact`` from each simulation run's cliff calculation
   (``cliff_impacts``), once both have succeeded.
 - ``spm_provenance``, ``data_version`` and ``model_version`` from the report
@@ -36,7 +36,7 @@ This reverses the simulation service's writer
 An optional part with no rows is null. The writer stores no rows for an empty
 list either, so a UK result whose areas were all withheld reads back with
 null areas, and a UK wealth breakdown without deciles as no breakdown. A
-local-area report's run always calculates both area levels, so its levels
+UK local-area report's run always calculates both area levels, so its levels
 read as lists, empty when every area was withheld.
 """
 
@@ -561,18 +561,18 @@ def _area_values(row: object) -> dict[str, Any]:
 
 
 def _no_area_rows(rows: EconomyResultRows) -> list[Any] | None:
-    """Return a level with no rows: empty for a local-area report, else null."""
-    return [] if rows.on_local_area_dataset else None
+    """Return a level with no rows: empty for a UK local-area report, else null."""
+    return [] if rows.lists_uk_areas else None
 
 
 def _withheld_codes(
     rows: EconomyResultRows, area_type: Literal["constituency", "local_authority"]
 ) -> list[str] | None:
-    """Return a local-area report's sorted withheld codes of a level, else None.
+    """Return a UK local-area report's sorted withheld codes of a level, else None.
 
     A row's ``area_type`` is a ``StrEnum``, equal to its value.
     """
-    if not rows.on_local_area_dataset:
+    if not rows.lists_uk_areas:
         return None
     return sorted(
         row.code for row in rows.withheld_area_codes if row.area_type == area_type

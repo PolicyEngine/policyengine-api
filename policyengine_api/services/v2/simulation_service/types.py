@@ -249,9 +249,10 @@ class ReportDefinitionFields(StrictSubmissionModel):
 
 
 # The dataset an economy report may ask for in place of its region's: the one
-# the catalog version gives local areas. A report read names it for a UK-wide
-# or nation report on that dataset (``stored_reports.types.ReportSummaryRead``),
-# never for a local area's own report, which is on it too.
+# the catalog version gives local areas. A report read names it for a UK-wide,
+# nation or US nationwide report on that dataset
+# (``stored_reports.types.ReportSummaryRead``), never for a local area's own
+# report, which is on it too.
 ReportDataSource = Literal["local_area_dataset"]
 LOCAL_AREA_DATASET: ReportDataSource = "local_area_dataset"
 
@@ -269,14 +270,14 @@ class EconomyReportFields(ReportDefinitionFields):
     ``include_cliffs: true`` with 422 and creates nothing.
     ``data_source`` ``local_area_dataset`` calculates both simulations on
     the dataset the catalog version gives local areas instead of the
-    region's, so the result also has each constituency's and local
-    authority's impact and the codes of those disclosure control withheld;
-    omit it, rather than sending null, for the region's dataset.
-    The simulation service takes it only for ``uk`` and the four
-    ``country/*`` nations, on a release that gives local areas a dataset of
-    their own, and refuses it with 422 otherwise: the Public API checks only
-    its value. The other fields are as ``ReportDefinitionFields`` describes
-    them.
+    region's, so a UK result also has each constituency's and local
+    authority's impact and the codes of those disclosure control withheld,
+    and a US result each congressional district's impact; omit it, rather
+    than sending null, for the region's dataset. The simulation service
+    takes it only for ``uk``, the four ``country/*`` nations and ``us``, on
+    a release that gives local areas a dataset of their own, and refuses it
+    with 422 otherwise: API v1 checks only its value. The other fields are
+    as ``ReportDefinitionFields`` describes them.
     """
 
     kind: Literal["economy"]

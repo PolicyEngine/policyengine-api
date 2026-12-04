@@ -111,12 +111,13 @@ class ReportSummaryItem(ReportDefinitionItem):
     """An economy report comparing a baseline and a reform simulation.
 
     Both simulations use the region and dataset named. ``data_source`` is
-    ``local_area_dataset`` for a local-area report: a UK-wide or nation
-    report on the dataset the catalog version gives local areas, whose
-    result also has each constituency's and local authority's impact and the
-    codes of those withheld. A request with that data_source creates one,
-    but the request's field isn't stored: the read derives it from the
-    report's region and dataset. It is null for every other report.
+    ``local_area_dataset`` for a local-area report: a UK-wide, nation or US
+    nationwide report on the dataset the catalog version gives local areas.
+    A UK one's result also has each constituency's and local authority's
+    impact and the codes of those withheld, and a US one's each
+    congressional district's impact. A request with that data_source
+    creates one, but the request's field isn't stored: the read derives it
+    from the report's region and dataset. It is null for every other report.
     ``run`` is the run the read answers: the one it names, else the
     requesting user's newest recorded run, else the newest succeeded run
     that wasn't forced, else the newest run that wasn't forced, whatever its
