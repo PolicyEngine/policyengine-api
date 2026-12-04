@@ -1,16 +1,28 @@
 """v1 report outputs, with every write mirrored into the report's run history."""
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import null, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
 from policyengine_api.json_types import JSONObject, JSONValue
+from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    evidence_matches,
+    result_digest,
+    verified_result,
+)
+from policyengine_api.services.final_results import (
+    apply_result_values,
+    changes_stored_result,
+    store_output_verification,
+)
 from policyengine_api.services.report_output_runs import (
     ReportOutputRunHistoryMixin,
 )
@@ -64,7 +76,8 @@ def _canonicalize_society_wide_spm_output(
 ) -> object:
     """Validate compact annual or budget-window society-wide SPM output."""
     if not isinstance(output, dict):
-        return output
+        msg = "Completed US economy output must be an object with SPM provenance"
+        raise TypeError(msg)
     typed_output = cast("JSONObject", output)
     if output.get("kind") != "budgetWindow":
         return _canonicalize_annual_spm_output(
@@ -73,7 +86,7 @@ def _canonicalize_society_wide_spm_output(
         )
 
     annual_impacts = output.get("annualImpacts")
-    if not isinstance(annual_impacts, list):
+    if not isinstance(annual_impacts, list) or not annual_impacts:
         msg = "SPM budget-window output requires annual impact objects"
         raise TypeError(msg)
     canonical_rows: list[JSONValue] = []
@@ -93,6 +106,10 @@ def _canonicalize_society_wide_spm_output(
 
 class InvalidReportOutputIdError(Exception):
     """Raised when a report output ID is not a non-negative integer."""
+
+
+class ReportOutputAlreadyCompleteError(Exception):
+    """Raised when an update would change the result of a complete report output."""
 
 
 @dataclass(frozen=True)
@@ -145,7 +162,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         if country_id is not None:
             statement = statement.where(ReportOutput.country_id == country_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
         return session.scalar(statement)
 
     def _find_existing_report_output(
@@ -166,6 +185,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 ReportOutput.api_version == get_report_output_cache_version(country_id),
             )
             .order_by(ReportOutput.id.desc())
+            .limit(1)
         )
 
     @staticmethod
@@ -189,31 +209,52 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         country_id: str,
         simulation_1_id: int,
         simulation_2_id: int | None = None,
-        year: str = "2025",
-    ) -> ReportOutput:
-        existing = self._find_existing_report_output(
-            session, country_id, simulation_1_id, simulation_2_id, year
-        )
-        if existing is not None:
-            return self._ensure_report_output_dual_write_state(
-                session, existing.id, country_id
-            )
+        year: str | None = "2025",
+    ) -> tuple[ReportOutput, bool]:
+        """Insert this generation's report or lock the same concurrent insertion."""
         self._require_simulation(session, country_id, simulation_1_id)
         if simulation_2_id is not None:
             self._require_simulation(session, country_id, simulation_2_id)
-        report_output = ReportOutput(
+
+        generation = get_report_output_cache_version(country_id)
+        creation_key = result_digest(
+            [
+                country_id,
+                int(simulation_1_id),
+                int(simulation_2_id) if simulation_2_id is not None else None,
+                year,
+                generation,
+            ]
+        )
+        if creation_key is None:
+            msg = "Report identity could not be encoded"
+            raise ValueError(msg)
+        report = ReportOutput(
             country_id=country_id,
             simulation_1_id=simulation_1_id,
             simulation_2_id=simulation_2_id,
-            api_version=get_report_output_cache_version(country_id),
+            creation_key=creation_key,
+            api_version=generation,
             status="pending",
-            year=year,
+            # An alias of a historical NULL year stays in that same identity.
+            year=year if year is not None else null(),
         )
-        session.add(report_output)
-        session.flush()
-        return self._ensure_report_output_dual_write_state(
-            session, report_output.id, country_id
-        )
+        try:
+            with session.begin_nested():
+                session.add(report)
+                session.flush()
+        except IntegrityError:
+            # Use a locking read: MySQL's earlier snapshot may predate the
+            # competing commit, which the unique insert waited for.
+            existing = session.scalar(
+                select(ReportOutput)
+                .where(ReportOutput.creation_key == creation_key)
+                .with_for_update()
+            )
+            if existing is None:
+                raise
+            return existing, False
+        return report, True
 
     def _get_report_output(
         self, session: Session, country_id: str, report_output_id: int
@@ -233,7 +274,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         )
 
     def _get_or_create_current_report_output(
-        self, session: Session, report_output: ReportOutput
+        self, session: Session, report_output: ReportOutput, *, for_update: bool = False
     ) -> ReportOutput:
         existing = self._find_existing_report_output(
             session,
@@ -242,16 +283,21 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             report_output.simulation_2_id,
             report_output.year,
         )
-        if existing is not None:
-            return self._ensure_report_output_dual_write_state(
-                session, existing.id, report_output.country_id
+        if existing is None:
+            existing, _ = self._create_report_output(
+                session,
+                report_output.country_id,
+                report_output.simulation_1_id,
+                report_output.simulation_2_id,
+                report_output.year,
             )
-        return self._create_report_output(
-            session,
-            report_output.country_id,
-            report_output.simulation_1_id,
-            report_output.simulation_2_id,
-            report_output.year,
+        if for_update:
+            # Refresh and lock by primary key without synchronizing run history
+            # before the finality check.
+            session.refresh(existing, with_for_update=True)
+            return existing
+        return self._ensure_report_output_dual_write_state(
+            session, existing.id, report_output.country_id
         )
 
     def _build_view(
@@ -264,7 +310,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         return ReportOutputView(
             report_output=report_output,
             display_run=self.report_run_service.select_display_run(
-                session, report_output
+                session, report_output, for_update=True
             ),
             response_id=response_id,
         )
@@ -282,25 +328,16 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         """
         with self._sessions.begin() as session:
             existing = self._find_existing_report_output(
-                session,
-                country_id,
-                simulation_1_id,
-                simulation_2_id,
-                year,
+                session, country_id, simulation_1_id, simulation_2_id, year
             )
-            created = existing is None
-            report_output = (
-                self._create_report_output(
-                    session,
-                    country_id,
-                    simulation_1_id,
-                    simulation_2_id,
-                    year,
+            if existing is None:
+                existing, created = self._create_report_output(
+                    session, country_id, simulation_1_id, simulation_2_id, year
                 )
-                if existing is None
-                else self._ensure_report_output_dual_write_state(
-                    session, existing.id, country_id
-                )
+            else:
+                created = False
+            report_output = self._ensure_report_output_dual_write_state(
+                session, existing.id, country_id
             )
             return ReportCreateResult(
                 view=self._build_view(session, report_output),
@@ -345,6 +382,35 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 response_id=response_id,
             )
 
+    @staticmethod
+    def _update_values(
+        status: str | None,
+        output: dict | list | str | None,
+        error_message: str | None,
+    ) -> dict:
+        """Return the fields an update sets, with output decoded.
+
+        Null fields, and output that decodes to null, set nothing. Raise ValueError
+        for a completion without output.
+        """
+        values = {
+            key: value
+            for key, value in {
+                "status": status,
+                "output": output,
+                "error_message": error_message,
+            }.items()
+            if value is not None
+        }
+        if isinstance(values.get("output"), str):
+            values["output"] = json.loads(values["output"])
+            if values["output"] is None:
+                del values["output"]
+        if values.get("status") == "complete" and "output" not in values:
+            msg = "output is required when status is 'complete'"
+            raise ValueError(msg)
+        return values
+
     def update_report_output(
         self,
         country_id: str,
@@ -361,24 +427,16 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         Otherwise a client that saves the result it was served under the old ID
         would update the outdated record, and the served report would stay pending.
 
+        A final result can only be repeated. A conflicting update raises
+        ReportOutputAlreadyCompleteError.
+
         Return None when nothing was given. Raise LookupError if the report does not
-        exist, and ValueError when marking it running without an active run,
-        completing a US economy report whose SPM provenance is invalid, or when an
-        outdated record names a simulation that no longer exists.
+        exist. Raise ValueError for an invalid completion, a running status
+        without an active run or a missing simulation on an outdated row.
         """
-        values = {
-            key: value
-            for key, value in {
-                "status": status,
-                "output": output,
-                "error_message": error_message,
-            }.items()
-            if value is not None
-        }
+        values = self._update_values(status, output, error_message)
         if not values:
             return None
-        if isinstance(values.get("output"), str):
-            values["output"] = json.loads(values["output"])
         with self._sessions.begin() as session:
             report_output = self._select_report_output(
                 session, report_id, country_id, for_update=True
@@ -390,7 +448,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             if not self._is_current_report_output(report_output):
                 response_id = report_output.id
                 report_output = self._get_or_create_current_report_output(
-                    session, report_output
+                    session, report_output, for_update=True
                 )
             self._update_report_output(
                 session,
@@ -400,6 +458,122 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             )
             return self._build_view(session, report_output, response_id=response_id)
 
+    def _requires_finality_check(
+        self, session: Session, report_output: ReportOutput
+    ) -> bool:
+        """Check completed output unless a server-started rerun is active.
+
+        Once this applies, a conflicting update must qualify as a repair before
+        it can replace the stored result.
+        """
+        if report_output.status != "complete":
+            return False
+        evidence = verified_result(
+            report_output.output, report_output.output_verification
+        )
+        if (
+            evidence is None
+            or evidence["report_cache_version"] != report_output.api_version
+        ):
+            return False
+        return not self._has_active_rerun(session, report_output)
+
+    def _canonicalize_completed_output(
+        self, session: Session, report_output: ReportOutput, values: dict
+    ) -> None:
+        """Replace a completed US economy output in ``values`` with its canonical form.
+
+        Raise ValueError when its SPM provenance is invalid.
+        """
+        if values.get("status", report_output.status) != "complete":
+            return
+        if report_output.country_id != "us":
+            return
+
+        report_kind = report_output.report_kind
+        if report_kind is None:
+            try:
+                linked = self._get_linked_simulations(
+                    session, report_output, bootstrap_dual_write_state=False
+                )
+                report_kind = self.report_spec_service.infer_report_kind(*linked)
+            except ValueError:
+                # Historical reports may no longer have resolvable inputs.
+                return
+        if report_kind not in ECONOMY_REPORT_KINDS:
+            return
+
+        try:
+            values["output"] = _canonicalize_society_wide_spm_output(
+                values.get("output", report_output.output),
+                expected_year=report_output.year,
+            )
+        except (ValueError, TypeError, KeyError) as error:
+            msg = (
+                "Completed US economy report has invalid SPM provenance: "
+                f"{error_message(error)}"
+            )
+            raise ValueError(msg) from error
+
+    def _can_repair_completed_output(
+        self, session: Session, report_output: ReportOutput, values: dict
+    ) -> bool:
+        """Allow a replacement completion when the stored output fails validation."""
+        if "output" not in values or values.get("status", "complete") != "complete":
+            return False
+
+        try:
+            self._canonicalize_completed_output(session, report_output, {})
+        except ValueError:
+            return True
+        return False
+
+    def _require_unchanged_final_result(
+        self, session: Session, report_output: ReportOutput, values: dict
+    ) -> None:
+        proposed = dict(values)
+        if "output" in proposed:
+            self._canonicalize_completed_output(session, report_output, proposed)
+        if changes_stored_result(report_output, proposed):
+            msg = (
+                f"Report #{report_output.id} is complete; its result cannot be changed"
+            )
+            raise ReportOutputAlreadyCompleteError(msg)
+
+    def _verify_household_report(
+        self, session: Session, report_output: ReportOutput
+    ) -> dict[str, str] | None:
+        """Verify the report as exactly the outputs of its linked simulations."""
+        output = report_output.output
+        if report_output.status != "complete" or not isinstance(output, dict):
+            return None
+        try:
+            linked = self._get_linked_simulations(
+                session, report_output, bootstrap_dual_write_state=False
+            )
+        except ValueError:
+            return None
+        simulations = {str(sim.id): sim for sim in linked if sim is not None}
+        if output.keys() != simulations.keys():
+            return None
+
+        versions = set()
+        for simulation_id, simulation in simulations.items():
+            evidence = self.simulation_service.final_output_verification(simulation)
+            if (
+                simulation.population_type != "household"
+                or evidence is None
+                or evidence["report_cache_version"] != report_output.api_version
+                or not evidence_matches(output[simulation_id], evidence)
+            ):
+                return None
+            versions.add(CalculationRuntime.from_evidence(evidence))
+
+        digest = result_digest(output)
+        if digest is None or len(versions) != 1:
+            return None
+        return {"digest": digest, **asdict(versions.pop())}
+
     def _update_report_output(
         self,
         session: Session,
@@ -408,6 +582,12 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         *,
         requested_status: str | None,
     ) -> None:
+        if self._requires_finality_check(session, report_output):
+            if not changes_stored_result(report_output, values):
+                return
+            if not self._can_repair_completed_output(session, report_output, values):
+                self._require_unchanged_final_result(session, report_output, values)
+                return
         if requested_status == "running":
             runs = self._list_runs_descending(session, report_output.id)
             if not self._has_mutable_running_run(report_output, runs):
@@ -416,28 +596,13 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                     "or running report run"
                 )
                 raise ValueError(msg)
-        effective_status = values.get("status", report_output.status)
-        effective_output = values.get("output", report_output.output)
-        if (
-            effective_status == "complete"
-            and report_output.country_id == "us"
-            and report_output.report_kind in ECONOMY_REPORT_KINDS
-        ):
-            try:
-                values["output"] = _canonicalize_society_wide_spm_output(
-                    effective_output,
-                    expected_year=report_output.year,
-                )
-            except (ValueError, TypeError, KeyError) as error:
-                msg = (
-                    "Completed US economy report has invalid SPM provenance: "
-                    f"{error_message(error)}"
-                )
-                raise ValueError(msg) from error
-        for field, value in values.items():
-            setattr(report_output, field, value)
+        self._canonicalize_completed_output(session, report_output, values)
+        apply_result_values(report_output, values)
+        evidence = self._verify_household_report(session, report_output)
+        store_output_verification(session, report_output, evidence)
         self._ensure_report_output_dual_write_state(
             session,
             report_output.id,
             report_output.country_id,
+            applying_patch=True,
         )

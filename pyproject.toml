@@ -91,6 +91,7 @@ dev = [
     # newer than two weeks; moving to it is its own change.
     "diff-cover>=10.6,<11",
     "mypy>=1.15,<2",
+    "hypothesis>=6.100",
     "pytest",
     "pytest-snapshot",
     "pytest-timeout",

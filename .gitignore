@@ -28,3 +28,6 @@ gha-creds-*.json
 .coverage
 .coverage.*
 coverage.xml
+
+# Hypothesis example database
+.hypothesis/

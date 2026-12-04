@@ -6,6 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
+from policyengine_api.runtime_cache.result_verification import result_digest
+from policyengine_api.services.final_results import apply_result_values
 from policyengine_api.services.report_run_service import NewReportOutputRun
 from policyengine_api.services.report_spec_service import (
     ECONOMY_REPORT_KINDS,
@@ -63,11 +65,14 @@ class ReportOutputRunHistoryMixin:
     def _list_runs_descending(
         session: Session, report_output_id: int
     ) -> list[ReportOutputRun]:
+        """Read current runs under the parent lock, even after a snapshot read."""
         return list(
             session.scalars(
                 select(ReportOutputRun)
                 .where(ReportOutputRun.report_output_id == report_output_id)
                 .order_by(ReportOutputRun.run_sequence.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
 
@@ -78,40 +83,37 @@ class ReportOutputRunHistoryMixin:
         *,
         bootstrap_dual_write_state: bool,
     ) -> tuple[Simulation, Simulation | None]:
-        def get_simulation(simulation_id: int) -> Simulation | None:
-            if bootstrap_dual_write_state:
-                try:
-                    return self.simulation_service.ensure_simulation_dual_write_state(
-                        session,
-                        simulation_id,
-                        report_output.country_id,
-                    )
-                except ValueError:
-                    return None
-            return session.scalar(
-                select(Simulation).where(
-                    Simulation.id == simulation_id,
+        # A redirect can hold a snapshot predating a competing completion.
+        # Read current inputs and take their locks in the same order for every report.
+        first_id = report_output.simulation_1_id
+        second_id = report_output.simulation_2_id
+        ids = {first_id} if second_id is None else {first_id, second_id}
+        simulations = {
+            simulation.id: simulation
+            for simulation in session.scalars(
+                select(Simulation)
+                .where(
+                    Simulation.id.in_(ids),
                     Simulation.country_id == report_output.country_id,
                 )
+                .order_by(Simulation.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
-
-        simulation_1 = get_simulation(report_output.simulation_1_id)
-        if simulation_1 is None:
-            msg = (
-                "Report output references missing simulation "
-                f"#{report_output.simulation_1_id}"
-            )
+        }
+        missing = ids - simulations.keys()
+        if missing:
+            missing_id = first_id if first_id in missing else second_id
+            msg = f"Report output references missing simulation #{missing_id}"
             raise ValueError(msg)
-        simulation_2 = None
-        if report_output.simulation_2_id is not None:
-            simulation_2 = get_simulation(report_output.simulation_2_id)
-            if simulation_2 is None:
-                msg = (
-                    "Report output references missing simulation "
-                    f"#{report_output.simulation_2_id}"
+        if bootstrap_dual_write_state:
+            for simulation_id in sorted(ids):
+                simulations[simulation_id] = (
+                    self.simulation_service.ensure_simulation_dual_write_state(
+                        session, simulation_id, report_output.country_id
+                    )
                 )
-                raise ValueError(msg)
-        return simulation_1, simulation_2
+        return simulations[first_id], simulations.get(second_id)
 
     @staticmethod
     def _select_mutable_run(
@@ -288,7 +290,7 @@ class ReportOutputRunHistoryMixin:
             run.started_at = None
             run.finished_at = None
         run.status = report_output.status
-        run.output = report_output.output
+        apply_result_values(run, {"output": report_output.output})
         run.error_message = report_output.error_message
         run.report_spec_snapshot_json = (
             report_spec.model_dump() if report_spec else None
@@ -311,11 +313,27 @@ class ReportOutputRunHistoryMixin:
             latest_successful = runs_descending[0].id if runs_descending else None
         report_output.latest_successful_run_id = latest_successful
 
+    @staticmethod
+    def _has_active_rerun(session: Session, report_output: ReportOutput) -> bool:
+        if report_output.active_run_id is None:
+            return False
+        run = session.get(
+            ReportOutputRun, report_output.active_run_id, with_for_update=True
+        )
+        return (
+            run is not None
+            and run.report_output_id == report_output.id
+            and run.trigger_type == "rerun"
+            and run.status in {"pending", "running"}
+        )
+
     def _ensure_report_output_dual_write_state(
         self,
         session: Session,
         report_output_id: int,
         country_id: str | None = None,
+        *,
+        applying_patch: bool = False,
     ) -> ReportOutput:
         report_output = self._select_report_output(
             session, report_output_id, country_id, for_update=True
@@ -323,6 +341,12 @@ class ReportOutputRunHistoryMixin:
         if report_output is None:
             msg = f"Report output #{report_output_id} not found"
             raise ValueError(msg)
+        if (
+            not applying_patch
+            and report_output.status == "complete"
+            and self._has_active_rerun(session, report_output)
+        ):
+            return report_output
         try:
             simulation_1, simulation_2 = self._get_linked_simulations(
                 session,
@@ -361,10 +385,19 @@ class ReportOutputRunHistoryMixin:
                     mutable.status == report_output.status
                     and mutable.output == report_output.output
                     and mutable.error_message == report_output.error_message
+                    and (
+                        not applying_patch
+                        or result_digest(mutable.output)
+                        == result_digest(report_output.output)
+                    )
                 )
-                if not self._run_matches_parent(
-                    mutable, report_output, report_spec, manifest
-                ) or self._run_needs_timestamp_sync(mutable, report_output.status):
+                if (
+                    not matches_result
+                    or not self._run_matches_parent(
+                        mutable, report_output, report_spec, manifest
+                    )
+                    or self._run_needs_timestamp_sync(mutable, report_output.status)
+                ):
                     self._update_run_from_parent(
                         mutable,
                         report_output,
