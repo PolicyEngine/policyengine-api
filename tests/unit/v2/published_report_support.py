@@ -97,6 +97,7 @@ def store_report(session: Session, *, budget_window_size: int | None = None) -> 
     """Store a US economy report, or a budget window, and return its ID."""
     report = Report(
         country="us",
+        type="economy" if budget_window_size is None else "budget_window",
         tax_benefit_model_id=uuid4(),
         year=2026,
         budget_window_size=budget_window_size,

@@ -784,6 +784,7 @@ def test_account_deletion_leaves_reports_which_name_no_user(
         add_row(
             session,
             Report,
+            type="economy",
             id=report_id,
             country="us",
             tax_benefit_model_id=public_api_rows.model_id,

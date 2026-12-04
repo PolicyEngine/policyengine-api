@@ -1,6 +1,6 @@
 """Check the revision that adds household runs' tables and household report links.
 
-Revision 6ec3d17299b6, on 7dcd2cd14330, adds three tables, on disposable
+Revision 6ec3d17299b6, on 24b571d7d079, adds three tables, on disposable
 Postgres here:
 
 - ``household_run_variables``: the variables a household simulation run
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from tests.integration.conftest import ManagedV2Roles
 
 # The revision before it: saved reports' current runs.
-PREVIOUS_REVISION = "7dcd2cd14330"
+PREVIOUS_REVISION = "24b571d7d079"
 HOUSEHOLD_RUN_TABLES_REVISION = "6ec3d17299b6"
 RUN_VARIABLES = "household_run_variables"
 RUN_CALCULATIONS = "household_run_calculations"

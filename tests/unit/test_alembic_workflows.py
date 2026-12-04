@@ -226,6 +226,8 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_alembic_v2_inline_household_jobs.py" in lifecycle_script
     assert "test_alembic_v2_published_report_images.py" in lifecycle_script
     assert "test_alembic_v2_saved_report_current_runs.py" in lifecycle_script
+    assert "test_alembic_v2_report_revisions.py" in lifecycle_script
+    assert "test_alembic_v2_report_types.py" in lifecycle_script
     assert "test_alembic_v2_household_run_revisions.py" in lifecycle_script
     assert "test_alembic_v2_household_run_tables.py" in lifecycle_script
     assert "redis:7.2-alpine" not in workflow

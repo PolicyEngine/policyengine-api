@@ -118,7 +118,6 @@ from policyengine_api.services.v2.stored_reports.transformations import (
     household_report_summary_read,
     listed_reports,
     report_cliffs,
-    report_kind,
     report_policy_ids,
     report_read,
     report_runs_read,
@@ -206,7 +205,7 @@ def _with_run(
     when the report has no such run.
     """
     report_id = stored.report.id
-    if report_kind(stored.report) == "budget_window":
+    if stored.report.type == "budget_window":
         window_run = require_report_run(
             read_budget_window_run(session, report_id=report_id, run_id=run_id),
             report_id=report_id,
@@ -278,11 +277,11 @@ def _record_request(recording: _RunRecording, request: ReportRunRequest) -> UUID
 def _summary_read(
     stored: StoredReportRows, *, current_versions: PackageVersions
 ) -> StoredReportSummaryRead:
-    """Return the report's definition and the run read, as its kind reads them."""
-    kind = report_kind(stored.report)
-    if kind == "household":
+    """Return the report's definition and the run read, as its type reads them."""
+    report_type = stored.report.type
+    if report_type == "household":
         return household_report_summary_read(stored, current_versions=current_versions)
-    if kind == "budget_window":
+    if report_type == "budget_window":
         return budget_window_summary_read(stored, current_versions=current_versions)
     return report_summary_read(stored, current_versions=current_versions)
 
@@ -398,10 +397,10 @@ class V2StoredReportService:
                 requester=requester,
                 recorded_user_id=recorded_user_id,
             )
-            kind = report_kind(stored.report)
-            if kind == "budget_window":
+            report_type = stored.report.type
+            if report_type == "budget_window":
                 return self._budget_window(session, stored)
-            if kind == "household":
+            if report_type == "household":
                 return self._household_report(session, stored)
             return self._economy_report(session, stored)
 
@@ -431,9 +430,7 @@ class V2StoredReportService:
         """
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
-            require_budget_window_year(
-                stored.report, kind=report_kind(stored.report), year=year
-            )
+            require_budget_window_year(stored.report, year=year)
             stored = _as_seen_with_run(
                 session, stored, run_id=run_id, requester=requester
             )
@@ -700,22 +697,22 @@ class V2StoredReportService:
         requested_at = utc_now()
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
-        kind = report_kind(stored.report)
+        report_type = stored.report.type
         recording = self._run_recording(requester)
         if force:
             require_admin_to_force(None if recording is None else recording.requester)
-        require_cliffs_available(kind, include_cliffs=include_cliffs)
+        require_cliffs_available(report_type, include_cliffs=include_cliffs)
         started = submissions.rerun_report(
             ReportRerunInput(
                 country_id=country_id,
                 report_id=report_id,
-                kind=kind,
+                kind=report_type,
                 force=force,
                 policy_ids=report_policy_ids(stored),
                 include_cliffs=include_cliffs,
             )
         )
-        if kind != "budget_window":
+        if report_type != "budget_window":
             request = ReportRunRequest(
                 country_id=country_id,
                 report_id=report_id,
@@ -766,9 +763,9 @@ class V2StoredReportService:
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
             current_versions = self._current_versions(country_id)
-            # A kind added to ReportKind later fails mypy (a missing return)
+            # A type added to ReportType later fails mypy (a missing return)
             # until it has a case here.
-            match report_kind(stored.report):
+            match stored.report.type:
                 case "budget_window":
                     window_runs = read_budget_window_runs(session, report_id=report_id)
                     return budget_window_runs_read(

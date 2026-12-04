@@ -730,7 +730,12 @@ detailed-save `simulation_id` or `report_id` beside the v1
   `budget_window_years`, or null for a report without a window of two or more
   years (a saved report stores a one-year window as null). Anything else is
   400, on create and on any update naming `report_id` or
-  `budget_window_years`; it is read in the write's transaction. A saved v1
+  `budget_window_years`. The write reads the report it names once, in its
+  transaction, and checks the window and any `current_run_id` against that
+  read: on create when it names one, and on an update that supplies
+  `report_id`, `budget_window_years` or `current_run_id`. An update that
+  supplies one of the last two without `report_id` reads the report the saved
+  report already names, and answers 404 if the country has none. A saved v1
   report keeps the `budget_window_years` it is given.
 
 `MeItem` is `{id, user_type, primary_country, first_name, last_name, email,

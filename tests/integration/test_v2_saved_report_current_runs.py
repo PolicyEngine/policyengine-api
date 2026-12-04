@@ -22,7 +22,7 @@ from alembic.config import Config
 from sqlalchemy import delete
 
 from policyengine_api.constants import REPO
-from policyengine_api.data.v2.models import User
+from policyengine_api.data.v2.models import User, UserReportAssociation
 from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
 from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
     from tests.integration.conftest import ManagedV2Roles
     from tests.integration.stored_report_rows import CatalogRows
+    from tests.integration.user_report_run_support import StoredWindow
 
 VERSIONS = {"country_package_version": "1.5.0", "policyengine_version": "4.2.0"}
 NEWER_VERSIONS = {**VERSIONS, "policyengine_version": "4.3.0"}
@@ -128,6 +129,17 @@ def reports(
             window_id=window.report.report_id,
             window_run_id=window.window_run_id,
             window_year_run_id=window.year_run_ids[0],
+        )
+
+
+@pytest.fixture
+def one_year_window(
+    owner_sessions: sessionmaker[Session], catalog: CatalogRows
+) -> StoredWindow:
+    """Store a one-year budget window with one budget-window run and its year's run."""
+    with owner_sessions.begin() as session:
+        return store_window(
+            session, catalog, years=(2026,), settings=RunSettings(VERSIONS)
         )
 
 
@@ -426,3 +438,73 @@ def test_only_the_owner_changes_a_saved_reports_current_run(
     assert read_item(owner, f"{SAVED_REPORTS}/{saved_id}")["current_run_id"] == str(
         reports.economy_run_id
     )
+
+
+def test_a_one_year_budget_window_stores_its_budget_window_run(
+    browsers: list[UUID], one_year_window: StoredWindow, service: V2UserReportService
+) -> None:
+    """A one-year window is saved with no window size, yet runs as a budget window.
+
+    The saved report stores ``budget_window_years`` as null, as for a report
+    with no window, but its current run is its budget-window run, and the run
+    of its one year is refused.
+    """
+    client = client_for_browser(service, browsers)
+    window_id = one_year_window.report.report_id
+    (year_run_id,) = one_year_window.year_run_ids
+
+    created = saved_item(
+        client, report_id=window_id, current_run_id=one_year_window.window_run_id
+    )
+    refused = save(client, report_id=window_id, current_run_id=year_run_id)
+
+    assert created["budget_window_years"] is None
+    assert report_and_run(created) == (
+        str(window_id),
+        str(one_year_window.window_run_id),
+    )
+    assert refused.status_code == 400, refused.text
+    assert str(year_run_id) in refused.json()["message"]
+
+
+def test_the_owner_moves_a_saved_budget_window_to_an_economy_reports_run(
+    browsers: list[UUID],
+    owner_sessions: sessionmaker[Session],
+    reports: ReportsWithRuns,
+    service: V2UserReportService,
+) -> None:
+    """Moving from a budget-window run to a report run switches the stored column.
+
+    The update names an economy report and one of its report runs: the run
+    moves from the budget-window column to the report-run column, which the
+    database's checks accept.
+    """
+    client = client_for_browser(service, browsers)
+    saved_id = saved_item(
+        client,
+        report_id=reports.window_id,
+        budget_window_years=2,
+        current_run_id=reports.window_run_id,
+    )["id"]
+
+    moved = changed_item(
+        client,
+        saved_id,
+        report_id=reports.economy_id,
+        budget_window_years=None,
+        current_run_id=reports.economy_run_id,
+    )
+    with owner_sessions() as session:
+        stored = session.get(UserReportAssociation, UUID(saved_id))
+        assert stored is not None
+        stored_runs = (
+            stored.current_report_run_id,
+            stored.current_budget_window_run_id,
+        )
+
+    assert report_and_run(moved) == (
+        str(reports.economy_id),
+        str(reports.economy_run_id),
+    )
+    assert moved["budget_window_years"] is None
+    assert stored_runs == (reports.economy_run_id, None)

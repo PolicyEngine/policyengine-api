@@ -130,6 +130,7 @@ def _insert_report(session: Session, rows: PublicApiRows) -> UUID:
     add_row(
         session,
         Report,
+        type="economy",
         id=report_id,
         country="us",
         tax_benefit_model_id=rows.model_id,
