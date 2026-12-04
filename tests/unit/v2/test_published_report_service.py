@@ -406,8 +406,8 @@ def test_anyone_reads_the_page_with_its_newest_run_and_no_owner(sessions) -> Non
     assert page.content == published.content
     assert page.show_past_versions is False
     assert page.saved_report.source_note == "From the chat"
-    # The saved report's row holds a copy of its reform's changes, which no
-    # read returns.
+    # The saved report's row holds the growth settings of its reform's indexed
+    # changes, which a published page doesn't return.
     assert not hasattr(page.saved_report, "provisions")
     assert page.saved_report.budget_window_years is None
     assert page.saved_report.baseline_reform is not None

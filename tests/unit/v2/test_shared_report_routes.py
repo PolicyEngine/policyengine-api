@@ -24,6 +24,12 @@ from tests.unit.v2.user_route_support import (
 REPORT_ASSOCIATION_ID = UUID("00000000-0000-0000-0000-000000000063")
 SHARED_PATH = f"/v2/shared-reports/{REPORT_ASSOCIATION_ID}"
 LAST_RUN_AT = datetime(2026, 2, 1, 12, tzinfo=UTC)
+# A reform's change that grows with CPI-U from 2027, as the saved report keeps it.
+GROWTH_SETTINGS = {
+    "path": "gov.irs.credits.ctc.refundable.individual_max",
+    "growth": "gov.bls.cpi.cpi_u",
+    "growth_start": 2027,
+}
 
 
 def _shared_report_read() -> SharedUserReportRead:
@@ -34,6 +40,7 @@ def _shared_report_read() -> SharedUserReportRead:
         legacy_report_id=615,
         name="CTC report",
         source_note="from chat",
+        provisions=[GROWTH_SETTINGS],
         validation=None,
         budget_window_years=10,
         baseline_reform=SharedBaselineReformRead(name="Current plan"),
@@ -72,6 +79,7 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner() -> None:
                 "legacy_report_id": 615,
                 "name": "CTC report",
                 "source_note": "from chat",
+                "provisions": [GROWTH_SETTINGS],
                 "validation": None,
                 "budget_window_years": 10,
                 "baseline_reform": {"name": "Current plan"},

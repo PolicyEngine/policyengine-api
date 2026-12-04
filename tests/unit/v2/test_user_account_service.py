@@ -282,6 +282,7 @@ def test_report_policy_links_require_the_same_owner_and_survive_deletion(
                         "breadcrumb": "X",
                         "baseline_value": 1,
                         "value": 2,
+                        "growth": "current_law",
                     }
                 ],
             }
@@ -331,8 +332,8 @@ def test_report_policy_links_require_the_same_owner_and_survive_deletion(
     assert compared.baseline_user_policy_id == alice_policy.id
 
     assert report.user_policy_id == alice_policy.id
-    # The request's copy of the reform's changes is taken and never returned.
-    assert not hasattr(report, "provisions")
+    # The saved report keeps the growth settings of the reform's indexed changes.
+    assert report.provisions == [{"path": "gov.x", "growth": "current_law"}]
     policies.delete_user_policy(
         principal=ALICE, country_id="us", association_id=alice_policy.id
     )
@@ -367,6 +368,7 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner(store) -> Non
                         "breadcrumb": "X",
                         "baseline_value": 1,
                         "value": 2,
+                        "growth": "current_law",
                     }
                 ],
             }
@@ -386,8 +388,7 @@ def test_anyone_reads_a_saved_report_by_its_link_without_the_owner(store) -> Non
     assert shared.baseline_reform == SharedBaselineReformRead(name="Current plan")
     for private_field in ("user_id", "user_policy_id", "baseline_user_policy_id"):
         assert not hasattr(shared, private_field)
-    # Nor does a shared read return a copy of the reform's changes.
-    assert not hasattr(shared, "provisions")
+    assert shared.provisions == report.provisions
     with pytest.raises(UserReportNotFoundError):
         reports.get_shared_user_report(country_id="uk", association_id=report.id)
 
