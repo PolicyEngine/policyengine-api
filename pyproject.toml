@@ -517,6 +517,7 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.dynamics.types.DynamicCreationInput",
     "policyengine_api.services.v2.household_calculations.types.HouseholdCalculationInput",
     "policyengine_api.services.v2.household_calculations.types.InlineHouseholdCalculationInput",
+    "policyengine_api.services.v2.household_calculations.types.StrictCalculationModel",
     "policyengine_api.services.v2.households.types.HouseholdCreationInput",
     "policyengine_api.services.v2.households.types.StrictHouseholdInput",
     "policyengine_api.services.v2.metadata.types.MetadataModelVersion",
