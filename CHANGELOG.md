@@ -1,3 +1,10 @@
+## [5.72.0] - 2026-12-08
+
+### Added
+
+- API v1's `/v2/reports` takes the variables a household report's runs calculate, on creating the report and on running it again, and reading a household report names the variables each side's run calculates (`calculated_variables`). `POST /v2/reports/{report_id}/runs/{run_id}/household-calculations` requests extra calculations of a household report's run, and `GET /v2/household-run-calculations/{calculation_id}` reads one.
+
+
 ## [5.71.0] - 2026-12-04
 
 ### Added
