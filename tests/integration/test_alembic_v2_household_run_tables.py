@@ -21,6 +21,10 @@ does, moves their links with them. The unique constraints ``simulations (id,
 simulation_type)``, ``simulation_runs (id, simulation_id)`` and
 ``user_report_associations (id, user_id, country_id)`` are what those keys
 refer to. Nothing else changes, and the downgrade removes exactly those.
+
+The next revision, 272001a4bb0f, drops ``user_report_household_reports``, and
+API v1 no longer maps it, so these tests run at 6ec3d17299b6 itself and map
+that table from the database.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.automap import automap_base
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
@@ -167,8 +172,15 @@ def sessions(
 
 @pytest.fixture
 def session(sessions: sessionmaker[Session]) -> Iterator[Session]:
-    """Yield an owner's Session at head whose writes are rolled back afterwards."""
-    command.upgrade(alembic_v2_config(), "head")
+    """Yield an owner's Session at 6ec3d17299b6; its writes are rolled back afterwards.
+
+    The schema is upgraded to head and then downgraded to the revision, from
+    whatever revision an earlier test left. The ``sessions`` fixture upgrades
+    it to head again afterwards.
+    """
+    config = alembic_v2_config()
+    command.upgrade(config, "head")
+    command.downgrade(config, HOUSEHOLD_RUN_TABLES_REVISION)
     with sessions() as database_session:
         try:
             yield database_session
@@ -623,6 +635,26 @@ def test_a_household_run_has_one_unfailed_calculation_per_request(
         assert _count(session, model) == 0, model.__tablename__
 
 
+def _map_no_relationships(*_arguments: object, **_options: object) -> None:
+    """Tell automap to map no relationship between the tables' classes."""
+
+
+def _household_report_links(session: Session) -> type[Any]:
+    """Map ``user_report_household_reports`` as the revision created it.
+
+    SQLAlchemy's automap maps it, on a registry of its own, from what the
+    database's Inspector describes inside the session's transaction.
+    """
+    revision_classes = automap_base()
+    revision_classes.prepare(
+        autoload_with=schema_inspector(session),
+        reflection_options={"only": [HOUSEHOLD_REPORT_LINKS]},
+        generate_relationship=_map_no_relationships,
+    )
+    links: type[Any] = revision_classes.classes[HOUSEHOLD_REPORT_LINKS]
+    return links
+
+
 def _store_saved_report(session: Session, user_id: UUID, country_id: str) -> UUID:
     """Store a user's saved row of an API v1 report output in ``country_id``."""
     saved_report_id = uuid4()
@@ -650,7 +682,7 @@ def test_links_join_one_owners_saved_reports_in_one_country(
 
     Deleting either row deletes the link, and so does deleting the owner.
     """
-    links = v2_model(HOUSEHOLD_REPORT_LINKS)
+    links = _household_report_links(session)
     owner = _store_user(session)
     other_user = _store_user(session)
     economy_row = _store_saved_report(session, owner, "us")
@@ -728,7 +760,7 @@ def test_signing_in_moves_links_with_their_saved_reports(session: Session) -> No
     browser's saved rows to that user, one update per table. Each link names
     its rows together with their owner, so it takes the new owner with them.
     """
-    links = v2_model(HOUSEHOLD_REPORT_LINKS)
+    links = _household_report_links(session)
     browser_user = _store_user(session)
     account_user = _store_user(session)
     economy_row = _store_saved_report(session, browser_user, "us")

@@ -41,8 +41,8 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "user_dynamics",
         "user_identities",
         "user_invitations",
-        "user_report_household_reports",
         "user_report_run_associations",
+        "user_report_user_households",
         "user_type_changes",
         "withheld_area_codes",
     }
@@ -114,16 +114,23 @@ SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
 REPORT_TYPES_REVISION = "24b571d7d079"
 # The household run tables revision, on the report types revision: household
 # runs' variables and extra calculations, and household reports' saved rows
-# linked to an economy report's.
+# linked to an economy report's. It is the parent of the user-household links
+# revision.
 HOUSEHOLD_RUN_TABLES_REVISION = "6ec3d17299b6"
+# The user-household links revision, on the household run tables revision:
+# each row of user_report_user_households links a user-household association
+# to a society-wide user-report association for a year. It drops the
+# household run tables revision's links between user-report associations.
+USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == HOUSEHOLD_RUN_TABLES_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_USER_HOUSEHOLDS_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        USER_REPORT_USER_HOUSEHOLDS_REVISION,
         HOUSEHOLD_RUN_TABLES_REVISION,
         REPORT_TYPES_REVISION,
         SAVED_REPORT_CURRENT_RUNS_REVISION,
