@@ -1,0 +1,516 @@
+"""Team reports: user-report associations with no user, on migrated PostgreSQL.
+
+PolicyEngine's own servers set up reports the team shares, such as one per
+bill the state-legislative tracker scores, that belong to no person. A server
+whose client-credentials token carries the team-report permission creates,
+changes and deletes them through ``/v2/team-reports``, which runs the same
+``V2UserReportService`` functions as ``/v2/user-reports`` with no user. A
+team report's ID is its link, read without a credential through
+``GET /v2/shared-reports/{id}`` as a user's association is, and no user's
+listing holds it.
+
+Each test compares a team report with the same user-report association
+saved by a signed-out browser, the user-owned case the routes already serve.
+The routes run as API v1's runtime role, and the server's token is a real
+RS256 token from the Public API's own tenant (``credential_token_support``).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import delete
+from sqlmodel import col
+
+from policyengine_api.constants import REPO
+from policyengine_api.data.v2.models import User, UserPolicy, UserReportAssociation
+from policyengine_api.services.v2.identity.database_connectors.updates import (
+    reassign_user_associations,
+)
+from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
+from policyengine_api.services.v2.user_reports.database_session import (
+    UserReportDatabaseSession,
+)
+from policyengine_api.services.v2.user_reports.services import V2UserReportService
+from tests.integration.stored_report_rows import (
+    RunSettings,
+    delete_catalog,
+    store_catalog,
+    store_report,
+    store_report_run,
+)
+from tests.unit.credential_token_support import (
+    bearer,
+    configure_credentials,
+    server_token,
+)
+from tests.unit.v2.user_route_support import user_route_client
+from tests.unit.v2.user_service_support import default_legacy_references
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from fastapi.testclient import TestClient
+    from httpx import Response
+    from sqlalchemy.orm import sessionmaker
+    from sqlmodel import Session
+
+    from tests.integration.conftest import ManagedV2Roles
+    from tests.integration.stored_report_rows import CatalogRows
+
+VERSIONS = {"country_package_version": "1.5.0", "policyengine_version": "4.2.0"}
+USER_REPORTS = "/v2/user-reports"
+TEAM_REPORTS = "/v2/team-reports"
+SHARED_REPORTS = "/v2/shared-reports"
+COUNTRY = "?country_id=us"
+# The permission D8 · 2 defines in both of the Public API's Auth0 tenants.
+TEAM_REPORT_PERMISSION = "write:team_reports"
+# Columns a team report and a user's association of the same report differ in.
+ROW_IDENTITY_COLUMNS = {"id", "user_id", "created_at", "updated_at"}
+# Fields of a shared read that differ between two associations of one report.
+SHARED_IDENTITY_FIELDS = {"id", "created_at", "updated_at"}
+GROWTH_SETTINGS = {
+    "path": "gov.irs.credits.ctc.refundable.individual_max",
+    "growth": "gov.bls.cpi.cpi_u",
+    "growth_start": 2027,
+    "growth_base": 2026,
+    "growth_round_to": 100,
+    "growth_round": "down",
+}
+VALIDATION = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
+
+
+@dataclass(frozen=True)
+class ReportWithRuns:
+    """An economy report with two runs, and another report with one."""
+
+    report_id: UUID
+    run_id: UUID
+    newer_run_id: UUID
+    other_report_id: UUID
+    other_run_id: UUID
+
+
+@pytest.fixture
+def owner_sessions(v2_owner_sessions: sessionmaker[Session]) -> sessionmaker[Session]:
+    """Return the database owner's Session factories, its schema migrated to head."""
+    command.upgrade(Config(str(REPO / "alembic-v2.ini")), "head")
+    return v2_owner_sessions
+
+
+@dataclass(frozen=True)
+class CreatedRows:
+    """Users and team reports a test creates, deleted before the catalog."""
+
+    browser_user_ids: list[UUID] = field(default_factory=list)
+    team_report_ids: list[UUID] = field(default_factory=list)
+
+
+@pytest.fixture
+def catalog(owner_sessions: sessionmaker[Session]) -> Iterator[CatalogRows]:
+    """Store a US catalog, deleted after the associations that name its reports."""
+    with owner_sessions.begin() as session:
+        stored = store_catalog(session, "us")
+    yield stored
+    with owner_sessions.begin() as session:
+        delete_catalog(session, stored)
+
+
+@pytest.fixture
+def created(
+    owner_sessions: sessionmaker[Session], catalog: CatalogRows
+) -> Iterator[CreatedRows]:
+    """Collect what the test creates; delete it, and so the users' associations."""
+    del catalog  # Set up first, so torn down after these rows.
+    rows = CreatedRows()
+    yield rows
+    with owner_sessions.begin() as session:
+        session.execute(delete(User).where(col(User.id).in_(rows.browser_user_ids)))
+        session.execute(
+            delete(UserReportAssociation).where(
+                col(UserReportAssociation.id).in_(rows.team_report_ids)
+            )
+        )
+
+
+@pytest.fixture
+def report(
+    owner_sessions: sessionmaker[Session], catalog: CatalogRows
+) -> ReportWithRuns:
+    with owner_sessions.begin() as session:
+        economy = store_report(session, catalog)
+        other = store_report(session, catalog)
+        return ReportWithRuns(
+            report_id=economy.report_id,
+            run_id=store_report_run(
+                session, catalog, economy, RunSettings(VERSIONS)
+            ).report_run_id,
+            newer_run_id=store_report_run(
+                session,
+                catalog,
+                economy,
+                RunSettings(
+                    {**VERSIONS, "policyengine_version": "4.3.0"},
+                ),
+            ).report_run_id,
+            other_report_id=other.report_id,
+            other_run_id=store_report_run(
+                session, catalog, other, RunSettings(VERSIONS)
+            ).report_run_id,
+        )
+
+
+@dataclass(frozen=True)
+class TeamServer:
+    """A client for a server holding the team-report permission, and its token."""
+
+    client: TestClient
+    headers: dict[str, str]
+
+    def post(self, path: str, body: dict[str, Any]) -> Response:
+        return self.client.post(path, json=body, headers=self.headers)
+
+    def patch(self, path: str, body: dict[str, Any]) -> Response:
+        return self.client.patch(path, json=body, headers=self.headers)
+
+    def delete(self, path: str) -> Response:
+        return self.client.delete(path, headers=self.headers)
+
+
+@dataclass(frozen=True)
+class TeamReportCase:
+    """The database, the reports, the service and the clients one test uses."""
+
+    owner_sessions: sessionmaker[Session]
+    runtime_sessions: sessionmaker[Session]
+    created: CreatedRows
+    report: ReportWithRuns
+    service: V2UserReportService
+    team_server: TeamServer
+
+    def new_browser(self) -> tuple[TestClient, UUID]:
+        """Serve the user-report routes to a new signed-out browser, as its owner."""
+        principal = UnauthenticatedPrincipal(user_id=uuid4())
+        self.created.browser_user_ids.append(principal.user_id)
+        client, _flask_calls = user_route_client(
+            require_user=lambda: principal,
+            v2_user_report_service_factory=lambda: self.service,
+        )
+        return client, principal.user_id
+
+    def reader(self) -> TestClient:
+        """Serve the routes to anyone holding a link, with no credential."""
+        client, _flask_calls = user_route_client(
+            require_user=None, v2_user_report_service_factory=lambda: self.service
+        )
+        return client
+
+    def create_team_report(self, body: dict[str, Any]) -> dict[str, Any]:
+        item = created_item(self.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", body))
+        self.created.team_report_ids.append(UUID(item["id"]))
+        return item
+
+    def stored_row(self, association_id: str) -> dict[str, Any]:
+        with self.owner_sessions.begin() as session:
+            row = session.get(UserReportAssociation, UUID(association_id))
+            assert row is not None
+            return row.model_dump()
+
+    def body(self) -> dict[str, Any]:
+        """Every field a team report can hold, for one economy report and its run."""
+        return as_json(
+            {
+                "country_id": "us",
+                "report_id": self.report.report_id,
+                "current_run_id": self.report.run_id,
+                "name": "HB 1 as introduced",
+                "description": "Scored when the bill was introduced",
+                "source_note": "Bill text of 2026-01-12",
+                "provisions": [GROWTH_SETTINGS],
+                "validation": VALIDATION,
+            }
+        )
+
+
+@pytest.fixture
+def runtime_sessions(
+    managed_v2_roles: ManagedV2Roles,
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+) -> sessionmaker[Session]:
+    """Return Session factories acting as API v1's runtime role."""
+    return v2_sessions_as_role(managed_v2_roles.runtime)
+
+
+@pytest.fixture
+def case(
+    monkeypatch: pytest.MonkeyPatch,
+    owner_sessions: sessionmaker[Session],
+    created: CreatedRows,
+    report: ReportWithRuns,
+    runtime_sessions: sessionmaker[Session],
+) -> TeamReportCase:
+    """Serve the routes to a listed server client whose token has the permission.
+
+    The server's client uses the real authenticator, so it acts for no user;
+    the service's Sessions act as API v1's runtime role.
+    """
+    configure_credentials(monkeypatch)
+    service = V2UserReportService(
+        UserReportDatabaseSession(runtime_sessions), default_legacy_references()
+    )
+    client, _flask_calls = user_route_client(
+        require_user=None, v2_user_report_service_factory=lambda: service
+    )
+    return TeamReportCase(
+        owner_sessions=owner_sessions,
+        runtime_sessions=runtime_sessions,
+        created=created,
+        report=report,
+        service=service,
+        team_server=TeamServer(
+            client=client,
+            headers={
+                "Authorization": bearer(server_token(scope=TEAM_REPORT_PERMISSION))
+            },
+        ),
+    )
+
+
+def as_json(fields: dict[str, Any]) -> dict[str, Any]:
+    return {
+        name: str(value) if isinstance(value, UUID) else value
+        for name, value in fields.items()
+    }
+
+
+def created_item(response: Response) -> dict[str, Any]:
+    assert response.status_code == 201, response.text
+    return response.json()["result"]["item"]
+
+
+def without(fields: dict[str, Any], names: set[str]) -> dict[str, Any]:
+    return {name: value for name, value in fields.items() if name not in names}
+
+
+def shared_item(client: TestClient, association_id: str) -> dict[str, Any]:
+    response = client.get(f"{SHARED_REPORTS}/{association_id}{COUNTRY}")
+    assert response.status_code == 200, response.text
+    return response.json()["result"]["item"]
+
+
+def test_a_team_report_is_stored_as_a_users_association_is_apart_from_the_user(
+    case: TeamReportCase,
+) -> None:
+    browser, browser_user_id = case.new_browser()
+
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    team_item = case.create_team_report(case.body())
+
+    users_row = case.stored_row(users_item["id"])
+    team_row = case.stored_row(team_item["id"])
+    assert users_row["user_id"] == browser_user_id
+    assert team_row["user_id"] is None
+    assert without(team_row, ROW_IDENTITY_COLUMNS) == without(
+        users_row, ROW_IDENTITY_COLUMNS
+    )
+    assert team_item["user_id"] is None
+    assert without(team_item, ROW_IDENTITY_COLUMNS) == without(
+        users_item, ROW_IDENTITY_COLUMNS
+    )
+
+
+def test_the_shared_read_answers_a_team_report_as_it_answers_a_users_association(
+    case: TeamReportCase,
+) -> None:
+    browser, _browser_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    team_item = case.create_team_report(case.body())
+    reader = case.reader()
+
+    users_shared = shared_item(reader, users_item["id"])
+    team_shared = shared_item(reader, team_item["id"])
+
+    assert team_shared["id"] == team_item["id"]
+    assert team_shared["current_run_id"] == str(case.report.run_id)
+    assert without(team_shared, SHARED_IDENTITY_FIELDS) == without(
+        users_shared, SHARED_IDENTITY_FIELDS
+    )
+
+
+def test_no_users_listing_holds_a_team_report(case: TeamReportCase) -> None:
+    browser, _browser_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    team_item = case.create_team_report(case.body())
+
+    listed = browser.get(f"{USER_REPORTS}{COUNTRY}")
+
+    assert listed.status_code == 200, listed.text
+    listed_ids = [item["id"] for item in listed.json()["result"]["items"]]
+    assert listed_ids == [users_item["id"]]
+    assert team_item["id"] not in listed_ids
+
+
+def test_the_team_routes_change_and_delete_a_team_report(case: TeamReportCase) -> None:
+    team_item = case.create_team_report(case.body())
+    team_report_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+    report = case.report
+
+    changed = case.team_server.patch(
+        team_report_path,
+        as_json(
+            {
+                "name": "HB 1 as amended",
+                "report_id": report.other_report_id,
+                "current_run_id": report.other_run_id,
+            }
+        ),
+    )
+    reader = case.reader()
+    after_change = shared_item(reader, team_item["id"])
+    deleted = case.team_server.delete(team_report_path)
+    after_delete = reader.get(f"{SHARED_REPORTS}/{team_item['id']}{COUNTRY}")
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["result"]["item"]["user_id"] is None
+    assert (
+        after_change["name"],
+        after_change["report_id"],
+        after_change["current_run_id"],
+    ) == ("HB 1 as amended", str(report.other_report_id), str(report.other_run_id))
+    assert deleted.status_code == 204, deleted.text
+    assert after_delete.status_code == 404, after_delete.text
+
+
+def test_a_team_report_moves_to_a_new_run_as_a_users_association_does(
+    case: TeamReportCase,
+) -> None:
+    browser, _browser_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    team_item = case.create_team_report(case.body())
+    new_run = as_json({"current_run_id": case.report.newer_run_id})
+
+    users_moved = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}", json=new_run
+    )
+    team_moved = case.team_server.patch(
+        f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}", new_run
+    )
+
+    assert users_moved.status_code == 200, users_moved.text
+    assert team_moved.status_code == 200, team_moved.text
+    assert without(team_moved.json()["result"]["item"], ROW_IDENTITY_COLUMNS) == (
+        without(users_moved.json()["result"]["item"], ROW_IDENTITY_COLUMNS)
+    )
+
+
+def test_a_user_cannot_read_change_or_delete_a_team_report(
+    case: TeamReportCase,
+) -> None:
+    team_item = case.create_team_report(case.body())
+    browser, _browser_user_id = case.new_browser()
+    users_path = f"{USER_REPORTS}/{team_item['id']}{COUNTRY}"
+
+    read = browser.get(users_path)
+    changed = browser.patch(users_path, json={"name": "Taken over"})
+    deleted = browser.delete(users_path)
+
+    assert [read.status_code, changed.status_code, deleted.status_code] == [
+        404,
+        404,
+        404,
+    ]
+    assert shared_item(case.reader(), team_item["id"])["name"] == "HB 1 as introduced"
+
+
+def test_the_team_routes_cannot_change_or_delete_a_users_association(
+    case: TeamReportCase,
+) -> None:
+    browser, _browser_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    team_path = f"{TEAM_REPORTS}/{users_item['id']}{COUNTRY}"
+
+    changed = case.team_server.patch(team_path, {"name": "Taken over"})
+    deleted = case.team_server.delete(team_path)
+
+    assert [changed.status_code, deleted.status_code] == [404, 404]
+    kept = browser.get(f"{USER_REPORTS}/{users_item['id']}{COUNTRY}")
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["result"]["item"]["name"] == "HB 1 as introduced"
+
+
+def test_a_team_report_links_to_no_user_policy_association(
+    case: TeamReportCase,
+) -> None:
+    """A team report has no user, so no user's policy association is its to link."""
+    browser, browser_user_id = case.new_browser()
+    # Saving an association provisions the browser's user, which then owns a
+    # user-policy association a user-report association of its own may link.
+    created_item(browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
+    with case.owner_sessions.begin() as session:
+        policy_association = UserPolicy(
+            user_id=browser_user_id, country_id="us", legacy_policy_id=1
+        )
+        session.add(policy_association)
+        session.flush()
+        user_policy_id = str(policy_association.id)
+    users_link = browser.post(
+        f"{USER_REPORTS}{COUNTRY}",
+        json={**case.body(), "user_policy_id": user_policy_id},
+    )
+    team_item = case.create_team_report(case.body())
+    link_fields = ("user_policy_id", "baseline_user_policy_id")
+
+    responses = [
+        case.team_server.post(
+            f"{TEAM_REPORTS}{COUNTRY}", {**case.body(), link_field: user_policy_id}
+        )
+        for link_field in link_fields
+    ] + [
+        case.team_server.patch(
+            f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}", {link_field: user_policy_id}
+        )
+        for link_field in link_fields
+    ]
+
+    assert users_link.status_code == 201, users_link.text
+    assert [response.status_code for response in responses] == [422] * 4, [
+        response.text for response in responses
+    ]
+    row = case.stored_row(team_item["id"])
+    assert (row["user_policy_id"], row["baseline_user_policy_id"]) == (None, None)
+
+
+def test_moving_a_users_associations_moves_no_team_report(
+    case: TeamReportCase,
+) -> None:
+    """Signing in moves a browser's associations by user ID, never a team report's."""
+    browser, browser_user_id = case.new_browser()
+    target, target_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
+    )
+    created_item(target.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
+    team_item = case.create_team_report(case.body())
+
+    with case.runtime_sessions.begin() as session:
+        reassign_user_associations(
+            session, from_user_id=browser_user_id, to_user_id=target_user_id
+        )
+
+    assert case.stored_row(users_item["id"])["user_id"] == target_user_id
+    assert case.stored_row(team_item["id"])["user_id"] is None
