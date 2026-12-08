@@ -50,7 +50,7 @@ dependencies = [
     # versions certified by this PolicyEngine bundle. Cloud Run installs the
     # complete frozen environment from uv.lock; the generic image installs
     # this requirement directly.
-    "policyengine[models]==6.20.5",
+    "policyengine[models]==6.24.0",
     # The simulation service's generated client, which builds the requests of
     # API v2's household calculation, simulation and report routes, and the
     # one-time migration command's run-free report create
