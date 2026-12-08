@@ -53,6 +53,7 @@ from tests.integration.simulation_rows import add_row, refused
 from tests.integration.stored_report_rows import (
     RunSettings,
     delete_catalog,
+    store_budget_window_run,
     store_catalog,
     store_report,
     store_report_run,
@@ -110,6 +111,11 @@ GROWTH_SETTINGS = {
 VALIDATION = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
 # An API v1 report output that default_legacy_references says exists in the US.
 API_V1_REPORT_ID = 615
+# An API v1 report number that default_legacy_references says the US lacks.
+UNKNOWN_API_V1_REPORT_ID = 999
+TEAM_REPORT_V1_REPORT_MESSAGE = (
+    "A team report names an API v2 report, not an API v1 report number"
+)
 
 
 @dataclass(frozen=True)
@@ -662,6 +668,47 @@ def test_a_team_reports_last_run_at_is_when_it_was_saved_or_repointed(
     assert before_new_report <= new_report_at <= after_new_report
 
 
+def test_a_team_reports_last_run_at_follows_its_budget_window_run(
+    case: TeamReportCase, catalog: CatalogRows
+) -> None:
+    """A new current run of a budget-window report sets it, as a report's does."""
+    with case.owner_sessions.begin() as session:
+        window_report = store_report(session, catalog, budget_window_size=2)
+        failed_run_id = store_budget_window_run(
+            session,
+            catalog,
+            window_report,
+            RunSettings(VERSIONS, status="failed", error_message="A year failed"),
+        )
+        succeeded_run_id = store_budget_window_run(
+            session, catalog, window_report, RunSettings(VERSIONS)
+        )
+    team_item = case.create_team_report(
+        as_json(
+            {
+                **case.body(),
+                "report_id": window_report.report_id,
+                "budget_window_years": 2,
+                "current_run_id": failed_run_id,
+            }
+        )
+    )
+    saved_at = last_run_at(team_item)
+
+    before_new_run = datetime.now(UTC)
+    new_run = case.team_server.patch(
+        f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}",
+        as_json({"current_run_id": succeeded_run_id}),
+    )
+    after_new_run = datetime.now(UTC)
+
+    assert new_run.status_code == 200, new_run.text
+    row = case.stored_row(team_item["id"])
+    assert row["current_budget_window_run_id"] == succeeded_run_id
+    new_run_at = last_run_at(new_run.json()["result"]["item"])
+    assert saved_at <= before_new_run <= new_run_at <= after_new_run
+
+
 def test_no_household_report_link_joins_a_team_report(case: TeamReportCase) -> None:
     """The database refuses a link: its user must hold both rows it joins."""
     browser, browser_user_id = case.new_browser()
@@ -690,7 +737,8 @@ def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:
 
     The move of API v1 report outputs to API v2 reports reads each
     association's user, so a team report holding only an API v1 report
-    would carry a null user into it.
+    would carry a null user into it. The team routes refuse the number
+    before reading API v1, so one API v1 doesn't hold is refused the same way.
     """
     browser, _ = case.new_browser()
     api_v1_body = {
@@ -701,19 +749,20 @@ def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:
     }
     users_association = browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_body)
     team_item = case.create_team_report(case.body())
+    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
 
-    responses = [
-        case.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", api_v1_body),
-        case.team_server.patch(
-            f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}",
-            {"legacy_report_id": API_V1_REPORT_ID},
-        ),
+    responses = [case.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", api_v1_body)] + [
+        case.team_server.patch(team_path, {"legacy_report_id": api_v1_report_id})
+        for api_v1_report_id in (API_V1_REPORT_ID, UNKNOWN_API_V1_REPORT_ID)
     ]
 
     assert users_association.status_code == 201, users_association.text
-    assert [response.status_code for response in responses] == [400, 400], [
+    assert [response.status_code for response in responses] == [400] * 3, [
         response.text for response in responses
     ]
+    assert {response.json()["message"] for response in responses} == {
+        TEAM_REPORT_V1_REPORT_MESSAGE
+    }
     row = case.stored_row(team_item["id"])
     assert (row["report_id"], row["legacy_report_id"]) == (case.report.report_id, None)
 
