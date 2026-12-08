@@ -2,8 +2,8 @@
 
 The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
-images (50430a2da57f), saved reports' current runs (7dcd2cd14330) and report
-types (24b571d7d079). As in
+images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
+types (24b571d7d079) and team reports (52651be86d9d). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -16,6 +16,7 @@ from alembic.script import ScriptDirectory
 
 from policyengine_api.constants import REPO
 from tests.unit.v2.test_alembic_v2_revisions import (
+    HOUSEHOLD_RUN_TABLES_REVISION,
     INLINE_HOUSEHOLD_JOBS_REVISION,
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
     PUBLISHED_REPORT_IMAGES_REVISION,
@@ -23,6 +24,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     REPORT_TYPES_REVISION,
     SAVED_REPORT_CURRENT_RUNS_REVISION,
     SHARED_REPORTS_REVISION,
+    TEAM_REPORTS_REVISION,
     WITHHELD_AREA_CODES_REVISION,
 )
 
@@ -312,3 +314,37 @@ def test_report_types_revision_is_generated_with_one_approved_data_step() -> Non
         downgrade,
     )
     assert "op.bulk_insert(" not in revision
+
+
+def test_team_reports_revision_is_generated_as_is() -> None:
+    """The team reports revision makes a user-report association's user optional.
+
+    It is generated on the household run tables revision with no correction:
+    one ``alter_column`` makes ``user_report_associations.user_id`` nullable,
+    and the downgrade makes it required again. It writes no data.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == HOUSEHOLD_RUN_TABLES_REVISION
+    ]
+    assert [child.revision for child in children] == [TEAM_REPORTS_REVISION]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "The operations are exactly as generated." in " ".join(revision.split())
+    for body, nullable in ((upgrade, "True"), (downgrade, "False")):
+        assert re.findall(
+            r"op\.alter_column\('(\w+)', '(\w+)',\s*existing_type=sa\.UUID\(\),"
+            r"\s*nullable=(\w+)\)",
+            body,
+        ) == [("user_report_associations", "user_id", nullable)]
+        assert body.count("op.") == 1

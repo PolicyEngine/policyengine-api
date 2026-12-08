@@ -83,6 +83,8 @@ GROWTH_SETTINGS = {
     "growth_round": "down",
 }
 VALIDATION = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
+# An API v1 report output that default_legacy_references says exists in the US.
+API_V1_REPORT_ID = 615
 
 
 @dataclass(frozen=True)
@@ -290,7 +292,8 @@ def as_json(fields: dict[str, Any]) -> dict[str, Any]:
 
 def created_item(response: Response) -> dict[str, Any]:
     assert response.status_code == 201, response.text
-    return response.json()["result"]["item"]
+    item: dict[str, Any] = response.json()["result"]["item"]
+    return item
 
 
 def without(fields: dict[str, Any], names: set[str]) -> dict[str, Any]:
@@ -300,7 +303,8 @@ def without(fields: dict[str, Any], names: set[str]) -> dict[str, Any]:
 def shared_item(client: TestClient, association_id: str) -> dict[str, Any]:
     response = client.get(f"{SHARED_REPORTS}/{association_id}{COUNTRY}")
     assert response.status_code == 200, response.text
-    return response.json()["result"]["item"]
+    item: dict[str, Any] = response.json()["result"]["item"]
+    return item
 
 
 def test_a_team_report_is_stored_as_a_users_association_is_apart_from_the_user(
@@ -493,6 +497,39 @@ def test_a_team_report_links_to_no_user_policy_association(
     ]
     row = case.stored_row(team_item["id"])
     assert (row["user_policy_id"], row["baseline_user_policy_id"]) == (None, None)
+
+
+def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:
+    """A team report names an API v2 report, never only an API v1 report output.
+
+    The move of API v1 report outputs to API v2 reports reads each
+    association's user, so a team report holding only an API v1 report
+    would carry a null user into it.
+    """
+    browser, _ = case.new_browser()
+    api_v1_body = {
+        **case.body(),
+        "report_id": None,
+        "current_run_id": None,
+        "legacy_report_id": API_V1_REPORT_ID,
+    }
+    users_association = browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_body)
+    team_item = case.create_team_report(case.body())
+
+    responses = [
+        case.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", api_v1_body),
+        case.team_server.patch(
+            f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}",
+            {"legacy_report_id": API_V1_REPORT_ID},
+        ),
+    ]
+
+    assert users_association.status_code == 201, users_association.text
+    assert [response.status_code for response in responses] == [400, 400], [
+        response.text for response in responses
+    ]
+    row = case.stored_row(team_item["id"])
+    assert (row["report_id"], row["legacy_report_id"]) == (case.report.report_id, None)
 
 
 def test_moving_a_users_associations_moves_no_team_report(
