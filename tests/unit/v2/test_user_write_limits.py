@@ -12,6 +12,9 @@ from pydantic import ValidationError
 from policyengine_api.fastapi_routes.v2.published_reports.routes import (
     MAXIMUM_PUBLICATION_REQUEST_BYTES,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.routes import (
+    MAXIMUM_LINK_REQUEST_BYTES,
+)
 from policyengine_api.fastapi_routes.v2.user_resources_support import (
     MAXIMUM_USER_WRITE_REQUEST_BYTES,
 )
@@ -59,6 +62,7 @@ def _services() -> tuple[dict[str, RecordingService], dict[str, Any]]:
             "household",
             "simulation",
             "report",
+            "report_household",
             "publication",
         )
     }
@@ -69,6 +73,9 @@ def _services() -> tuple[dict[str, RecordingService], dict[str, Any]]:
         "v2_user_household_service_factory": lambda: services["household"],
         "v2_user_simulation_service_factory": lambda: services["simulation"],
         "v2_user_report_service_factory": lambda: services["report"],
+        "v2_user_report_household_service_factory": lambda: services[
+            "report_household"
+        ],
         "v2_published_report_service_factory": lambda: services["publication"],
     }
     return services, factories
@@ -81,9 +88,10 @@ def _user_write_operations() -> list[tuple[str, str]]:
     operations = [
         (
             method.upper(),
-            path.replace("{association_id}", UUID_PATH_VALUE).replace(
-                "{type_change_id}", UUID_PATH_VALUE
-            ),
+            path.replace("{association_id}", UUID_PATH_VALUE)
+            .replace("{type_change_id}", UUID_PATH_VALUE)
+            .replace("{user_report_id}", UUID_PATH_VALUE)
+            .replace("{link_id}", UUID_PATH_VALUE),
         )
         for path, methods in paths.items()
         if path.startswith(("/v2/me", "/v2/user-"))
@@ -98,11 +106,15 @@ def _request_limit(path: str) -> int:
     """Return the route's body limit: a published report's page may be larger.
 
     The user decided (D6 · 1, 2026-11-30) that the publication routes keep
-    their own 16 MiB limit, so a page can reach its content limits; every
-    other user write keeps the shared one.
+    their own 16 MiB limit, so a page can reach its content limits. Linking
+    a household to a user-report association takes the 1 MiB of POST
+    /v2/reports, as its body may list as many variables as a household
+    report's. Every other user write keeps the shared limit.
     """
     if "/publication" in path:
         return MAXIMUM_PUBLICATION_REQUEST_BYTES
+    if path.endswith("/households"):
+        return MAXIMUM_LINK_REQUEST_BYTES
     return MAXIMUM_USER_WRITE_REQUEST_BYTES
 
 
@@ -339,8 +351,8 @@ def test_single_writes_with_non_finite_json_numbers_are_rejected(token) -> None:
     assert not services["report"].calls
 
 
-def test_only_the_publication_routes_take_a_larger_body() -> None:
-    """Every user write but a published report's keeps the shared limit."""
+def test_only_the_publication_and_household_link_routes_take_a_larger_body() -> None:
+    """Every user write but a published report's and a household link's keeps it."""
     larger = sorted(
         (method, path)
         for method, path in _user_write_operations()
@@ -349,7 +361,9 @@ def test_only_the_publication_routes_take_a_larger_body() -> None:
 
     assert larger == [
         ("PATCH", f"/v2/user-reports/{UUID_PATH_VALUE}/publication"),
+        ("POST", f"/v2/user-reports/{UUID_PATH_VALUE}/households"),
         ("POST", f"/v2/user-reports/{UUID_PATH_VALUE}/publication"),
         ("POST", f"/v2/user-reports/{UUID_PATH_VALUE}/publication/versions"),
     ]
     assert MAXIMUM_PUBLICATION_REQUEST_BYTES == 16 * 1024 * 1024
+    assert MAXIMUM_LINK_REQUEST_BYTES == 1024 * 1024

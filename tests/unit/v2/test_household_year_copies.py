@@ -14,6 +14,7 @@ import copy
 from typing import Any
 
 import pytest
+
 from policyengine_api.services.v2.user_report_households.transformations import (
     copy_household_into_year,
     household_input_years,

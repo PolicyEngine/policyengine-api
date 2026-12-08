@@ -22,12 +22,6 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from policyengine_api.services.v2.user_report_households.database_session import (
-    UserReportHouseholdDatabaseSession,
-)
-from policyengine_api.services.v2.user_report_households.services import (
-    V2UserReportHouseholdService,
-)
 from sqlalchemy import delete
 
 from policyengine_api.constants import REPO
@@ -53,6 +47,12 @@ from policyengine_api.services.v2.user_households.services import (
 )
 from policyengine_api.services.v2.user_households.types import (
     UserHouseholdUpdateInput,
+)
+from policyengine_api.services.v2.user_report_households.database_session import (
+    UserReportHouseholdDatabaseSession,
+)
+from policyengine_api.services.v2.user_report_households.services import (
+    V2UserReportHouseholdService,
 )
 from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,

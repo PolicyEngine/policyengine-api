@@ -8,7 +8,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | --- | ---: |
 | route group count | 9 |
 | workflow count | 20 |
-| request count | 121 |
+| request count | 129 |
 | db entity count | 6 |
 | sim flow count | 3 |
 
@@ -180,6 +180,14 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | `PATCH` | `/v2/user-reports/{association_id}?country_id=us` | 200 | `report` | `PolicyEngine-Unauthenticated-User` | `status`, `message`, `result.item.id`, `result.item.report_id`, `result.item.legacy_report_id`, `result.item.name`, `result.item.description`, `result.item.user_policy_id`, `result.item.baseline_user_policy_id`, `result.item.source_note`, `result.item.provisions`, `result.item.validation`, `result.item.budget_window_years`, `result.item.last_run_at`, `result.item.current_run_id`, `result.item.updated_at` |
 | `DELETE` | `/v2/user-reports/{association_id}?country_id=us` | 204 | `report` | `PolicyEngine-Unauthenticated-User` |  |
 | `GET` | `/v2/shared-reports/{association_id}?country_id=us` | 200 | `report` | none | `status`, `message`, `result.item.id`, `result.item.country_id`, `result.item.report_id`, `result.item.legacy_report_id`, `result.item.name`, `result.item.source_note`, `result.item.provisions`, `result.item.validation`, `result.item.budget_window_years`, `result.item.baseline_reform`, `result.item.last_run_at`, `result.item.current_run_id`, `result.item.created_at`, `result.item.updated_at` |
+| `GET` | `/v2/user-reports/{user_report_id}/households?country_id=us` | 200 | `report` | `Authorization` | `status`, `message`, `result.items` |
+| `POST` | `/v2/user-reports/{user_report_id}/households?country_id=us` | 201 | `report` | `Authorization` | `status`, `message`, `result.item.id`, `result.item.user_report_id`, `result.item.user_household_id`, `result.item.year`, `result.item.report_id`, `result.item.household_id`, `result.item.current_run_id`, `result.item.created_at`, `result.item.updated_at` |
+| `PATCH` | `/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us` | 200 | `report` | `Authorization` | `status`, `message`, `result.item.id`, `result.item.user_report_id`, `result.item.user_household_id`, `result.item.year`, `result.item.report_id`, `result.item.household_id`, `result.item.current_run_id`, `result.item.created_at`, `result.item.updated_at` |
+| `DELETE` | `/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us` | 204 | `report` | `Authorization` |  |
+| `GET` | `/v2/user-reports/{user_report_id}/households?country_id=us` | 200 | `report` | `PolicyEngine-Unauthenticated-User` | `status`, `message`, `result.items` |
+| `POST` | `/v2/user-reports/{user_report_id}/households?country_id=us` | 201 | `report` | `PolicyEngine-Unauthenticated-User` | `status`, `message`, `result.item.id`, `result.item.user_report_id`, `result.item.user_household_id`, `result.item.year`, `result.item.report_id`, `result.item.household_id`, `result.item.current_run_id`, `result.item.created_at`, `result.item.updated_at` |
+| `PATCH` | `/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us` | 200 | `report` | `PolicyEngine-Unauthenticated-User` | `status`, `message`, `result.item.id`, `result.item.user_report_id`, `result.item.user_household_id`, `result.item.year`, `result.item.report_id`, `result.item.household_id`, `result.item.current_run_id`, `result.item.created_at`, `result.item.updated_at` |
+| `DELETE` | `/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us` | 204 | `report` | `PolicyEngine-Unauthenticated-User` |  |
 
 ### `user_account_v2`
 

@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.v2.errors_support import (
     BEARER_CHALLENGE,
+    V2ErrorMapping,
     V2ErrorResponse,
     V2RequestTooLargeError,
     v2_coded_error_response,
@@ -283,6 +284,16 @@ USER_RESOURCE_FAILURES: tuple[UserResourceFailure, ...] = (
         "V2 user persistence is unavailable",
         logged_event="v2_user_persistence_unavailable",
     ),
+)
+
+
+# The user routes' answers to a database failure, for a user route that maps
+# its failures with V2ErrorMapping (``run_v2_operation``) rather than
+# ``user_resource_operation``. IntegrityError comes before the
+# SQLAlchemyError it specializes.
+USER_PERSISTENCE_ERROR_MAPPINGS = (
+    V2ErrorMapping((IntegrityError,), 409, "The record conflicts with stored state"),
+    V2ErrorMapping((SQLAlchemyError,), 503, "V2 user persistence is unavailable"),
 )
 
 

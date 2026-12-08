@@ -8,6 +8,7 @@ from policyengine_api.fastapi_routes.saved_item_service_protocols import (
     V2UserDynamicResourceService,
     V2UserHouseholdResourceService,
     V2UserPolicyResourceService,
+    V2UserReportHouseholdResourceService,
     V2UserReportResourceService,
     V2UserSimulationResourceService,
 )
@@ -106,6 +107,7 @@ __all__ = [
     "V2UserHouseholdResourceService",
     "V2UserInvitationResourceService",
     "V2UserPolicyResourceService",
+    "V2UserReportHouseholdResourceService",
     "V2UserReportResourceService",
     "V2UserSimulationResourceService",
     "V2UserTypeResourceService",

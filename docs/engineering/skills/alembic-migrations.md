@@ -2238,6 +2238,18 @@ Report types live on `reports`, so the database can't check them: API v1
 checks that the user-report association names an economy report or a budget
 window, and that `report_id` is a household report.
 
+API v1's routes for the table are `GET` and `POST
+/v2/user-reports/{user_report_id}/households` and `PATCH` and `DELETE
+/v2/user-reports/{user_report_id}/households/{link_id}`
+(`policyengine_api/fastapi_routes/v2/user_report_households/routes.py`).
+`POST` creates the household report through the simulation service outside
+any transaction, then inserts the row in a second transaction. That
+transaction locks the user-household association (`FOR SHARE`) and then the
+user-report association (`FOR UPDATE`), the order
+`reassign_user_associations` updates them in, and refuses the row with 409
+when either association now names another household or report than it did
+before the household report was created.
+
 It has one post-generation correction, commented in the revision, as in
 `6ec3d17299b6`: the unique constraint on `user_household_associations` is
 created before the new table and dropped after it, where Alembic generated

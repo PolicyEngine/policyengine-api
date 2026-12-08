@@ -597,6 +597,7 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 | `POST /v2/me/upgrade?country_id=` | Requires the header too (422 without it); `{"item": MeItem, "outcome": ...}` | 401 (a bearer token is required) |
 | `DELETE /v2/me` | 204; deletes data, then the Auth0 user when configured; 409 for the last admin, deleting nothing | 204; deletes data, never calls Auth0 |
 | `/v2/user-policies`, `/v2/user-dynamics`, `/v2/user-households`, `/v2/user-simulations`, `/v2/user-reports` | POST (201), list, GET, PATCH, DELETE (204), owner-scoped | The same; reads never provision |
+| `/v2/user-reports/{id}/households`, `/v2/user-reports/{id}/households/{link_id}` | List and add the user-household associations linked to a user-report association of an economy report or budget window (201; 200 for a link already stored), PATCH `current_run_id`, DELETE (204); owner-scoped | The same; reads never provision |
 | `GET /v2/shared-reports/{id}?country_id=` | No credential: any user's saved report in that country, without its owner (404 when none) | The same |
 
 ### Shared reports
