@@ -28,6 +28,10 @@ Failures map to the shared API v2 error envelope:
 - a machine (``…@clients``) principal: 403;
 - a bearer token while authentication is not configured, or while signing
   keys are unreachable: 503.
+
+The team-report routes instead need a server credential whose token carries
+the team-report permission (:func:`team_report_principal`), and act for no
+user: without a credential they answer 401, and to any other caller 403.
 """
 
 from __future__ import annotations
@@ -38,6 +42,10 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2AuthenticationRequiredError,
     V2AuthenticationUnavailableError,
     V2PermissionDeniedError,
+)
+from policyengine_api.libs.server_credentials import (
+    TEAM_REPORT_PERMISSION,
+    CallerKind,
 )
 from policyengine_api.libs.user_auth import (
     UNAUTHENTICATED_USER_HEADER,
@@ -53,6 +61,7 @@ from policyengine_api.libs.user_auth import (
 )
 from policyengine_api.services.v2.identity.types import (
     AccountPrincipal,
+    TeamReportPrincipal,
     UnauthenticatedPrincipal,
     UserPrincipal,
 )
@@ -60,10 +69,17 @@ from policyengine_api.services.v2.identity.types import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from policyengine_api.libs.server_credentials import RequestCaller
+
 REJECTED_BEARER_MESSAGE = "The bearer access token is invalid"
 
 MACHINE_CLIENT_FORBIDDEN_MESSAGE = (
     "This resource requires a signed-in user; machine clients are not permitted"
+)
+SERVER_CREDENTIAL_REQUIRED_MESSAGE = "A server credential is required"
+TEAM_REPORT_FORBIDDEN_MESSAGE = (
+    "This resource requires a server credential with the "
+    f"{TEAM_REPORT_PERMISSION} permission"
 )
 
 
@@ -141,3 +157,21 @@ def require_signed_in_principal(principal: AccountPrincipal) -> UserPrincipal:
         return principal
     msg = "Sign in with a bearer access token"
     raise V2AuthenticationRequiredError(msg)
+
+
+def team_report_principal(caller: RequestCaller | None) -> TeamReportPrincipal:
+    """Return the principal of a server that may write team reports, or refuse.
+
+    ``caller`` is the one the credential check before routing bound. Without
+    a credential (none bound, or none sent) raise a 401 failure; for a user,
+    or a server whose token lacks :data:`TEAM_REPORT_PERMISSION`, a 403 one.
+    """
+    if caller is None or caller.kind is CallerKind.NONE:
+        raise V2AuthenticationRequiredError(SERVER_CREDENTIAL_REQUIRED_MESSAGE)
+    if (
+        caller.kind is not CallerKind.SERVER
+        or caller.client_id is None
+        or TEAM_REPORT_PERMISSION not in caller.permissions
+    ):
+        raise V2PermissionDeniedError(TEAM_REPORT_FORBIDDEN_MESSAGE)
+    return TeamReportPrincipal(client_id=caller.client_id)

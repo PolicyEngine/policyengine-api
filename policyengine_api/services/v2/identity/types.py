@@ -46,6 +46,29 @@ class UnauthenticatedPrincipal(BaseModel):
 AccountPrincipal: TypeAlias = UserPrincipal | UnauthenticatedPrincipal
 
 
+class TeamReportPrincipal(BaseModel):
+    """A PolicyEngine server writing team reports, for no user.
+
+    A team report is a user-report association with no user. Only the
+    team-report routes build this principal, from a verified server
+    credential whose token carries the team-report permission; no user's
+    credential produces one. ``client_id`` is the server's Auth0 client ID,
+    which a team report it creates records; it changes and deletes only
+    those, as a user changes only their own associations.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    client_id: IdentityText
+
+
+# Who may write a user-report association: a user, or a server for no user.
+UserReportWriter: TypeAlias = AccountPrincipal | TeamReportPrincipal
+# Whose user-report associations a write reads and changes: a user's ID, or
+# for team reports the server that created them.
+UserReportOwner: TypeAlias = UUID | TeamReportPrincipal
+
+
 @dataclass(frozen=True)
 class ResolvedUser:
     """The v2 user that one principal acts as."""

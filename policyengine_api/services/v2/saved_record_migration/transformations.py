@@ -74,6 +74,9 @@ def pending_saved_report(row: UserReportAssociation) -> PendingSavedRecord:
     if row.legacy_report_id is None:
         msg = "a pending saved report holds an API v1 report"
         raise ValueError(msg)
+    if row.user_id is None:
+        msg = "a pending saved report has a user, unlike a team report"
+        raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_REPORT,
         row_id=row.id,

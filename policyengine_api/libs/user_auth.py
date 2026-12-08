@@ -121,12 +121,16 @@ class UserAuthSettings:
 
 @dataclass(frozen=True)
 class VerifiedPrincipal:
-    """Identity asserted by one validated access token."""
+    """Identity asserted by one validated access token.
+
+    ``permissions`` are the permissions the token grants (:func:`token_permissions`).
+    """
 
     issuer: str
     subject: str
     kind: PrincipalKind
     email: str | None = None
+    permissions: frozenset[str] = frozenset()
 
 
 class TokenDecoder(Protocol):
@@ -271,6 +275,26 @@ def _verified_email(claims: Mapping[str, Any]) -> str | None:
     return email
 
 
+def token_permissions(claims: Mapping[str, Any]) -> frozenset[str]:
+    """Return the permissions an already-validated token grants.
+
+    Auth0 lists a client-credentials grant's permissions in the ``scope``
+    claim, separated by spaces, and, when the API's "Add Permissions in the
+    Access Token" setting is on, in the ``permissions`` claim as a list. A
+    permission in either counts; a claim of another shape grants nothing.
+    """
+    permissions: set[str] = set()
+    scope = claims.get("scope")
+    if isinstance(scope, str):
+        permissions.update(scope.split())
+    listed = claims.get("permissions")
+    if isinstance(listed, list):
+        permissions.update(
+            permission for permission in listed if isinstance(permission, str)
+        )
+    return frozenset(permissions)
+
+
 def classify_principal(claims: Mapping[str, Any]) -> VerifiedPrincipal:
     """Build a principal from already-validated token claims."""
     subject = claims.get("sub")
@@ -290,6 +314,7 @@ def classify_principal(claims: Mapping[str, Any]) -> VerifiedPrincipal:
         subject=subject,
         kind=PrincipalKind.CLIENT if is_client else PrincipalKind.USER,
         email=None if is_client else _verified_email(claims),
+        permissions=token_permissions(claims),
     )
 
 

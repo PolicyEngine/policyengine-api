@@ -81,10 +81,15 @@ def read_saved_reports_holding_only_v1_reports(
     user_ids: Sequence[UUID] | None,
     limit: int | None,
 ) -> list[UserReportAssociation]:
-    """Return saved reports with an API v1 report output and no API v2 report."""
+    """Return saved reports with an API v1 report output and no API v2 report.
+
+    Only users' associations: a team report, which has no user, names an
+    API v2 report.
+    """
     statement = select(UserReportAssociation).where(
         col(UserReportAssociation.report_id).is_(None),
         col(UserReportAssociation.legacy_report_id).is_not(None),
+        col(UserReportAssociation.user_id).is_not(None),
     )
     return list(
         session.scalars(

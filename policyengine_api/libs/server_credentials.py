@@ -38,6 +38,12 @@ fetched or the issuer and audience are not set, raises
 :class:`CredentialCheckUnavailableError`. Malformed settings raise
 :class:`UserAuthConfigurationError` from the loaders, before classification.
 
+A server's caller carries the permissions its token grants
+(:func:`policyengine_api.libs.user_auth.token_permissions`). Each permission
+a route checks is named here: :data:`TEAM_REPORT_PERMISSION` lets a server
+create, change and delete team reports, user-report associations with no
+user.
+
 ``PUBLIC_API_SERVER_CREDENTIAL_REQUIRED`` switches enforcement on (``1``) or
 off (``0``, empty or unset, the deployed default). With it on, the Public API
 serves only server credentials outside its public routes
@@ -81,6 +87,9 @@ if TYPE_CHECKING:
 PUBLIC_API_SERVER_CLIENT_IDS_ENV = "PUBLIC_API_SERVER_CLIENT_IDS"
 PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV = "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED"
 PUBLIC_API_SERVER_AUTH_ISSUER_ENV = "PUBLIC_API_SERVER_AUTH_ISSUER"
+# The permission, defined on API v1 in both of its Auth0 tenants,
+# that a server's token needs to write team reports.
+TEAM_REPORT_PERMISSION = "write:team_reports"
 # Only HTTP whitespace (space and tab) makes an Authorization header blank.
 HTTP_WHITESPACE = " \t"
 # Auth0 client IDs are letters and digits; hyphens and underscores are
@@ -109,10 +118,15 @@ class RefusalReason(StrEnum):
 
 @dataclass(frozen=True)
 class RequestCaller:
-    """The caller of one request; ``client_id`` is set only for a server."""
+    """The caller of one request.
+
+    ``client_id`` and ``permissions``, those the server's token grants, are
+    set only for a server.
+    """
 
     kind: CallerKind
     client_id: str | None = None
+    permissions: frozenset[str] = frozenset()
 
 
 NO_CREDENTIAL = RequestCaller(kind=CallerKind.NONE)
@@ -290,7 +304,11 @@ def _server_caller(
         raise CredentialRefusedError(
             RefusalReason.CLIENT_NOT_ALLOWED, client_id=client_id
         )
-    return RequestCaller(kind=CallerKind.SERVER, client_id=client_id)
+    return RequestCaller(
+        kind=CallerKind.SERVER,
+        client_id=client_id,
+        permissions=principal.permissions,
+    )
 
 
 def identify_caller(

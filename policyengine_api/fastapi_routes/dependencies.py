@@ -40,6 +40,7 @@ from policyengine_api.fastapi_routes.v2.metadata.response_cache_support import (
 from policyengine_api.fastapi_routes.v2.user_auth_support import (
     authenticate_account_request,
     forwarded_user_credential,
+    team_report_principal,
 )
 from policyengine_api.libs.server_credentials import CallerKind
 from policyengine_api.libs.user_auth import (
@@ -69,6 +70,7 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
+        TeamReportPrincipal,
     )
     from policyengine_api.services.v2.policies.services import V2PolicyService
     from policyengine_api.services.v2.simulation_service.types import (
@@ -410,6 +412,15 @@ def _default_require_user(
     )
 
 
+def _default_require_team_report_writer() -> TeamReportPrincipal:
+    """Return the server writing team reports, as the credential check found it.
+
+    Fails closed: 401 without a credential, 403 to anyone but a listed
+    server whose token carries the team-report permission.
+    """
+    return team_report_principal(current_request_caller())
+
+
 def _default_optional_user(
     request: Request,
     credentials: Annotated[
@@ -705,6 +716,12 @@ class NativeRouteDependencies:
     require_user: Callable[..., AccountPrincipal] = _default_require_user
     # The account of a route a user may call without signing in, or None.
     optional_user: Callable[..., AccountPrincipal | None] = _default_optional_user
+    # The team-report routes attach this at router level. The default reads
+    # the server credential the check before routing found, and fails closed
+    # (401/403); tests may replace it with a callable returning a principal.
+    require_team_report_writer: Callable[..., TeamReportPrincipal] = (
+        _default_require_team_report_writer
+    )
 
     @classmethod
     def defaults(cls) -> NativeRouteDependencies:
@@ -747,4 +764,5 @@ class NativeRouteDependencies:
             ),
             require_user=_default_require_user,
             optional_user=_default_optional_user,
+            require_team_report_writer=_default_require_team_report_writer,
         )
