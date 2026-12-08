@@ -77,10 +77,6 @@ MACHINE_CLIENT_FORBIDDEN_MESSAGE = (
     "This resource requires a signed-in user; machine clients are not permitted"
 )
 SERVER_CREDENTIAL_REQUIRED_MESSAGE = "A server credential is required"
-TEAM_REPORT_FORBIDDEN_MESSAGE = (
-    "This resource requires a server credential with the "
-    f"{TEAM_REPORT_PERMISSION} permission"
-)
 
 
 def authenticate_user_request(authorization: str | None) -> UserPrincipal:
@@ -159,19 +155,34 @@ def require_signed_in_principal(principal: AccountPrincipal) -> UserPrincipal:
     raise V2AuthenticationRequiredError(msg)
 
 
-def team_report_principal(caller: RequestCaller | None) -> TeamReportPrincipal:
-    """Return the principal of a server that may write team reports, or refuse.
+def server_client_with_permission(caller: RequestCaller | None, permission: str) -> str:
+    """Return the calling server's client ID if its token carries ``permission``.
 
     ``caller`` is the one the credential check before routing bound. Without
     a credential (none bound, or none sent) raise a 401 failure; for a user,
-    or a server whose token lacks :data:`TEAM_REPORT_PERMISSION`, a 403 one.
+    or a server whose token lacks ``permission``, a 403 one.
     """
     if caller is None or caller.kind is CallerKind.NONE:
         raise V2AuthenticationRequiredError(SERVER_CREDENTIAL_REQUIRED_MESSAGE)
     if (
         caller.kind is not CallerKind.SERVER
         or caller.client_id is None
-        or TEAM_REPORT_PERMISSION not in caller.permissions
+        or permission not in caller.permissions
     ):
-        raise V2PermissionDeniedError(TEAM_REPORT_FORBIDDEN_MESSAGE)
-    return TeamReportPrincipal(client_id=caller.client_id)
+        msg = (
+            "This resource requires a server credential with the "
+            f"{permission} permission"
+        )
+        raise V2PermissionDeniedError(msg)
+    return caller.client_id
+
+
+def team_report_principal(caller: RequestCaller | None) -> TeamReportPrincipal:
+    """Return the principal of a server that may act on team reports, or refuse.
+
+    The server's token must carry :data:`TEAM_REPORT_PERMISSION`; see
+    :func:`server_client_with_permission` for the refusals.
+    """
+    return TeamReportPrincipal(
+        client_id=server_client_with_permission(caller, TEAM_REPORT_PERMISSION)
+    )

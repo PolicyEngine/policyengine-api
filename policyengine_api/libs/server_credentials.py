@@ -87,9 +87,9 @@ if TYPE_CHECKING:
 PUBLIC_API_SERVER_CLIENT_IDS_ENV = "PUBLIC_API_SERVER_CLIENT_IDS"
 PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV = "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED"
 PUBLIC_API_SERVER_AUTH_ISSUER_ENV = "PUBLIC_API_SERVER_AUTH_ISSUER"
-# The permission, defined on API v1 in both of its Auth0 tenants,
-# that a server's token needs to write team reports.
-TEAM_REPORT_PERMISSION = "write:team_reports"
+# The permission, defined on API v1's Auth0 API in both of its tenants, that
+# a server's token needs to create, read, change and delete team reports.
+TEAM_REPORT_PERMISSION = "team_reports:write"
 # Only HTTP whitespace (space and tab) makes an Authorization header blank.
 HTTP_WHITESPACE = " \t"
 # Auth0 client IDs are letters and digits; hyphens and underscores are

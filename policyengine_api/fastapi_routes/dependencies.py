@@ -412,8 +412,8 @@ def _default_require_user(
     )
 
 
-def _default_require_team_report_writer() -> TeamReportPrincipal:
-    """Return the server writing team reports, as the credential check found it.
+def _default_require_team_report_server() -> TeamReportPrincipal:
+    """Return the server acting on team reports, as the credential check found it.
 
     Fails closed: 401 without a credential, 403 to anyone but a listed
     server whose token carries the team-report permission.
@@ -719,8 +719,8 @@ class NativeRouteDependencies:
     # The team-report routes attach this at router level. The default reads
     # the server credential the check before routing found, and fails closed
     # (401/403); tests may replace it with a callable returning a principal.
-    require_team_report_writer: Callable[..., TeamReportPrincipal] = (
-        _default_require_team_report_writer
+    require_team_report_server: Callable[..., TeamReportPrincipal] = (
+        _default_require_team_report_server
     )
 
     @classmethod
@@ -764,5 +764,5 @@ class NativeRouteDependencies:
             ),
             require_user=_default_require_user,
             optional_user=_default_optional_user,
-            require_team_report_writer=_default_require_team_report_writer,
+            require_team_report_server=_default_require_team_report_server,
         )

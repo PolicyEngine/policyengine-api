@@ -275,17 +275,23 @@ def _verified_email(claims: Mapping[str, Any]) -> str | None:
     return email
 
 
-def token_permissions(claims: Mapping[str, Any]) -> frozenset[str]:
+def token_permissions(
+    claims: Mapping[str, Any], *, client_credentials: bool
+) -> frozenset[str]:
     """Return the permissions an already-validated token grants.
 
-    Auth0 lists a client-credentials grant's permissions in the ``scope``
-    claim, separated by spaces, and, when the API's "Add Permissions in the
-    Access Token" setting is on, in the ``permissions`` claim as a list. A
-    permission in either counts; a claim of another shape grants nothing.
+    The ``permissions`` claim, a list Auth0 adds when the API's "Add
+    Permissions in the Access Token" setting is on, counts for every token.
+    The ``scope`` claim, separated by spaces, counts only for a
+    client-credentials token, whose scopes are its client's grant: unless
+    RBAC is on for the API, Auth0 copies whatever API scopes a user's
+    application requested into a user token's ``scope``, so there it proves
+    nothing. A claim of another shape grants nothing. The simulation
+    service's ``granted_permissions`` reads tokens the same way.
     """
     permissions: set[str] = set()
     scope = claims.get("scope")
-    if isinstance(scope, str):
+    if client_credentials and isinstance(scope, str):
         permissions.update(scope.split())
     listed = claims.get("permissions")
     if isinstance(listed, list):
@@ -314,7 +320,7 @@ def classify_principal(claims: Mapping[str, Any]) -> VerifiedPrincipal:
         subject=subject,
         kind=PrincipalKind.CLIENT if is_client else PrincipalKind.USER,
         email=None if is_client else _verified_email(claims),
-        permissions=token_permissions(claims),
+        permissions=token_permissions(claims, client_credentials=is_client),
     )
 
 

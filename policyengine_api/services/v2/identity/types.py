@@ -62,8 +62,8 @@ class TeamReportPrincipal(BaseModel):
     client_id: IdentityText
 
 
-# Who may write a user-report association: a user, or a server for no user.
-UserReportWriter: TypeAlias = AccountPrincipal | TeamReportPrincipal
+# Who may act on user-report associations: a user, or a server for no user.
+UserReportPrincipal: TypeAlias = AccountPrincipal | TeamReportPrincipal
 # Whose user-report associations a write reads and changes: a user's ID, or
 # for team reports the server that created them.
 UserReportOwner: TypeAlias = UUID | TeamReportPrincipal

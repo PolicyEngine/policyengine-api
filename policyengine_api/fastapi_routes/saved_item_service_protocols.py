@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
-        UserReportWriter,
+        UserReportPrincipal,
     )
     from policyengine_api.services.v2.user_dynamics.types import (
         UserDynamicCreateFields,
@@ -301,7 +301,7 @@ class V2UserReportResourceService(Protocol):
     def create_user_report(
         self,
         *,
-        principal: UserReportWriter,
+        principal: UserReportPrincipal,
         association_input: UserReportCreateFields,
     ) -> UserReportRead:
         """Save a v1 report for the caller, provisioning their user if needed.
@@ -314,7 +314,7 @@ class V2UserReportResourceService(Protocol):
     def get_user_report(
         self,
         *,
-        principal: AccountPrincipal,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
     ) -> UserReportRead:
@@ -348,7 +348,7 @@ class V2UserReportResourceService(Protocol):
     def patch_user_report(
         self,
         *,
-        principal: UserReportWriter,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
         association_input: UserReportUpdateInput,
@@ -359,7 +359,7 @@ class V2UserReportResourceService(Protocol):
     def delete_user_report(
         self,
         *,
-        principal: UserReportWriter,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
     ) -> None:

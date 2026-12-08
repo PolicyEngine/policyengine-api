@@ -323,11 +323,11 @@ class UserReportAssociation(TimestampedModel, table=True):
     has no user (``user_id`` null) and records the Auth0 client ID of the
     server that created it (``created_by_client_id``); every row has exactly
     one of the two. A server whose token carries the team-report permission
-    creates one, and only the server that created it changes or deletes it;
-    no user's listing holds it, and anyone holding its ID reads it as any
-    shared report. PostgreSQL doesn't check a key with a null column, so the
-    database would accept a household report link that joins a team report
-    to anyone's row: code that writes those links must refuse a team report.
+    creates one, and only the server that created it reads (through the
+    team-report routes), changes or deletes it; no user's listing holds it,
+    and anyone holding its ID reads it as any shared report. No household
+    report link joins a team report: a link's ``user_id`` is required, and
+    both its keys need a row with that user.
 
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
