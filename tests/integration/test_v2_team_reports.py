@@ -4,15 +4,17 @@ PolicyEngine's own servers set up reports the team shares, such as one per
 bill the state-legislative tracker scores, that belong to no person. A server
 whose client-credentials token carries the team-report permission creates,
 changes and deletes them through ``/v2/team-reports``, which runs the same
-``V2UserReportService`` functions as ``/v2/user-reports`` with no user. A
-team report's ID is its link, read without a credential through
+``V2UserReportService`` functions as ``/v2/user-reports`` with no user. The
+row records the creating server's client ID, and only that server changes or
+deletes it, as only a user changes their own associations. A team report's ID
+is its link, read without a credential through
 ``GET /v2/shared-reports/{id}`` as a user's association is, and no user's
 listing holds it.
 
 Each test compares a team report with the same user-report association
 saved by a signed-out browser, the user-owned case the routes already serve.
 The routes run as API v1's runtime role, and the server's token is a real
-RS256 token from the Public API's own tenant (``credential_token_support``).
+RS256 token from API v1's own Auth0 tenant (``credential_token_support``).
 """
 
 from __future__ import annotations
@@ -45,6 +47,8 @@ from tests.integration.stored_report_rows import (
     store_report_run,
 )
 from tests.unit.credential_token_support import (
+    ALLOWED_CLIENT_ID,
+    SECOND_ALLOWED_CLIENT_ID,
     bearer,
     configure_credentials,
     server_token,
@@ -68,10 +72,16 @@ USER_REPORTS = "/v2/user-reports"
 TEAM_REPORTS = "/v2/team-reports"
 SHARED_REPORTS = "/v2/shared-reports"
 COUNTRY = "?country_id=us"
-# The permission D8 · 2 defines in both of the Public API's Auth0 tenants.
+# The permission D8 · 2 defines in both of API v1's Auth0 tenants.
 TEAM_REPORT_PERMISSION = "write:team_reports"
 # Columns a team report and a user's association of the same report differ in.
-ROW_IDENTITY_COLUMNS = {"id", "user_id", "created_at", "updated_at"}
+ROW_IDENTITY_COLUMNS = {
+    "id",
+    "user_id",
+    "created_by_client_id",
+    "created_at",
+    "updated_at",
+}
 # Fields of a shared read that differ between two associations of one report.
 SHARED_IDENTITY_FIELDS = {"id", "created_at", "updated_at"}
 GROWTH_SETTINGS = {
@@ -194,6 +204,8 @@ class TeamReportCase:
     report: ReportWithRuns
     service: V2UserReportService
     team_server: TeamServer
+    # Another server whose token carries the permission.
+    other_team_server: TeamServer
 
     def new_browser(self) -> tuple[TestClient, UUID]:
         """Serve the user-report routes to a new signed-out browser, as its owner."""
@@ -212,8 +224,11 @@ class TeamReportCase:
         )
         return client
 
-    def create_team_report(self, body: dict[str, Any]) -> dict[str, Any]:
-        item = created_item(self.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", body))
+    def create_team_report(
+        self, body: dict[str, Any], server: TeamServer | None = None
+    ) -> dict[str, Any]:
+        creating_server = self.team_server if server is None else server
+        item = created_item(creating_server.post(f"{TEAM_REPORTS}{COUNTRY}", body))
         self.created.team_report_ids.append(UUID(item["id"]))
         return item
 
@@ -274,13 +289,15 @@ def case(
         created=created,
         report=report,
         service=service,
-        team_server=TeamServer(
-            client=client,
-            headers={
-                "Authorization": bearer(server_token(scope=TEAM_REPORT_PERMISSION))
-            },
-        ),
+        team_server=team_server(client, ALLOWED_CLIENT_ID),
+        other_team_server=team_server(client, SECOND_ALLOWED_CLIENT_ID),
     )
+
+
+def team_server(client: TestClient, client_id: str) -> TeamServer:
+    """Send requests as the server ``client_id``, holding the permission."""
+    token = server_token(client_id, scope=TEAM_REPORT_PERMISSION)
+    return TeamServer(client=client, headers={"Authorization": bearer(token)})
 
 
 def as_json(fields: dict[str, Any]) -> dict[str, Any]:
@@ -319,8 +336,14 @@ def test_a_team_report_is_stored_as_a_users_association_is_apart_from_the_user(
 
     users_row = case.stored_row(users_item["id"])
     team_row = case.stored_row(team_item["id"])
-    assert users_row["user_id"] == browser_user_id
-    assert team_row["user_id"] is None
+    assert (users_row["user_id"], users_row["created_by_client_id"]) == (
+        browser_user_id,
+        None,
+    )
+    assert (team_row["user_id"], team_row["created_by_client_id"]) == (
+        None,
+        ALLOWED_CLIENT_ID,
+    )
     assert without(team_row, ROW_IDENTITY_COLUMNS) == without(
         users_row, ROW_IDENTITY_COLUMNS
     )
@@ -455,6 +478,35 @@ def test_the_team_routes_cannot_change_or_delete_a_users_association(
     kept = browser.get(f"{USER_REPORTS}/{users_item['id']}{COUNTRY}")
     assert kept.status_code == 200, kept.text
     assert kept.json()["result"]["item"]["name"] == "HB 1 as introduced"
+
+
+def test_only_the_server_that_created_a_team_report_changes_or_deletes_it(
+    case: TeamReportCase,
+) -> None:
+    """Another server holding the permission finds no team report it didn't create.
+
+    As a user finds no other user's association, the server gets 404.
+    """
+    team_item = case.create_team_report(case.body())
+    others_item = case.create_team_report(case.body(), case.other_team_server)
+    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+
+    changed = case.other_team_server.patch(team_path, {"name": "Taken over"})
+    deleted = case.other_team_server.delete(team_path)
+    own_change = case.other_team_server.patch(
+        f"{TEAM_REPORTS}/{others_item['id']}{COUNTRY}", {"name": "Renamed"}
+    )
+
+    assert [changed.status_code, deleted.status_code] == [404, 404]
+    assert own_change.status_code == 200, own_change.text
+    team_row = case.stored_row(team_item["id"])
+    assert (team_row["name"], team_row["created_by_client_id"]) == (
+        "HB 1 as introduced",
+        ALLOWED_CLIENT_ID,
+    )
+    assert case.stored_row(others_item["id"])["created_by_client_id"] == (
+        SECOND_ALLOWED_CLIENT_ID
+    )
 
 
 def test_a_team_report_links_to_no_user_policy_association(

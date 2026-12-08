@@ -317,11 +317,13 @@ def test_report_types_revision_is_generated_with_one_approved_data_step() -> Non
 
 
 def test_team_reports_revision_is_generated_as_is() -> None:
-    """The team reports revision makes a user-report association's user optional.
+    """The team reports revision lets a user-report association have no user.
 
-    It is generated on the household run tables revision with no correction:
-    one ``alter_column`` makes ``user_report_associations.user_id`` nullable,
-    and the downgrade makes it required again. It writes no data.
+    It is generated on the household run tables revision, with its ID chosen
+    by ``--rev-id`` and no correction: ``user_report_associations.user_id``
+    becomes nullable, a nullable ``created_by_client_id`` is added, and a
+    check requires exactly one of the two. It writes no data, and its
+    downgrade removes exactly those.
     """
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
     children = [
@@ -335,16 +337,36 @@ def test_team_reports_revision_is_generated_as_is() -> None:
         revision.index("def upgrade()") : revision.index("def downgrade()")
     ]
     downgrade = revision[revision.index("def downgrade()") :]
+    owner_check = "ck_user_report_associations_user_or_client"
 
     assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
+        f"--rev-id {TEAM_REPORTS_REVISION}" in revision
     )
     assert "The operations are exactly as generated." in " ".join(revision.split())
+    assert re.findall(
+        r"op\.add_column\('user_report_associations', "
+        r"sa\.Column\('(\w+)', sa\.Text\(\), nullable=True\)\)",
+        upgrade,
+    ) == ["created_by_client_id"]
+    assert re.findall(
+        r"op\.drop_column\('user_report_associations', '(\w+)'\)", downgrade
+    ) == ["created_by_client_id"]
+    assert re.findall(
+        r"op\.create_check_constraint\(op\.f\('(\w+)'\), "
+        r"'user_report_associations', '(.+)'\)",
+        upgrade,
+    ) == [(owner_check, "(user_id IS NULL) <> (created_by_client_id IS NULL)")]
+    assert re.findall(
+        r"op\.drop_constraint\(op\.f\('(\w+)'\), 'user_report_associations', "
+        r"type_='check'\)",
+        downgrade,
+    ) == [owner_check]
     for body, nullable in ((upgrade, "True"), (downgrade, "False")):
         assert re.findall(
             r"op\.alter_column\('(\w+)', '(\w+)',\s*existing_type=sa\.UUID\(\),"
             r"\s*nullable=(\w+)\)",
             body,
         ) == [("user_report_associations", "user_id", nullable)]
-        assert body.count("op.") == 1
+        # Three operations; op.f only marks a constraint name as final.
+        assert len(re.findall(r"\bop\.(?!f\()\w+\(", body)) == 3

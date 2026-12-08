@@ -1,14 +1,17 @@
 """Check the revision that lets a user-report association have no user, on Postgres.
 
-Revision 52651be86d9d, on 6ec3d17299b6, makes
-``user_report_associations.user_id`` nullable, for team reports: user-report
-associations with no user. Nothing else changes. The downgrade makes the
-column required again, which PostgreSQL refuses while a team report exists.
+Revision 52651be86d9d, on 6ec3d17299b6, stores team reports: user-report
+associations with no user. ``user_report_associations.user_id`` becomes
+nullable, the nullable ``created_by_client_id`` holds the client ID of the
+server that created a team report, and a check requires exactly one of the
+two. Nothing else changes. The downgrade removes those, which PostgreSQL
+refuses while a team report exists.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -17,11 +20,11 @@ from sqlalchemy import delete
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
-from policyengine_api.data.v2.models import UserReportAssociation
+from policyengine_api.data.v2.models import User, UserReportAssociation
 from policyengine_api.data.v2.privileges import declared_privileges
 from tests.fixtures.database_sessions import grant_declared_v2_privileges
 from tests.fixtures.integration.alembic_v2 import alembic_v2_config, schema_shape
-from tests.integration.simulation_rows import add_row
+from tests.integration.simulation_rows import add_row, refused
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -35,9 +38,11 @@ if TYPE_CHECKING:
 PREVIOUS_REVISION = "6ec3d17299b6"
 TEAM_REPORTS_REVISION = "52651be86d9d"
 USER_REPORT_ASSOCIATIONS = "user_report_associations"
+OWNER_CHECK = "ck_user_report_associations_user_or_client"
+SERVER_CLIENT_ID = "AllowedServerClient0000000000001"
 # A user-report association needs a report reference; an API v1 report output
 # needs no stored report.
-API_V1_REPORT_ID = 615
+API_V1_REPORT = {"country_id": "us", "legacy_report_id": 615}
 
 
 @pytest.fixture
@@ -73,19 +78,54 @@ def test_the_revision_makes_the_user_optional_and_downgrades_exactly(
     command.downgrade(config, PREVIOUS_REVISION)
     downgraded = schema_shape(sessions)
 
-    parent_associations = parent[USER_REPORT_ASSOCIATIONS]
-    assert parent_associations["columns"]["user_id"] == ("UUID", False, None)
-    assert revision == {
-        **parent,
-        USER_REPORT_ASSOCIATIONS: {
-            **parent_associations,
-            "columns": {
-                **parent_associations["columns"],
-                "user_id": ("UUID", True, None),
-            },
-        },
+    before, after = parent[USER_REPORT_ASSOCIATIONS], revision[USER_REPORT_ASSOCIATIONS]
+    assert before["columns"]["user_id"] == ("UUID", False, None)
+    assert {
+        name: shape
+        for name, shape in revision.items()
+        if name != USER_REPORT_ASSOCIATIONS
+    } == {
+        name: shape
+        for name, shape in parent.items()
+        if name != USER_REPORT_ASSOCIATIONS
     }
+    assert after["columns"] == {
+        **before["columns"],
+        "user_id": ("UUID", True, None),
+        "created_by_client_id": ("TEXT", True, None),
+    }
+    assert set(after["checks"]) == {*before["checks"], OWNER_CHECK}
+    assert {
+        name: text for name, text in after["checks"].items() if name != OWNER_CHECK
+    } == before["checks"]
+    for part in ("foreign_keys", "unique_constraints", "indexes"):
+        assert after[part] == before[part], part
     assert downgraded == parent
+
+
+def test_the_database_requires_a_user_or_a_creating_client(
+    sessions: sessionmaker[Session],
+) -> None:
+    """Every row has a user or, for a team report, its creating server, not both."""
+    command.upgrade(alembic_v2_config(), "head")
+    user_id = uuid4()
+    with sessions() as session:
+        add_row(session, User, id=user_id, user_type="unauthenticated")
+        for owner in (
+            {"user_id": None, "created_by_client_id": None},
+            {"user_id": user_id, "created_by_client_id": SERVER_CLIENT_ID},
+        ):
+            with refused(session, match=OWNER_CHECK):
+                add_row(session, UserReportAssociation, **owner, **API_V1_REPORT)
+        add_row(session, UserReportAssociation, user_id=user_id, **API_V1_REPORT)
+        add_row(
+            session,
+            UserReportAssociation,
+            user_id=None,
+            created_by_client_id=SERVER_CLIENT_ID,
+            **API_V1_REPORT,
+        )
+        session.rollback()
 
 
 def test_the_downgrade_is_refused_while_a_team_report_exists(
@@ -98,8 +138,8 @@ def test_the_downgrade_is_refused_while_a_team_report_exists(
             session,
             UserReportAssociation,
             user_id=None,
-            country_id="us",
-            legacy_report_id=API_V1_REPORT_ID,
+            created_by_client_id=SERVER_CLIENT_ID,
+            **API_V1_REPORT,
         )
     try:
         with pytest.raises(IntegrityError, match="contains null values"):

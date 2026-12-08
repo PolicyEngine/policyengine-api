@@ -1,7 +1,7 @@
 """Who may create, change and delete team reports, and which functions they run.
 
 A team report is a user-report association with no user. Only a server whose
-Auth0 client-credentials token, from the Public API's own tenant, carries the
+Auth0 client-credentials token, from API v1's own tenant, carries the
 team-report permission may write one, through ``/v2/team-reports``; every
 other caller is refused before the service runs. The routes call the same
 ``V2UserReportService`` functions as ``/v2/user-reports``. Requests go through
