@@ -772,6 +772,42 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
             ),
             ContractRequest(
                 method="POST",
+                path=(
+                    "/v2/reports/{report_id}/runs/{run_id}/household-calculations"
+                    "?country_id=us"
+                ),
+                expected_status=201,
+                stable_response_fields=(
+                    "status",
+                    "message",
+                    "result.baseline.id",
+                    "result.baseline.status",
+                    "result.baseline.variables",
+                    "result.baseline.axes",
+                    "result.reform",
+                ),
+                route_group="report",
+            ),
+            ContractRequest(
+                method="GET",
+                path="/v2/household-run-calculations/{calculation_id}?country_id=us",
+                expected_status=200,
+                stable_response_fields=(
+                    "status",
+                    "message",
+                    "result.item.id",
+                    "result.item.status",
+                    "result.item.variables",
+                    "result.item.axes",
+                    "result.item.result",
+                    "result.item.error_message",
+                    "result.item.created_at",
+                    "result.item.completed_at",
+                ),
+                route_group="report",
+            ),
+            ContractRequest(
+                method="POST",
                 path="/v2/simulations?country_id=us",
                 expected_status=201,
                 stable_response_fields=(

@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         EconomyResult,
     )
     from policyengine_api.services.v2.stored_reports.household_results.types import (
+        CalculatedVariables,
         HouseholdReportFailure,
         HouseholdReportResult,
     )
@@ -200,11 +201,13 @@ class HouseholdReportRead(HouseholdReportSummaryRead):
 
     ``result`` holds the calculated households once that run has succeeded;
     ``failure`` says why each side failed once it has failed. Both are None
-    otherwise.
+    otherwise. ``calculated_variables`` names the variables each side's run
+    calculates, whatever its status, and is None for a report with no run.
     """
 
     result: HouseholdReportResult | None
     failure: HouseholdReportFailure | None
+    calculated_variables: CalculatedVariables | None
 
 
 @dataclass(frozen=True)

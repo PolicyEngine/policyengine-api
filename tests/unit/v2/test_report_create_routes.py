@@ -177,12 +177,12 @@ def test_a_malformed_report_is_refused_before_the_service(
     assert service.calls == []
 
 
-def test_a_report_body_over_16_kib_is_refused() -> None:
+def test_a_report_body_over_1_mib_is_refused() -> None:
     service = FakeReportService()
 
     response = report_route_client(reports=service).post(
         "/v2/reports?country_id=us",
-        json=report_body(description="x" * (17 * 1024)),
+        json=report_body(description="x" * (1024 * 1024)),
     )
 
     assert response.status_code == 413

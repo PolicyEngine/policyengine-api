@@ -21,6 +21,7 @@ from policyengine_api.fastapi_routes.resource_service_protocols import (
     V2DynamicResourceService,
     V2HouseholdCalculationResourceService,
     V2HouseholdResourceService,
+    V2HouseholdRunCalculationResourceService,
     V2PolicyResourceService,
     V2PublishedReportResourceService,
     V2StoredReportResourceService,
@@ -63,6 +64,9 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.associations.types import (
         LegacyReferenceChecker,
     )
+    from policyengine_api.services.v2.household_calculations.services import (
+        V2HouseholdCalculationService,
+    )
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
     )
@@ -81,6 +85,7 @@ __all__ = [
     "V2DynamicResourceService",
     "V2HouseholdCalculationResourceService",
     "V2HouseholdResourceService",
+    "V2HouseholdRunCalculationResourceService",
     "V2MetadataResourceReader",
     "V2PolicyResourceService",
     "V2PublishedReportResourceService",
@@ -221,6 +226,33 @@ def _default_v2_household_service_factory() -> V2HouseholdResourceService:
 def _default_v2_household_calculation_service_factory() -> (
     V2HouseholdCalculationResourceService
 ):
+    return _default_v2_household_calculation_service()
+
+
+def _default_v2_household_run_calculation_service_factory() -> (
+    V2HouseholdRunCalculationResourceService
+):
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.household_run_calculations.database_session import (  # noqa: E501  # a module path can't be split across lines
+        HouseholdRunCalculationDatabaseSession,
+    )
+    from policyengine_api.services.v2.household_run_calculations.services import (
+        V2HouseholdRunCalculationService,
+    )
+
+    return V2HouseholdRunCalculationService(
+        HouseholdRunCalculationDatabaseSession(get_v2_session_factory()),
+        submissions=_default_simulation_submissions(),
+    )
+
+
+def _default_v2_household_calculation_service() -> V2HouseholdCalculationService:
+    """Build the household calculation service on the v2 database.
+
+    Household report submissions check their variables through it too.
+    """
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
     )
@@ -272,6 +304,7 @@ def _default_simulation_submissions() -> SimulationServiceClient:
         households=_default_v2_household_service_factory(),
         policies=_default_v2_policy_service_factory(),
         dynamics=_default_v2_dynamic_service_factory(),
+        variables=_default_v2_household_calculation_service(),
         client_factory=process_simulation_service_client,
     )
 
@@ -630,6 +663,9 @@ class NativeRouteDependencies:
     v2_household_calculation_service_factory: (
         Callable[[], V2HouseholdCalculationResourceService] | None
     ) = None
+    v2_household_run_calculation_service_factory: (
+        Callable[[], V2HouseholdRunCalculationResourceService] | None
+    ) = None
     v2_stored_report_service_factory: (
         Callable[[], V2StoredReportResourceService] | None
     ) = None
@@ -684,6 +720,9 @@ class NativeRouteDependencies:
             v2_household_service_factory=_default_v2_household_service_factory,
             v2_household_calculation_service_factory=(
                 _default_v2_household_calculation_service_factory
+            ),
+            v2_household_run_calculation_service_factory=(
+                _default_v2_household_run_calculation_service_factory
             ),
             v2_stored_report_service_factory=_default_v2_stored_report_service_factory,
             v2_stored_simulation_service_factory=(

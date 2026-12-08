@@ -57,13 +57,17 @@ dependencies = [
     # (policyengine_api.libs.simulation_service_operations). The pin is a
     # release whose request models hold every field those requests send,
     # including the inline household calculation's
-    # (InlineHouseholdCalculationRequest, from 0.20261201.450) and the list
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450), the list
     # of variables either household calculation names (variables, from
-    # 0.20261202.458), and that has create_report_without_run (from
-    # 0.20261201.454); moving it is its own change, tested by
-    # tests/unit/libs/test_simulation_generated_client.py and
+    # 0.20261202.458) and the list a household report's create or re-run
+    # names (variables, from 0.20261207.481), and that has
+    # create_report_without_run (from 0.20261201.454) and
+    # create_household_run_calculations (from 0.20261207.481); moving it is
+    # its own change, tested by
+    # tests/unit/libs/test_simulation_generated_client.py,
+    # tests/unit/libs/test_simulation_household_run_calculations.py and
     # tests/unit/libs/test_simulation_reports_without_runs.py.
-    "policyengine-api-simulation-client==0.20261202.458",
+    "policyengine-api-simulation-client==0.20261207.481",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -423,6 +427,8 @@ banned-module-level-imports = [
     "policyengine_api.services.v2.dynamics.services",
     "policyengine_api.services.v2.household_calculations.database_session",
     "policyengine_api.services.v2.household_calculations.services",
+    "policyengine_api.services.v2.household_run_calculations.database_session",
+    "policyengine_api.services.v2.household_run_calculations.services",
     "policyengine_api.services.v2.households.database_session",
     "policyengine_api.services.v2.households.services",
     "policyengine_api.services.v2.legacy_refs.database_session",
@@ -475,6 +481,8 @@ runtime-evaluated-base-classes = [
     "policyengine_api.data.v2.models.run_results.UKAreaImpactBase",
     "policyengine_api.fastapi_routes.v2.errors_support.V2ErrorResponse",
     "policyengine_api.fastapi_routes.v2.households.document_models.HouseholdEntityRecord",
+    "policyengine_api.fastapi_routes.v2.household_calculations.response_models.HouseholdCalculationSuccessResponse",
+    "policyengine_api.fastapi_routes.v2.household_calculations.response_models.StrictHouseholdCalculationAPIModel",
     "policyengine_api.fastapi_routes.v2.households.document_models.StrictHouseholdDocumentModel",
     "policyengine_api.fastapi_routes.v2.households.response_models.HouseholdSuccessResponse",
     "policyengine_api.fastapi_routes.v2.households.response_models.StrictHouseholdAPIModel",
@@ -509,6 +517,7 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.dynamics.types.DynamicCreationInput",
     "policyengine_api.services.v2.household_calculations.types.HouseholdCalculationInput",
     "policyengine_api.services.v2.household_calculations.types.InlineHouseholdCalculationInput",
+    "policyengine_api.services.v2.household_calculations.types.StrictCalculationModel",
     "policyengine_api.services.v2.households.types.HouseholdCreationInput",
     "policyengine_api.services.v2.households.types.StrictHouseholdInput",
     "policyengine_api.services.v2.metadata.types.MetadataModelVersion",

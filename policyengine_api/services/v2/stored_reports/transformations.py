@@ -45,8 +45,7 @@ if TYPE_CHECKING:
         ReportRunCliffRows,
     )
     from policyengine_api.services.v2.stored_reports.household_results.types import (
-        HouseholdReportFailure,
-        HouseholdReportResult,
+        HouseholdReportOutcome,
     )
     from policyengine_api.services.v2.stored_reports.types import (
         CliffCalculationStatusName,
@@ -213,12 +212,16 @@ def household_report_read(
     rows: StoredReportRows,
     *,
     current_versions: PackageVersions,
-    result: HouseholdReportResult | None,
-    failure: HouseholdReportFailure | None,
+    outcome: HouseholdReportOutcome,
 ) -> HouseholdReportRead:
     """Return a household report with the run read's outcome, if it has one."""
     summary = household_report_summary_read(rows, current_versions=current_versions)
-    return HouseholdReportRead(**vars(summary), result=result, failure=failure)
+    return HouseholdReportRead(
+        **vars(summary),
+        result=outcome.result,
+        failure=outcome.failure,
+        calculated_variables=outcome.calculated_variables,
+    )
 
 
 def budget_window_run_read(

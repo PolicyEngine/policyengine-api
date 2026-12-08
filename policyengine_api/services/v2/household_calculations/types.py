@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -44,6 +45,36 @@ MAXIMUM_LISTED_VARIABLES = 10_000
 # A listed variable's name, as long as the simulation service's household
 # contract takes variable names.
 ListedVariableName = Annotated[str, Field(min_length=1, max_length=255)]
+
+
+def require_usable_variable_names(variables: list[str]) -> list[str]:
+    """Refuse a list naming a variable with a NUL character, or one twice.
+
+    PostgreSQL text can't hold a NUL character, so no catalog variable has
+    such a name, and the catalog query would fail on it. The simulation
+    service refuses a list naming one variable twice.
+    """
+    if any("\x00" in name for name in variables):
+        msg = "variables can't name a variable with a NUL character"
+        raise ValueError(msg)
+    repeated = sorted(name for name, count in Counter(variables).items() if count > 1)
+    if repeated:
+        msg = f"variables names {', '.join(repeated)} more than once"
+        raise ValueError(msg)
+    return variables
+
+
+# The variables a household report's run, or an extra calculation of one,
+# calculates: 1 to MAXIMUM_LISTED_VARIABLES distinct names, as
+# /v2/household-calculations takes them except that the list can't be
+# empty. household_run_variables and household_run_calculations store each
+# list and refuse an empty one; a run with no list calculates every
+# variable.
+NonEmptyVariableNames = Annotated[
+    list[ListedVariableName],
+    Field(min_length=1, max_length=MAXIMUM_LISTED_VARIABLES),
+    AfterValidator(require_usable_variable_names),
+]
 
 # A household job's status, as household_jobs stores it: the simulation
 # service inserts the job pending, its household function sets it running,
@@ -95,6 +126,33 @@ AxisGroup = Annotated[
 ]
 
 
+def require_axis_point_limits(
+    axes: list[list[HouseholdCalculationAxis]],
+) -> list[list[HouseholdCalculationAxis]]:
+    """Refuse groups of uneven point counts and grids of too many points.
+
+    The axes of one group vary together, so they share one point count, and
+    the groups form a grid of at most MAXIMUM_AXIS_POINTS points.
+    """
+    for group in axes:
+        if len({axis.count for axis in group}) != 1:
+            msg = "the axes of one group must share one point count"
+            raise ValueError(msg)
+    if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
+        msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+        raise ValueError(msg)
+    return axes
+
+
+# Up to MAXIMUM_AXIS_GROUPS groups of axes, as /v2/household-calculations and
+# an extra calculation of a household report's run take them.
+AxisGroups = Annotated[
+    list[AxisGroup],
+    Field(max_length=MAXIMUM_AXIS_GROUPS),
+    AfterValidator(require_axis_point_limits),
+]
+
+
 def _omit_spm_default(schema: dict[str, Any]) -> None:
     # Omitting spm sends no SPM settings; an explicit null is not a selection.
     schema.pop("default", None)
@@ -141,14 +199,7 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
         """Refuse groups of uneven point counts and grids of too many points."""
         if axes is None:
             return None
-        for group in axes:
-            if len({axis.count for axis in group}) != 1:
-                msg = "the axes of one group must share one point count"
-                raise ValueError(msg)
-        if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
-            msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
-            raise ValueError(msg)
-        return axes
+        return require_axis_point_limits(axes)
 
     @field_validator("variables")
     @classmethod
@@ -159,9 +210,8 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
 
         ``add_missing_variables`` calculates every variable, which a list
         would contradict, as the simulation service refuses it. A name
-        holding a NUL character is refused too: PostgreSQL text can't hold
-        one, so no catalog variable has such a name, and the catalog query
-        would fail on it.
+        holding a NUL character is refused too, as
+        ``require_usable_variable_names`` says.
         """
         if variables is None:
             return None
@@ -171,16 +221,7 @@ class HouseholdCalculationInputOptions(StrictCalculationModel):
                 "which calculates every variable"
             )
             raise ValueError(msg)
-        if any("\x00" in name for name in variables):
-            msg = "variables can't name a variable with a NUL character"
-            raise ValueError(msg)
-        repeated = sorted(
-            name for name, count in Counter(variables).items() if count > 1
-        )
-        if repeated:
-            msg = f"variables names {', '.join(repeated)} more than once"
-            raise ValueError(msg)
-        return variables
+        return require_usable_variable_names(variables)
 
     @field_validator("spm", mode="before")
     @classmethod

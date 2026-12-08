@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     V2MissingParametersErrorResponse,
+    V2UnknownVariablesErrorResponse,
 )
 from policyengine_api.fastapi_routes.v2.household_calculations.response_models import (
     HouseholdCalculationOutputItem,
@@ -271,16 +272,34 @@ class HouseholdReportFailureItem(StrictReportAPIModel):
     reform: HouseholdReportSideFailureItem | None
 
 
+class CalculatedVariablesItem(StrictReportAPIModel):
+    """The variables each side's simulation run calculates, sorted.
+
+    A side is null when its run calculates every variable: one created before
+    a household report could list variables, or by a request that listed
+    none. ``reform`` is also null for a report of the baseline alone. A view
+    that reads a variable a side doesn't list asks for it as an extra
+    calculation of the run
+    (``POST /v2/reports/{report_id}/runs/{run_id}/household-calculations``).
+    """
+
+    baseline: list[str] | None
+    reform: list[str] | None
+
+
 class HouseholdReportItem(HouseholdReportSummaryItem):
     """A household report with its run's outcome.
 
     ``result`` holds the calculated households once the run read has
     succeeded, and ``failure`` each side's error once it has failed; each is
-    null otherwise.
+    null otherwise. ``calculated_variables`` names the variables each side's
+    run calculates, whatever its status, and is null for a report with no
+    run.
     """
 
     result: HouseholdReportResultItem | None
     failure: HouseholdReportFailureItem | None
+    calculated_variables: CalculatedVariablesItem | None
 
     @classmethod
     def from_read(cls, read: HouseholdReportRead) -> HouseholdReportItem:
@@ -544,20 +563,26 @@ CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "A policy or dynamic the report names, or a household report's "
         "household, is not stored in the country."
     ),
-    413: error_response("The request body exceeds 16 KiB."),
+    413: error_response("The request body exceeds 1 MiB."),
     422: {
-        "model": V2MissingParametersErrorResponse | V2ErrorResponse,
+        "model": V2MissingParametersErrorResponse
+        | V2UnknownVariablesErrorResponse
+        | V2ErrorResponse,
         "description": (
             "The request does not match the schema (such as a budget window of "
-            "fewer than 1 or more than 75 years, or one ending after 2200); the "
+            "fewer than 1 or more than 75 years, or one ending after 2200, or "
+            "a household report's empty list of variables, or one naming a "
+            "variable twice); the "
             "country has no economy reports (such as a household-only country), "
             "for an economy report or budget window, or no household "
             "calculations, for a household report; a household "
             "report's household has no default year; a policy or dynamic the "
             "report names sets parameters the running catalog version does not "
             "have (code missing_parameters, which names them; the policies are "
-            "checked before the dynamics, the baseline's first); or the "
-            "simulation service cannot run the report: its "
+            "checked before the dynamics, the baseline's first); a household "
+            "report lists variables the running catalog version does not have "
+            "(code unknown_variables, which names them; checked after the "
+            "dynamics); or the simulation service cannot run the report: its "
             "422, or its 400 for a region, dynamic or dataset it does not have. The "
             "message says which; for the simulation service's refusal, it gives "
             "the service's code, when it gave one, and its reason, but not its "

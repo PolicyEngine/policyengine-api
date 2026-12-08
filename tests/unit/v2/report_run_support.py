@@ -25,6 +25,8 @@ from tests.unit.v2.stored_report_support import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from policyengine_api.services.v2.identity.types import AccountPrincipal
     from policyengine_api.services.v2.stored_reports.types import (
         StoredReportRead,
@@ -110,13 +112,14 @@ class FakeReportRunService(FakeReportService):
     runs: StoredReportRunsRead = field(default_factory=report_runs_read)
     rerun: StoredReportRead | None = None
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report service protocol's keyword arguments
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         self.requesters.append(requester)
@@ -126,6 +129,7 @@ class FakeReportRunService(FakeReportService):
             report_id=report_id,
             force=force,
             include_cliffs=include_cliffs,
+            variables=None if variables is None else list(variables),
         )
         return self.report if self.rerun is None else self.rerun
 

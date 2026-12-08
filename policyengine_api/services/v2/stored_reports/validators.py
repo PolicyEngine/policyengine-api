@@ -85,6 +85,39 @@ class CliffsNotAvailableError(ValueError):
     """
 
 
+# How a refusal names each type of report.
+_REPORT_TYPE_NAMES: dict[ReportType, str] = {
+    "economy": "an economy report",
+    "household": "a household report",
+    "budget_window": "a budget window",
+}
+
+
+class VariablesNotAvailableError(ValueError):
+    """A re-run listed variables to calculate for a report that takes no list.
+
+    Only a household report's simulation runs calculate a household, so only
+    its re-run may list the variables to calculate: an economy report's and a
+    budget window's calculate a region's data.
+    """
+
+    def __init__(self, report_type: ReportType) -> None:
+        """Name the report's type, ``report_type``, in the message."""
+        super().__init__(
+            "Only a household report lists the variables to calculate; this "
+            f"report is {_REPORT_TYPE_NAMES[report_type]}"
+        )
+        self.report_type = report_type
+
+
+def require_variables_available(
+    report_type: ReportType, variables: Sequence[str] | None
+) -> None:
+    """Raise VariablesNotAvailableError when a non-household re-run lists variables."""
+    if variables is not None and report_type != "household":
+        raise VariablesNotAvailableError(report_type)
+
+
 def require_budget_window_year(report: Report, *, year: int) -> None:
     """Allow a read of ``year`` of the report only for a year of its budget window.
 
