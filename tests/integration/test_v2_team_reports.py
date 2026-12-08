@@ -35,6 +35,9 @@ from policyengine_api.services.v2.identity.database_connectors.updates import (
     reassign_user_associations,
 )
 from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
+from policyengine_api.services.v2.saved_record_migration.database_connectors import (
+    reads as saved_record_migration_reads,
+)
 from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
@@ -582,6 +585,50 @@ def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:
     ]
     row = case.stored_row(team_item["id"])
     assert (row["report_id"], row["legacy_report_id"]) == (case.report.report_id, None)
+
+
+def test_the_move_of_api_v1_report_outputs_selects_no_team_report(
+    case: TeamReportCase,
+) -> None:
+    """The move reads each association's user, so it leaves team reports out.
+
+    The routes never write a team report holding only an API v1 report
+    output; this one is written straight to the table, as only a person could.
+    """
+    with case.owner_sessions.begin() as session:
+        team_report = UserReportAssociation(
+            user_id=None,
+            created_by_client_id=ALLOWED_CLIENT_ID,
+            country_id="us",
+            legacy_report_id=API_V1_REPORT_ID,
+        )
+        session.add(team_report)
+        session.flush()
+        team_report_id = team_report.id
+    case.created.team_report_ids.append(team_report_id)
+    browser, _ = case.new_browser()
+    users_item = created_item(
+        browser.post(
+            f"{USER_REPORTS}{COUNTRY}",
+            json={
+                **case.body(),
+                "report_id": None,
+                "current_run_id": None,
+                "legacy_report_id": API_V1_REPORT_ID,
+            },
+        )
+    )
+
+    with case.runtime_sessions() as session:
+        pending = (
+            saved_record_migration_reads.read_saved_reports_holding_only_v1_reports(
+                session, country_ids=["us"], user_ids=None, limit=None
+            )
+        )
+
+    pending_ids = {row.id for row in pending}
+    assert UUID(users_item["id"]) in pending_ids
+    assert team_report_id not in pending_ids
 
 
 def test_moving_a_users_associations_moves_no_team_report(
