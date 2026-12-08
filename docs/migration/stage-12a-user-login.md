@@ -468,12 +468,16 @@ unauthenticated: a signed-in user's row is never locked.
 Every uniqueness on the association tables includes the row's ID
 (`client_ref` and its per-user constraints were removed), so a merge never
 conflicts. Association IDs do not change, so a report's `user_policy_id` link
-stays valid. All of the unauthenticated user's `user_report_associations`
-rows move in one `UPDATE`, and a household report link
-(`user_report_household_reports`) names its two saved reports together with
-their owner through keys with `ON UPDATE CASCADE`, so the link takes the new
-owner with them. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
-only to signed-in users and are untouched.
+stays valid. Each table's rows move in one `UPDATE`, user-household
+associations before user-report associations. A `user_report_user_households`
+row, which links a user-household association to a society-wide user-report
+association for a year, names both associations together with their owner,
+through keys with `ON UPDATE CASCADE` that PostgreSQL checks when the
+transaction commits (`DEFERRABLE INITIALLY DEFERRED`): the first update's
+cascade gives the row the new owner, the second gives its user-report
+association that owner too, and the commit finds both keys valid.
+`legacy_user_mappings` and `legacy_user_policy_mappings` belong only to
+signed-in users and are untouched.
 
 Concurrency on Postgres:
 

@@ -23,8 +23,8 @@ from policyengine_api.data.v2.models.associations import (  # noqa: E402
     UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
-    UserReportHouseholdReport,
     UserReportRunAssociation,
+    UserReportUserHousehold,
     UserSimulationAssociation,
 )
 from policyengine_api.data.v2.models.comparison_runs import (  # noqa: E402
@@ -209,8 +209,8 @@ __all__ = [
     "UserInvitation",
     "UserPolicy",
     "UserReportAssociation",
-    "UserReportHouseholdReport",
     "UserReportRunAssociation",
+    "UserReportUserHousehold",
     "UserSimulationAssociation",
     "UserType",
     "UserTypeChange",
