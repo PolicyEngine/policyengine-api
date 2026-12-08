@@ -109,7 +109,9 @@ TEAM_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 TEAM_REPORT_CALLER = (
     "Requires a client-credentials token of a listed PolicyEngine server, "
-    f"carrying the {TEAM_REPORT_PERMISSION} permission (403 otherwise). A team "
+    f"carrying the {TEAM_REPORT_PERMISSION} permission: 401 without a valid "
+    "credential, and 403 for a user's credential or a server without the "
+    "permission. A team "
     "report is a user-report association with no user; it records the "
     "client ID of the server that created it, and only that server reads, "
     "changes or deletes it here (404 for any other). No user's listing "

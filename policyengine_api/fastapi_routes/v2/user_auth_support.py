@@ -31,7 +31,8 @@ Failures map to the shared API v2 error envelope:
 
 The team-report routes instead need a server credential whose token carries
 the team-report permission (:func:`team_report_principal`), and act for no
-user: without a credential they answer 401, and to any other caller 403.
+user: without a valid credential they answer 401, and to a user's
+credential or a server without the permission 403.
 """
 
 from __future__ import annotations

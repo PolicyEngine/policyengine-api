@@ -415,8 +415,10 @@ def _default_require_user(
 def _default_require_team_report_server() -> TeamReportPrincipal:
     """Return the server acting on team reports, as the credential check found it.
 
-    Fails closed: 401 without a credential, 403 to anyone but a listed
-    server whose token carries the team-report permission.
+    Fails closed. The request's credential check has already answered 401
+    to an invalid credential or an unlisted server's; this answers 401
+    without a credential, and 403 to a user's credential or to a server
+    whose token lacks the team-report permission.
     """
     return team_report_principal(current_request_caller())
 

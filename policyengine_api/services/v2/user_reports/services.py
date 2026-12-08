@@ -23,9 +23,11 @@ or a signed-out browser), and v1 references are checked in a short read-only
 v1 transaction before the v2 transaction opens. A team report is the one
 exception: a user-report association with no user, which a server holding
 the team-report permission writes through the same functions with a
-``TeamReportPrincipal``. It links to no user-policy association, and its
-``last_run_at`` is null while it names a detailed-save report, since no
-user requested its runs. Reads never provision a
+``TeamReportPrincipal``. It names a detailed-save report, never a v1
+report output, and links to no user-policy association. No user requests
+its runs, so API v1 sets its ``last_run_at`` to the time it was saved, or
+the time an update last changed its report or current run. Reads never
+provision a
 browser's unauthenticated user; one that does not exist yet owns no records.
 An optional ``user_policy_id`` (the saved reform the report was run from) and
 an optional ``baseline_user_policy_id`` (the saved reform it was compared with)
@@ -165,8 +167,9 @@ def require_writer_may_name_v1_report(
 
     A team report names a detailed-save report only. The move of v1 report
     outputs to detailed-save reports reads each association's user, which a
-    team report doesn't have. Only a create needs the check: an update can't
-    clear the detailed-save report, nor leave both named.
+    team report doesn't have. A create and an update both check before any v1
+    read, so a team report's request naming a v1 report is refused the same
+    way whether or not v1 holds that report.
     """
     if isinstance(principal, TeamReportPrincipal) and legacy_report_id is not None:
         raise TeamReportReferenceError(TEAM_REPORT_V1_REPORT_MESSAGE)
@@ -457,7 +460,8 @@ class V2UserReportService:
 
         A team-report principal saves a team report, with no user, which
         names a detailed-save report: a ``legacy_report_id`` raises
-        AssociationReferenceConflictError.
+        TeamReportReferenceError before any v1 read, and so does a
+        saved-reform link. Its ``last_run_at`` is the time of the save.
 
         A request naming both a report_id and a legacy_report_id raises
         AssociationReferenceConflictError. A v1 report is checked first, in a
@@ -651,13 +655,17 @@ class V2UserReportService:
         and null clears it; an update naming another report without one
         clears the current run. A team-report principal updates only team
         reports, which have no user; one names a detailed-save report from its
-        creation, which can't be cleared, so it never comes to name a v1 report.
+        creation, which can't be cleared, and a ``legacy_report_id`` or a
+        saved-reform link raises TeamReportReferenceError, the former before
+        any v1 read. A team report's ``last_run_at`` becomes the time of an
+        update that changes its report or current run, whatever is sent.
         """
         require_one_reference(
             "report",
             detailed_save_id=association_input.report_id,
             legacy_id=association_input.legacy_report_id,
         )
+        require_writer_may_name_v1_report(principal, association_input.legacy_report_id)
         if association_input.legacy_report_id is not None:
             self._require_legacy_report(
                 country_id=country_id,

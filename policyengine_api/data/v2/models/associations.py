@@ -461,7 +461,7 @@ class UserReportAssociation(TimestampedModel, table=True):
     country: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=255)
 
-    user: User = Relationship(back_populates="report_associations")
+    user: User | None = Relationship(back_populates="report_associations")
 
 
 # The saved report a link names, by its ID, owner and country.
