@@ -1,11 +1,12 @@
-"""Who may create, change and delete team reports, and which functions they run.
+"""Who may create, read, change and delete team reports, and what they run.
 
 A team report is a user-report association with no user. Only a server whose
 Auth0 client-credentials token, from API v1's own tenant, carries the
-team-report permission may write one, through ``/v2/team-reports``; every
-other caller is refused before the service runs. The routes call the same
-``V2UserReportService`` functions as ``/v2/user-reports``. Requests go through
-the ASGI application production serves, with real RS256 tokens.
+team-report permission may create, read, change or delete one, through
+``/v2/team-reports``; every other caller is refused before the service runs.
+The routes call the same ``V2UserReportService`` functions as
+``/v2/user-reports``. Requests go through the ASGI application production
+serves, with real RS256 tokens.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from tests.unit.v2.user_route_support import (
 
 TEAM_REPORTS = "/v2/team-reports"
 COUNTRY = "?country_id=us"
-TEAM_REPORT_PERMISSION = "write:team_reports"
+TEAM_REPORT_PERMISSION = "team_reports:write"
 ASSOCIATION_ID = UUID("1b0f6a52-7f7e-4a3c-9d2e-5c4b3a291807")
 REPORT_ID = UUID("2c1e7b63-8a8f-4b4d-8e3f-6d5c4b3a2918")
 CREATED_AT = datetime(2026, 12, 9, tzinfo=UTC)
@@ -71,8 +72,8 @@ def service(monkeypatch: pytest.MonkeyPatch) -> RecordingService:
     return RecordingService(next_result=TEAM_REPORT)
 
 
-def send_every_write(service: RecordingService, headers: dict[str, str]) -> list[int]:
-    """Send a create, a change and a deletion; return their status codes."""
+def send_every_request(service: RecordingService, headers: dict[str, str]) -> list[int]:
+    """Send a create, a read, a change and a deletion; return their status codes."""
     client, _flask_calls = user_route_client(
         require_user=None, v2_user_report_service_factory=lambda: service
     )
@@ -81,6 +82,7 @@ def send_every_write(service: RecordingService, headers: dict[str, str]) -> list
         client.post(
             f"{TEAM_REPORTS}{COUNTRY}", json=CREATE_BODY, headers=headers
         ).status_code,
+        client.get(team_report_path, headers=headers).status_code,
         client.patch(
             team_report_path, json={"name": "HB 1 as amended"}, headers=headers
         ).status_code,
@@ -101,16 +103,17 @@ def authorization(token: str) -> dict[str, str]:
     ],
     ids=["scope", "one-of-several-scopes", "permissions-claim"],
 )
-def test_a_server_with_the_permission_writes_through_the_user_report_service(
+def test_a_server_with_the_permission_runs_the_user_report_service(
     service: RecordingService, permission_claims: dict[str, Any]
 ) -> None:
-    statuses = send_every_write(
+    statuses = send_every_request(
         service, authorization(server_token(**permission_claims))
     )
 
-    assert statuses == [201, 200, 204]
+    assert statuses == [201, 200, 200, 204]
     assert [name for name, _arguments in service.calls] == [
         "create_user_report",
+        "get_user_report",
         "patch_user_report",
         "delete_user_report",
     ]
@@ -120,17 +123,17 @@ def test_a_server_with_the_permission_writes_through_the_user_report_service(
         assert principal.client_id == ALLOWED_CLIENT_ID
 
 
-def test_the_write_names_the_server_client_that_sent_it(
+def test_each_request_names_the_server_client_that_sent_it(
     service: RecordingService,
 ) -> None:
-    statuses = send_every_write(
+    statuses = send_every_request(
         service,
         authorization(
             server_token(SECOND_ALLOWED_CLIENT_ID, scope=TEAM_REPORT_PERMISSION)
         ),
     )
 
-    assert statuses == [201, 200, 204]
+    assert statuses == [201, 200, 200, 204]
     assert {arguments["principal"].client_id for _name, arguments in service.calls} == {
         SECOND_ALLOWED_CLIENT_ID
     }
@@ -185,9 +188,9 @@ def test_the_create_answers_the_team_report_with_no_user(
 def test_every_other_caller_is_refused_before_the_service_runs(
     service: RecordingService, headers: dict[str, str], expected_status: int
 ) -> None:
-    statuses = send_every_write(service, headers)
+    statuses = send_every_request(service, headers)
 
-    assert statuses == [expected_status] * 3
+    assert statuses == [expected_status] * 4
     assert service.calls == []
 
 
@@ -200,9 +203,9 @@ def test_a_server_forwarding_a_user_still_writes_a_team_report(
         "PolicyEngine-User-Authorization": bearer(user_token()),
     }
 
-    statuses = send_every_write(service, headers)
+    statuses = send_every_request(service, headers)
 
-    assert statuses == [201, 200, 204]
+    assert statuses == [201, 200, 200, 204]
     assert {
         type(arguments["principal"]).__name__ for _name, arguments in service.calls
     } == {"TeamReportPrincipal"}
@@ -235,15 +238,18 @@ def test_openapi_lists_the_team_report_routes_and_their_refusals(
 
     paths = client.get("/v2/openapi.json").json()["paths"]
 
+    team_report_path = f"{TEAM_REPORTS}/{{association_id}}"
     assert set(paths.get(TEAM_REPORTS, {})) == {"post"}
-    assert set(paths.get(f"{TEAM_REPORTS}/{{association_id}}", {})) == {
-        "patch",
-        "delete",
+    assert set(paths.get(team_report_path, {})) == {"get", "patch", "delete"}
+    operations = {
+        "post": paths[TEAM_REPORTS]["post"],
+        **{
+            method: paths[team_report_path][method]
+            for method in ("get", "patch", "delete")
+        },
     }
-    for operation in (
-        paths[TEAM_REPORTS]["post"],
-        paths[f"{TEAM_REPORTS}/{{association_id}}"]["patch"],
-        paths[f"{TEAM_REPORTS}/{{association_id}}"]["delete"],
-    ):
-        assert {"401", "403", "404", "413"} <= set(operation["responses"])
-        assert TEAM_REPORT_PERMISSION in operation["description"]
+    for method, operation in operations.items():
+        assert {"401", "403", "404"} <= set(operation["responses"]), method
+        assert TEAM_REPORT_PERMISSION in operation["description"], method
+    for method in ("post", "patch", "delete"):
+        assert "413" in operations[method]["responses"], method
