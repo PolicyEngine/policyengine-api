@@ -8,24 +8,27 @@ routes run as API v1's runtime role, so its declared privileges cover every
 statement: reading both associations, the report and the household, storing
 a copy through the households service, locking both associations, and
 inserting, updating and deleting the link rows (rule
-``api.v2.runtime-privileges-tested-as-runtime-role``). What the simulation
-service writes for a household report is stored by the database owner and
-read back as the runtime role.
+``api.v2.runtime-privileges-tested-as-runtime-role``). A PATCH of either
+association naming another report or household moves its links, locking
+the associations and the link rows before it updates them. What the
+simulation service writes for a household report is stored by the database
+owner and read back as the runtime role.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import delete
+from sqlalchemy import delete, update
+from sqlmodel import col
 
 from policyengine_api.constants import REPO
-from policyengine_api.data.v2.models import Household, User
+from policyengine_api.data.v2.models import Household, Report, User
 from policyengine_api.services.v2.households.database_session import (
     HouseholdDatabaseSession,
 )
@@ -89,11 +92,16 @@ COUNTRY = "?country_id=us"
 
 @dataclass(frozen=True)
 class SocietyWideReports:
-    """An economy report of 2026 with a run, and one of 2027."""
+    """An economy report of 2026 with a run, and one of 2027.
+
+    ``baseline_only_id`` is an economy report of 2026 without a reform
+    simulation.
+    """
 
     economy_id: UUID
     economy_run_id: UUID
     later_economy_id: UUID
+    baseline_only_id: UUID
 
 
 @dataclass(frozen=True)
@@ -143,12 +151,19 @@ def reports(
 ) -> SocietyWideReports:
     with owner_sessions.begin() as session:
         economy = store_report(session, catalog, year=2026)
+        baseline_only_id = store_report(session, catalog, year=2026).report_id
+        session.execute(
+            update(Report)
+            .where(col(Report.id) == baseline_only_id)
+            .values(reform_simulation_id=None, policy_id=None)
+        )
         return SocietyWideReports(
             economy_id=economy.report_id,
             economy_run_id=store_report_run(
                 session, catalog, economy, RunSettings(RUN_VERSIONS)
             ).report_run_id,
             later_economy_id=store_report(session, catalog, year=2027).report_id,
+            baseline_only_id=baseline_only_id,
         )
 
 
@@ -190,6 +205,30 @@ def services(
     # The catalog's cleanup deletes them, after the users whose links name them.
     catalog.report_ids.extend(creator.report_ids)
     catalog.simulation_ids.extend(creator.simulation_ids)
+
+
+@pytest.fixture
+def moving_services(
+    services: LinkServices,
+    managed_v2_roles: ManagedV2Roles,
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+) -> LinkServices:
+    """Return the services, with PATCH services that move links, as the runtime role."""
+    runtime_sessions = v2_sessions_as_role(managed_v2_roles.runtime)
+    return replace(
+        services,
+        user_reports=V2UserReportService(
+            UserReportDatabaseSession(runtime_sessions),
+            default_legacy_references(),
+            reports=services.creator,
+        ),
+        user_households=V2UserHouseholdService(
+            UserHouseholdDatabaseSession(runtime_sessions),
+            default_legacy_references(),
+            reports=services.creator,
+            households=services.households,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -365,3 +404,89 @@ def test_a_link_whose_user_household_association_changed_meanwhile_is_refused(
 
     assert response.status_code == 409, response.text
     assert listed_items(browser.client, user_report_id) == []
+
+
+def test_a_user_report_association_naming_another_report_moves_its_link(
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    moving_services: LinkServices,
+) -> None:
+    client = browser_for(moving_services, browsers).client
+    household_id = stored_household(moving_services, catalog, {"age": {"2026": 40}})
+    user_report_id = user_report(client, reports.economy_id)
+    created = link(
+        client,
+        user_report_id,
+        user_household(client, household_id),
+        variables=["household_net_income"],
+    )
+    assert created.status_code == 201, created.text
+    item = created.json()["result"]["item"]
+    moving_services.creator.requests.clear()
+
+    response = client.patch(
+        f"/v2/user-reports/{user_report_id}{COUNTRY}",
+        json={"report_id": str(reports.baseline_only_id)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["item"]["report_id"] == str(
+        reports.baseline_only_id
+    )
+    [(report_input, requester)] = moving_services.creator.requests
+    assert requester is not None
+    assert report_input.household_id == household_id
+    assert report_input.reform is None
+    assert report_input.variables == ["household_net_income"]
+    [moved] = listed_items(client, user_report_id)
+    assert (moved["id"], moved["year"], moved["household_id"]) == (
+        item["id"],
+        2026,
+        str(household_id),
+    )
+    assert moved["report_id"] != item["report_id"]
+    assert moved["current_run_id"] != item["current_run_id"]
+
+
+def test_a_user_household_association_naming_another_household_moves_its_link(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    moving_services: LinkServices,
+) -> None:
+    client = browser_for(moving_services, browsers).client
+    household_id = stored_household(moving_services, catalog, {"age": {"2026": 40}})
+    other_household_id = stored_household(
+        moving_services, catalog, {"age": {"2026": 41}}
+    )
+    user_household_id = user_household(client, household_id)
+    user_report_id = user_report(client, reports.later_economy_id)
+    created = link(client, user_report_id, user_household_id, copy_into_year=True)
+    assert created.status_code == 201, created.text
+    item = created.json()["result"]["item"]
+    catalog.household_ids.append(UUID(item["household_id"]))
+
+    response = client.patch(
+        f"/v2/user-households/{user_household_id}{COUNTRY}",
+        json={"household_id": str(other_household_id)},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["item"]["household_id"] == str(other_household_id)
+    [moved] = listed_items(client, user_report_id)
+    copy_id = UUID(moved["household_id"])
+    catalog.household_ids.append(copy_id)
+    assert copy_id not in {
+        household_id,
+        other_household_id,
+        UUID(item["household_id"]),
+    }
+    assert (moved["id"], moved["year"]) == (item["id"], 2027)
+    assert moved["report_id"] != item["report_id"]
+    with owner_sessions() as session:
+        copied = session.get(Household, copy_id)
+        assert copied is not None
+        assert copied.default_year == 2027
+        assert copied.household_data["people"][0]["values"] == {"age": {"2027": 41}}

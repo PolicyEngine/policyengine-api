@@ -700,6 +700,66 @@ def test_a_refused_copy_answers_422_with_the_reason(link_store: LinkStore) -> No
     assert link_rows(link_store) == 0
 
 
+def household_stored_without_validation(
+    link_store: LinkStore, household_data: dict[str, Any], *, default_year: int = 2026
+) -> UUID:
+    """Store a household the households service would refuse, as an old row may be."""
+    with link_store.sessions.begin() as session:
+        household = Household(
+            country_id="us",
+            default_year=default_year,
+            household_data=household_data,
+            canonicalization_version=1,
+            content_hash=uuid4().hex * 2,
+        )
+        session.add(household)
+        session.flush()
+        return household.id
+
+
+def test_a_copy_the_households_service_refuses_answers_422_with_the_reason(
+    link_store: LinkStore,
+) -> None:
+    household_id = household_stored_without_validation(
+        link_store, {**us_household_document({"age": {"2026": 40}}), "benunits": []}
+    )
+    user_household_id = user_household(link_store, household_id)
+    user_report_id = user_report(link_store, link_store.reports.later_economy_id)
+
+    response = link(
+        client_for(link_store), user_report_id, user_household_id, copy_into_year=True
+    )
+
+    assert response.status_code == 422, response.text
+    assert "benunits" in response.json()["message"]
+    assert link_store.creator.requests == []
+    assert link_rows(link_store) == 0
+
+
+def test_a_copy_whose_creation_input_is_invalid_answers_422_with_the_reason(
+    link_store: LinkStore,
+) -> None:
+    too_deep: dict[str, Any] = {}
+    innermost = too_deep
+    for _level in range(105):
+        innermost["inner"] = {}
+        innermost = innermost["inner"]
+    household_id = household_stored_without_validation(
+        link_store, {**us_household_document({"age": {"2026": 40}}), "spm": too_deep}
+    )
+    user_household_id = user_household(link_store, household_id)
+    user_report_id = user_report(link_store, link_store.reports.later_economy_id)
+
+    response = link(
+        client_for(link_store), user_report_id, user_household_id, copy_into_year=True
+    )
+
+    assert response.status_code == 422, response.text
+    assert "nested containers" in response.json()["message"]
+    assert link_store.creator.requests == []
+    assert link_rows(link_store) == 0
+
+
 def test_a_user_household_association_changed_meanwhile_is_refused(
     link_store: LinkStore,
 ) -> None:

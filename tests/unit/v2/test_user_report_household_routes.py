@@ -19,6 +19,10 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.services.v2.associations.validators import (
     AssociationLinkNotFoundError,
+    AssociationReferenceConflictError,
+)
+from policyengine_api.services.v2.household_calculations.validators import (
+    HouseholdCalculationVariablesUnknownError,
 )
 from policyengine_api.services.v2.households.validators import HouseholdNotFoundError
 from policyengine_api.services.v2.identity.validators import (
@@ -61,6 +65,8 @@ HOUSEHOLD_ID = UUID("9e5f6a7b-8c9d-4e0f-8a1b-3c4d5e6f7a8b")
 RUN_ID = UUID("0f6a7b8c-9d0e-4f1a-9b2c-4d5e6f7a8b9c")
 LINKS = f"/v2/user-reports/{USER_REPORT_ID}/households"
 LINK = f"{LINKS}/{LINK_ID}"
+USER_REPORT = f"/v2/user-reports/{USER_REPORT_ID}"
+USER_HOUSEHOLD = f"/v2/user-households/{USER_HOUSEHOLD_ID}"
 COUNTRY = "?country_id=us"
 
 
@@ -461,3 +467,128 @@ def test_the_openapi_document_publishes_the_four_routes() -> None:
     patch = schemas["UserReportHouseholdPatchRequest"]
     assert patch["additionalProperties"] is False
     assert patch["required"] == ["current_run_id"]
+
+
+def moving_patches(error: Exception) -> list[Any]:
+    """PATCH both associations to name another record; the service raises ``error``."""
+    service = RecordingService()
+    service.error = error
+    client, _flask_calls = user_route_client(
+        v2_user_report_service_factory=lambda: service,
+        v2_user_household_service_factory=lambda: service,
+    )
+    return [
+        client.patch(f"{USER_REPORT}{COUNTRY}", json={"report_id": str(REPORT_ID)}),
+        client.patch(
+            f"{USER_HOUSEHOLD}{COUNTRY}", json={"household_id": str(HOUSEHOLD_ID)}
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code"),
+    [
+        (HouseholdCopyRefusedError("inputs for more than one year"), 422),
+        (SimulationServiceInvalidRequestError("policy sets no parameter"), 422),
+        (HouseholdNotFoundError("household was not found"), 404),
+        (SimulationServiceInternalError("the service failed"), 502),
+        (SimulationServiceUnavailableError("unavailable"), 503),
+        (ReportStorageError("secret"), 503),
+    ],
+)
+def test_a_patch_moving_links_answers_household_report_failures_as_linking_does(
+    error: Exception, status_code: int
+) -> None:
+    responses = moving_patches(error)
+
+    assert [response.status_code for response in responses] == [status_code] * 2
+    assert all(response.json()["status"] == "error" for response in responses)
+    assert "secret" not in "".join(response.text for response in responses)
+
+
+def test_a_patch_moving_links_names_the_unknown_variables_of_a_household_report() -> (
+    None
+):
+    responses = moving_patches(HouseholdCalculationVariablesUnknownError(("a_var",)))
+
+    assert [response.status_code for response in responses] == [422] * 2
+    assert all(
+        response.json()["code"] == "unknown_variables"
+        and response.json()["unknown_variables"] == ["a_var"]
+        for response in responses
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code"),
+    [
+        (UserReportHouseholdConflictError("names a household report"), 409),
+        (AssociationReferenceConflictError("names both"), 400),
+        (UserReportNotFoundError("user-report association was not found"), 404),
+        (AssociationLinkNotFoundError("user policy was not found"), 422),
+        (IntegrityError("secret", {}, Exception("credential")), 409),
+        (V2ConfigurationError("postgresql://secret"), 503),
+        (SQLAlchemyError("secret"), 503),
+        (RuntimeError("credential"), 500),
+    ],
+)
+def test_a_patch_answers_every_other_failure_as_before(
+    error: Exception, status_code: int
+) -> None:
+    responses = moving_patches(error)
+
+    assert [response.status_code for response in responses] == [status_code] * 2
+    assert "secret" not in "".join(response.text for response in responses)
+    assert "credential" not in "".join(response.text for response in responses)
+
+
+def test_a_patch_by_a_browser_credential_naming_a_signed_in_user_answers_401() -> None:
+    responses = moving_patches(StandardUserRequiresSignInError("sign in"))
+
+    assert [response.status_code for response in responses] == [401] * 2
+    assert all(
+        response.headers["www-authenticate"].startswith("Bearer")
+        for response in responses
+    )
+
+
+def test_a_household_report_a_move_created_is_named_when_it_fails_after_creation() -> (
+    None
+):
+    unreadable = moving_patches(
+        CreatedReportUnreadableError(
+            report_id=REPORT_ID, run_id=RUN_ID, country_id="us"
+        )
+    )
+    not_recorded = moving_patches(
+        ReportRunNotRecordedError(report_id=REPORT_ID, run_id=RUN_ID, country_id="us")
+    )
+    run_failed = moving_patches(
+        SimulationServiceUnavailableError("unavailable", created_record_id=REPORT_ID)
+    )
+
+    assert [response.status_code for response in unreadable] == [502] * 2
+    assert [response.status_code for response in not_recorded] == [503] * 2
+    assert [response.status_code for response in run_failed] == [503] * 2
+    for response in [*unreadable, *not_recorded]:
+        body = response.json()
+        assert (body["report_id"], body["run_id"]) == (str(REPORT_ID), str(RUN_ID))
+    assert all(
+        response.json()["report_id"] == str(REPORT_ID) for response in run_failed
+    )
+
+
+def test_the_openapi_document_describes_the_moves_of_both_patch_routes() -> None:
+    client, _links = links_client()
+
+    schema = client.get("/v2/openapi.json").json()
+
+    for path in (
+        "/v2/user-reports/{association_id}",
+        "/v2/user-households/{association_id}",
+    ):
+        operation = schema["paths"][path]["patch"]
+        assert "household report" in operation["description"], path
+        assert {"409", "422", "502", "503"} <= set(operation["responses"]), path
+        assert "link" in operation["responses"]["409"]["description"], path
+        assert "link" in operation["responses"]["502"]["description"], path
