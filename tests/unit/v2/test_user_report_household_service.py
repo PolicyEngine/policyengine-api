@@ -704,6 +704,36 @@ def test_a_refused_copy_answers_422_with_the_reason(link_store: LinkStore) -> No
     assert link_rows(link_store) == 0
 
 
+@pytest.mark.parametrize(
+    ("person_values", "reason"),
+    [
+        (
+            {"age": {"2025": 39}, "employment_income": {"2026": 1_000}},
+            "more than one year",
+        ),
+        (
+            {"age": {"2026": 40}, "employment_income": {"2026-01": 100}},
+            "a period other than a year or ETERNITY",
+        ),
+    ],
+    ids=["inputs_for_two_years", "a_value_by_month"],
+)
+def test_a_household_that_cant_be_copied_answers_422_without_copy_into_year(
+    link_store: LinkStore, person_values: dict[str, Any], reason: str
+) -> None:
+    user_household_id = user_household(
+        link_store, stored_household(link_store, person_values)
+    )
+    user_report_id = user_report(link_store, link_store.reports.later_economy_id)
+
+    response = link(client_for(link_store), user_report_id, user_household_id)
+
+    assert response.status_code == 422, response.text
+    assert reason in response.json()["message"]
+    assert link_store.creator.requests == []
+    assert link_rows(link_store) == 0
+
+
 def household_stored_without_validation(
     link_store: LinkStore, household_data: dict[str, Any], *, default_year: int = 2026
 ) -> UUID:
