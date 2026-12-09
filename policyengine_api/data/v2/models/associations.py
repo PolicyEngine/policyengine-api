@@ -49,6 +49,11 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
     """A user's saved, named link to a v2 or v1 household in the same country.
 
     Deleted with the user; a household that users have saved cannot be deleted.
+
+    The unique ``(id, user_id, country_id)`` is what a
+    ``user_report_user_households`` row's key to its user-household
+    association refers to (``UserReportUserHousehold``), so the row and the
+    association have one owner and one country.
     """
 
     __tablename__ = "user_household_associations"
@@ -57,6 +62,12 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
             "id",
             "country_id",
             name="uq_user_household_associations_id_country",
+        ),
+        sa.UniqueConstraint(
+            "id",
+            "user_id",
+            "country_id",
+            name="uq_user_household_associations_id_user_country",
         ),
         sa.CheckConstraint(
             "household_id IS NOT NULL OR legacy_household_id IS NOT NULL",
@@ -315,9 +326,10 @@ class UserReportAssociation(TimestampedModel, table=True):
     window, so only API v2's write check refuses one as its current run. Both
     are null for a saved report with no current run yet.
 
-    The unique ``(id, user_id, country_id)`` is what a household report link's
-    two keys refer to (``UserReportHouseholdReport``), so both saved reports a
-    link joins have one owner and one country.
+    The unique ``(id, user_id, country_id)`` is what a
+    ``user_report_user_households`` row's key to its user-report association
+    refers to (``UserReportUserHousehold``), so the row and the association
+    have one owner and one country.
 
     A team report, which PolicyEngine's servers set up for the team to share,
     has no user (``user_id`` null) and records the Auth0 client ID of the
@@ -325,9 +337,10 @@ class UserReportAssociation(TimestampedModel, table=True):
     one of the two. A server whose token carries the team-report permission
     creates one, and only the server that created it reads (through the
     team-report routes), changes or deletes it; no user's listing holds it,
-    and anyone holding its ID reads it as any shared report. No household
-    report link joins a team report: a link's ``user_id`` is required, and
-    both its keys need a row with that user.
+    and anyone holding its ID reads it as any shared report. No
+    ``user_report_user_households`` row names a team report: the row's
+    ``user_id`` is required, and its key to this table needs a row with that
+    user.
 
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
@@ -464,66 +477,104 @@ class UserReportAssociation(TimestampedModel, table=True):
     user: User | None = Relationship(back_populates="report_associations")
 
 
-# The saved report a link names, by its ID, owner and country.
-_SAVED_REPORT_KEY_COLUMNS = (
+# A user-report association, by its ID, owner and country.
+_USER_REPORT_KEY_COLUMNS = (
     "user_report_associations.id",
     "user_report_associations.user_id",
     "user_report_associations.country_id",
 )
+# A user-household association, by its ID, owner and country.
+_USER_HOUSEHOLD_KEY_COLUMNS = (
+    "user_household_associations.id",
+    "user_household_associations.user_id",
+    "user_household_associations.country_id",
+)
 
 
-class UserReportHouseholdReport(TimestampedModel, table=True):
-    """A household report's saved row, linked to an economy report's saved row.
+class UserReportUserHousehold(TimestampedModel, table=True):
+    """A user-household association linked to a society-wide user-report association.
 
-    ``user_report_id`` is the saved row of an economy report or a budget
-    window, and ``household_user_report_id`` the saved row of a household
-    report shown with it, such as on its Household tab. A link joins saved
-    rows, never bare reports or households. Each is a foreign key together
-    with the link's ``user_id`` and ``country_id``, so both rows have that
-    owner and country. Both keys cascade deletes and updates: deleting either
-    row, or the owner, deletes the link, and moving the rows to another owner,
-    as signing in to an account that already has a user does, gives the link
-    that owner. The database can't check the rows' kinds, policies, dynamics
-    and years, since kinds live on ``reports``, so whatever writes a link must
-    check them. A link joins two different rows, at most once; a household
-    row may be linked under several economy rows.
+    One row links one user-household association (``user_household_id``) to
+    one user-report association of an economy report or a budget window
+    (``user_report_id``) for one ``year``, at most once, and names the
+    household report calculated for it (``report_id``) and the run of that
+    report the user-report association's Household tab shows
+    (``current_report_run_id``). Report types live on ``reports``, so the
+    database can't check them: API v1 checks that the user-report association
+    names an economy report or a budget window and that ``report_id`` is a
+    household report.
+
+    Each association is a foreign key together with the row's ``user_id`` and
+    ``country_id``, so both have that owner and country, and no row names a
+    team report, which has no user. Both keys cascade
+    deletes and updates: deleting either association, or the owner, deletes
+    the row. Both are deferred, so PostgreSQL checks them when the
+    transaction commits. Signing in to an account that already has a user
+    moves the browser's associations to that user with one UPDATE per table,
+    user-household associations before user-report associations
+    (``reassign_user_associations``): the first update's cascade gives the
+    row the new owner, which its user-report association has only after the
+    second.
+
+    The run is a foreign key together with ``report_id``, so it is one of
+    that report's runs. Neither the report nor the run can be deleted while a
+    row names it (``RESTRICT``).
     """
 
-    __tablename__ = "user_report_household_reports"
+    __tablename__ = "user_report_user_households"
     __table_args__ = (
         # Named here: the naming convention's names are longer than
         # PostgreSQL's 63-character limit.
         sa.ForeignKeyConstraint(
             ["user_report_id", "user_id", "country_id"],
-            list(_SAVED_REPORT_KEY_COLUMNS),
-            name="fk_user_report_household_reports_user_report",
+            list(_USER_REPORT_KEY_COLUMNS),
+            name="fk_user_report_user_households_user_report",
             ondelete="CASCADE",
             onupdate="CASCADE",
+            deferrable=True,
+            initially="DEFERRED",
         ),
         sa.ForeignKeyConstraint(
-            ["household_user_report_id", "user_id", "country_id"],
-            list(_SAVED_REPORT_KEY_COLUMNS),
-            name="fk_user_report_household_reports_household_user_report",
+            ["user_household_id", "user_id", "country_id"],
+            list(_USER_HOUSEHOLD_KEY_COLUMNS),
+            name="fk_user_report_user_households_user_household",
             ondelete="CASCADE",
             onupdate="CASCADE",
+            deferrable=True,
+            initially="DEFERRED",
+        ),
+        sa.ForeignKeyConstraint(
+            ["current_report_run_id", "report_id"],
+            ["report_runs.id", "report_runs.report_id"],
+            name="fk_user_report_user_households_current_report_run",
+            ondelete="RESTRICT",
         ),
         sa.UniqueConstraint(
             "user_report_id",
-            "household_user_report_id",
-            name="uq_user_report_household_reports_link",
+            "user_household_id",
+            "year",
+            name="uq_user_report_user_households_link",
         ),
         sa.CheckConstraint(
-            "user_report_id <> household_user_report_id",
-            name="ck_user_report_household_reports_two_rows",
+            "year BETWEEN 1900 AND 2200",
+            name="ck_user_report_user_households_year",
         ),
     )
 
     user_report_id: UUID
-    # Indexed for deleting a household report's saved row, which deletes its
-    # links, and for finding the rows linked under another.
-    household_user_report_id: UUID = Field(index=True)
+    # Indexed for deleting a user-household association, which deletes its
+    # rows, and for finding the rows to move when it names another household.
+    user_household_id: UUID = Field(index=True)
     user_id: UUID
     country_id: str = Field(max_length=2)
+    # The year the household report calculates.
+    year: int
+    report_id: UUID = Field(
+        foreign_key="reports.id",
+        ondelete="RESTRICT",
+        index=True,
+    )
+    current_report_run_id: UUID = Field(index=True)
 
 
 # A user asks for a report run by creating the report or by running it again;

@@ -1,6 +1,7 @@
 """Interfaces of the services behind users' saved items, which native routes call.
 
-Saved policies, dynamics, households, simulations and reports.
+Saved policies, dynamics, households, simulations and reports, and the
+user-household associations linked to a user-report association.
 ``policyengine_api.fastapi_routes.resource_service_protocols`` re-exports
 them, and routes and tests import them from there.
 """
@@ -37,6 +38,12 @@ if TYPE_CHECKING:
         UserPolicyRead,
         UserPolicyUpdateInput,
     )
+    from policyengine_api.services.v2.user_report_households.types import (
+        UserReportHouseholdCreateFields,
+        UserReportHouseholdCreation,
+        UserReportHouseholdRead,
+        UserReportHouseholdUpdateInput,
+    )
     from policyengine_api.services.v2.user_reports.types import (
         SharedUserReportRead,
         UserReportCreateFields,
@@ -50,6 +57,7 @@ if TYPE_CHECKING:
         UserSimulationRead,
         UserSimulationUpdateInput,
     )
+    from policyengine_api.supported_countries import SupportedCountryId
 
 
 class V2UserPolicyResourceService(Protocol):
@@ -212,7 +220,7 @@ class V2UserHouseholdResourceService(Protocol):
         self,
         *,
         principal: AccountPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserHouseholdUpdateInput,
     ) -> UserHouseholdRead:
@@ -349,7 +357,7 @@ class V2UserReportResourceService(Protocol):
         self,
         *,
         principal: UserReportPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserReportUpdateInput,
     ) -> UserReportRead:
@@ -364,4 +372,56 @@ class V2UserReportResourceService(Protocol):
         association_id: UUID,
     ) -> None:
         """Delete the caller's association, or raise ``UserReportNotFoundError``."""
+        ...
+
+
+class V2UserReportHouseholdResourceService(Protocol):
+    """The user-household associations linked to a user-report association."""
+
+    def list_user_report_households(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+    ) -> tuple[UserReportHouseholdRead, ...]:
+        """Return the association's links in the order they were added."""
+        ...
+
+    def create_user_report_household(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: SupportedCountryId,
+        user_report_id: UUID,
+        link_input: UserReportHouseholdCreateFields,
+    ) -> UserReportHouseholdCreation:
+        """Link a user-household association through a new household report.
+
+        The link already stored for the two associations and the year is
+        returned with ``created`` False.
+        """
+        ...
+
+    def patch_user_report_household(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        link_id: UUID,
+        link_input: UserReportHouseholdUpdateInput,
+    ) -> UserReportHouseholdRead:
+        """Set the run of the link's household report that the link shows."""
+        ...
+
+    def delete_user_report_household(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        link_id: UUID,
+    ) -> None:
+        """Delete the link; its associations, household, report and runs stay."""
         ...

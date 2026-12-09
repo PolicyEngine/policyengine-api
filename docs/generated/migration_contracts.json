@@ -1,7 +1,7 @@
 {
   "metadata": {
     "db_entity_count": 6,
-    "request_count": 121,
+    "request_count": 129,
     "route_group_count": 9,
     "sim_flow_count": 3,
     "workflow_count": 20
@@ -1398,8 +1398,145 @@
             "result.item.last_run_at",
             "result.item.current_run_id",
             "result.item.created_at",
+            "result.item.updated_at",
+            "result.item.households"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "GET",
+          "path": "/v2/user-reports/{user_report_id}/households?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items"
+          ]
+        },
+        {
+          "expected_status": 201,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "POST",
+          "path": "/v2/user-reports/{user_report_id}/households?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.user_report_id",
+            "result.item.user_household_id",
+            "result.item.year",
+            "result.item.report_id",
+            "result.item.household_id",
+            "result.item.current_run_id",
+            "result.item.created_at",
             "result.item.updated_at"
           ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "PATCH",
+          "path": "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.user_report_id",
+            "result.item.user_household_id",
+            "result.item.year",
+            "result.item.report_id",
+            "result.item.household_id",
+            "result.item.current_run_id",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 204,
+          "headers": [
+            "Authorization"
+          ],
+          "method": "DELETE",
+          "path": "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": []
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "GET",
+          "path": "/v2/user-reports/{user_report_id}/households?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.items"
+          ]
+        },
+        {
+          "expected_status": 201,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "POST",
+          "path": "/v2/user-reports/{user_report_id}/households?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.user_report_id",
+            "result.item.user_household_id",
+            "result.item.year",
+            "result.item.report_id",
+            "result.item.household_id",
+            "result.item.current_run_id",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 200,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "PATCH",
+          "path": "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": [
+            "status",
+            "message",
+            "result.item.id",
+            "result.item.user_report_id",
+            "result.item.user_household_id",
+            "result.item.year",
+            "result.item.report_id",
+            "result.item.household_id",
+            "result.item.current_run_id",
+            "result.item.created_at",
+            "result.item.updated_at"
+          ]
+        },
+        {
+          "expected_status": 204,
+          "headers": [
+            "PolicyEngine-Unauthenticated-User"
+          ],
+          "method": "DELETE",
+          "path": "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us",
+          "route_group": "report",
+          "stable_response_fields": []
         }
       ]
     },
@@ -1483,7 +1620,8 @@
             "result.dynamics",
             "result.households",
             "result.simulations",
-            "result.reports"
+            "result.reports",
+            "result.user_report_households"
           ]
         },
         {
@@ -1502,7 +1640,8 @@
             "result.dynamics",
             "result.households",
             "result.simulations",
-            "result.reports"
+            "result.reports",
+            "result.user_report_households"
           ]
         },
         {

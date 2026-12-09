@@ -129,6 +129,9 @@ def export_user_in_session(
     from policyengine_api.services.v2.user_policies.services import (
         read_all_user_policies,
     )
+    from policyengine_api.services.v2.user_report_households.services import (
+        read_all_user_report_households,
+    )
     from policyengine_api.services.v2.user_reports.services import (
         read_all_user_reports,
     )
@@ -144,6 +147,9 @@ def export_user_in_session(
         households=read_all_user_households(session, user_id=user_id),
         simulations=read_all_user_simulations(session, user_id=user_id),
         reports=read_all_user_reports(session, user_id=user_id),
+        user_report_households=read_all_user_report_households(
+            session, user_id=user_id
+        ),
     )
 
 
@@ -272,6 +278,7 @@ class V2AccountService:
                     households=(),
                     simulations=(),
                     reports=(),
+                    user_report_households=(),
                 )
             return export_user_in_session(
                 session, user_id=owner.user_id, email=owner.email

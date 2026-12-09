@@ -468,12 +468,16 @@ unauthenticated: a signed-in user's row is never locked.
 Every uniqueness on the association tables includes the row's ID
 (`client_ref` and its per-user constraints were removed), so a merge never
 conflicts. Association IDs do not change, so a report's `user_policy_id` link
-stays valid. All of the unauthenticated user's `user_report_associations`
-rows move in one `UPDATE`, and a household report link
-(`user_report_household_reports`) names its two saved reports together with
-their owner through keys with `ON UPDATE CASCADE`, so the link takes the new
-owner with them. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
-only to signed-in users and are untouched.
+stays valid. Each table's rows move in one `UPDATE`, user-household
+associations before user-report associations. A `user_report_user_households`
+row, which links a user-household association to a society-wide user-report
+association for a year, names both associations together with their owner,
+through keys with `ON UPDATE CASCADE` that PostgreSQL checks when the
+transaction commits (`DEFERRABLE INITIALLY DEFERRED`): the first update's
+cascade gives the row the new owner, the second gives its user-report
+association that owner too, and the commit finds both keys valid.
+`legacy_user_mappings` and `legacy_user_policy_mappings` belong only to
+signed-in users and are untouched.
 
 Concurrency on Postgres:
 
@@ -593,6 +597,7 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 | `POST /v2/me/upgrade?country_id=` | Requires the header too (422 without it); `{"item": MeItem, "outcome": ...}` | 401 (a bearer token is required) |
 | `DELETE /v2/me` | 204; deletes data, then the Auth0 user when configured; 409 for the last admin, deleting nothing | 204; deletes data, never calls Auth0 |
 | `/v2/user-policies`, `/v2/user-dynamics`, `/v2/user-households`, `/v2/user-simulations`, `/v2/user-reports` | POST (201), list, GET, PATCH, DELETE (204), owner-scoped | The same; reads never provision |
+| `/v2/user-reports/{id}/households`, `/v2/user-reports/{id}/households/{link_id}` | List and add the user-household associations linked to a user-report association of an economy report or budget window (201; 200 for a link already stored), PATCH `current_run_id`, DELETE (204); owner-scoped | The same; reads never provision |
 | `GET /v2/shared-reports/{id}?country_id=` | No credential: any user's saved report in that country, without its owner (404 when none) | The same |
 
 ### Shared reports

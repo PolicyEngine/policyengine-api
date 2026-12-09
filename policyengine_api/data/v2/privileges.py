@@ -386,13 +386,14 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     "user_identities": _access(runtime=READ_WRITE),
     "user_policies": _access(runtime=READ_WRITE),
     "user_report_associations": _access(runtime=READ_WRITE),
-    # Household reports' saved rows linked to an economy report's saved row,
-    # which API v1 links, reads and unlinks.
-    "user_report_household_reports": _access(runtime=READ_WRITE),
     # Each user's request for a report run, which the Public API records when
     # the user creates or re-runs a report, reads, and deletes; nothing
     # changes one afterwards.
     "user_report_run_associations": _access(runtime=READ_INSERT_DELETE),
+    # User-household associations linked to a society-wide user-report
+    # association for a year, which API v1 links, reads, moves to another
+    # household report or run, and unlinks.
+    "user_report_user_households": _access(runtime=READ_WRITE),
     "user_simulation_associations": _access(runtime=READ_WRITE),
     # Saved reports their authors published, which API v1 writes, changes
     # and deletes, and the runs each has shown: added as a page moves to a

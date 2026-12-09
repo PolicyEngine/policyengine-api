@@ -711,15 +711,18 @@ def test_household_run_calculations_are_granted_as_cliff_calculations_are() -> N
         assert declared[role]["household_run_calculations"] == NO_ACCESS, role
 
 
-def test_api_v1_alone_links_household_reports_to_saved_reports() -> None:
-    """API v1 links, reads and unlinks a saved report's household reports.
+def test_api_v1_alone_links_user_households_to_user_reports() -> None:
+    """API v1 links user-household associations to a user-report association.
 
-    No other role reads the links.
+    It reads, inserts, updates and deletes the link rows; no other role has
+    any access to them. D2 · 3a's links between user-report associations are
+    gone.
     """
-    assert "user_report_household_reports" in TABLE_ACCESS
+    assert "user_report_user_households" in TABLE_ACCESS
+    assert "user_report_household_reports" not in TABLE_ACCESS
     declared = declared_privileges(TEST_ENVIRONMENT)
 
-    assert declared[RUNTIME_ROLE]["user_report_household_reports"] == READ_WRITE
+    assert declared[RUNTIME_ROLE]["user_report_user_households"] == READ_WRITE
     for role, tables in declared.items():
         if role != RUNTIME_ROLE:
-            assert tables["user_report_household_reports"] == NO_ACCESS, role
+            assert tables["user_report_user_households"] == NO_ACCESS, role

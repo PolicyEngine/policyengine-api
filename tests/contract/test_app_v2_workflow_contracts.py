@@ -157,3 +157,57 @@ def test_shared_reports_are_read_without_a_credential() -> None:
         "result.item.user_policy_id",
         "result.item.baseline_user_policy_id",
     } & set(shared_reads[0].stable_response_fields)
+
+
+def test_user_report_household_links_record_both_credentials() -> None:
+    """A user-report association's household links, read and written by their owner.
+
+    Each route is recorded for a signed-in user and for a signed-out browser,
+    with the response fields app v3 reads.
+    """
+    collection = "/v2/user-reports/{user_report_id}/households"
+    detail = f"{collection}/{{link_id}}"
+    link_requests = [
+        request
+        for request in APP_V2_ROUTE_CONTRACTS
+        if request.path.split("?", 1)[0] in {collection, detail}
+    ]
+    item_fields = {
+        f"result.item.{name}"
+        for name in (
+            "id",
+            "user_report_id",
+            "user_household_id",
+            "year",
+            "report_id",
+            "household_id",
+            "current_run_id",
+            "created_at",
+            "updated_at",
+        )
+    }
+
+    assert {
+        (request.method, request.path.split("?", 1)[0], request.expected_status)
+        for request in link_requests
+    } == {
+        ("GET", collection, 200),
+        ("POST", collection, 201),
+        ("PATCH", detail, 200),
+        ("DELETE", detail, 204),
+    }
+    assert sorted(
+        (request.method, request.headers)
+        for request in link_requests
+        if request.path.startswith(collection)
+    ) == sorted(
+        (method, headers)
+        for method in ("GET", "POST", "PATCH", "DELETE")
+        for headers in (("Authorization",), ("PolicyEngine-Unauthenticated-User",))
+    )
+    for request in link_requests:
+        assert request.route_group == "report"
+        if request.method in {"POST", "PATCH"}:
+            assert item_fields <= set(request.stable_response_fields)
+        if request.method == "GET":
+            assert "result.items" in request.stable_response_fields

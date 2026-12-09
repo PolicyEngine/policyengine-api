@@ -29,14 +29,17 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import delete
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
 from policyengine_api.constants import REPO
 from policyengine_api.data.v2.models import (
+    Household,
     User,
+    UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
-    UserReportHouseholdReport,
+    UserReportUserHousehold,
 )
 from policyengine_api.services.v2.identity.database_connectors.updates import (
     reassign_user_associations,
@@ -709,27 +712,62 @@ def test_a_team_reports_last_run_at_follows_its_budget_window_run(
     assert saved_at <= before_new_run <= new_run_at <= after_new_run
 
 
-def test_no_household_report_link_joins_a_team_report(case: TeamReportCase) -> None:
-    """The database refuses a link: its user must hold both rows it joins."""
+def test_no_household_link_joins_a_team_report(
+    case: TeamReportCase, catalog: CatalogRows
+) -> None:
+    """The database refuses a link of a user-household association to a team report.
+
+    A ``user_report_user_households`` row's user is required, and its key
+    names the user-report association together with that user, which a team
+    report doesn't have. PostgreSQL checks that key when the transaction
+    commits.
+    """
     browser, browser_user_id = case.new_browser()
-    users_item = created_item(
-        browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body())
-    )
+    # Saving an association provisions the browser's user, which can then own
+    # a user-household association.
+    created_item(browser.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
     team_item = case.create_team_report(case.body())
-    users_id, team_id = UUID(users_item["id"]), UUID(team_item["id"])
+    household_id, user_household_id = uuid4(), uuid4()
+    with case.owner_sessions.begin() as session:
+        add_row(
+            session,
+            Household,
+            id=household_id,
+            country_id="us",
+            household_data={},
+            canonicalization_version=1,
+            content_hash=uuid4().hex * 2,
+        )
+        catalog.household_ids.append(household_id)
+        household_report = store_report(session, catalog, household_id=household_id)
+        household_run_id = store_report_run(
+            session, catalog, household_report, RunSettings(VERSIONS)
+        ).report_run_id
+        add_row(
+            session,
+            UserHouseholdAssociation,
+            id=user_household_id,
+            user_id=browser_user_id,
+            country_id="us",
+            household_id=household_id,
+        )
+    link = {
+        "user_report_id": UUID(team_item["id"]),
+        "user_household_id": user_household_id,
+        "country_id": "us",
+        "year": 2026,
+        "report_id": household_report.report_id,
+        "current_report_run_id": household_run_id,
+    }
 
     with case.owner_sessions() as session:
-        for economy_id, household_id in ((users_id, team_id), (team_id, users_id)):
-            with refused(session, match="fk_user_report_household_reports"):
-                add_row(
-                    session,
-                    UserReportHouseholdReport,
-                    user_report_id=economy_id,
-                    household_user_report_id=household_id,
-                    user_id=browser_user_id,
-                    country_id="us",
-                )
-        session.rollback()
+        with refused(session, match="user_id"):
+            add_row(session, UserReportUserHousehold, user_id=None, **link)
+        add_row(session, UserReportUserHousehold, user_id=browser_user_id, **link)
+        with pytest.raises(
+            IntegrityError, match="fk_user_report_user_households_user_report"
+        ):
+            session.commit()
 
 
 def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:

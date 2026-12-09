@@ -1,0 +1,156 @@
+"""Whose user-report associations a request reads and writes.
+
+A user's own associations, by the user's ID, or the team reports a server
+created, by its ``TeamReportPrincipal``: user-report associations with no
+user, which a server holding the team-report permission writes through the
+same service functions. A team report names a detailed-save report, never a
+v1 report output, and links to no user-policy association, and no user
+requests its runs, so API v1 sets its ``last_run_at``.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from policyengine_api.data.v2.models.base import utc_now
+from policyengine_api.services.v2.identity.services import (
+    resolve_principal_user_for_read_in_session,
+    resolve_principal_user_in_session,
+)
+from policyengine_api.services.v2.identity.types import TeamReportPrincipal
+from policyengine_api.services.v2.report_run_records.database_connectors import (
+    reads as record_reads,
+)
+from policyengine_api.services.v2.user_reports.database_connectors.reads import (
+    read_owned_user_policy_exists,
+)
+from policyengine_api.services.v2.user_reports.validators import (
+    TEAM_REPORT_POLICY_LINK_MESSAGE,
+    TEAM_REPORT_V1_REPORT_MESSAGE,
+    TeamReportReferenceError,
+    require_owned_user_policy,
+)
+
+if TYPE_CHECKING:
+    from datetime import datetime
+    from uuid import UUID
+
+    from sqlmodel import Session
+
+    from policyengine_api.data.v2.models import UserReportAssociation
+    from policyengine_api.services.v2.identity.types import (
+        UserReportOwner,
+        UserReportPrincipal,
+    )
+
+
+def resolve_writer_owner_in_session(
+    session: Session, principal: UserReportPrincipal, *, country_id: str
+) -> UserReportOwner:
+    """Return whose associations a write reads and changes.
+
+    A user's ID, provisioning the user on first use; a team-report principal
+    is itself the owner, and the write reads and changes only the team
+    reports that server created.
+    """
+    if isinstance(principal, TeamReportPrincipal):
+        return principal
+    return resolve_principal_user_in_session(
+        session, principal, country_id=country_id
+    ).user_id
+
+
+def resolve_reader_owner_in_session(
+    session: Session, principal: UserReportPrincipal, *, country_id: str
+) -> UserReportOwner | None:
+    """Return whose associations a read may return, provisioning no one.
+
+    A signed-out browser that has never saved anything owns nothing: None. A
+    team-report principal reads only the team reports that server created.
+    """
+    if isinstance(principal, TeamReportPrincipal):
+        return principal
+    user = resolve_principal_user_for_read_in_session(
+        session, principal, country_id=country_id
+    )
+    return None if user is None else user.user_id
+
+
+def require_writer_may_name_v1_report(
+    principal: UserReportPrincipal, legacy_report_id: int | None
+) -> None:
+    """Raise TeamReportReferenceError when a team report names a v1 report.
+
+    A team report names a detailed-save report only. The move of v1 report
+    outputs to detailed-save reports reads each association's user, which a
+    team report doesn't have. A create and an update both check before any v1
+    read, so a team report's request naming a v1 report is refused the same
+    way whether or not v1 holds that report.
+    """
+    if isinstance(principal, TeamReportPrincipal) and legacy_report_id is not None:
+        raise TeamReportReferenceError(TEAM_REPORT_V1_REPORT_MESSAGE)
+
+
+def validate_linked_user_policy(
+    session: Session,
+    *,
+    owner: UserReportOwner,
+    country_id: str,
+    user_policy_id: UUID | None,
+) -> None:
+    """Check that a saved-reform link names the owner's saved policy in this country.
+
+    A None link passes; otherwise raise AssociationLinkNotFoundError. A
+    team report has no user, so it links to no user-policy association:
+    TeamReportReferenceError.
+    """
+    if user_policy_id is None:
+        return
+    if isinstance(owner, TeamReportPrincipal):
+        raise TeamReportReferenceError(TEAM_REPORT_POLICY_LINK_MESSAGE)
+    require_owned_user_policy(
+        owned=read_owned_user_policy_exists(
+            session,
+            user_id=owner,
+            country_id=country_id,
+            user_policy_id=user_policy_id,
+        ),
+        user_policy_id=user_policy_id,
+    )
+
+
+def saved_last_run_at(
+    session: Session, *, owner: UserReportOwner, report_id: UUID
+) -> datetime | None:
+    """Return the last_run_at an association naming the report takes when saved.
+
+    A user's is the user's newest request for one of the report's runs, or
+    None. A team report has no user to have requested a run, so it takes the
+    time of the save, from API v1's clock.
+    """
+    if isinstance(owner, TeamReportPrincipal):
+        return utc_now()
+    return record_reads.read_newest_report_request(
+        session, user_id=owner, report_id=report_id
+    )
+
+
+def team_report_update_values(
+    association: UserReportAssociation, values: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a team report's update values with the last_run_at it takes.
+
+    The time of the update, from API v1's clock, when the update changes the
+    report or its current run; otherwise the stored time stays. A
+    ``last_run_at`` the server sends is ignored.
+    """
+    kept = {name: value for name, value in values.items() if name != "last_run_at"}
+    repointed = any(
+        kept.get(column, getattr(association, column)) != getattr(association, column)
+        for column in (
+            "report_id",
+            "current_report_run_id",
+            "current_budget_window_run_id",
+        )
+    )
+    return (kept | {"last_run_at": utc_now()}) if repointed else kept

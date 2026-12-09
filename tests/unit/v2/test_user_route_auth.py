@@ -434,6 +434,7 @@ def test_a_bearer_token_takes_precedence_over_the_unauthenticated_header(
         households=(),
         simulations=(),
         reports=(),
+        user_report_households=(),
     )
     client, _flask_calls = user_route_client(require_user=None, **factories)
 

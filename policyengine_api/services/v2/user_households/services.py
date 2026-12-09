@@ -49,6 +49,11 @@ from policyengine_api.services.v2.user_households.validators import (
     resolve_association_household_id,
     validate_association_household,
 )
+from policyengine_api.services.v2.user_report_households.moves.services import (
+    LinkMoveService,
+    move_household_links,
+    read_household_moves,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -67,6 +72,11 @@ if TYPE_CHECKING:
         UserHouseholdRead,
         UserHouseholdUpdateInput,
     )
+    from policyengine_api.services.v2.user_report_households.types import (
+        HouseholdCopyStore,
+        HouseholdReportCreator,
+    )
+    from policyengine_api.supported_countries import SupportedCountryId
 
 
 def read_owned_user_household(
@@ -75,8 +85,12 @@ def read_owned_user_household(
     user_id: UUID | None,
     country_id: str,
     association_id: UUID,
+    lock: bool = False,
 ) -> UserHouseholdAssociation:
-    """``user_id`` is None for an unauthenticated user that owns nothing yet."""
+    """``user_id`` is None for an unauthenticated user that owns nothing yet.
+
+    With ``lock``, the row is locked (FOR UPDATE) until the transaction ends.
+    """
     return require_user_household(
         None
         if user_id is None
@@ -85,6 +99,7 @@ def read_owned_user_household(
             user_id=user_id,
             country_id=country_id,
             association_id=association_id,
+            lock=lock,
         ),
         association_id=association_id,
     )
@@ -119,6 +134,24 @@ def resolve_user_household_reference(
     )
 
 
+def repointed_references(
+    session: Session,
+    *,
+    country_id: str,
+    association_input: UserHouseholdUpdateInput,
+) -> UserHouseholdReferences:
+    """Return the household references an update naming a household leaves."""
+    return UserHouseholdReferences(
+        household_id=resolve_user_household_reference(
+            session,
+            country_id=country_id,
+            household_id=association_input.household_id,
+            legacy_household_id=association_input.legacy_household_id,
+        ),
+        legacy_household_id=association_input.legacy_household_id,
+    )
+
+
 def read_all_user_households(
     session: Session, *, user_id: UUID
 ) -> tuple[UserHouseholdRead, ...]:
@@ -136,14 +169,22 @@ class V2UserHouseholdService:
         self,
         database_session: UserHouseholdDatabaseSession,
         legacy_references: LegacyReferenceChecker | None = None,
+        *,
+        reports: HouseholdReportCreator | None = None,
+        households: HouseholdCopyStore | None = None,
     ) -> None:
         """Open sessions through ``database_session`` and check v1 ids with the checker.
 
         Without ``legacy_references``, an operation that names a v1 household
-        raises LegacyReferenceCheckUnavailableError.
+        raises LegacyReferenceCheckUnavailableError. When an update names
+        another household, the association's household links move to
+        household reports created through ``reports``, of the household or of
+        its copy into a link's year, stored through ``households``; without
+        them, that update raises LinkMoveUnavailableError.
         """
         self._database_session = database_session
         self._legacy_references = legacy_references
+        self._link_moves = LinkMoveService(reports=reports, households=households)
 
     def _require_legacy_household(
         self, *, country_id: str, legacy_household_id: int
@@ -262,7 +303,7 @@ class V2UserHouseholdService:
         self,
         *,
         principal: AccountPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserHouseholdUpdateInput,
     ) -> UserHouseholdRead:
@@ -277,6 +318,19 @@ class V2UserHouseholdService:
         are stored, and it must be the v2 copy of that v1 household when one exists
         (AssociationReferenceConflictError). Raise UserHouseholdNotFoundError when
         the association is not the principal's.
+
+        An update naming another household moves the association's household
+        links with it, each to a household report of that household, or of
+        its copy into the link's year, under the link's report, created
+        through the simulation service between two transactions
+        (``moves.services``). The association is locked (FOR UPDATE) by any
+        update naming a household, so a link can't be added while it
+        changes. Raise UserReportHouseholdConflictError, changing nothing,
+        when the update leaves a linked association naming only an API v1
+        household, or the association, its links or their user-report
+        associations changed while the household reports were created;
+        HouseholdCopyRefusedError when the household can't be copied into a
+        link's year; and the report service's errors.
         """
         if "legacy_household_id" in association_input.model_fields_set:
             if association_input.legacy_household_id is None:
@@ -295,19 +349,60 @@ class V2UserHouseholdService:
                 user_id=owner.user_id,
                 country_id=country_id,
                 association_id=association_id,
+                lock=association_input.repoints,
             )
             references = (
-                UserHouseholdReferences(
-                    household_id=resolve_user_household_reference(
-                        session,
-                        country_id=country_id,
-                        household_id=association_input.household_id,
-                        legacy_household_id=association_input.legacy_household_id,
-                    ),
-                    legacy_household_id=association_input.legacy_household_id,
+                repointed_references(
+                    session, country_id=country_id, association_input=association_input
                 )
                 if association_input.repoints
                 else None
+            )
+            planned = (
+                None
+                if references is None
+                or references.household_id == association.household_id
+                else read_household_moves(
+                    session,
+                    user_household=association,
+                    household_id=references.household_id,
+                )
+            )
+            if planned is None:
+                return user_household_read(
+                    update_user_household(
+                        session,
+                        association,
+                        association_input,
+                        references=references,
+                    )
+                )
+        moved = self._link_moves.create_household_reports(
+            planned.moves,
+            copies=planned.copies,
+            requester=principal,
+            country_id=country_id,
+        )
+        with self._database_session.transaction() as session:
+            owner = resolve_principal_user_in_session(
+                session, principal, country_id=country_id
+            )
+            association = read_owned_user_household(
+                session,
+                user_id=owner.user_id,
+                country_id=country_id,
+                association_id=association_id,
+                lock=True,
+            )
+            references = repointed_references(
+                session, country_id=country_id, association_input=association_input
+            )
+            move_household_links(
+                session,
+                planned,
+                moved,
+                user_household=association,
+                household_id=references.household_id,
             )
             return user_household_read(
                 update_user_household(

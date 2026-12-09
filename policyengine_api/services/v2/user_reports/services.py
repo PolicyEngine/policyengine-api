@@ -41,7 +41,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.associations.services import (
     require_legacy_reference,
 )
@@ -50,15 +49,23 @@ from policyengine_api.services.v2.associations.validators import (
 )
 from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
-    resolve_principal_user_in_session,
 )
 from policyengine_api.services.v2.identity.types import TeamReportPrincipal
 from policyengine_api.services.v2.legacy_refs.types import LegacyRecordKind
 from policyengine_api.services.v2.published_reports.database_connectors.reads import (
     read_publication_row,
 )
-from policyengine_api.services.v2.report_run_records.database_connectors import (
-    reads as record_reads,
+from policyengine_api.services.v2.user_report_households.database_connectors import (
+    reads as link_reads,
+)
+from policyengine_api.services.v2.user_report_households.moves.services import (
+    LinkMoveService,
+    lock_report_moves_user_households,
+    move_report_links,
+    read_report_moves,
+)
+from policyengine_api.services.v2.user_report_households.validators import (
+    link_household_id,
 )
 from policyengine_api.services.v2.user_reports.database_connectors.creates import (
     create_user_report,
@@ -70,19 +77,32 @@ from policyengine_api.services.v2.user_reports.database_connectors.reads import 
     lock_owned_user_report_row,
     read_all_user_report_rows,
     read_named_report,
-    read_owned_user_policy_exists,
     read_owned_user_policy_row,
     read_owned_user_report_row,
-    read_run_of_report_exists,
     read_user_report_row,
     read_user_report_rows,
 )
 from policyengine_api.services.v2.user_reports.database_connectors.updates import (
     update_user_report,
 )
+from policyengine_api.services.v2.user_reports.owners.services import (
+    require_writer_may_name_v1_report,
+    resolve_reader_owner_in_session,
+    resolve_writer_owner_in_session,
+    saved_last_run_at,
+    team_report_update_values,
+    validate_linked_user_policy,
+)
+from policyengine_api.services.v2.user_reports.report_checks.services import (
+    current_run_after_update,
+    require_one_report_after_update,
+    validate_current_run,
+    validate_saved_budget_window,
+    validate_saved_budget_window_after_update,
+)
 from policyengine_api.services.v2.user_reports.transformations import (
-    current_run_columns,
     owned_user_report_input,
+    shared_report_household_read,
     shared_user_report_read,
     user_report_page,
     user_report_read,
@@ -90,20 +110,12 @@ from policyengine_api.services.v2.user_reports.transformations import (
 )
 from policyengine_api.services.v2.user_reports.types import UserReportListing
 from policyengine_api.services.v2.user_reports.validators import (
-    TEAM_REPORT_POLICY_LINK_MESSAGE,
-    TEAM_REPORT_V1_REPORT_MESSAGE,
-    TeamReportReferenceError,
-    require_matching_budget_window,
-    require_owned_user_policy,
     require_published_report_kept,
-    require_report_for_current_run,
-    require_run_of_report,
     require_stored_report,
     require_user_report,
 )
 
 if TYPE_CHECKING:
-    from datetime import datetime
     from uuid import UUID
 
     from sqlmodel import Session
@@ -114,6 +126,9 @@ if TYPE_CHECKING:
         AccountPrincipal,
         UserReportOwner,
         UserReportPrincipal,
+    )
+    from policyengine_api.services.v2.user_report_households.types import (
+        HouseholdReportCreator,
     )
     from policyengine_api.services.v2.user_reports.database_session import (
         UserReportDatabaseSession,
@@ -126,118 +141,23 @@ if TYPE_CHECKING:
         UserReportRead,
         UserReportUpdateInput,
     )
+    from policyengine_api.supported_countries import SupportedCountryId
 
-
-def resolve_writer_owner_in_session(
-    session: Session, principal: UserReportPrincipal, *, country_id: str
-) -> UserReportOwner:
-    """Return whose associations a write reads and changes.
-
-    A user's ID, provisioning the user on first use; a team-report principal
-    is itself the owner, and the write reads and changes only the team
-    reports that server created.
-    """
-    if isinstance(principal, TeamReportPrincipal):
-        return principal
-    return resolve_principal_user_in_session(
-        session, principal, country_id=country_id
-    ).user_id
-
-
-def resolve_reader_owner_in_session(
-    session: Session, principal: UserReportPrincipal, *, country_id: str
-) -> UserReportOwner | None:
-    """Return whose associations a read may return, provisioning no one.
-
-    A signed-out browser that has never saved anything owns nothing: None. A
-    team-report principal reads only the team reports that server created.
-    """
-    if isinstance(principal, TeamReportPrincipal):
-        return principal
-    user = resolve_principal_user_for_read_in_session(
-        session, principal, country_id=country_id
-    )
-    return None if user is None else user.user_id
-
-
-def require_writer_may_name_v1_report(
-    principal: UserReportPrincipal, legacy_report_id: int | None
-) -> None:
-    """Raise TeamReportReferenceError when a team report names a v1 report.
-
-    A team report names a detailed-save report only. The move of v1 report
-    outputs to detailed-save reports reads each association's user, which a
-    team report doesn't have. A create and an update both check before any v1
-    read, so a team report's request naming a v1 report is refused the same
-    way whether or not v1 holds that report.
-    """
-    if isinstance(principal, TeamReportPrincipal) and legacy_report_id is not None:
-        raise TeamReportReferenceError(TEAM_REPORT_V1_REPORT_MESSAGE)
-
-
-def validate_linked_user_policy(
-    session: Session,
-    *,
-    owner: UserReportOwner,
-    country_id: str,
-    user_policy_id: UUID | None,
-) -> None:
-    """Check that a saved-reform link names the owner's saved policy in this country.
-
-    A None link passes; otherwise raise AssociationLinkNotFoundError. A
-    team report has no user, so it links to no user-policy association:
-    TeamReportReferenceError.
-    """
-    if user_policy_id is None:
-        return
-    if isinstance(owner, TeamReportPrincipal):
-        raise TeamReportReferenceError(TEAM_REPORT_POLICY_LINK_MESSAGE)
-    require_owned_user_policy(
-        owned=read_owned_user_policy_exists(
-            session,
-            user_id=owner,
-            country_id=country_id,
-            user_policy_id=user_policy_id,
-        ),
-        user_policy_id=user_policy_id,
-    )
-
-
-def saved_last_run_at(
-    session: Session, *, owner: UserReportOwner, report_id: UUID
-) -> datetime | None:
-    """Return the last_run_at an association naming the report takes when saved.
-
-    A user's is the user's newest request for one of the report's runs, or
-    None. A team report has no user to have requested a run, so it takes the
-    time of the save, from API v1's clock.
-    """
-    if isinstance(owner, TeamReportPrincipal):
-        return utc_now()
-    return record_reads.read_newest_report_request(
-        session, user_id=owner, report_id=report_id
-    )
-
-
-def team_report_update_values(
-    association: UserReportAssociation, values: dict[str, Any]
-) -> dict[str, Any]:
-    """Return a team report's update values with the last_run_at it takes.
-
-    The time of the update, from API v1's clock, when the update changes the
-    report or its current run; otherwise the stored time stays. A
-    ``last_run_at`` the server sends is ignored.
-    """
-    kept = {name: value for name, value in values.items() if name != "last_run_at"}
-    repointed = any(
-        kept.get(column, getattr(association, column)) != getattr(association, column)
-        for column in (
-            "report_id",
-            "current_report_run_id",
-            "current_budget_window_run_id",
-        )
-    )
-    return (kept | {"last_run_at": utc_now()}) if repointed else kept
+# Moved to ``owners.services`` and ``report_checks.services`` when this module
+# reached its length limit, and still importable from here.
+__all__ = [
+    "current_run_after_update",
+    "require_one_report_after_update",
+    "require_writer_may_name_v1_report",
+    "resolve_reader_owner_in_session",
+    "resolve_writer_owner_in_session",
+    "saved_last_run_at",
+    "team_report_update_values",
+    "validate_current_run",
+    "validate_linked_user_policy",
+    "validate_saved_budget_window",
+    "validate_saved_budget_window_after_update",
+]
 
 
 def read_stored_report(
@@ -285,134 +205,84 @@ def report_after_update(
     )
 
 
-def validate_saved_budget_window(
-    report: NamedReport | None, *, budget_window_years: int | None
-) -> None:
-    """Check the saved window against the named report's.
-
-    A None ``report`` passes: a v1 report output stores no window of its own.
-    Otherwise raise AssociationBudgetWindowConflictError unless
-    ``budget_window_years`` agrees with the report's budget window.
-    """
-    if report is None:
-        return
-    require_matching_budget_window(
-        report_id=report.id,
-        budget_window_size=report.budget_window_size,
-        budget_window_years=budget_window_years,
-    )
-
-
-def validate_saved_budget_window_after_update(
-    report: NamedReport | None,
-    *,
-    association: UserReportAssociation,
-    association_input: UserReportUpdateInput,
-) -> None:
-    """Check the window the update leaves against the report it leaves named.
-
-    ``report`` is that report (``report_after_update``). Only an update that
-    names a report or a window is checked, so a record saved before the check
-    can still be renamed.
-    """
-    supplied = association_input.model_fields_set
-    if not supplied.intersection({"report_id", "budget_window_years"}):
-        return
-    validate_saved_budget_window(
-        report,
-        budget_window_years=(
-            association_input.budget_window_years
-            if "budget_window_years" in supplied
-            else association.budget_window_years
-        ),
-    )
-
-
-def validate_current_run(
+def lock_user_report(
     session: Session,
     *,
-    report: NamedReport | None,
-    current_run_id: UUID | None,
-) -> dict[str, UUID | None]:
-    """Check, in the write's transaction, that a current run is one of the report's.
+    owner: UserReportOwner,
+    country_id: str,
+    association_id: UUID,
+) -> UserReportAssociation:
+    """Return the owner's user-report association, locked (FOR UPDATE).
 
-    ``report`` is the detailed-save report the saved report names, already
-    read (``read_stored_report``). Return both current-run columns, the run
-    in the one for the report's type: a budget window's run is a
-    budget-window run, any other report's a report run. A None
-    ``current_run_id`` clears both. Raise AssociationCurrentRunConflictError
-    for a run without a report or one that isn't a run of that report.
+    The lock holds until the transaction ends, so a publish of the
+    association, which locks it too, can't read its name or report while an
+    update changes them. Raise UserReportNotFoundError when the owner has
+    none with this ID in the country. For a team-report principal, the owner
+    is the server that created the team report.
     """
-    require_report_for_current_run(
-        report_id=None if report is None else report.id,
-        current_run_id=current_run_id,
-    )
-    if report is None or current_run_id is None:
-        return current_run_columns(None, budget_window=False)
-    budget_window = report.type == "budget_window"
-    require_run_of_report(
-        run_of_report=read_run_of_report_exists(
+    return require_user_report(
+        lock_owned_user_report_row(
             session,
-            report_id=report.id,
-            run_id=current_run_id,
-            budget_window=budget_window,
+            owner=owner,
+            country_id=country_id,
+            association_id=association_id,
         ),
-        run_id=current_run_id,
-        report_id=report.id,
-        budget_window=budget_window,
+        association_id=association_id,
     )
-    return current_run_columns(current_run_id, budget_window=budget_window)
 
 
-def current_run_after_update(
+def checked_update_values(
     session: Session,
     *,
+    owner: UserReportOwner,
     association: UserReportAssociation,
     association_input: UserReportUpdateInput,
-    report: NamedReport | None,
-) -> dict[str, UUID | None]:
-    """Return the current-run columns an update sets; empty keeps them.
+) -> dict[str, Any]:
+    """Check an update of a user-report association; return the values it sets.
 
-    ``report`` is the report the update leaves named (``report_after_update``),
-    read whenever the update supplies ``report_id`` or ``current_run_id``. A
-    supplied ``current_run_id`` is checked against it
-    (``validate_current_run``); naming another report without one clears the
-    current run, which was a run of the report named before.
+    ``association`` is locked (``lock_user_report``). Raise what
+    ``V2UserReportService.patch_user_report`` documents.
     """
-    supplied = association_input.model_fields_set
-    if "current_run_id" in supplied:
-        return validate_current_run(
-            session, report=report, current_run_id=association_input.current_run_id
+    require_one_report_after_update(association, association_input)
+    if {"report_id", "name"} & association_input.model_fields_set:
+        require_published_report_kept(
+            association=association,
+            association_input=association_input,
+            published=read_publication_row(session, user_report_id=association.id)
+            is not None,
         )
-    if "report_id" in supplied and association_input.report_id != association.report_id:
-        return current_run_columns(None, budget_window=False)
-    return {}
-
-
-def require_one_report_after_update(
-    association: UserReportAssociation, association_input: UserReportUpdateInput
-) -> None:
-    """Raise AssociationReferenceConflictError if the update leaves both references.
-
-    Only an update that names a reference is checked, so a record the
-    production migration saved with both can still be renamed.
-    """
-    supplied = association_input.model_fields_set
-    if not supplied.intersection({"report_id", "legacy_report_id"}):
-        return
-    require_one_reference(
-        "report",
-        detailed_save_id=(
-            association_input.report_id
-            if "report_id" in supplied
-            else association.report_id
-        ),
-        legacy_id=(
-            association_input.legacy_report_id
-            if "legacy_report_id" in supplied
-            else association.legacy_report_id
-        ),
+    report = report_after_update(
+        session, association=association, association_input=association_input
     )
+    validate_saved_budget_window_after_update(
+        report, association=association, association_input=association_input
+    )
+    for link_field in ("user_policy_id", "baseline_user_policy_id"):
+        if link_field in association_input.model_fields_set:
+            validate_linked_user_policy(
+                session,
+                owner=owner,
+                country_id=association.country_id,
+                user_policy_id=getattr(association_input, link_field),
+            )
+    values = user_report_update_values(association_input)
+    report_id = values.get("report_id", association.report_id)
+    values |= current_run_after_update(
+        session,
+        association=association,
+        association_input=association_input,
+        report=report,
+    )
+    if isinstance(owner, TeamReportPrincipal):
+        return team_report_update_values(association, values)
+    if (
+        report_id is not None
+        and {"report_id", "last_run_at"} & association_input.model_fields_set
+    ):
+        values["last_run_at"] = saved_last_run_at(
+            session, owner=owner, report_id=report_id
+        )
+    return values
 
 
 def read_all_user_reports(
@@ -432,15 +302,21 @@ class V2UserReportService:
         self,
         database_session: UserReportDatabaseSession,
         legacy_references: LegacyReferenceChecker | None = None,
+        *,
+        reports: HouseholdReportCreator | None = None,
     ) -> None:
         """Open sessions through ``database_session``.
 
         ``legacy_references`` checks v1 report outputs before a write. Without
         it, creating a saved report or repointing one raises
-        LegacyReferenceCheckUnavailableError.
+        LegacyReferenceCheckUnavailableError. ``reports`` creates the
+        household reports that household links move to when an update names
+        another report; without it, that update raises
+        LinkMoveUnavailableError.
         """
         self._database_session = database_session
         self._legacy_references = legacy_references
+        self._link_moves = LinkMoveService(reports=reports)
 
     def _require_legacy_report(self, *, country_id: str, legacy_report_id: int) -> None:
         require_legacy_reference(
@@ -568,7 +444,11 @@ class V2UserReportService:
         country_id: str,
         association_id: UUID,
     ) -> SharedUserReportRead:
-        """Read a saved report for anyone holding its link; no credential."""
+        """Read a saved report for anyone holding its link; no credential.
+
+        It lists the user-report association's household links in the order
+        they were added, each with its user-household association's name.
+        """
         with self._database_session.transaction() as session:
             association = require_user_report(
                 read_user_report_row(
@@ -579,6 +459,9 @@ class V2UserReportService:
                 association_id=association_id,
             )
             baseline_user_policy_id = association.baseline_user_policy_id
+            links = link_reads.read_link_rows_with_names(
+                session, user_report_id=association.id
+            )
             return shared_user_report_read(
                 association,
                 baseline_reform=(
@@ -590,6 +473,16 @@ class V2UserReportService:
                         country_id=country_id,
                         user_policy_id=baseline_user_policy_id,
                     )
+                ),
+                households=tuple(
+                    shared_report_household_read(
+                        link,
+                        name=name,
+                        household_id=link_household_id(
+                            household_id, report_id=link.report_id
+                        ),
+                    )
+                    for link, name, household_id in links
                 ),
             )
 
@@ -630,7 +523,7 @@ class V2UserReportService:
         self,
         *,
         principal: UserReportPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserReportUpdateInput,
     ) -> UserReportRead:
@@ -659,6 +552,16 @@ class V2UserReportService:
         saved-reform link raises TeamReportReferenceError, the former before
         any v1 read. A team report's ``last_run_at`` becomes the time of an
         update that changes its report or current run, whatever is sent.
+
+        A user's update naming another report moves the user-report
+        association's household links with it, each to a household report of
+        the household it calculates under the new report, created through the
+        simulation service between two transactions (``moves.services``).
+        Raise UserReportHouseholdConflictError, changing nothing, when the new
+        report isn't an economy report or a budget window calculating every
+        link's year, or the association or its links changed while the
+        household reports were created; and the report service's errors. A
+        team report has no household links, so its update moves none.
         """
         require_one_reference(
             "report",
@@ -675,62 +578,60 @@ class V2UserReportService:
             owner = resolve_writer_owner_in_session(
                 session, principal, country_id=country_id
             )
-            # Locked, so a publish of this saved report, which locks it too,
-            # can't read its name or report while this changes them.
-            association = require_user_report(
-                lock_owned_user_report_row(
-                    session,
-                    owner=owner,
-                    country_id=country_id,
-                    association_id=association_id,
-                ),
+            association = lock_user_report(
+                session,
+                owner=owner,
+                country_id=country_id,
                 association_id=association_id,
             )
-            require_one_report_after_update(association, association_input)
-            if {"report_id", "name"} & association_input.model_fields_set:
-                require_published_report_kept(
-                    association=association,
-                    association_input=association_input,
-                    published=read_publication_row(
-                        session, user_report_id=association.id
-                    )
-                    is not None,
-                )
-            report = report_after_update(
-                session, association=association, association_input=association_input
-            )
-            validate_saved_budget_window_after_update(
-                report, association=association, association_input=association_input
-            )
-            for link_field in ("user_policy_id", "baseline_user_policy_id"):
-                if link_field in association_input.model_fields_set:
-                    validate_linked_user_policy(
-                        session,
-                        owner=owner,
-                        country_id=country_id,
-                        user_policy_id=getattr(association_input, link_field),
-                    )
-            values = user_report_update_values(association_input)
-            report_id = values.get("report_id", association.report_id)
-            values |= current_run_after_update(
+            values = checked_update_values(
                 session,
+                owner=owner,
                 association=association,
                 association_input=association_input,
-                report=report,
             )
-            if isinstance(owner, TeamReportPrincipal):
-                values = team_report_update_values(association, values)
-            elif (
-                report_id is not None
-                and {
-                    "report_id",
-                    "last_run_at",
-                }
-                & association_input.model_fields_set
-            ):
-                values["last_run_at"] = saved_last_run_at(
-                    session, owner=owner, report_id=report_id
+            if isinstance(principal, TeamReportPrincipal):
+                # A link row's user_id is required, and its key needs a
+                # user-report association with that user, so no link names a
+                # team report and there is none to move.
+                return user_report_read(
+                    update_user_report(session, association, values)
                 )
+            report_id = values.get("report_id", association.report_id)
+            planned = (
+                None
+                if report_id == association.report_id
+                else read_report_moves(
+                    session, user_report=association, report_id=report_id
+                )
+            )
+            if planned is None:
+                return user_report_read(
+                    update_user_report(session, association, values)
+                )
+        moved = self._link_moves.create_household_reports(
+            planned.moves, copies={}, requester=principal, country_id=country_id
+        )
+        with self._database_session.transaction() as session:
+            owner = resolve_writer_owner_in_session(
+                session, principal, country_id=country_id
+            )
+            lock_report_moves_user_households(session, planned, country_id=country_id)
+            association = lock_user_report(
+                session,
+                owner=owner,
+                country_id=country_id,
+                association_id=association_id,
+            )
+            # Refuses with 409 when the association or its links changed
+            # meanwhile, before the update is checked again against it.
+            move_report_links(session, planned, moved, user_report=association)
+            values = checked_update_values(
+                session,
+                owner=owner,
+                association=association,
+                association_input=association_input,
+            )
             return user_report_read(update_user_report(session, association, values))
 
     def delete_user_report(

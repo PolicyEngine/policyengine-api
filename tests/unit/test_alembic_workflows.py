@@ -230,6 +230,10 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_alembic_v2_report_types.py" in lifecycle_script
     assert "test_alembic_v2_household_run_revisions.py" in lifecycle_script
     assert "test_alembic_v2_household_run_tables.py" in lifecycle_script
+    assert "test_alembic_v2_user_report_user_household_revisions.py" in (
+        lifecycle_script
+    )
+    assert "test_alembic_v2_user_report_user_households.py" in lifecycle_script
     assert "redis:7.2-alpine" not in workflow
     assert "RUNTIME_CACHE_TEST_URL" not in workflow
     assert "test_v2_catalog_installed.py" not in workflow
@@ -253,7 +257,9 @@ def test_reusable_v2_integration_check_runs_shared_report_rows_as_managed_roles(
 def test_reusable_v2_integration_check_runs_the_users_report_run_tests():
     """Reading a report by run, users' run records and saved reports' current runs.
 
-    They run as the runtime role, after the managed roles get their privileges.
+    The routes linking user-household associations to a user-report
+    association run with them. They run as the runtime role, after the
+    managed roles get their privileges.
     """
     workflow = _workflow("v2-integration-check.yml")
 
@@ -266,6 +272,7 @@ def test_reusable_v2_integration_check_runs_the_users_report_run_tests():
         "test_v2_forced_report_reruns.py",
         "test_v2_user_report_views.py",
         "test_v2_saved_report_current_runs.py",
+        "test_v2_user_report_households.py",
     ):
         assert module in workflow, module
         assert privileges_applied < workflow.index(module), module

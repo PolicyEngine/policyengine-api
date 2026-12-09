@@ -106,6 +106,68 @@ def _association_requests(
     )
 
 
+USER_REPORT_HOUSEHOLD_ITEM_FIELDS = (
+    "status",
+    "message",
+    *(
+        f"result.item.{name}"
+        for name in (
+            "id",
+            "user_report_id",
+            "user_household_id",
+            "year",
+            "report_id",
+            "household_id",
+            "current_run_id",
+            "created_at",
+            "updated_at",
+        )
+    ),
+)
+
+
+def _user_report_household_requests(
+    headers: tuple[str, ...],
+) -> tuple[ContractRequest, ...]:
+    """Return the requests for a user-report association's household links."""
+    collection_path = "/v2/user-reports/{user_report_id}/households?country_id=us"
+    detail_path = "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us"
+    return (
+        ContractRequest(
+            method="GET",
+            path=collection_path,
+            expected_status=200,
+            stable_response_fields=("status", "message", "result.items"),
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="POST",
+            path=collection_path,
+            expected_status=201,
+            stable_response_fields=USER_REPORT_HOUSEHOLD_ITEM_FIELDS,
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="PATCH",
+            path=detail_path,
+            expected_status=200,
+            stable_response_fields=USER_REPORT_HOUSEHOLD_ITEM_FIELDS,
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="DELETE",
+            path=detail_path,
+            expected_status=204,
+            stable_response_fields=(),
+            route_group="report",
+            headers=headers,
+        ),
+    )
+
+
 def _user_association_requests(
     resource: str,
     *,
@@ -513,8 +575,16 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.item.current_run_id",
                     "result.item.created_at",
                     "result.item.updated_at",
+                    "result.item.households",
                 ),
                 route_group="report",
+            ),
+            # The user-household associations linked to a society-wide
+            # user-report association, each calculated in a household report.
+            *(
+                request
+                for headers in ACCOUNT_CREDENTIAL_HEADERS
+                for request in _user_report_household_requests(headers)
             ),
         ),
     ),
@@ -574,6 +644,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                         "result.households",
                         "result.simulations",
                         "result.reports",
+                        "result.user_report_households",
                     ),
                     route_group="user_profile",
                     headers=headers,

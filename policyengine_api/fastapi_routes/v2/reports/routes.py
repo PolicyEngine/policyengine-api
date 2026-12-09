@@ -32,9 +32,15 @@ from policyengine_api.fastapi_routes.dependencies import (
 )
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
 from policyengine_api.fastapi_routes.v2.errors_support import (
-    BEARER_CHALLENGE,
-    V2ErrorMapping,
     v2_error_response,
+)
+from policyengine_api.fastapi_routes.v2.report_creation_support import (
+    REPORT_ERROR_MAPPINGS,
+    REPORT_REFUSALS,
+    answer_report_creation,
+    report_read_path,
+    report_run_not_recorded_answer,
+    requester_refused,
 )
 from policyengine_api.fastapi_routes.v2.reports.request_models import (
     ReportCreateRequest,
@@ -43,13 +49,10 @@ from policyengine_api.fastapi_routes.v2.reports.response_models import (
     CREATE_RESPONSES,
     READ_RESPONSES,
     REPORT_ERROR_RESPONSES,
-    CreatedReportUnreadableResponse,
     ReportDetailResponse,
     ReportDetailResult,
     ReportListResponse,
     ReportListResult,
-    ReportRunNotRecordedResponse,
-    UnavailableAfterReportCreatedResponse,
     report_item,
     report_summary_item,
 )
@@ -63,11 +66,8 @@ from policyengine_api.fastapi_routes.v2.reports.run_models import (
     report_run_list_result,
 )
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
-    SUBMISSION_ERROR_MAPPINGS,
-    SUBMISSION_REFUSALS,
     created_record_unreadable_answer,
     simulation_resource_operation,
-    unavailable_after_creation_answer,
 )
 from policyengine_api.fastapi_routes.v2.user_resources_support import (
     request_size_limit,
@@ -82,35 +82,13 @@ from policyengine_api.services.v2.identity.types import AccountPrincipal
 from policyengine_api.services.v2.identity.validators import (
     StandardUserRequiresSignInError,
 )
-from policyengine_api.services.v2.report_run_records.validators import (
-    ReportRunRecordStorageError,
-)
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceConflictError,
-    SimulationServiceUnavailableError,
-)
-from policyengine_api.services.v2.stored_reports.budget_window_results.types import (
-    BudgetWindowResultUnreadableError,
-)
-from policyengine_api.services.v2.stored_reports.economy_results.types import (
-    EconomyResultUnreadableError,
-)
-from policyengine_api.services.v2.stored_reports.household_results.types import (
-    HouseholdResultUnreadableError,
 )
 from policyengine_api.services.v2.stored_reports.validators import (
-    BudgetWindowYearNotFoundError,
-    CliffsNotAvailableError,
-    CreatedReportUnreadableError,
-    ForcedRerunRequiresAdminError,
     ForcedRerunRequiresSignInError,
-    NotABudgetWindowError,
-    ReportRunNotFoundError,
     ReportRunNotRecordedError,
-    ReportStorageError,
     RerunReportUnreadableError,
-    StoredReportNotFoundError,
-    VariablesNotAvailableError,
 )
 
 # A household report's list of variables holds up to 10,000 names: a list
@@ -132,49 +110,6 @@ ReportDetailQueryDependency = Annotated[
 ReportRunsQueryDependency = Annotated[
     ReportRunsQuery, Depends(query_dependency(ReportRunsQuery))
 ]
-
-# Refusals a caller can act on carry their own message and are not logged.
-REPORT_REFUSALS: tuple[type[Exception], ...] = (
-    StoredReportNotFoundError,
-    ReportRunNotFoundError,
-    BudgetWindowYearNotFoundError,
-    ForcedRerunRequiresAdminError,
-    CliffsNotAvailableError,
-    VariablesNotAvailableError,
-    NotABudgetWindowError,
-    *SUBMISSION_REFUSALS,
-)
-REPORT_ERROR_MAPPINGS = (
-    V2ErrorMapping(
-        (
-            StoredReportNotFoundError,
-            ReportRunNotFoundError,
-            BudgetWindowYearNotFoundError,
-        ),
-        404,
-    ),
-    V2ErrorMapping((ForcedRerunRequiresAdminError,), 403),
-    V2ErrorMapping(
-        (CliffsNotAvailableError, VariablesNotAvailableError, NotABudgetWindowError),
-        422,
-    ),
-    *SUBMISSION_ERROR_MAPPINGS,
-    V2ErrorMapping(
-        (
-            EconomyResultUnreadableError,
-            HouseholdResultUnreadableError,
-            BudgetWindowResultUnreadableError,
-        ),
-        500,
-        "The report's stored result cannot be read",
-    ),
-    # SUBMISSION_ERROR_MAPPINGS answers a missing v2 database configuration.
-    V2ErrorMapping(
-        (ReportStorageError, ReportRunRecordStorageError),
-        503,
-        "V2 report storage is unavailable",
-    ),
-)
 
 
 def _service_factory(
@@ -200,11 +135,6 @@ def _report_operation(
     )
 
 
-def _read_path(report_id: UUID, country_id: str, run_id: UUID) -> str:
-    """Return the path that reads the report with its run ``run_id``."""
-    return f"/v2/reports/{report_id}?country_id={country_id}&run_id={run_id}"
-
-
 def _rerun_unreadable_message(error: RerunReportUnreadableError) -> str:
     """Say where to read the run a re-run started, or its report's runs.
 
@@ -220,17 +150,8 @@ def _rerun_unreadable_message(error: RerunReportUnreadableError) -> str:
         )
     return (
         f"{started}, but the report could not be read back. Read it with GET "
-        f"{_read_path(error.report_id, error.country_id, error.run_id)} rather "
+        f"{report_read_path(error.report_id, error.country_id, error.run_id)} rather "
         "than running it again."
-    )
-
-
-def _requester_refused(
-    error: StandardUserRequiresSignInError | ForcedRerunRequiresSignInError,
-) -> JSONResponse:
-    """Answer a browser credential naming a signed-in user, as user routes do."""
-    return v2_error_response(
-        401, str(error), headers={"WWW-Authenticate": BEARER_CHALLENGE}
     )
 
 
@@ -261,7 +182,7 @@ def _read_report(
                 requester=requester,
             )
     except StandardUserRequiresSignInError as error:
-        return _requester_refused(error)
+        return requester_refused(error)
     return ReportDetailResponse(result=ReportDetailResult(item=report_item(report)))
 
 
@@ -289,7 +210,7 @@ def _list_or_search(
                 requester=requester,
             )
     except StandardUserRequiresSignInError as error:
-        return _requester_refused(error)
+        return requester_refused(error)
     return ReportListResponse(
         result=ReportListResult(
             items=[report_summary_item(report) for report in reports]
@@ -303,23 +224,6 @@ def _list_or_search(
 OPTIONAL_USER_CREDENTIAL: dict[str, Any] = {"security": [{}]}
 
 
-def _not_recorded(error: ReportRunNotRecordedError) -> JSONResponse:
-    """Answer a run whose request could not be recorded with 503 naming the run.
-
-    The failure logged is the record's own, the error's cause.
-    """
-    cause = error.__cause__
-    return unavailable_after_creation_answer(
-        "v2_report_run_not_recorded",
-        cause if isinstance(cause, Exception) else error,
-        ReportRunNotRecordedResponse(
-            message=str(error),
-            report_id=error.report_id,
-            run_id=error.run_id,
-        ),
-    )
-
-
 def _create_report(
     service: V2StoredReportResourceService,
     body: ReportCreateRequest,
@@ -327,45 +231,16 @@ def _create_report(
 ) -> ReportDetailResponse | JSONResponse:
     """Create the report and answer it as stored.
 
-    A report the simulation service created answers 502 with its
-    ``report_id`` and ``run_id`` when it cannot be read back, and 503 with
-    its ``report_id`` when the service failed its run; one whose request
-    could not be recorded for its user answers 503 with its ``report_id``
-    and ``run_id``. A requester's unauthenticated credential naming a
-    signed-in user answers 401. Every other failure is raised, for the
-    route's error mappings to answer.
+    The failures that name a report the simulation service created, and a
+    requester's unauthenticated credential naming a signed-in user, are
+    answered as ``answer_report_creation`` says. Every other failure is
+    raised, for the route's error mappings to answer.
     """
-    try:
-        report = service.create_report(body, requester=requester)
-    except StandardUserRequiresSignInError as error:
-        return _requester_refused(error)
-    except ReportRunNotRecordedError as error:
-        return _not_recorded(error)
-    except CreatedReportUnreadableError as error:
-        return created_record_unreadable_answer(
-            "v2_created_report_unreadable",
-            error,
-            CreatedReportUnreadableResponse(
-                message=(
-                    f"The simulation service created report {error.report_id}, "
-                    "but it could not be read back. Read it with GET "
-                    f"{_read_path(error.report_id, error.country_id, error.run_id)} "
-                    "rather than submitting it again."
-                ),
-                report_id=error.report_id,
-                run_id=error.run_id,
-            ),
-        )
-    except SimulationServiceUnavailableError as error:
-        if error.created_record_id is None:
-            raise
-        return unavailable_after_creation_answer(
-            "v2_report_unavailable_after_creation",
-            error,
-            UnavailableAfterReportCreatedResponse(
-                message=str(error), report_id=error.created_record_id
-            ),
-        )
+    report = answer_report_creation(
+        lambda: service.create_report(body, requester=requester)
+    )
+    if isinstance(report, JSONResponse):
+        return report
     return ReportDetailResponse(result=ReportDetailResult(item=report_item(report)))
 
 
@@ -398,9 +273,9 @@ def _rerun_report(
             requester=requester,
         )
     except (StandardUserRequiresSignInError, ForcedRerunRequiresSignInError) as error:
-        return _requester_refused(error)
+        return requester_refused(error)
     except ReportRunNotRecordedError as error:
-        return _not_recorded(error)
+        return report_run_not_recorded_answer(error)
     except SimulationServiceConflictError as error:
         conflict = ReportRerunConflictResponse(message=str(error), run_id=error.run_id)
         return JSONResponse(status_code=409, content=conflict.model_dump(mode="json"))

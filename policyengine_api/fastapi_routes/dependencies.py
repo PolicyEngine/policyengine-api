@@ -30,6 +30,7 @@ from policyengine_api.fastapi_routes.resource_service_protocols import (
     V2UserHouseholdResourceService,
     V2UserInvitationResourceService,
     V2UserPolicyResourceService,
+    V2UserReportHouseholdResourceService,
     V2UserReportResourceService,
     V2UserSimulationResourceService,
     V2UserTypeResourceService,
@@ -97,6 +98,7 @@ __all__ = [
     "V2UserHouseholdResourceService",
     "V2UserInvitationResourceService",
     "V2UserPolicyResourceService",
+    "V2UserReportHouseholdResourceService",
     "V2UserReportResourceService",
     "V2UserSimulationResourceService",
     "V2UserTypeResourceService",
@@ -511,6 +513,8 @@ def _default_v2_user_household_service_factory() -> V2UserHouseholdResourceServi
     return V2UserHouseholdService(
         UserHouseholdDatabaseSession(get_v2_session_factory()),
         _default_legacy_reference_checker(),
+        reports=_default_v2_stored_report_service_factory(),
+        households=_default_v2_household_service_factory(),
     )
 
 
@@ -543,6 +547,25 @@ def _default_v2_user_report_service_factory() -> V2UserReportResourceService:
     return V2UserReportService(
         UserReportDatabaseSession(get_v2_session_factory()),
         _default_legacy_reference_checker(),
+        reports=_default_v2_stored_report_service_factory(),
+    )
+
+
+def _default_v2_user_report_household_service_factory() -> (
+    V2UserReportHouseholdResourceService
+):
+    from policyengine_api.data.v2.database import get_v2_session_factory
+    from policyengine_api.services.v2.user_report_households.database_session import (
+        UserReportHouseholdDatabaseSession,
+    )
+    from policyengine_api.services.v2.user_report_households.services import (
+        V2UserReportHouseholdService,
+    )
+
+    return V2UserReportHouseholdService(
+        UserReportHouseholdDatabaseSession(get_v2_session_factory()),
+        reports=_default_v2_stored_report_service_factory(),
+        households=_default_v2_household_service_factory(),
     )
 
 
@@ -700,6 +723,9 @@ class NativeRouteDependencies:
     v2_user_report_service_factory: Callable[[], V2UserReportResourceService] | None = (
         None
     )
+    v2_user_report_household_service_factory: (
+        Callable[[], V2UserReportHouseholdResourceService] | None
+    ) = None
     v2_published_report_service_factory: (
         Callable[[], V2PublishedReportResourceService] | None
     ) = None
@@ -756,6 +782,9 @@ class NativeRouteDependencies:
                 _default_v2_user_simulation_service_factory
             ),
             v2_user_report_service_factory=_default_v2_user_report_service_factory,
+            v2_user_report_household_service_factory=(
+                _default_v2_user_report_household_service_factory
+            ),
             v2_published_report_service_factory=(
                 _default_v2_published_report_service_factory
             ),

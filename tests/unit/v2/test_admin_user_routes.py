@@ -186,6 +186,7 @@ def _saved_items() -> AccountExport:
                 updated_at=CREATED_AT,
             ),
         ),
+        user_report_households=(),
     )
 
 

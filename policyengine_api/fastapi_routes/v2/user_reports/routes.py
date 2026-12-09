@@ -27,6 +27,12 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     v2_error_response,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.move_support import (
+    answer_link_moves,
+)
+from policyengine_api.fastapi_routes.v2.user_report_households.response_models import (
+    link_move_responses,
+)
 from policyengine_api.fastapi_routes.v2.user_reports.request_models import (
     UserReportCreateRequest,
     UserReportPatchRequest,
@@ -184,14 +190,20 @@ def _get_user_report(
     return user_resource_operation(read)
 
 
-def _patch_user_report(
+def _patch_user_report_operation(
     service_factory: Callable[[], V2UserReportResourceService],
     association_id: UUID,
     body: UserReportPatchRequest,
     query: CountryQuery,
     principal: UserReportPrincipal,
-) -> UserReportDetailResponse | JSONResponse:
-    """Update the supplied fields of one of the principal's associations."""
+) -> Callable[[], UserReportDetailResponse]:
+    """Return the service call that updates one of the principal's associations.
+
+    It updates the supplied fields. Each route runs it through
+    ``user_resource_operation``; the user route first wraps it in
+    ``answer_link_moves``, since a user's update naming another report moves
+    the association's household links.
+    """
 
     def patch() -> UserReportDetailResponse:
         item = service_factory().patch_user_report(
@@ -204,7 +216,7 @@ def _patch_user_report(
             result=UserReportDetailResult(item=UserReportItem.from_read(item))
         )
 
-    return user_resource_operation(patch)
+    return patch
 
 
 def _delete_user_report(
@@ -316,7 +328,21 @@ def build_v2_user_report_router(
     @router.patch(
         "/user-reports/{association_id}",
         response_model=UserReportDetailResponse,
-        responses=SAVED_REPORT_WRITE_RESPONSES,
+        responses={
+            **SAVED_REPORT_WRITE_RESPONSES,
+            **link_move_responses(
+                USER_RESOURCE_ERROR_RESPONSES,
+                conflict=(
+                    "Or the user-report association has household links "
+                    "(/v2/user-reports/{user_report_id}/households) and the "
+                    "update names a report that isn't an economy report or a "
+                    "budget window calculating every linked year, or leaves it "
+                    "naming only an API v1 report; or the association or its "
+                    "links changed while the household reports its links move "
+                    "to were created. Nothing was changed."
+                ),
+            ),
+        },
         summary="Update or repoint one of the current user's saved reports",
         description=(
             "Updates the fields sent. A saved report that names a detailed-save "
@@ -330,7 +356,17 @@ def build_v2_user_report_router(
             "runs. Only the owner can change it. A published "
             "saved report (/v2/user-reports/{id}/publication) can't name another "
             "report, or have its name, the page's title, cleared, until the page "
-            "is withdrawn (409)."
+            "is withdrawn (409). An update naming another report moves the "
+            "user-report association's household links "
+            "(/v2/user-reports/{user_report_id}/households): each comes to name a "
+            "new household report of the household it calculates, under the new "
+            "report's baseline and reform policies and dynamics, with the "
+            "variables its current run calculated, created through the "
+            "simulation service. The new report must be an economy report or a "
+            "budget window calculating every linked year (409 otherwise). A "
+            "change to the association or its links while those household "
+            "reports are created answers 409, and a failure creating them "
+            "answers as adding a link does; either way nothing changes."
         ),
     )
     def patch_user_report_route(
@@ -339,9 +375,13 @@ def build_v2_user_report_router(
         query: CountryQueryDependency,
         principal: Annotated[AccountPrincipal, Depends(require_user)],
     ) -> UserReportDetailResponse | JSONResponse:
-        return _patch_user_report(
+        patch = _patch_user_report_operation(
             service_factory, association_id, body, query, principal
         )
+        # The update moves the association's household links when it names
+        # another report; a failure creating their household reports is
+        # answered as adding a link answers it.
+        return user_resource_operation(lambda: answer_link_moves(patch))
 
     @router.delete(
         "/user-reports/{association_id}",
@@ -434,8 +474,11 @@ def build_v2_team_report_router(
         query: CountryQueryDependency,
         principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
     ) -> UserReportDetailResponse | JSONResponse:
-        return _patch_user_report(
-            service_factory, association_id, body, query, principal
+        # A team report has no household links, so its update moves none.
+        return user_resource_operation(
+            _patch_user_report_operation(
+                service_factory, association_id, body, query, principal
+            )
         )
 
     @router.delete(
@@ -475,7 +518,14 @@ def build_v2_shared_report_router(
             "holding it can read the report. The owner and the owner's "
             "saved-reform IDs are left out; the reform the report was compared "
             "with is named instead. current_run_id is the run of the "
-            "detailed-save report the page shows."
+            "detailed-save report the page shows. households lists the "
+            "user-household associations linked to the user-report "
+            "association, in the order they were added: each link's id, the "
+            "user-household association's name, the year, the household "
+            "report's report_id, the household_id it calculates, and "
+            "current_run_id, the run of that household report the page shows. "
+            "The owner's user_id and user_household_id are left out; the list "
+            "is empty when there are none."
         ),
     )
     def get_shared_report(

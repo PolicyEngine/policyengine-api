@@ -607,19 +607,19 @@ def test_associations_are_v1_anchored_without_client_refs() -> None:
             f"{reference}_id IS NOT NULL OR legacy_{reference}_id IS NOT NULL"
         )
         # Each uniqueness includes the row's ID, so a merge at sign-in can move
-        # any association to another user unchanged. A saved report's
-        # (id, report_id) is what a published report's key references, and
-        # its (id, user_id, country_id) what a household report link's keys
-        # reference.
-        assert table.unique_column_sets == (
-            {
+        # any association to another user unchanged. A user-report
+        # association's (id, report_id) is what a published report's key
+        # references. The (id, user_id, country_id) of a user-report
+        # association and of a user-household association are what a
+        # user_report_user_households row's two keys reference.
+        assert table.unique_column_sets == {
+            "report": {
                 ("id", "country_id"),
                 ("id", "report_id"),
                 ("id", "user_id", "country_id"),
-            }
-            if reference == "report"
-            else {("id", "country_id")}
-        )
+            },
+            "household": {("id", "country_id"), ("id", "user_id", "country_id")},
+        }.get(reference, {("id", "country_id")})
 
 
 def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
