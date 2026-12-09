@@ -10,9 +10,11 @@ a copy through the households service, locking both associations, and
 inserting, updating and deleting the link rows (rule
 ``api.v2.runtime-privileges-tested-as-runtime-role``). A PATCH of either
 association naming another report or household moves its links, locking
-the associations and the link rows before it updates them. What the
-simulation service writes for a household report is stored by the database
-owner and read back as the runtime role.
+the associations and the link rows before it updates them. The read of a
+user-report association by its link, with no credential, and the owner's
+export list the link rows, and deleting the user-report association deletes
+them. What the simulation service writes for a household report is stored
+by the database owner and read back as the runtime role.
 """
 
 from __future__ import annotations
@@ -24,11 +26,16 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import delete, update
+from sqlalchemy import delete, func, select, update
 from sqlmodel import col
 
 from policyengine_api.constants import REPO
-from policyengine_api.data.v2.models import Household, Report, User
+from policyengine_api.data.v2.models import (
+    Household,
+    Report,
+    User,
+    UserReportUserHousehold,
+)
 from policyengine_api.services.v2.households.database_session import (
     HouseholdDatabaseSession,
 )
@@ -42,6 +49,10 @@ from policyengine_api.services.v2.stored_reports.database_session import (
     StoredReportDatabaseSession,
 )
 from policyengine_api.services.v2.stored_reports.services import V2StoredReportService
+from policyengine_api.services.v2.user_accounts.database_session import (
+    AccountDatabaseSession,
+)
+from policyengine_api.services.v2.user_accounts.services import V2AccountService
 from policyengine_api.services.v2.user_households.database_session import (
     UserHouseholdDatabaseSession,
 )
@@ -490,3 +501,95 @@ def test_a_user_household_association_naming_another_household_moves_its_link(
         assert copied is not None
         assert copied.default_year == 2027
         assert copied.household_data["people"][0]["values"] == {"age": {"2027": 41}}
+
+
+@pytest.fixture
+def accounts(
+    managed_v2_roles: ManagedV2Roles,
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+) -> V2AccountService:
+    """Build the account service, whose export lists the links, as the runtime role."""
+    return V2AccountService(
+        AccountDatabaseSession(v2_sessions_as_role(managed_v2_roles.runtime))
+    )
+
+
+def test_the_shared_read_and_the_export_list_the_links(
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    services: LinkServices,
+    accounts: V2AccountService,
+) -> None:
+    browser = browser_for(services, browsers)
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    user_household_id = created_id(
+        browser.client.post(
+            f"/v2/user-households{COUNTRY}",
+            json={
+                "country_id": "us",
+                "household_id": str(household_id),
+                "name": "Family of four",
+            },
+        )
+    )
+    user_report_id = user_report(browser.client, reports.economy_id)
+    created = link(browser.client, user_report_id, user_household_id)
+    assert created.status_code == 201, created.text
+    item = created.json()["result"]["item"]
+    reader, _flask_calls = user_route_client(
+        require_user=None,
+        v2_user_report_service_factory=lambda: services.user_reports,
+    )
+    owner, _owner_flask_calls = user_route_client(
+        require_user=lambda: browser.principal,
+        v2_account_service_factory=lambda: accounts,
+    )
+
+    shared = reader.get(f"/v2/shared-reports/{user_report_id}{COUNTRY}")
+    exported = owner.get(f"/v2/me/export{COUNTRY}")
+
+    assert shared.status_code == 200, shared.text
+    assert shared.json()["result"]["item"]["households"] == [
+        {
+            "id": item["id"],
+            "name": "Family of four",
+            "year": 2026,
+            "report_id": item["report_id"],
+            "household_id": str(household_id),
+            "current_run_id": item["current_run_id"],
+        }
+    ]
+    assert exported.status_code == 200, exported.text
+    assert exported.json()["result"]["user_report_households"] == [item]
+
+
+def test_deleting_a_user_report_association_deletes_its_links_only(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    services: LinkServices,
+) -> None:
+    client = browser_for(services, browsers).client
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    user_household_id = user_household(client, household_id)
+    user_report_id = user_report(client, reports.economy_id)
+    created = link(client, user_report_id, user_household_id)
+    assert created.status_code == 201, created.text
+
+    deleted = client.delete(f"/v2/user-reports/{user_report_id}{COUNTRY}")
+
+    assert deleted.status_code == 204, deleted.text
+    listed = client.get(f"/v2/user-households{COUNTRY}")
+    assert listed.status_code == 200, listed.text
+    assert [item["id"] for item in listed.json()["result"]["items"]] == [
+        user_household_id
+    ]
+    with owner_sessions() as session:
+        remaining_links = session.execute(
+            select(func.count())
+            .select_from(UserReportUserHousehold)
+            .where(col(UserReportUserHousehold.user_report_id) == UUID(user_report_id))
+        ).scalar_one()
+    assert remaining_links == 0

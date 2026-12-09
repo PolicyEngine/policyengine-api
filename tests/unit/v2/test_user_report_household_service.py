@@ -39,6 +39,10 @@ from policyengine_api.services.v2.simulation_service.types import (
     HouseholdReportCreationInput,
     SimulationServiceUnavailableError,
 )
+from policyengine_api.services.v2.user_accounts.database_session import (
+    AccountDatabaseSession,
+)
+from policyengine_api.services.v2.user_accounts.services import V2AccountService
 from policyengine_api.services.v2.user_households.database_session import (
     UserHouseholdDatabaseSession,
 )
@@ -970,3 +974,77 @@ def test_a_delete_removes_only_the_link(link_store: LinkStore) -> None:
         assert session.get(Report, UUID(item["report_id"])) is not None
         assert session.get(ReportRun, UUID(item["current_run_id"])) is not None
         assert session.get(Household, household_id) is not None
+
+
+def shared_households(
+    link_store: LinkStore, user_report_id: UUID
+) -> list[dict[str, Any]]:
+    """Read the user-report association by its link, with no credential."""
+    client, _flask_calls = user_route_client(
+        require_user=None,
+        v2_user_report_service_factory=lambda: link_store.user_reports,
+    )
+    response = client.get(f"/v2/shared-reports/{user_report_id}{COUNTRY}")
+    assert response.status_code == 200, response.text
+    return response.json()["result"]["item"]["households"]
+
+
+def test_the_shared_read_lists_the_links_in_the_order_they_were_added(
+    link_store: LinkStore,
+) -> None:
+    user_report_id = user_report(link_store, link_store.reports.economy_id)
+    unlinked_user_report_id = user_report(link_store, link_store.reports.economy_id)
+    named_user_household_id = link_store.user_households.create_user_household(
+        principal=ALICE,
+        association_input=UserHouseholdCreateFields(
+            country_id="us",
+            household_id=stored_household(link_store),
+            name="Family of four",
+        ),
+    ).id
+    client = client_for(link_store)
+    first = linked_item(client, user_report_id, named_user_household_id)
+    second = linked_item(
+        client,
+        user_report_id,
+        user_household(link_store, stored_household(link_store, {"age": {"2026": 41}})),
+    )
+
+    households = shared_households(link_store, user_report_id)
+
+    assert households == [
+        {
+            "id": item["id"],
+            "name": name,
+            "year": 2026,
+            "report_id": item["report_id"],
+            "household_id": item["household_id"],
+            "current_run_id": item["current_run_id"],
+        }
+        for item, name in ((first, "Family of four"), (second, None))
+    ]
+    assert shared_households(link_store, unlinked_user_report_id) == []
+
+
+def test_the_export_lists_the_principals_links_and_no_one_elses(
+    link_store: LinkStore,
+) -> None:
+    alices_item = linked_item(
+        client_for(link_store),
+        user_report(link_store, link_store.reports.economy_id),
+        user_household(link_store, stored_household(link_store)),
+    )
+    linked_item(
+        client_for(link_store, BOB),
+        user_report(link_store, link_store.reports.economy_id, principal=BOB),
+        user_household(link_store, stored_household(link_store), principal=BOB),
+    )
+    accounts = V2AccountService(AccountDatabaseSession(link_store.sessions))
+    client, _flask_calls = user_route_client(
+        require_user=lambda: ALICE, v2_account_service_factory=lambda: accounts
+    )
+
+    response = client.get(f"/v2/me/export{COUNTRY}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["user_report_households"] == [alices_item]
