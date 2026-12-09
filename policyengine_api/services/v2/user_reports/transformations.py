@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from policyengine_api.services.v2.user_reports.types import (
     SharedBaselineReformRead,
+    SharedReportHouseholdRead,
     SharedUserReportRead,
     UserReportCreateFields,
     UserReportCreationInput,
@@ -20,7 +21,11 @@ from policyengine_api.services.v2.user_reports.types import (
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from policyengine_api.data.v2.models import UserPolicy, UserReportAssociation
+    from policyengine_api.data.v2.models import (
+        UserPolicy,
+        UserReportAssociation,
+        UserReportUserHousehold,
+    )
 
 
 def current_run_id(association: UserReportAssociation) -> UUID | None:
@@ -67,16 +72,36 @@ def user_report_read(association: UserReportAssociation) -> UserReportRead:
     )
 
 
+def shared_report_household_read(
+    link: UserReportUserHousehold, *, name: str | None, household_id: UUID
+) -> SharedReportHouseholdRead:
+    """Return a household link as the link's reader sees it, without the owner's IDs.
+
+    ``name`` is the link's user-household association's name, and
+    ``household_id`` the household its household report calculates.
+    """
+    return SharedReportHouseholdRead(
+        id=link.id,
+        name=name,
+        year=link.year,
+        report_id=link.report_id,
+        household_id=household_id,
+        current_run_id=link.current_report_run_id,
+    )
+
+
 def shared_user_report_read(
     association: UserReportAssociation,
     *,
     baseline_reform: UserPolicy | None,
+    households: tuple[SharedReportHouseholdRead, ...],
 ) -> SharedUserReportRead:
     """Build the view of a saved report that anyone holding its link may read.
 
     The owner, the description and the saved-reform IDs are left out;
     ``baseline_reform`` is the saved reform the report was compared with, which
-    the view names, or None.
+    the view names, or None. ``households`` are the user-report association's
+    household links, in the order they were added.
     """
     return SharedUserReportRead(
         id=association.id,
@@ -97,6 +122,7 @@ def shared_user_report_read(
         current_run_id=current_run_id(association),
         created_at=association.created_at,
         updated_at=association.updated_at,
+        households=households,
     )
 
 

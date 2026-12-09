@@ -323,7 +323,14 @@ def build_v2_shared_report_router(
             "holding it can read the report. The owner and the owner's "
             "saved-reform IDs are left out; the reform the report was compared "
             "with is named instead. current_run_id is the run of the "
-            "detailed-save report the page shows."
+            "detailed-save report the page shows. households lists the "
+            "user-household associations linked to the user-report "
+            "association, in the order they were added: each link's id, the "
+            "user-household association's name, the year, the household "
+            "report's report_id, the household_id it calculates, and "
+            "current_run_id, the run of that household report the page shows. "
+            "The owner's user_id and user_household_id are left out; the list "
+            "is empty when there are none."
         ),
     )
     def get_shared_report(

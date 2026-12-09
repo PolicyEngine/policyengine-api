@@ -51,11 +51,17 @@ from policyengine_api.services.v2.published_reports.database_connectors.reads im
 from policyengine_api.services.v2.report_run_records.database_connectors import (
     reads as record_reads,
 )
+from policyengine_api.services.v2.user_report_households.database_connectors import (
+    reads as link_reads,
+)
 from policyengine_api.services.v2.user_report_households.moves.services import (
     LinkMoveService,
     lock_report_moves_user_households,
     move_report_links,
     read_report_moves,
+)
+from policyengine_api.services.v2.user_report_households.validators import (
+    link_household_id,
 )
 from policyengine_api.services.v2.user_reports.database_connectors.creates import (
     create_user_report,
@@ -80,6 +86,7 @@ from policyengine_api.services.v2.user_reports.database_connectors.updates impor
 from policyengine_api.services.v2.user_reports.transformations import (
     current_run_columns,
     owned_user_report_input,
+    shared_report_household_read,
     shared_user_report_read,
     user_report_page,
     user_report_read,
@@ -568,7 +575,11 @@ class V2UserReportService:
         country_id: str,
         association_id: UUID,
     ) -> SharedUserReportRead:
-        """Read a saved report for anyone holding its link; no credential."""
+        """Read a saved report for anyone holding its link; no credential.
+
+        It lists the user-report association's household links in the order
+        they were added, each with its user-household association's name.
+        """
         with self._database_session.transaction() as session:
             association = require_user_report(
                 read_user_report_row(
@@ -579,6 +590,9 @@ class V2UserReportService:
                 association_id=association_id,
             )
             baseline_user_policy_id = association.baseline_user_policy_id
+            links = link_reads.read_link_rows_with_names(
+                session, user_report_id=association.id
+            )
             return shared_user_report_read(
                 association,
                 baseline_reform=(
@@ -590,6 +604,16 @@ class V2UserReportService:
                         country_id=country_id,
                         user_policy_id=baseline_user_policy_id,
                     )
+                ),
+                households=tuple(
+                    shared_report_household_read(
+                        link,
+                        name=name,
+                        household_id=link_household_id(
+                            household_id, report_id=link.report_id
+                        ),
+                    )
+                    for link, name, household_id in links
                 ),
             )
 

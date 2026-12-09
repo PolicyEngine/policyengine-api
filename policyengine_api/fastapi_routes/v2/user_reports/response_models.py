@@ -161,6 +161,25 @@ class SharedBaselineReformItem(StrictUserReportAPIModel):
     name: str | None
 
 
+class SharedReportHouseholdItem(StrictUserReportAPIModel):
+    """A household linked to the user-report association, without the owner's IDs.
+
+    ``id`` is the link's. ``name`` is the user-household association's name
+    and ``year`` the year the household is calculated in: the economy
+    report's year, or one year of the budget window. ``report_id`` is the
+    household report calculated for the link, which ``GET
+    /v2/reports/{report_id}`` reads, ``household_id`` the household that
+    report calculates, and ``current_run_id`` the run of it the page shows.
+    """
+
+    id: UUID
+    name: str | None
+    year: int
+    report_id: UUID
+    household_id: UUID
+    current_run_id: UUID
+
+
 class SharedUserReportItem(StrictUserReportAPIModel):
     """A saved report as anyone holding its link reads it.
 
@@ -168,7 +187,9 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     ``legacy_report_id`` the v1 report output; one of them is set.
     ``current_run_id`` is the run of the detailed-save report its page shows,
     and ``provisions`` the growth settings of its reform's indexed changes, as
-    on the owner's read.
+    on the owner's read. ``households`` are the user-household associations
+    linked to the user-report association, in the order they were added;
+    empty when there are none.
     """
 
     id: UUID
@@ -185,6 +206,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     current_run_id: UUID | None
     created_at: datetime
     updated_at: datetime
+    households: list[SharedReportHouseholdItem]
 
     @classmethod
     def from_read(cls, item: SharedUserReportRead) -> SharedUserReportItem:

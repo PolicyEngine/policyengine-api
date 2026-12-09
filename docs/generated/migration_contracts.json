@@ -1397,7 +1397,8 @@
             "result.item.last_run_at",
             "result.item.current_run_id",
             "result.item.created_at",
-            "result.item.updated_at"
+            "result.item.updated_at",
+            "result.item.households"
           ]
         },
         {
@@ -1618,7 +1619,8 @@
             "result.dynamics",
             "result.households",
             "result.simulations",
-            "result.reports"
+            "result.reports",
+            "result.user_report_households"
           ]
         },
         {
@@ -1637,7 +1639,8 @@
             "result.dynamics",
             "result.households",
             "result.simulations",
-            "result.reports"
+            "result.reports",
+            "result.user_report_households"
           ]
         },
         {

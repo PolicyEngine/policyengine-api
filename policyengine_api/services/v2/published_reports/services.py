@@ -664,6 +664,9 @@ class V2PublishedReportService:
                             user_policy_id=baseline_user_policy_id,
                         )
                     ),
+                    # A published report shows none of the user-report
+                    # association's household links, so they aren't read.
+                    households=(),
                 )
             )
             title = association.name

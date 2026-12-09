@@ -138,6 +138,53 @@ def read_link_rows(
     return [(link, household_id) for link, household_id in rows]
 
 
+def read_link_rows_with_names(
+    session: Session, *, user_report_id: UUID
+) -> list[tuple[UserReportUserHousehold, str | None, UUID | None]]:
+    """Return the association's links in the order they were added, with names.
+
+    Each comes with its user-household association's name and the household
+    its household report calculates, as the credential-free read of the
+    user-report association (``GET /v2/shared-reports``) lists them.
+    """
+    rows = session.exec(
+        select(
+            UserReportUserHousehold,
+            col(UserHouseholdAssociation.name),
+            col(Report.household_id),
+        )
+        .join(
+            UserHouseholdAssociation,
+            col(UserHouseholdAssociation.id)
+            == col(UserReportUserHousehold.user_household_id),
+        )
+        .join(Report, col(Report.id) == col(UserReportUserHousehold.report_id))
+        .where(col(UserReportUserHousehold.user_report_id) == user_report_id)
+        .order_by(
+            col(UserReportUserHousehold.created_at), col(UserReportUserHousehold.id)
+        )
+    ).all()
+    return [(link, name, household_id) for link, name, household_id in rows]
+
+
+def read_all_link_rows(
+    session: Session, *, user_id: UUID
+) -> list[tuple[UserReportUserHousehold, UUID | None]]:
+    """Return every link the user owns, in every country, in the order they were added.
+
+    Each comes with the household its household report calculates.
+    """
+    rows = session.exec(
+        select(UserReportUserHousehold, col(Report.household_id))
+        .join(Report, col(Report.id) == col(UserReportUserHousehold.report_id))
+        .where(col(UserReportUserHousehold.user_id) == user_id)
+        .order_by(
+            col(UserReportUserHousehold.created_at), col(UserReportUserHousehold.id)
+        )
+    ).all()
+    return [(link, household_id) for link, household_id in rows]
+
+
 def read_household_report_run_variables(
     session: Session, *, report_run_id: UUID
 ) -> list[str] | None:

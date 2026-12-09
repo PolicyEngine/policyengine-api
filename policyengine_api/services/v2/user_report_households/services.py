@@ -135,6 +135,24 @@ def _link_read(
     )
 
 
+def read_all_user_report_households(
+    session: Session, *, user_id: UUID
+) -> tuple[UserReportHouseholdRead, ...]:
+    """Return every household link a user owns, across countries, for the export.
+
+    They come in the order they were added, with the link routes' fields.
+    """
+    return tuple(
+        user_report_household_read(
+            link,
+            household_id=link_household_id(household_id, report_id=link.report_id),
+        )
+        for link, household_id in link_reads.read_all_link_rows(
+            session, user_id=user_id
+        )
+    )
+
+
 class V2UserReportHouseholdService:
     """Read, add, change and delete the links of a user-report association."""
 
