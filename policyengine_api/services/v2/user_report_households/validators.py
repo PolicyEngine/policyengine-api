@@ -206,7 +206,9 @@ def require_copy_agreed(
     A household needs a copy unless its default year and every input year are
     the link's year. Raise UserReportHouseholdConflictError, naming the
     household's year and the link's, when it does and ``copy_into_year`` is
-    false.
+    false. Call it once the copy has been made, so that a household that
+    can't be copied is refused with that reason rather than asked for an
+    agreement that can't succeed.
     """
     if copy_into_year or not needs_copy_into_year(household, year):
         return

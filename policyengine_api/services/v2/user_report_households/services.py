@@ -6,11 +6,12 @@ household report calculated for it: the household, or its copy into that
 year, under the society-wide report's baseline and reform policies and
 dynamics. Linking runs in three steps, so no transaction stays open while
 the simulation service works: (1) one transaction reads and checks both
-associations, the report and the household; (2) outside any transaction, a
-copy into the year is stored through the households service and the
-household report is created through the report service; (3) one
-transaction resolves the principal again, locks both associations, checks
-that they still name what step (1) read, and inserts the link.
+associations, the report and the household, and makes the household's copy
+into the year when it needs one; (2) outside any transaction, that copy is
+stored through the households service and the household report is created
+through the report service; (3) one transaction resolves the principal
+again, locks both associations, checks that they still name what step (1)
+read, and inserts the link.
 """
 
 from __future__ import annotations
@@ -220,14 +221,19 @@ class V2UserReportHouseholdService:
         returned as it is (``created`` False). Otherwise the household, or
         its copy into the year when the request agrees to one, is calculated
         in a new household report under the society-wide report's policies
-        and dynamics, and the link names it and its run. Raise
-        UserReportNotFoundError (no such user-report association, or the
-        account was deleted while the report was created),
+        and dynamics, and the link names it and its run. A household that
+        can't be copied into the year is refused before the request is asked
+        to agree to a copy, so only a copy that can be made is asked for.
+
+        Raise UserReportNotFoundError (no such user-report association, or
+        the account was deleted while the report was created),
         AssociationLinkNotFoundError (no such user-household association),
         UserReportHouseholdConflictError (a report that isn't society-wide,
         an API v1 household, a year the report doesn't have, a household of
-        another year without ``copy_into_year``, or an association changed
-        while the report was created), HouseholdCopyRefusedError,
+        another year that can be copied, without ``copy_into_year``, or an
+        association changed while the report was created),
+        HouseholdCopyRefusedError (a household that can't be copied into
+        the year, or a copy the households service refuses),
         StandardUserRequiresSignInError (a browser's credential naming a
         user who signed in while the report was created), and the report
         service's errors.
@@ -394,6 +400,13 @@ class V2UserReportHouseholdService:
                 default_year=household.default_year,
                 household_data=household.household_data,
             )
+            # Raises HouseholdCopyRefusedError (422) for a household that
+            # can't be copied before a 409 asks the request to agree to a copy.
+            household_copy = (
+                copy_household_into_year(content, year)
+                if needs_copy_into_year(content, year)
+                else None
+            )
             require_copy_agreed(
                 content,
                 household_id=household_id,
@@ -411,7 +424,7 @@ class V2UserReportHouseholdService:
                 report=report,
                 year=year,
                 household_id=household_id,
-                household=content,
+                household_copy=household_copy,
             )
 
     def _household_in_year(
@@ -420,14 +433,14 @@ class V2UserReportHouseholdService:
         """Step (2a): return the household to calculate, storing its copy if needed.
 
         An identical copy already stored is shared. Raise
-        HouseholdCopyRefusedError when the household can't be copied, or the
-        households service refuses the copy.
+        HouseholdCopyRefusedError when the households service refuses the
+        copy.
         """
-        if not needs_copy_into_year(request.household, request.year):
+        if request.household_copy is None:
             return request.household_id
         return store_household_copy(
             self._households,
-            copy_household_into_year(request.household, request.year),
+            request.household_copy,
             country_id=country_id,
             year=request.year,
         )

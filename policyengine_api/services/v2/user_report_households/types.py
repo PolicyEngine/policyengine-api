@@ -163,8 +163,9 @@ class LinkRequest:
     """A link checked against the rows read first, before anything is created.
 
     ``user_id`` owns both associations. The household report will calculate
-    ``household`` (``household_id``), or its copy, in ``year`` under
-    ``report``'s policies and dynamics.
+    the household ``household_id`` in ``year`` under ``report``'s policies
+    and dynamics, or ``household_copy``, its copy into ``year``, when it
+    needs one (None when it doesn't).
     """
 
     user_id: UUID
@@ -172,7 +173,7 @@ class LinkRequest:
     report: LinkedReport
     year: int
     household_id: UUID
-    household: HouseholdContent
+    household_copy: HouseholdContent | None
 
 
 @dataclass(frozen=True)
