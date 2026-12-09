@@ -1,3 +1,10 @@
+## [5.73.0] - 2026-12-09
+
+### Added
+
+- API v2 adds team reports, user-report associations with no user: a server whose token carries the `team_reports:write` permission creates, reads, changes and deletes its own through `/v2/team-reports`, which runs the same code as `/v2/user-reports`, and anyone holding a team report's ID reads it through `/v2/shared-reports/{id}`. `user_report_associations.user_id` is now nullable, beside a new `created_by_client_id`, and so is `user_id` in the user-report responses' schema.
+
+
 ## [5.72.0] - 2026-12-08
 
 ### Added
