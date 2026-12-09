@@ -322,10 +322,16 @@ class UserReportCreateFields(_ReportPresentationFields):
 
 
 class UserReportCreationInput(StrictUserReportModel):
-    """Complete persisted association values, including the resolved owner."""
+    """Complete persisted association values, including the resolved owner.
+
+    A user's association has a ``user_id``; a team report has none, and
+    ``created_by_client_id`` is the Auth0 client ID of the server that
+    created it.
+    """
 
     country_id: CountryId
-    user_id: UserId
+    user_id: UserId | None
+    created_by_client_id: str | None = None
     report_id: ResourceId | None = None
     legacy_report_id: LegacyRecordId | None = None
     name: AssociationName | None = None
@@ -392,7 +398,8 @@ class UserReportRead:
     """A stored user-report association as the service returns it to its owner.
 
     Unlike SharedUserReportRead, it includes the owner, the description and the
-    owner's saved-reform links. ``current_run_id`` is the run of the
+    owner's saved-reform links; a team report has no owner (``user_id``
+    None) and no saved-reform links. ``current_run_id`` is the run of the
     detailed-save report the saved report's page shows, or None.
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform (``indexed_growth_settings``), or None.
@@ -400,7 +407,7 @@ class UserReportRead:
 
     id: UUID
     country_id: str
-    user_id: UUID
+    user_id: UUID | None
     report_id: UUID | None
     legacy_report_id: int | None
     name: str | None

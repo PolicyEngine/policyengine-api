@@ -20,7 +20,14 @@ an update, and an update naming another report clears it unless it gives one
 of that report's runs.
 The owner always comes from the verified session principal (a signed-in user
 or a signed-out browser), and v1 references are checked in a short read-only
-v1 transaction before the v2 transaction opens. Reads never provision a
+v1 transaction before the v2 transaction opens. A team report is the one
+exception: a user-report association with no user, which a server holding
+the team-report permission writes through the same functions with a
+``TeamReportPrincipal``. It names a detailed-save report, never a v1
+report output, and links to no user-policy association. No user requests
+its runs, so API v1 sets its ``last_run_at`` to the time it was saved, or
+the time an update last changed its report or current run. Reads never
+provision a
 browser's unauthenticated user; one that does not exist yet owns no records.
 An optional ``user_policy_id`` (the saved reform the report was run from) and
 an optional ``baseline_user_policy_id`` (the saved reform it was compared with)
@@ -32,8 +39,9 @@ the report without a credential, minus the owner and the owner's links.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.associations.services import (
     require_legacy_reference,
 )
@@ -44,6 +52,7 @@ from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
     resolve_principal_user_in_session,
 )
+from policyengine_api.services.v2.identity.types import TeamReportPrincipal
 from policyengine_api.services.v2.legacy_refs.types import LegacyRecordKind
 from policyengine_api.services.v2.published_reports.database_connectors.reads import (
     read_publication_row,
@@ -81,6 +90,9 @@ from policyengine_api.services.v2.user_reports.transformations import (
 )
 from policyengine_api.services.v2.user_reports.types import UserReportListing
 from policyengine_api.services.v2.user_reports.validators import (
+    TEAM_REPORT_POLICY_LINK_MESSAGE,
+    TEAM_REPORT_V1_REPORT_MESSAGE,
+    TeamReportReferenceError,
     require_matching_budget_window,
     require_owned_user_policy,
     require_published_report_kept,
@@ -91,13 +103,18 @@ from policyengine_api.services.v2.user_reports.validators import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
     from uuid import UUID
 
     from sqlmodel import Session
 
     from policyengine_api.data.v2.models import UserReportAssociation
     from policyengine_api.services.v2.associations.types import LegacyReferenceChecker
-    from policyengine_api.services.v2.identity.types import AccountPrincipal
+    from policyengine_api.services.v2.identity.types import (
+        AccountPrincipal,
+        UserReportOwner,
+        UserReportPrincipal,
+    )
     from policyengine_api.services.v2.user_reports.database_session import (
         UserReportDatabaseSession,
     )
@@ -111,49 +128,116 @@ if TYPE_CHECKING:
     )
 
 
-def read_owned_user_report(
-    session: Session,
-    *,
-    user_id: UUID | None,
-    country_id: str,
-    association_id: UUID,
-) -> UserReportAssociation:
-    """``user_id`` is None for an unauthenticated user that owns nothing yet."""
-    return require_user_report(
-        None
-        if user_id is None
-        else read_owned_user_report_row(
-            session,
-            user_id=user_id,
-            country_id=country_id,
-            association_id=association_id,
-        ),
-        association_id=association_id,
+def resolve_writer_owner_in_session(
+    session: Session, principal: UserReportPrincipal, *, country_id: str
+) -> UserReportOwner:
+    """Return whose associations a write reads and changes.
+
+    A user's ID, provisioning the user on first use; a team-report principal
+    is itself the owner, and the write reads and changes only the team
+    reports that server created.
+    """
+    if isinstance(principal, TeamReportPrincipal):
+        return principal
+    return resolve_principal_user_in_session(
+        session, principal, country_id=country_id
+    ).user_id
+
+
+def resolve_reader_owner_in_session(
+    session: Session, principal: UserReportPrincipal, *, country_id: str
+) -> UserReportOwner | None:
+    """Return whose associations a read may return, provisioning no one.
+
+    A signed-out browser that has never saved anything owns nothing: None. A
+    team-report principal reads only the team reports that server created.
+    """
+    if isinstance(principal, TeamReportPrincipal):
+        return principal
+    user = resolve_principal_user_for_read_in_session(
+        session, principal, country_id=country_id
     )
+    return None if user is None else user.user_id
+
+
+def require_writer_may_name_v1_report(
+    principal: UserReportPrincipal, legacy_report_id: int | None
+) -> None:
+    """Raise TeamReportReferenceError when a team report names a v1 report.
+
+    A team report names a detailed-save report only. The move of v1 report
+    outputs to detailed-save reports reads each association's user, which a
+    team report doesn't have. A create and an update both check before any v1
+    read, so a team report's request naming a v1 report is refused the same
+    way whether or not v1 holds that report.
+    """
+    if isinstance(principal, TeamReportPrincipal) and legacy_report_id is not None:
+        raise TeamReportReferenceError(TEAM_REPORT_V1_REPORT_MESSAGE)
 
 
 def validate_linked_user_policy(
     session: Session,
     *,
-    user_id: UUID,
+    owner: UserReportOwner,
     country_id: str,
     user_policy_id: UUID | None,
 ) -> None:
     """Check that a saved-reform link names the owner's saved policy in this country.
 
-    A None link passes; otherwise raise AssociationLinkNotFoundError.
+    A None link passes; otherwise raise AssociationLinkNotFoundError. A
+    team report has no user, so it links to no user-policy association:
+    TeamReportReferenceError.
     """
     if user_policy_id is None:
         return
+    if isinstance(owner, TeamReportPrincipal):
+        raise TeamReportReferenceError(TEAM_REPORT_POLICY_LINK_MESSAGE)
     require_owned_user_policy(
         owned=read_owned_user_policy_exists(
             session,
-            user_id=user_id,
+            user_id=owner,
             country_id=country_id,
             user_policy_id=user_policy_id,
         ),
         user_policy_id=user_policy_id,
     )
+
+
+def saved_last_run_at(
+    session: Session, *, owner: UserReportOwner, report_id: UUID
+) -> datetime | None:
+    """Return the last_run_at an association naming the report takes when saved.
+
+    A user's is the user's newest request for one of the report's runs, or
+    None. A team report has no user to have requested a run, so it takes the
+    time of the save, from API v1's clock.
+    """
+    if isinstance(owner, TeamReportPrincipal):
+        return utc_now()
+    return record_reads.read_newest_report_request(
+        session, user_id=owner, report_id=report_id
+    )
+
+
+def team_report_update_values(
+    association: UserReportAssociation, values: dict[str, Any]
+) -> dict[str, Any]:
+    """Return a team report's update values with the last_run_at it takes.
+
+    The time of the update, from API v1's clock, when the update changes the
+    report or its current run; otherwise the stored time stays. A
+    ``last_run_at`` the server sends is ignored.
+    """
+    kept = {name: value for name, value in values.items() if name != "last_run_at"}
+    repointed = any(
+        kept.get(column, getattr(association, column)) != getattr(association, column)
+        for column in (
+            "report_id",
+            "current_report_run_id",
+            "current_budget_window_run_id",
+        )
+    )
+    return (kept | {"last_run_at": utc_now()}) if repointed else kept
 
 
 def read_stored_report(
@@ -369,10 +453,15 @@ class V2UserReportService:
     def create_user_report(
         self,
         *,
-        principal: AccountPrincipal,
+        principal: UserReportPrincipal,
         association_input: UserReportCreateFields,
     ) -> UserReportRead:
         """Save a report for the principal, provisioning its v2 user if needed.
+
+        A team-report principal saves a team report, with no user, which
+        names a detailed-save report: a ``legacy_report_id`` raises
+        TeamReportReferenceError before any v1 read, and so does a
+        saved-reform link. Its ``last_run_at`` is the time of the save.
 
         A request naming both a report_id and a legacy_report_id raises
         AssociationReferenceConflictError. A v1 report is checked first, in a
@@ -395,16 +484,15 @@ class V2UserReportService:
             detailed_save_id=association_input.report_id,
             legacy_id=association_input.legacy_report_id,
         )
+        require_writer_may_name_v1_report(principal, association_input.legacy_report_id)
         if association_input.legacy_report_id is not None:
             self._require_legacy_report(
                 country_id=country_id,
                 legacy_report_id=association_input.legacy_report_id,
             )
         with self._database_session.transaction() as session:
-            owner = resolve_principal_user_in_session(
-                session,
-                principal,
-                country_id=country_id,
+            owner = resolve_writer_owner_in_session(
+                session, principal, country_id=country_id
             )
             report = read_stored_report(
                 session, country_id=country_id, report_id=association_input.report_id
@@ -418,12 +506,12 @@ class V2UserReportService:
             ):
                 validate_linked_user_policy(
                     session,
-                    user_id=owner.user_id,
+                    owner=owner,
                     country_id=association_input.country_id,
                     user_policy_id=linked_user_policy_id,
                 )
             creation_input = owned_user_report_input(
-                association_input, user_id=owner.user_id
+                association_input, owner=owner
             ).model_copy(
                 update=validate_current_run(
                     session,
@@ -434,9 +522,9 @@ class V2UserReportService:
             if association_input.report_id is not None:
                 creation_input = creation_input.model_copy(
                     update={
-                        "last_run_at": record_reads.read_newest_report_request(
+                        "last_run_at": saved_last_run_at(
                             session,
-                            user_id=owner.user_id,
+                            owner=owner,
                             report_id=association_input.report_id,
                         )
                     }
@@ -446,24 +534,30 @@ class V2UserReportService:
     def get_user_report(
         self,
         *,
-        principal: AccountPrincipal,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
     ) -> UserReportRead:
         """Return the principal's saved report, or raise UserReportNotFoundError.
 
         The report must be in this country. A signed-out browser that has never
-        saved anything owns nothing, and is not provisioned by the read.
+        saved anything owns nothing, and is not provisioned by the read. A
+        team-report principal reads only the team reports it created.
         """
         with self._database_session.transaction() as session:
-            owner = resolve_principal_user_for_read_in_session(
+            owner = resolve_reader_owner_in_session(
                 session, principal, country_id=country_id
             )
             return user_report_read(
-                read_owned_user_report(
-                    session,
-                    user_id=None if owner is None else owner.user_id,
-                    country_id=country_id,
+                require_user_report(
+                    None
+                    if owner is None
+                    else read_owned_user_report_row(
+                        session,
+                        owner=owner,
+                        country_id=country_id,
+                        association_id=association_id,
+                    ),
                     association_id=association_id,
                 )
             )
@@ -489,7 +583,7 @@ class V2UserReportService:
                 association,
                 baseline_reform=(
                     None
-                    if baseline_user_policy_id is None
+                    if baseline_user_policy_id is None or association.user_id is None
                     else read_owned_user_policy_row(
                         session,
                         user_id=association.user_id,
@@ -535,7 +629,7 @@ class V2UserReportService:
     def patch_user_report(
         self,
         *,
-        principal: AccountPrincipal,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
         association_input: UserReportUpdateInput,
@@ -559,20 +653,26 @@ class V2UserReportService:
         supplied ``current_run_id`` must be one of the runs of the report the
         update leaves named, or AssociationCurrentRunConflictError is raised,
         and null clears it; an update naming another report without one
-        clears the current run.
+        clears the current run. A team-report principal updates only team
+        reports, which have no user; one names a detailed-save report from its
+        creation, which can't be cleared, and a ``legacy_report_id`` or a
+        saved-reform link raises TeamReportReferenceError, the former before
+        any v1 read. A team report's ``last_run_at`` becomes the time of an
+        update that changes its report or current run, whatever is sent.
         """
         require_one_reference(
             "report",
             detailed_save_id=association_input.report_id,
             legacy_id=association_input.legacy_report_id,
         )
+        require_writer_may_name_v1_report(principal, association_input.legacy_report_id)
         if association_input.legacy_report_id is not None:
             self._require_legacy_report(
                 country_id=country_id,
                 legacy_report_id=association_input.legacy_report_id,
             )
         with self._database_session.transaction() as session:
-            owner = resolve_principal_user_in_session(
+            owner = resolve_writer_owner_in_session(
                 session, principal, country_id=country_id
             )
             # Locked, so a publish of this saved report, which locks it too,
@@ -580,7 +680,7 @@ class V2UserReportService:
             association = require_user_report(
                 lock_owned_user_report_row(
                     session,
-                    user_id=owner.user_id,
+                    owner=owner,
                     country_id=country_id,
                     association_id=association_id,
                 ),
@@ -606,7 +706,7 @@ class V2UserReportService:
                 if link_field in association_input.model_fields_set:
                     validate_linked_user_policy(
                         session,
-                        user_id=owner.user_id,
+                        owner=owner,
                         country_id=country_id,
                         user_policy_id=getattr(association_input, link_field),
                     )
@@ -618,7 +718,9 @@ class V2UserReportService:
                 association_input=association_input,
                 report=report,
             )
-            if (
+            if isinstance(owner, TeamReportPrincipal):
+                values = team_report_update_values(association, values)
+            elif (
                 report_id is not None
                 and {
                     "report_id",
@@ -626,32 +728,36 @@ class V2UserReportService:
                 }
                 & association_input.model_fields_set
             ):
-                values["last_run_at"] = record_reads.read_newest_report_request(
-                    session, user_id=owner.user_id, report_id=report_id
+                values["last_run_at"] = saved_last_run_at(
+                    session, owner=owner, report_id=report_id
                 )
             return user_report_read(update_user_report(session, association, values))
 
     def delete_user_report(
         self,
         *,
-        principal: AccountPrincipal,
+        principal: UserReportPrincipal,
         country_id: str,
         association_id: UUID,
     ) -> None:
         """Delete one of the principal's saved reports in this country.
 
-        Raise UserReportNotFoundError if the principal has no such report.
+        Raise UserReportNotFoundError if the principal has no such report. A
+        team-report principal deletes only team reports, which have no user.
         """
         with self._database_session.transaction() as session:
-            owner = resolve_principal_user_in_session(
+            owner = resolve_writer_owner_in_session(
                 session, principal, country_id=country_id
             )
             delete_user_report(
                 session,
-                read_owned_user_report(
-                    session,
-                    user_id=owner.user_id,
-                    country_id=country_id,
+                require_user_report(
+                    read_owned_user_report_row(
+                        session,
+                        owner=owner,
+                        country_id=country_id,
+                        association_id=association_id,
+                    ),
                     association_id=association_id,
                 ),
             )

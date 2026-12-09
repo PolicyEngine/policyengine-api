@@ -102,6 +102,7 @@ ROUTE_GROUPS: tuple[RouteGroupConfig, ...] = (
             "household-run-calculations",
             "user-reports",
             "shared-reports",
+            "team-reports",
             "published-reports",
         ),
         db_entity="report",

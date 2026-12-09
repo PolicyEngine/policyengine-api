@@ -319,6 +319,16 @@ class UserReportAssociation(TimestampedModel, table=True):
     two keys refer to (``UserReportHouseholdReport``), so both saved reports a
     link joins have one owner and one country.
 
+    A team report, which PolicyEngine's servers set up for the team to share,
+    has no user (``user_id`` null) and records the Auth0 client ID of the
+    server that created it (``created_by_client_id``); every row has exactly
+    one of the two. A server whose token carries the team-report permission
+    creates one, and only the server that created it reads (through the
+    team-report routes), changes or deletes it; no user's listing holds it,
+    and anyone holding its ID reads it as any shared report. No household
+    report link joins a team report: a link's ``user_id`` is required, and
+    both its keys need a row with that user.
+
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
     values. A policy keeps only the yearly values that growth gives, so app v3
@@ -378,6 +388,11 @@ class UserReportAssociation(TimestampedModel, table=True):
             "country_id",
             name="uq_user_report_associations_id_user_country",
         ),
+        # A user's association, or a team report its creating server holds.
+        sa.CheckConstraint(
+            "(user_id IS NULL) <> (created_by_client_id IS NULL)",
+            name="ck_user_report_associations_user_or_client",
+        ),
         sa.Index(
             "ix_user_reports_country_user_created_id",
             "country_id",
@@ -392,11 +407,15 @@ class UserReportAssociation(TimestampedModel, table=True):
         ),
     )
 
-    user_id: UUID = Field(
+    # Null for a team report, which belongs to no user (see above).
+    user_id: UUID | None = Field(
         foreign_key="users.id",
         ondelete="CASCADE",
         index=True,
     )
+    # The Auth0 client ID of the server that created a team report; null for
+    # a user's association.
+    created_by_client_id: str | None = Field(default=None, sa_type=sa.Text)
     report_id: UUID | None = Field(
         default=None,
         foreign_key="reports.id",
@@ -442,7 +461,7 @@ class UserReportAssociation(TimestampedModel, table=True):
     country: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=255)
 
-    user: User = Relationship(back_populates="report_associations")
+    user: User | None = Relationship(back_populates="report_associations")
 
 
 # The saved report a link names, by its ID, owner and country.

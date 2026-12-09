@@ -2,6 +2,12 @@
 
 The owner routes need a credential. A saved report's ID is also its
 shareable link, read without one through ``/v2/shared-reports``.
+
+A team report is a user-report association with no user, which
+PolicyEngine's servers set up for the team to share. A server whose token
+carries the team-report permission creates, changes and deletes one through
+``/v2/team-reports``, which runs the same route code and service functions as
+``/v2/user-reports`` with a ``TeamReportPrincipal`` in place of the user.
 """
 
 from collections.abc import Callable
@@ -40,11 +46,20 @@ from policyengine_api.fastapi_routes.v2.user_resources_support import (
     enforce_user_write_request_size,
     user_resource_operation,
 )
+from policyengine_api.libs.server_credentials import TEAM_REPORT_PERMISSION
 from policyengine_api.query_parameters import (
     CountryQuery,
     UserReportCollectionQuery,
 )
-from policyengine_api.services.v2.identity.types import AccountPrincipal
+from policyengine_api.services.v2.identity.types import (
+    AccountPrincipal,
+    TeamReportPrincipal,
+    UserReportPrincipal,
+)
+
+# The team-report routes' paths under /v2.
+TEAM_REPORTS_PATH = "/team-reports"
+TEAM_REPORT_PATH = f"{TEAM_REPORTS_PATH}/{{association_id}}"
 
 # Only a saved report's writes can refuse its budget window or current run.
 SAVED_REPORT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -72,6 +87,42 @@ SHARED_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     500: USER_RESOURCE_ERROR_RESPONSES[500],
     503: USER_RESOURCE_ERROR_RESPONSES[503],
 }
+TEAM_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **USER_RESOURCE_ERROR_RESPONSES,
+    401: {
+        "model": V2ErrorResponse,
+        "description": "No server credential, or one that is not valid.",
+    },
+    403: {
+        "model": V2ErrorResponse,
+        "description": (
+            "The caller is not a server whose token carries the "
+            f"{TEAM_REPORT_PERMISSION} permission."
+        ),
+    },
+    404: {
+        "model": V2ErrorResponse,
+        "description": (
+            "No team report this server created has this ID in this country."
+        ),
+    },
+}
+TEAM_REPORT_CALLER = (
+    "Requires a client-credentials token of a listed PolicyEngine server, "
+    f"carrying the {TEAM_REPORT_PERMISSION} permission: 401 without a valid "
+    "credential, and 403 for a user's credential or a server without the "
+    "permission. A team "
+    "report is a user-report association with no user; it records the "
+    "client ID of the server that created it, and only that server reads, "
+    "changes or deletes it here (404 for any other). No user's listing "
+    "holds it, and anyone holding its ID reads it through "
+    "GET /v2/shared-reports/{id}. It names a detailed-save report "
+    "(legacy_report_id is refused with 400) and links to no user-policy "
+    "association (user_policy_id and baseline_user_policy_id are refused "
+    "with 400). Its last_run_at is set by API v1, whatever the request "
+    "sends: the time it was saved, or the time an update last changed its "
+    "report or current run."
+)
 
 
 CountryQueryDependency = Annotated[
@@ -94,7 +145,7 @@ def _create_user_report(
     service_factory: Callable[[], V2UserReportResourceService],
     body: UserReportCreateRequest,
     query: CountryQuery,
-    principal: AccountPrincipal,
+    principal: UserReportPrincipal,
 ) -> UserReportDetailResponse | JSONResponse:
     """Create an association once the body and query agree on its country."""
     if body.country_id != query.country_id:
@@ -110,6 +161,69 @@ def _create_user_report(
         )
 
     return user_resource_operation(create)
+
+
+def _get_user_report(
+    service_factory: Callable[[], V2UserReportResourceService],
+    association_id: UUID,
+    query: CountryQuery,
+    principal: UserReportPrincipal,
+) -> UserReportDetailResponse | JSONResponse:
+    """Read one of the principal's associations."""
+
+    def read() -> UserReportDetailResponse:
+        item = service_factory().get_user_report(
+            principal=principal,
+            country_id=query.country_id,
+            association_id=association_id,
+        )
+        return UserReportDetailResponse(
+            result=UserReportDetailResult(item=UserReportItem.from_read(item))
+        )
+
+    return user_resource_operation(read)
+
+
+def _patch_user_report(
+    service_factory: Callable[[], V2UserReportResourceService],
+    association_id: UUID,
+    body: UserReportPatchRequest,
+    query: CountryQuery,
+    principal: UserReportPrincipal,
+) -> UserReportDetailResponse | JSONResponse:
+    """Update the supplied fields of one of the principal's associations."""
+
+    def patch() -> UserReportDetailResponse:
+        item = service_factory().patch_user_report(
+            principal=principal,
+            country_id=query.country_id,
+            association_id=association_id,
+            association_input=body,
+        )
+        return UserReportDetailResponse(
+            result=UserReportDetailResult(item=UserReportItem.from_read(item))
+        )
+
+    return user_resource_operation(patch)
+
+
+def _delete_user_report(
+    service_factory: Callable[[], V2UserReportResourceService],
+    association_id: UUID,
+    query: CountryQuery,
+    principal: UserReportPrincipal,
+) -> Response | JSONResponse:
+    """Delete one of the principal's associations."""
+
+    def delete() -> Response:
+        service_factory().delete_user_report(
+            principal=principal,
+            country_id=query.country_id,
+            association_id=association_id,
+        )
+        return Response(status_code=204)
+
+    return user_resource_operation(delete)
 
 
 def build_v2_user_report_router(
@@ -176,17 +290,7 @@ def build_v2_user_report_router(
         query: CountryQueryDependency,
         principal: Annotated[AccountPrincipal, Depends(require_user)],
     ) -> UserReportDetailResponse | JSONResponse:
-        def read() -> UserReportDetailResponse:
-            item = service_factory().get_user_report(
-                principal=principal,
-                country_id=query.country_id,
-                association_id=association_id,
-            )
-            return UserReportDetailResponse(
-                result=UserReportDetailResult(item=UserReportItem.from_read(item))
-            )
-
-        return user_resource_operation(read)
+        return _get_user_report(service_factory, association_id, query, principal)
 
     @router.get(
         "/user-reports",
@@ -235,18 +339,9 @@ def build_v2_user_report_router(
         query: CountryQueryDependency,
         principal: Annotated[AccountPrincipal, Depends(require_user)],
     ) -> UserReportDetailResponse | JSONResponse:
-        def patch() -> UserReportDetailResponse:
-            item = service_factory().patch_user_report(
-                principal=principal,
-                country_id=query.country_id,
-                association_id=association_id,
-                association_input=body,
-            )
-            return UserReportDetailResponse(
-                result=UserReportDetailResult(item=UserReportItem.from_read(item))
-            )
-
-        return user_resource_operation(patch)
+        return _patch_user_report(
+            service_factory, association_id, body, query, principal
+        )
 
     @router.delete(
         "/user-reports/{association_id}",
@@ -264,15 +359,102 @@ def build_v2_user_report_router(
         query: CountryQueryDependency,
         principal: Annotated[AccountPrincipal, Depends(require_user)],
     ) -> Response | JSONResponse:
-        def delete() -> Response:
-            service_factory().delete_user_report(
-                principal=principal,
-                country_id=query.country_id,
-                association_id=association_id,
-            )
-            return Response(status_code=204)
+        return _delete_user_report(service_factory, association_id, query, principal)
 
-        return user_resource_operation(delete)
+    return router
+
+
+def build_v2_team_report_router(
+    dependencies: NativeRouteDependencies,
+) -> APIRouter:
+    """Build the team-report routes without opening a connection.
+
+    The permission check is a router-level dependency, so a caller without
+    the permission is refused before query or body validation. Each route
+    runs the user-report route's own code with the team-report principal.
+    """
+    require_team_server = dependencies.require_team_report_server
+    router = APIRouter(
+        prefix="/v2",
+        responses=TEAM_REPORT_ERROR_RESPONSES,
+        dependencies=[
+            Depends(require_team_server),
+            Depends(enforce_user_write_request_size),
+        ],
+    )
+    service_factory = _service_factory(dependencies)
+
+    @router.post(
+        TEAM_REPORTS_PATH,
+        response_model=UserReportDetailResponse,
+        status_code=201,
+        responses=SAVED_REPORT_WRITE_RESPONSES,
+        summary="Save a team report, a user-report association with no user",
+        description=(
+            f"{TEAM_REPORT_CALLER} Otherwise the same as POST /v2/user-reports, "
+            "and answered the same way with user_id null."
+        ),
+    )
+    def create_team_report(
+        body: UserReportCreateRequest,
+        query: CountryQueryDependency,
+        principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
+    ) -> UserReportDetailResponse | JSONResponse:
+        return _create_user_report(service_factory, body, query, principal)
+
+    @router.get(
+        TEAM_REPORT_PATH,
+        response_model=UserReportDetailResponse,
+        summary="Read a team report this server created",
+        description=(
+            f"{TEAM_REPORT_CALLER} Answers the whole association, as "
+            "GET /v2/user-reports/{id} does, with user_id null."
+        ),
+    )
+    def get_team_report(
+        association_id: UUID,
+        query: CountryQueryDependency,
+        principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
+    ) -> UserReportDetailResponse | JSONResponse:
+        return _get_user_report(service_factory, association_id, query, principal)
+
+    @router.patch(
+        TEAM_REPORT_PATH,
+        response_model=UserReportDetailResponse,
+        responses=SAVED_REPORT_WRITE_RESPONSES,
+        summary="Update or repoint a team report",
+        description=(
+            f"{TEAM_REPORT_CALLER} Otherwise the same as "
+            "PATCH /v2/user-reports/{id}, for team reports only."
+        ),
+    )
+    def patch_team_report(
+        association_id: UUID,
+        body: UserReportPatchRequest,
+        query: CountryQueryDependency,
+        principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
+    ) -> UserReportDetailResponse | JSONResponse:
+        return _patch_user_report(
+            service_factory, association_id, body, query, principal
+        )
+
+    @router.delete(
+        TEAM_REPORT_PATH,
+        response_model=None,
+        status_code=204,
+        response_class=Response,
+        summary="Delete a team report",
+        description=(
+            f"{TEAM_REPORT_CALLER} Deletes the team report; the detailed-save "
+            "report it names stays."
+        ),
+    )
+    def delete_team_report(
+        association_id: UUID,
+        query: CountryQueryDependency,
+        principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
+    ) -> Response | JSONResponse:
+        return _delete_user_report(service_factory, association_id, query, principal)
 
     return router
 
