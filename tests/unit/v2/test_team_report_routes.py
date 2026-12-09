@@ -12,7 +12,7 @@ serves, with real RS256 tokens.
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
@@ -35,6 +35,9 @@ from tests.unit.v2.user_route_support import (
     RecordingService,
     user_route_client,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 TEAM_REPORTS = "/v2/team-reports"
 COUNTRY = "?country_id=us"
@@ -163,17 +166,27 @@ def test_the_create_answers_the_team_report_with_no_user(
     }
 
 
+# Each caller's headers are built when its test runs: a token expires ten
+# minutes after it is signed, and a test may run long after collection.
 @pytest.mark.parametrize(
-    ("headers", "expected_status"),
+    ("caller_headers", "expected_status"),
     [
-        ({}, 401),
-        (authorization(server_token()), 403),
-        (authorization(server_token(scope="read:reports write:user_reports")), 403),
-        (authorization(server_token(permissions=["read:reports"])), 403),
+        (dict, 401),
+        (lambda: authorization(server_token()), 403),
+        (
+            lambda: authorization(
+                server_token(scope="read:reports write:user_reports")
+            ),
+            403,
+        ),
+        (lambda: authorization(server_token(permissions=["read:reports"])), 403),
         # A user's token is never a team's, whatever permission it carries.
-        (authorization(user_token(scope=TEAM_REPORT_PERMISSION)), 403),
-        (authorization(user_token(permissions=[TEAM_REPORT_PERMISSION])), 403),
-        ({"PolicyEngine-Unauthenticated-User": str(BROWSER_USER_ID)}, 401),
+        (lambda: authorization(user_token(scope=TEAM_REPORT_PERMISSION)), 403),
+        (
+            lambda: authorization(user_token(permissions=[TEAM_REPORT_PERMISSION])),
+            403,
+        ),
+        (lambda: {"PolicyEngine-Unauthenticated-User": str(BROWSER_USER_ID)}, 401),
     ],
     ids=[
         "no-credential",
@@ -186,9 +199,11 @@ def test_the_create_answers_the_team_report_with_no_user(
     ],
 )
 def test_every_other_caller_is_refused_before_the_service_runs(
-    service: RecordingService, headers: dict[str, str], expected_status: int
+    service: RecordingService,
+    caller_headers: Callable[[], dict[str, str]],
+    expected_status: int,
 ) -> None:
-    statuses = send_every_request(service, headers)
+    statuses = send_every_request(service, caller_headers())
 
     assert statuses == [expected_status] * 4
     assert service.calls == []
