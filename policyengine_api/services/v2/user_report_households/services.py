@@ -17,9 +17,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from policyengine_api.services.v2.households.types import (
-    NativeHouseholdCreationInput,
-)
 from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
 )
@@ -38,9 +35,12 @@ from policyengine_api.services.v2.user_report_households.database_connectors imp
 from policyengine_api.services.v2.user_report_households.database_connectors import (
     updates as link_updates,
 )
+from policyengine_api.services.v2.user_report_households.household_reports.services import (  # noqa: E501  # a module path can't be split across lines
+    create_household_report,
+    store_household_copy,
+)
 from policyengine_api.services.v2.user_report_households.transformations import (
     copy_household_into_year,
-    household_report_creation_input,
     needs_copy_into_year,
     user_report_household_read,
 )
@@ -52,10 +52,8 @@ from policyengine_api.services.v2.user_report_households.types import (
     UserReportHouseholdToStore,
 )
 from policyengine_api.services.v2.user_report_households.validators import (
-    created_household_report,
     link_household_id,
     link_year,
-    report_baseline,
     require_associations_unchanged,
     require_copy_agreed,
     require_household,
@@ -90,47 +88,11 @@ if TYPE_CHECKING:
         CreatedHouseholdReport,
         HouseholdCopyStore,
         HouseholdReportCreator,
-        LinkedReport,
         UserReportHouseholdCreateFields,
         UserReportHouseholdRead,
         UserReportHouseholdUpdateInput,
     )
     from policyengine_api.supported_countries import SupportedCountryId
-
-
-def create_household_report(  # noqa: PLR0913  # the report service, then each field the household report takes
-    reports: HouseholdReportCreator,
-    *,
-    requester: AccountPrincipal,
-    country_id: SupportedCountryId,
-    household_id: UUID,
-    report: LinkedReport,
-    variables: list[str] | None,
-) -> CreatedHouseholdReport:
-    """Create the household report of a household under a society-wide report.
-
-    Each side takes the policy and dynamic of the report's simulation on that
-    side, the reform none when the report has no reform simulation, and the
-    household report calculates ``variables`` (None: every variable). It is
-    created through ``reports`` for ``requester``, so the run is recorded as
-    their request, and the simulation service joins an identical stored
-    report and run. It opens no session: call it outside any transaction.
-    Raise the report service's errors, UserReportHouseholdConflictError for
-    a report without a baseline simulation, and HouseholdReportMismatchError
-    when the answer is not a household report with a run.
-    """
-    return created_household_report(
-        reports.create_report(
-            household_report_creation_input(
-                country_id=country_id,
-                household_id=household_id,
-                baseline=report_baseline(report),
-                reform=report.reform,
-                variables=variables,
-            ),
-            requester=requester,
-        )
-    )
 
 
 def _owned_user_report(
@@ -431,18 +393,17 @@ class V2UserReportHouseholdService:
         """Step (2a): return the household to calculate, storing its copy if needed.
 
         An identical copy already stored is shared. Raise
-        HouseholdCopyRefusedError when the household can't be copied.
+        HouseholdCopyRefusedError when the household can't be copied, or the
+        households service refuses the copy.
         """
         if not needs_copy_into_year(request.household, request.year):
             return request.household_id
-        copied = copy_household_into_year(request.household, request.year)
-        return self._households.create_household(
-            NativeHouseholdCreationInput(
-                country_id=country_id,
-                default_year=request.year,
-                household_data=copied.household_data,
-            )
-        ).item.id
+        return store_household_copy(
+            self._households,
+            copy_household_into_year(request.household, request.year),
+            country_id=country_id,
+            year=request.year,
+        )
 
     def _store_link(
         self,

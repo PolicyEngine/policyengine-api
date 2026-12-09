@@ -24,3 +24,22 @@ def update_link_current_run(
     session.flush()
     session.refresh(link)
     return link
+
+
+def move_link_row(
+    session: Session,
+    link: UserReportUserHousehold,
+    *,
+    report_id: UUID,
+    current_run_id: UUID,
+) -> UserReportUserHousehold:
+    """Point the link at another household report and the run it shows.
+
+    Return the row.
+    """
+    link.report_id = report_id
+    link.current_report_run_id = current_run_id
+    link.updated_at = utc_now()
+    session.add(link)
+    session.flush()
+    return link

@@ -269,7 +269,7 @@ def test_naming_another_report_moves_each_link_to_a_household_report_under_it(
             variables=["employment_income", "household_net_income"],
         ),
         second_household_id: household_report(
-            move_store, second_household_id, sides=sides, variables=None
+            second_household_id, sides=sides, variables=None
         ),
     }
     moved = links_by_id(client, user_report_id)
@@ -316,7 +316,7 @@ def test_a_link_moves_with_the_household_its_report_calculates(
     assert copy_id != household_id
     assert requests_by_household(move_store) == {
         copy_id: household_report(
-            move_store, copy_id, sides=economy_sides(move_store), variables=None
+            copy_id, sides=economy_sides(move_store), variables=None
         )
     }
     [moved] = links_by_id(client, user_report_id).values()
@@ -358,9 +358,6 @@ def test_a_report_that_isnt_society_wide_or_lacks_a_links_year_is_refused_with_4
             client, economy_user_report_id, report_id=str(other_household_report.id)
         ),
         patch_user_report(
-            client, economy_user_report_id, report_id=None, legacy_report_id=615
-        ),
-        patch_user_report(
             client, economy_user_report_id, report_id=str(reports.later_economy_id)
         ),
         patch_user_report(
@@ -370,11 +367,17 @@ def test_a_report_that_isnt_society_wide_or_lacks_a_links_year_is_refused_with_4
             budget_window_years=None,
         ),
     ]
+    # report_id can't be cleared, so naming only an API v1 report leaves both
+    # references, which is refused as before any link moves.
+    api_v1_only = patch_user_report(
+        client, economy_user_report_id, legacy_report_id=615
+    )
 
-    assert [response.status_code for response in refused] == [409] * 4, [
+    assert [response.status_code for response in refused] == [409] * 3, [
         response.text for response in refused
     ]
-    assert "2028" in refused[3].json()["message"]
+    assert "2028" in refused[2].json()["message"]
+    assert api_v1_only.status_code == 400, api_v1_only.text
     assert move_store.creator.requests == []
     assert named_report(client, economy_user_report_id) == str(reports.economy_id)
     assert named_report(client, window_user_report_id) == str(reports.window_id)

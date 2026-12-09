@@ -217,7 +217,7 @@ class V2UserHouseholdResourceService(Protocol):
         self,
         *,
         principal: AccountPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserHouseholdUpdateInput,
     ) -> UserHouseholdRead:
@@ -353,7 +353,7 @@ class V2UserReportResourceService(Protocol):
         self,
         *,
         principal: AccountPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserReportUpdateInput,
     ) -> UserReportRead:

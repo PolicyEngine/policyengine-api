@@ -2250,6 +2250,27 @@ user-report association (`FOR UPDATE`), the order
 when either association now names another household or report than it did
 before the household report was created.
 
+The rows move with their associations
+(`policyengine_api/services/v2/user_report_households/moves/services.py`).
+`PATCH /v2/user-reports/{association_id}` naming another report moves each
+of the association's rows to a household report of the household its current
+household report calculates, under the new report's policies and dynamics;
+the new report must be an economy report or a budget window that calculates
+every row's year (409 otherwise). `PATCH
+/v2/user-households/{association_id}` naming another household moves each of
+the association's rows to a household report of that household, or of its
+copy into the row's year, under the policies and dynamics of the row's own
+report. Both run as `POST` does: the PATCH's own transaction reads the rows
+and writes nothing; the copies and household reports are created outside any
+transaction; a second transaction locks the user-household associations,
+then the user-report associations, then the rows (`FOR UPDATE`), the order
+`POST` and `reassign_user_associations` use, refuses with 409, changing
+nothing, when the association, its rows or a row's user-report association
+changed since the first read, and otherwise applies the PATCH and points each
+row at its new household report and run. Both PATCHes lock their association
+(`FOR UPDATE`) while they read its rows, so `POST` can't add a row to an
+association whose PATCH found none and changes it in the same transaction.
+
 It has one post-generation correction, commented in the revision, as in
 `6ec3d17299b6`: the unique constraint on `user_household_associations` is
 created before the new table and dropped after it, where Alembic generated

@@ -13,6 +13,7 @@ from policyengine_api.data.v2.models import (
     ReportRun,
     Simulation,
     UserHouseholdAssociation,
+    UserReportAssociation,
     UserReportUserHousehold,
 )
 from policyengine_api.services.v2.user_report_households.types import (
@@ -21,6 +22,7 @@ from policyengine_api.services.v2.user_report_households.types import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection, Sequence
     from uuid import UUID
 
     from sqlmodel import Session
@@ -154,3 +156,106 @@ def read_household_report_run_variables(
         )
         .where(col(ReportRun.id) == report_run_id)
     ).one_or_none()
+
+
+def read_links_of_user_report(
+    session: Session, *, user_report_id: UUID, lock: bool = False
+) -> list[UserReportUserHousehold]:
+    """Return the user-report association's links, in ID order.
+
+    With ``lock``, the rows are locked (FOR UPDATE) until the transaction
+    ends, in that order.
+    """
+    statement = (
+        select(UserReportUserHousehold)
+        .where(col(UserReportUserHousehold.user_report_id) == user_report_id)
+        .order_by(col(UserReportUserHousehold.id))
+    )
+    if lock:
+        statement = statement.with_for_update()
+    return list(session.exec(statement).all())
+
+
+def read_links_of_user_household(
+    session: Session, *, user_household_id: UUID, lock: bool = False
+) -> list[UserReportUserHousehold]:
+    """Return the user-household association's links, in ID order.
+
+    With ``lock``, the rows are locked (FOR UPDATE) until the transaction
+    ends, in that order.
+    """
+    statement = (
+        select(UserReportUserHousehold)
+        .where(col(UserReportUserHousehold.user_household_id) == user_household_id)
+        .order_by(col(UserReportUserHousehold.id))
+    )
+    if lock:
+        statement = statement.with_for_update()
+    return list(session.exec(statement).all())
+
+
+def read_named_reports(
+    session: Session, *, user_report_ids: Collection[UUID]
+) -> dict[UUID, UUID | None]:
+    """Return the report each user-report association names.
+
+    None stands for an association naming only an API v1 report.
+    """
+    rows = session.exec(
+        select(
+            col(UserReportAssociation.id), col(UserReportAssociation.report_id)
+        ).where(col(UserReportAssociation.id).in_(list(user_report_ids)))
+    ).all()
+    return dict(rows)
+
+
+def lock_user_household_rows(
+    session: Session,
+    *,
+    user_id: UUID,
+    country_id: str,
+    association_ids: Sequence[UUID],
+) -> list[UserHouseholdAssociation]:
+    """Return the user's user-household associations, locked (FOR SHARE) in ID order.
+
+    The locks hold until the transaction ends, so none of them can be
+    changed to name another household, or moved to another user, meanwhile.
+    """
+    return list(
+        session.exec(
+            select(UserHouseholdAssociation)
+            .where(
+                col(UserHouseholdAssociation.id).in_(list(association_ids)),
+                col(UserHouseholdAssociation.country_id) == country_id,
+                col(UserHouseholdAssociation.user_id) == user_id,
+            )
+            .order_by(col(UserHouseholdAssociation.id))
+            .with_for_update(read=True)
+        ).all()
+    )
+
+
+def lock_user_report_rows(
+    session: Session,
+    *,
+    user_id: UUID,
+    country_id: str,
+    association_ids: Sequence[UUID],
+) -> list[UserReportAssociation]:
+    """Return the user's user-report associations, locked (FOR SHARE) in ID order.
+
+    The locks hold until the transaction ends, so none of them can be
+    changed to name another report, or moved to another user, meanwhile.
+    """
+    return list(
+        session.exec(
+            select(UserReportAssociation)
+            .where(
+                col(UserReportAssociation.id).in_(list(association_ids)),
+                col(UserReportAssociation.country_id) == country_id,
+                col(UserReportAssociation.user_id) == user_id,
+            )
+            .order_by(col(UserReportAssociation.id))
+            .with_for_update(read=True)
+        ).all()
+    )

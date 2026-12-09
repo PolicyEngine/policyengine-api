@@ -6,6 +6,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     V2UnknownVariablesErrorResponse,
@@ -110,7 +113,8 @@ LINK_CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "The request does not match the schema; the principal has no "
             "user-household association with this ID in the country; the "
             "household can't be copied into the year (inputs for more than one "
-            "year, or a value set by a period other than a year or ETERNITY); "
+            "year, or a value set by a period other than a year or ETERNITY), "
+            "or the households service refuses the copy (the message says why); "
             "the household report lists variables the running catalog version "
             "does not have (code unknown_variables); or the simulation service "
             "can't run the household report."
@@ -144,3 +148,61 @@ LINK_PATCH_RESPONSES: dict[int | str, dict[str, Any]] = {
     **LINK_DETAIL_RESPONSES,
     409: error_response("current_run_id is not a run of the link's household report."),
 }
+
+
+def link_move_responses(
+    shared: Mapping[int | str, dict[str, Any]],
+    *,
+    conflict: str,
+    unprocessable: str = "",
+) -> dict[int | str, dict[str, Any]]:
+    """Return how a PATCH that moves household links answers, by status.
+
+    A user-report association's or user-household association's PATCH
+    naming another record moves its links to household reports created as
+    adding a link creates one. Each answer extends the user routes' answer
+    in ``shared``; ``conflict`` says when moving the links answers 409, and
+    ``unprocessable`` when else, if ever, it answers 422.
+    """
+    unprocessable_parts = (
+        shared[422]["description"],
+        unprocessable,
+        "Or the household report a link moves to lists variables the running "
+        "catalog version does not have (code unknown_variables), or the "
+        "simulation service can't run it. Nothing was changed.",
+    )
+    return {
+        404: error_response(
+            f"{shared[404]['description']} Or a policy, dynamic or household "
+            "the household report a link moves to names is not stored, and "
+            "nothing was changed."
+        ),
+        409: error_response(f"{shared[409]['description']} {conflict}"),
+        422: {
+            "model": V2UnknownVariablesErrorResponse | V2ErrorResponse,
+            "description": " ".join(part for part in unprocessable_parts if part),
+        },
+        502: {
+            "model": V2ErrorResponse | CreatedReportUnreadableResponse,
+            "description": (
+                "The simulation service failed, or its answer was lost or can't "
+                "be read, while it created the household report a link moves "
+                "to; or it created that household report, which can't be read "
+                "back: the answer gives its report_id and run_id. Nothing was "
+                "changed."
+            ),
+        },
+        503: {
+            "model": V2ErrorResponse
+            | UnavailableAfterReportCreatedResponse
+            | ReportRunNotRecordedResponse,
+            "description": (
+                f"{shared[503]['description']} Or the simulation service or the "
+                "v2 database is unavailable while the household report a link "
+                "moves to is created, and nothing was changed. When the service "
+                "created that household report and then failed its run, or the "
+                "request for its run could not be recorded, the answer names the "
+                "report (and run)."
+            ),
+        },
+    }

@@ -21,6 +21,12 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     v2_error_response,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.move_support import (
+    answer_link_moves,
+)
+from policyengine_api.fastapi_routes.v2.user_report_households.response_models import (
+    link_move_responses,
+)
 from policyengine_api.fastapi_routes.v2.user_reports.request_models import (
     UserReportCreateRequest,
     UserReportPatchRequest,
@@ -212,7 +218,21 @@ def build_v2_user_report_router(
     @router.patch(
         "/user-reports/{association_id}",
         response_model=UserReportDetailResponse,
-        responses=SAVED_REPORT_WRITE_RESPONSES,
+        responses={
+            **SAVED_REPORT_WRITE_RESPONSES,
+            **link_move_responses(
+                USER_RESOURCE_ERROR_RESPONSES,
+                conflict=(
+                    "Or the user-report association has household links "
+                    "(/v2/user-reports/{user_report_id}/households) and the "
+                    "update names a report that isn't an economy report or a "
+                    "budget window calculating every linked year, or leaves it "
+                    "naming only an API v1 report; or the association or its "
+                    "links changed while the household reports its links move "
+                    "to were created. Nothing was changed."
+                ),
+            ),
+        },
         summary="Update or repoint one of the current user's saved reports",
         description=(
             "Updates the fields sent. A saved report that names a detailed-save "
@@ -226,7 +246,17 @@ def build_v2_user_report_router(
             "runs. Only the owner can change it. A published "
             "saved report (/v2/user-reports/{id}/publication) can't name another "
             "report, or have its name, the page's title, cleared, until the page "
-            "is withdrawn (409)."
+            "is withdrawn (409). An update naming another report moves the "
+            "user-report association's household links "
+            "(/v2/user-reports/{user_report_id}/households): each comes to name a "
+            "new household report of the household it calculates, under the new "
+            "report's baseline and reform policies and dynamics, with the "
+            "variables its current run calculated, created through the "
+            "simulation service. The new report must be an economy report or a "
+            "budget window calculating every linked year (409 otherwise). A "
+            "change to the association or its links while those household "
+            "reports are created answers 409, and a failure creating them "
+            "answers as adding a link does; either way nothing changes."
         ),
     )
     def patch_user_report_route(
@@ -246,7 +276,7 @@ def build_v2_user_report_router(
                 result=UserReportDetailResult(item=UserReportItem.from_read(item))
             )
 
-        return user_resource_operation(patch)
+        return user_resource_operation(lambda: answer_link_moves(patch))
 
     @router.delete(
         "/user-reports/{association_id}",

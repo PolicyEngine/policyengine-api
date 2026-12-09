@@ -51,6 +51,12 @@ from policyengine_api.services.v2.published_reports.database_connectors.reads im
 from policyengine_api.services.v2.report_run_records.database_connectors import (
     reads as record_reads,
 )
+from policyengine_api.services.v2.user_report_households.moves.services import (
+    LinkMoveService,
+    lock_report_moves_user_households,
+    move_report_links,
+    read_report_moves,
+)
 from policyengine_api.services.v2.user_reports.database_connectors.creates import (
     create_user_report,
 )
@@ -91,6 +97,7 @@ from policyengine_api.services.v2.user_reports.validators import (
 )
 
 if TYPE_CHECKING:
+    from typing import Any
     from uuid import UUID
 
     from sqlmodel import Session
@@ -98,6 +105,9 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import UserReportAssociation
     from policyengine_api.services.v2.associations.types import LegacyReferenceChecker
     from policyengine_api.services.v2.identity.types import AccountPrincipal
+    from policyengine_api.services.v2.user_report_households.types import (
+        HouseholdReportCreator,
+    )
     from policyengine_api.services.v2.user_reports.database_session import (
         UserReportDatabaseSession,
     )
@@ -109,6 +119,7 @@ if TYPE_CHECKING:
         UserReportRead,
         UserReportUpdateInput,
     )
+    from policyengine_api.supported_countries import SupportedCountryId
 
 
 def read_owned_user_report(
@@ -331,6 +342,83 @@ def require_one_report_after_update(
     )
 
 
+def lock_user_report(
+    session: Session,
+    *,
+    user_id: UUID,
+    country_id: str,
+    association_id: UUID,
+) -> UserReportAssociation:
+    """Return the owner's user-report association, locked (FOR UPDATE).
+
+    The lock holds until the transaction ends, so a publish of the
+    association, which locks it too, can't read its name or report while an
+    update changes them. Raise UserReportNotFoundError when the owner has
+    none with this ID in the country.
+    """
+    return require_user_report(
+        lock_owned_user_report_row(
+            session,
+            user_id=user_id,
+            country_id=country_id,
+            association_id=association_id,
+        ),
+        association_id=association_id,
+    )
+
+
+def checked_update_values(
+    session: Session,
+    *,
+    user_id: UUID,
+    association: UserReportAssociation,
+    association_input: UserReportUpdateInput,
+) -> dict[str, Any]:
+    """Check an update of a user-report association; return the values it sets.
+
+    ``association`` is locked (``lock_user_report``). Raise what
+    ``V2UserReportService.patch_user_report`` documents.
+    """
+    require_one_report_after_update(association, association_input)
+    if {"report_id", "name"} & association_input.model_fields_set:
+        require_published_report_kept(
+            association=association,
+            association_input=association_input,
+            published=read_publication_row(session, user_report_id=association.id)
+            is not None,
+        )
+    report = report_after_update(
+        session, association=association, association_input=association_input
+    )
+    validate_saved_budget_window_after_update(
+        report, association=association, association_input=association_input
+    )
+    for link_field in ("user_policy_id", "baseline_user_policy_id"):
+        if link_field in association_input.model_fields_set:
+            validate_linked_user_policy(
+                session,
+                user_id=user_id,
+                country_id=association.country_id,
+                user_policy_id=getattr(association_input, link_field),
+            )
+    values = user_report_update_values(association_input)
+    report_id = values.get("report_id", association.report_id)
+    values |= current_run_after_update(
+        session,
+        association=association,
+        association_input=association_input,
+        report=report,
+    )
+    if (
+        report_id is not None
+        and {"report_id", "last_run_at"} & association_input.model_fields_set
+    ):
+        values["last_run_at"] = record_reads.read_newest_report_request(
+            session, user_id=user_id, report_id=report_id
+        )
+    return values
+
+
 def read_all_user_reports(
     session: Session, *, user_id: UUID
 ) -> tuple[UserReportRead, ...]:
@@ -348,15 +436,21 @@ class V2UserReportService:
         self,
         database_session: UserReportDatabaseSession,
         legacy_references: LegacyReferenceChecker | None = None,
+        *,
+        reports: HouseholdReportCreator | None = None,
     ) -> None:
         """Open sessions through ``database_session``.
 
         ``legacy_references`` checks v1 report outputs before a write. Without
         it, creating a saved report or repointing one raises
-        LegacyReferenceCheckUnavailableError.
+        LegacyReferenceCheckUnavailableError. ``reports`` creates the
+        household reports that household links move to when an update names
+        another report; without it, that update raises
+        LinkMoveUnavailableError.
         """
         self._database_session = database_session
         self._legacy_references = legacy_references
+        self._link_moves = LinkMoveService(reports=reports)
 
     def _require_legacy_report(self, *, country_id: str, legacy_report_id: int) -> None:
         require_legacy_reference(
@@ -536,7 +630,7 @@ class V2UserReportService:
         self,
         *,
         principal: AccountPrincipal,
-        country_id: str,
+        country_id: SupportedCountryId,
         association_id: UUID,
         association_input: UserReportUpdateInput,
     ) -> UserReportRead:
@@ -560,6 +654,15 @@ class V2UserReportService:
         update leaves named, or AssociationCurrentRunConflictError is raised,
         and null clears it; an update naming another report without one
         clears the current run.
+
+        An update naming another report moves the user-report association's
+        household links with it, each to a household report of the household
+        it calculates under the new report, created through the simulation
+        service between two transactions (``moves.services``). Raise
+        UserReportHouseholdConflictError, changing nothing, when the new
+        report isn't an economy report or a budget window calculating every
+        link's year, or the association or its links changed while the
+        household reports were created; and the report service's errors.
         """
         require_one_reference(
             "report",
@@ -575,60 +678,53 @@ class V2UserReportService:
             owner = resolve_principal_user_in_session(
                 session, principal, country_id=country_id
             )
-            # Locked, so a publish of this saved report, which locks it too,
-            # can't read its name or report while this changes them.
-            association = require_user_report(
-                lock_owned_user_report_row(
-                    session,
-                    user_id=owner.user_id,
-                    country_id=country_id,
-                    association_id=association_id,
-                ),
+            association = lock_user_report(
+                session,
+                user_id=owner.user_id,
+                country_id=country_id,
                 association_id=association_id,
             )
-            require_one_report_after_update(association, association_input)
-            if {"report_id", "name"} & association_input.model_fields_set:
-                require_published_report_kept(
-                    association=association,
-                    association_input=association_input,
-                    published=read_publication_row(
-                        session, user_report_id=association.id
-                    )
-                    is not None,
-                )
-            report = report_after_update(
-                session, association=association, association_input=association_input
-            )
-            validate_saved_budget_window_after_update(
-                report, association=association, association_input=association_input
-            )
-            for link_field in ("user_policy_id", "baseline_user_policy_id"):
-                if link_field in association_input.model_fields_set:
-                    validate_linked_user_policy(
-                        session,
-                        user_id=owner.user_id,
-                        country_id=country_id,
-                        user_policy_id=getattr(association_input, link_field),
-                    )
-            values = user_report_update_values(association_input)
-            report_id = values.get("report_id", association.report_id)
-            values |= current_run_after_update(
+            values = checked_update_values(
                 session,
+                user_id=owner.user_id,
                 association=association,
                 association_input=association_input,
-                report=report,
             )
-            if (
-                report_id is not None
-                and {
-                    "report_id",
-                    "last_run_at",
-                }
-                & association_input.model_fields_set
-            ):
-                values["last_run_at"] = record_reads.read_newest_report_request(
-                    session, user_id=owner.user_id, report_id=report_id
+            report_id = values.get("report_id", association.report_id)
+            planned = (
+                None
+                if report_id == association.report_id
+                else read_report_moves(
+                    session, user_report=association, report_id=report_id
                 )
+            )
+            if planned is None:
+                return user_report_read(
+                    update_user_report(session, association, values)
+                )
+        moved = self._link_moves.create_household_reports(
+            planned.moves, copies={}, requester=principal, country_id=country_id
+        )
+        with self._database_session.transaction() as session:
+            owner = resolve_principal_user_in_session(
+                session, principal, country_id=country_id
+            )
+            lock_report_moves_user_households(session, planned, country_id=country_id)
+            association = lock_user_report(
+                session,
+                user_id=owner.user_id,
+                country_id=country_id,
+                association_id=association_id,
+            )
+            # Refuses with 409 when the association or its links changed
+            # meanwhile, before the update is checked again against it.
+            move_report_links(session, planned, moved, user_report=association)
+            values = checked_update_values(
+                session,
+                user_id=owner.user_id,
+                association=association,
+                association_input=association_input,
+            )
             return user_report_read(update_user_report(session, association, values))
 
     def delete_user_report(
