@@ -25,6 +25,7 @@ from policyengine_api.data.v2.models import (
     SimulationRun,
     SimulationType,
     TaxBenefitModelVersion,
+    User,
     UserReportUserHousehold,
 )
 from policyengine_api.services.v2.households.database_session import (
@@ -34,6 +35,7 @@ from policyengine_api.services.v2.households.services import V2HouseholdService
 from policyengine_api.services.v2.households.types import (
     NativeHouseholdCreationInput,
 )
+from policyengine_api.services.v2.identity.types import AccountConversionOutcome
 from policyengine_api.services.v2.simulation_service.types import (
     HouseholdPolicyChoice,
     HouseholdReportCreationInput,
@@ -97,6 +99,7 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.identity.types import AccountPrincipal
     from policyengine_api.services.v2.stored_reports.types import StoredReportRead
+    from policyengine_api.services.v2.user_accounts.types import AccountUpgrade
     from tests.unit.v2.user_service_support import V2Store
 
 COUNTRY = "?country_id=us"
@@ -882,6 +885,70 @@ def test_an_account_deleted_while_its_household_report_is_created_gets_404(
     assert response.status_code == 404, response.text
     assert str(user_report_id) in response.json()["message"]
     assert link_rows(link_store) == 0
+
+
+def browser_user_exists(link_store: LinkStore) -> bool:
+    """Return whether the signed-out browser's user is stored."""
+    with link_store.sessions() as session:
+        return session.get(User, SIGNED_OUT_BROWSER.user_id) is not None
+
+
+def test_a_browser_merged_into_an_existing_account_meanwhile_gets_404(
+    link_store: LinkStore,
+) -> None:
+    accounts = V2AccountService(AccountDatabaseSession(link_store.sessions))
+    accounts.get_account(principal=ALICE, country_id="us")
+    user_household_id = user_household(
+        link_store, stored_household(link_store), principal=SIGNED_OUT_BROWSER
+    )
+    user_report_id = user_report(
+        link_store, link_store.reports.economy_id, principal=SIGNED_OUT_BROWSER
+    )
+    upgrades: list[AccountUpgrade] = []
+    link_store.creator.before_answering.append(
+        lambda: upgrades.append(
+            accounts.upgrade_account(
+                principal=ALICE,
+                unauthenticated_user_id=SIGNED_OUT_BROWSER.user_id,
+                country_id="us",
+            )
+        )
+    )
+
+    response = link(
+        client_for(link_store, SIGNED_OUT_BROWSER), user_report_id, user_household_id
+    )
+
+    [upgrade] = upgrades
+    assert upgrade.outcome is AccountConversionOutcome.MERGED
+    assert response.status_code == 404, response.text
+    assert str(user_report_id) in response.json()["message"]
+    assert link_rows(link_store) == 0
+    assert not browser_user_exists(link_store)
+
+
+def test_a_browser_that_deletes_its_account_meanwhile_gets_404(
+    link_store: LinkStore,
+) -> None:
+    user_household_id = user_household(
+        link_store, stored_household(link_store), principal=SIGNED_OUT_BROWSER
+    )
+    user_report_id = user_report(
+        link_store, link_store.reports.economy_id, principal=SIGNED_OUT_BROWSER
+    )
+    accounts = V2AccountService(AccountDatabaseSession(link_store.sessions))
+    link_store.creator.before_answering.append(
+        lambda: accounts.delete_account(principal=SIGNED_OUT_BROWSER)
+    )
+
+    response = link(
+        client_for(link_store, SIGNED_OUT_BROWSER), user_report_id, user_household_id
+    )
+
+    assert response.status_code == 404, response.text
+    assert str(user_report_id) in response.json()["message"]
+    assert link_rows(link_store) == 0
+    assert not browser_user_exists(link_store)
 
 
 def test_an_identical_link_stored_meanwhile_is_answered_with_200(
