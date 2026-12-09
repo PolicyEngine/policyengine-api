@@ -190,22 +190,19 @@ def _get_user_report(
     return user_resource_operation(read)
 
 
-def _patch_user_report(  # noqa: PLR0913  # the route's five inputs, then how it answers move failures
+def _patch_user_report_operation(
     service_factory: Callable[[], V2UserReportResourceService],
     association_id: UUID,
     body: UserReportPatchRequest,
     query: CountryQuery,
     principal: UserReportPrincipal,
-    *,
-    answers_link_moves: bool,
-) -> UserReportDetailResponse | JSONResponse:
-    """Update the supplied fields of one of the principal's associations.
+) -> Callable[[], UserReportDetailResponse]:
+    """Return the service call that updates one of the principal's associations.
 
-    A user's update naming another report moves the association's household
-    links, whose household reports the simulation service creates. With
-    ``answers_link_moves``, a failure to create them is answered as adding a
-    link answers it (``answer_link_moves``). A team report has no household
-    links, so its route leaves that out.
+    It updates the supplied fields. Each route runs it through
+    ``user_resource_operation``; the user route first wraps it in
+    ``answer_link_moves``, since a user's update naming another report moves
+    the association's household links.
     """
 
     def patch() -> UserReportDetailResponse:
@@ -219,9 +216,7 @@ def _patch_user_report(  # noqa: PLR0913  # the route's five inputs, then how it
             result=UserReportDetailResult(item=UserReportItem.from_read(item))
         )
 
-    if answers_link_moves:
-        return user_resource_operation(lambda: answer_link_moves(patch))
-    return user_resource_operation(patch)
+    return patch
 
 
 def _delete_user_report(
@@ -380,14 +375,13 @@ def build_v2_user_report_router(
         query: CountryQueryDependency,
         principal: Annotated[AccountPrincipal, Depends(require_user)],
     ) -> UserReportDetailResponse | JSONResponse:
-        return _patch_user_report(
-            service_factory,
-            association_id,
-            body,
-            query,
-            principal,
-            answers_link_moves=True,
+        patch = _patch_user_report_operation(
+            service_factory, association_id, body, query, principal
         )
+        # The update moves the association's household links when it names
+        # another report; a failure creating their household reports is
+        # answered as adding a link answers it.
+        return user_resource_operation(lambda: answer_link_moves(patch))
 
     @router.delete(
         "/user-reports/{association_id}",
@@ -480,13 +474,11 @@ def build_v2_team_report_router(
         query: CountryQueryDependency,
         principal: Annotated[TeamReportPrincipal, Depends(require_team_server)],
     ) -> UserReportDetailResponse | JSONResponse:
-        return _patch_user_report(
-            service_factory,
-            association_id,
-            body,
-            query,
-            principal,
-            answers_link_moves=False,
+        # A team report has no household links, so its update moves none.
+        return user_resource_operation(
+            _patch_user_report_operation(
+                service_factory, association_id, body, query, principal
+            )
         )
 
     @router.delete(
