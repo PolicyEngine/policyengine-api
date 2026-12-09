@@ -274,10 +274,10 @@ def checked_update_values(
     )
     if isinstance(owner, TeamReportPrincipal):
         return team_report_update_values(association, values)
-    if (
-        report_id is not None
-        and {"report_id", "last_run_at"} & association_input.model_fields_set
-    ):
+    # An update can't clear a reference, so one supplying report_id leaves a
+    # detailed-save report named; one supplying only last_run_at to an
+    # association naming only a v1 report output keeps the time sent.
+    if {"report_id", "last_run_at"} & association_input.model_fields_set:
         values["last_run_at"] = saved_last_run_at(
             session,
             owner=owner,

@@ -880,7 +880,8 @@ def test_a_users_association_naming_an_api_v1_report_keeps_the_last_run_at_sent(
 
     No user requests runs of an API v1 report output through API v2, so a
     user's association naming one keeps the time the caller sends, on a save
-    and on a change of its number.
+    and on a change of its number, and keeps the stored time when a change
+    sends none.
     """
     browser, _ = case.new_browser()
     saved_time = "2020-01-01T00:00:00+00:00"
@@ -896,12 +897,17 @@ def test_a_users_association_naming_an_api_v1_report_keeps_the_last_run_at_sent(
         f"{USER_REPORTS}/{users_item['id']}{COUNTRY}",
         json={"legacy_report_id": OTHER_API_V1_REPORT_ID, "last_run_at": changed_time},
     )
+    changed_without_time = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}",
+        json={"legacy_report_id": API_V1_REPORT_ID},
+    )
 
     assert last_run_at(users_item) == datetime.fromisoformat(saved_time)
-    assert changed.status_code == 200, changed.text
-    assert last_run_at(changed.json()["result"]["item"]) == datetime.fromisoformat(
-        changed_time
-    )
+    for response in (changed, changed_without_time):
+        assert response.status_code == 200, response.text
+        assert last_run_at(response.json()["result"]["item"]) == (
+            datetime.fromisoformat(changed_time)
+        )
 
 
 def test_the_move_of_api_v1_report_outputs_moves_a_team_report(

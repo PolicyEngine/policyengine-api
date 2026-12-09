@@ -489,8 +489,8 @@ def build_v2_team_report_router(
         response_class=Response,
         summary="Delete a team report",
         description=(
-            f"{TEAM_REPORT_CALLER} Deletes the team report; the detailed-save "
-            "report it names stays."
+            f"{TEAM_REPORT_CALLER} Deletes the team report; the report it "
+            "names, detailed-save or v1, stays."
         ),
     )
     def delete_team_report(
