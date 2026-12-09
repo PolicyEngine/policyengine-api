@@ -371,19 +371,25 @@ def _assert_stage_12a_association_shape(sessions: sessionmaker[Session]) -> None
         assert not columns["country_id"]["nullable"]
         assert "client_ref" not in columns
         # Each uniqueness includes the row's ID, so a merge can move any row.
-        # A saved report's (id, report_id) is what a published report's key
-        # references, and its (id, user_id, country_id) what a household
-        # report link's keys reference.
+        # A user-report association's (id, report_id) is what a published
+        # report's key references. The (id, user_id, country_id) of a
+        # user-report association and of a user-household association are
+        # what a user_report_user_households row's two keys reference
+        # (revision 272001a4bb0f).
+        expected_unique_columns = {
+            "report": [
+                ["id", "country_id"],
+                ["id", "report_id"],
+                ["id", "user_id", "country_id"],
+            ],
+            "household": [["id", "country_id"], ["id", "user_id", "country_id"]],
+        }
         assert sorted(
             constraint["column_names"]
             for constraint in schema_inspector(sessions).get_unique_constraints(
                 table_name
             )
-        ) == (
-            [["id", "country_id"], ["id", "report_id"], ["id", "user_id", "country_id"]]
-            if reference == "report"
-            else [["id", "country_id"]]
-        )
+        ) == expected_unique_columns.get(reference, [["id", "country_id"]])
     # At head, a saved simulation or report names a stored v2 simulation or
     # report through one RESTRICT key (revision 81b728a088e7).
     for table_name, column_name, referred_table in (
