@@ -809,6 +809,51 @@ def test_a_user_report_association_changed_meanwhile_is_refused(
     assert link_rows(link_store) == 0
 
 
+def test_a_browser_that_signs_in_while_its_household_report_is_created_gets_401(
+    link_store: LinkStore,
+) -> None:
+    user_household_id = user_household(
+        link_store, stored_household(link_store), principal=SIGNED_OUT_BROWSER
+    )
+    user_report_id = user_report(
+        link_store, link_store.reports.economy_id, principal=SIGNED_OUT_BROWSER
+    )
+    accounts = V2AccountService(AccountDatabaseSession(link_store.sessions))
+    link_store.creator.before_answering.append(
+        lambda: accounts.upgrade_account(
+            principal=ALICE,
+            unauthenticated_user_id=SIGNED_OUT_BROWSER.user_id,
+            country_id="us",
+        )
+    )
+
+    response = link(
+        client_for(link_store, SIGNED_OUT_BROWSER), user_report_id, user_household_id
+    )
+
+    assert response.status_code == 401, response.text
+    [(_report_input, requester)] = link_store.creator.requests
+    assert requester == SIGNED_OUT_BROWSER
+    assert link_rows(link_store) == 0
+
+
+def test_an_account_deleted_while_its_household_report_is_created_gets_404(
+    link_store: LinkStore,
+) -> None:
+    user_household_id = user_household(link_store, stored_household(link_store))
+    user_report_id = user_report(link_store, link_store.reports.economy_id)
+    accounts = V2AccountService(AccountDatabaseSession(link_store.sessions))
+    link_store.creator.before_answering.append(
+        lambda: accounts.delete_account(principal=ALICE)
+    )
+
+    response = link(client_for(link_store), user_report_id, user_household_id)
+
+    assert response.status_code == 404, response.text
+    assert str(user_report_id) in response.json()["message"]
+    assert link_rows(link_store) == 0
+
+
 def test_an_identical_link_stored_meanwhile_is_answered_with_200(
     link_store: LinkStore,
 ) -> None:
