@@ -72,6 +72,23 @@ def require_link_owner(user_report: UserReportAssociation) -> UUID:
     return user_report.user_id
 
 
+def require_same_link_owner(
+    owner_id: UUID, *, requested_owner_id: UUID, user_report_id: UUID
+) -> None:
+    """Refuse a link whose principal now resolves to another user.
+
+    ``requested_owner_id`` is the user whose user-report association the
+    link was asked for, and ``owner_id`` the user the principal resolves to
+    when the link is stored: another one when the account was deleted, and
+    its principal given a new user, meanwhile. That user owns no such
+    association, so raise UserReportNotFoundError, as both PATCHes do when
+    the user they resolve again owns no association with the ID.
+    """
+    if owner_id != requested_owner_id:
+        msg = f"user-report association {user_report_id} was not found"
+        raise UserReportNotFoundError(msg)
+
+
 def require_user_household_to_link(
     association: UserHouseholdAssociation | None, *, user_household_id: UUID
 ) -> UserHouseholdAssociation:

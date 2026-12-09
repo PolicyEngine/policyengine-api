@@ -9,8 +9,8 @@ the simulation service works: (1) one transaction reads and checks both
 associations, the report and the household; (2) outside any transaction, a
 copy into the year is stored through the households service and the
 household report is created through the report service; (3) one
-transaction locks both associations, checks that they still name what step
-(1) read, and inserts the link.
+transaction resolves the principal again, locks both associations, checks
+that they still name what step (1) read, and inserts the link.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
+    resolve_principal_user_in_session,
 )
 from policyengine_api.services.v2.user_households.database_connectors.reads import (
     read_owned_user_household_row,
@@ -60,6 +61,7 @@ from policyengine_api.services.v2.user_report_households.validators import (
     require_link,
     require_link_owner,
     require_run_of_link_report,
+    require_same_link_owner,
     require_society_wide_report,
     require_stored_link,
     require_user_household_to_link,
@@ -219,13 +221,16 @@ class V2UserReportHouseholdService:
         its copy into the year when the request agrees to one, is calculated
         in a new household report under the society-wide report's policies
         and dynamics, and the link names it and its run. Raise
-        UserReportNotFoundError (no such user-report association),
+        UserReportNotFoundError (no such user-report association, or the
+        account was deleted while the report was created),
         AssociationLinkNotFoundError (no such user-household association),
         UserReportHouseholdConflictError (a report that isn't society-wide,
         an API v1 household, a year the report doesn't have, a household of
         another year without ``copy_into_year``, or an association changed
-        while the report was created), HouseholdCopyRefusedError, and the
-        report service's errors.
+        while the report was created), HouseholdCopyRefusedError,
+        StandardUserRequiresSignInError (a browser's credential naming a
+        user who signed in while the report was created), and the report
+        service's errors.
         """
         request = self._read_link_request(
             principal=principal,
@@ -243,7 +248,9 @@ class V2UserReportHouseholdService:
             report=request.report,
             variables=link_input.variables,
         )
-        return self._store_link(request, created, country_id=country_id)
+        return self._store_link(
+            request, created, principal=principal, country_id=country_id
+        )
 
     def patch_user_report_household(
         self,
@@ -430,11 +437,19 @@ class V2UserReportHouseholdService:
         request: LinkRequest,
         created: CreatedHouseholdReport,
         *,
+        principal: AccountPrincipal,
         country_id: str,
     ) -> UserReportHouseholdCreation:
         """Step (3): insert the link while both associations still name the same.
 
-        The user-household association is locked first (FOR SHARE), then the
+        The principal is resolved again first, as both PATCHes' last
+        transaction does. A browser's user is then held (FOR SHARE) until
+        the link commits, so signing in can't move its associations
+        meanwhile, and a browser that signed in while the household report
+        was created is refused (StandardUserRequiresSignInError). A
+        principal that now resolves to another user than step (1) found
+        owns no such user-report association (UserReportNotFoundError).
+        The user-household association is locked next (FOR SHARE), then the
         user-report association (FOR UPDATE): signing in moves a browser's
         associations in that order, so the two can't wait on each other. A
         link an identical concurrent request stored first is returned with
@@ -442,6 +457,13 @@ class V2UserReportHouseholdService:
         """
         associations = request.associations
         with self._database_session.transaction() as session:
+            require_same_link_owner(
+                resolve_principal_user_in_session(
+                    session, principal, country_id=country_id
+                ).user_id,
+                requested_owner_id=request.user_id,
+                user_report_id=associations.user_report_id,
+            )
             user_household = require_user_household_to_link(
                 link_reads.lock_owned_user_household_row(
                     session,

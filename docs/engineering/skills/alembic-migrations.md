@@ -2309,8 +2309,14 @@ API v1's routes for the table are `GET` and `POST
 (`policyengine_api/fastapi_routes/v2/user_report_households/routes.py`).
 `POST` creates the household report through the simulation service outside
 any transaction, then inserts the row in a second transaction. That
-transaction locks the user-household association (`FOR SHARE`) and then the
-user-report association (`FOR UPDATE`), the order
+transaction first resolves the principal again, as both PATCHes' second
+transaction does below: a browser's user is held (`FOR SHARE`) until the row
+commits, so signing in can't move the browser's associations meanwhile; a
+browser that signed in while the household report was created is refused
+with 401; and a principal that now resolves to another user (its account
+deleted meanwhile) is answered 404. It then locks the user-household
+association (`FOR SHARE`) and then the user-report association (`FOR
+UPDATE`), the order
 `reassign_user_associations` updates them in, and refuses the row with 409
 when either association now names another household or report than it did
 before the household report was created.
