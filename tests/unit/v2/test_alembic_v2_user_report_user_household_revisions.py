@@ -19,7 +19,7 @@ from alembic.script import ScriptDirectory
 
 from policyengine_api.constants import REPO
 from tests.unit.v2.test_alembic_v2_revisions import (
-    HOUSEHOLD_RUN_TABLES_REVISION,
+    TEAM_REPORTS_REVISION,
     USER_REPORT_USER_HOUSEHOLDS_REVISION,
 )
 
@@ -40,12 +40,12 @@ DEFERRED_KEYS = [
 
 
 def _revision_text() -> str:
-    """Return the text of the one revision whose parent is the household run one."""
+    """Return the text of the one revision whose parent is the team reports one."""
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
     children = [
         revision
         for revision in script.walk_revisions()
-        if revision.down_revision == HOUSEHOLD_RUN_TABLES_REVISION
+        if revision.down_revision == TEAM_REPORTS_REVISION
     ]
     assert [child.revision for child in children] == [
         USER_REPORT_USER_HOUSEHOLDS_REVISION

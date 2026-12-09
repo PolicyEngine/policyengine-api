@@ -128,12 +128,13 @@ class UserReportItem(StrictUserReportAPIModel):
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform, which app v3 reads to reopen the change as indexed; a
     policy keeps only the yearly values that growth gives. It is temporary:
-    the settings will move into policies.
+    the settings will move into policies. ``user_id`` is null only for a team
+    report, which only the team-report routes answer.
     """
 
     id: UUID
     country_id: CountryId
-    user_id: UUID
+    user_id: UUID | None
     report_id: UUID | None
     legacy_report_id: int | None
     name: str | None

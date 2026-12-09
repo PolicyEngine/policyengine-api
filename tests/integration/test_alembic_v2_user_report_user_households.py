@@ -1,6 +1,6 @@
 """Check the revision that adds ``user_report_user_households``, on disposable Postgres.
 
-Revision 272001a4bb0f, on 6ec3d17299b6, adds ``user_report_user_households``:
+Revision 272001a4bb0f, on 52651be86d9d, adds ``user_report_user_households``:
 each row links one user-household association to one society-wide
 user-report association for one year, and names the household report
 calculated for it (``report_id``) and that report's current run
@@ -71,8 +71,8 @@ if TYPE_CHECKING:
 
     from tests.integration.conftest import ManagedV2Roles
 
-# The revision before it: household runs' tables and household report links.
-PREVIOUS_REVISION = "6ec3d17299b6"
+# The revision before it: team reports, user-report associations with no user.
+PREVIOUS_REVISION = "52651be86d9d"
 USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 LINKS = "user_report_user_households"
 DROPPED_LINKS = "user_report_household_reports"

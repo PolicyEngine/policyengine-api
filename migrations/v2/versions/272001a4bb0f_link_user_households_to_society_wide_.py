@@ -1,7 +1,7 @@
 """link user households to society-wide user reports
 
 Revision ID: 272001a4bb0f
-Revises: 6ec3d17299b6
+Revises: 52651be86d9d
 Create Date: 2026-12-09 02:40:54.450499
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id 272001a4bb0f
 
@@ -12,6 +12,11 @@ dropped after that table, since PostgreSQL refuses a key with no unique
 constraint to refer to, and refuses to drop one a key needs. Generated, it
 came after the table in the upgrade and before it in the downgrade.
 
+It was generated on 6ec3d17299b6. When master gained the team reports
+revision 52651be86d9d on the same parent, its down_revision moved to
+52651be86d9d. Generating it again from there gives the same operations,
+with the same correction.
+
 Adds user_report_user_households (D2 · 3d): each row links one
 user-household association to one society-wide user-report association for
 one year, at most once, and names the household report calculated for it and
@@ -20,8 +25,10 @@ row's owner and country, through keys that cascade deletes and updates and
 that PostgreSQL checks when the transaction commits: signing in to an
 account that already has a user moves the browser's user-household
 associations and then its user-report associations, one UPDATE each, and
-only after the second do both name the row's new owner. The run is named
-together with its report, and neither can be deleted while a row names it.
+only after the second do both name the row's new owner. The row's owner is
+required, so no row names a team report, a user-report association with no
+user (52651be86d9d). The run is named together with its report, and neither
+can be deleted while a row names it.
 
 Drops user_report_household_reports, which 6ec3d17299b6 added to link two
 user-report associations and which nothing read or wrote, with its rows.
@@ -41,7 +48,7 @@ import sqlmodel
 from sqlalchemy.dialects import postgresql
 
 revision: str = '272001a4bb0f'
-down_revision: Union[str, None] = '6ec3d17299b6'
+down_revision: Union[str, None] = '52651be86d9d'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

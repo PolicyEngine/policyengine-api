@@ -167,7 +167,7 @@ def _owned_user_report(
         )
         association = read_saved_report(
             session,
-            user_id=owner.user_id,
+            owner=owner.user_id,
             country_id=country_id,
             association_id=user_report_id,
         )
@@ -656,7 +656,9 @@ class V2PublishedReportService:
                     association,
                     baseline_reform=(
                         None
+                        # A team report links to no user-policy association.
                         if baseline_user_policy_id is None
+                        or association.user_id is None
                         else read_owned_user_policy_row(
                             session,
                             user_id=association.user_id,

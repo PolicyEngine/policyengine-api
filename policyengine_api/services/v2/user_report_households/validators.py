@@ -18,6 +18,9 @@ from policyengine_api.services.v2.user_report_households.transformations import 
 from policyengine_api.services.v2.user_report_households.types import (
     CreatedHouseholdReport,
 )
+from policyengine_api.services.v2.user_reports.validators import (
+    UserReportNotFoundError,
+)
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -51,6 +54,22 @@ class UserReportHouseholdConflictError(AssociationConflictError):
 
 class HouseholdReportMismatchError(RuntimeError):
     """A link's report is not a household report with a run, as API v1 creates it."""
+
+
+def require_link_owner(user_report: UserReportAssociation) -> UUID:
+    """Return the user who owns a user-report association that links may name.
+
+    A link's ``user_id`` is required, and its key names the user-report
+    association together with that user, so only a user's association has
+    links. A team report has no user: raise UserReportNotFoundError for one,
+    as for an association the principal doesn't own. The link routes and a
+    user's PATCH find only the principal's own associations, by the
+    principal's user ID, so they never pass one.
+    """
+    if user_report.user_id is None:
+        msg = f"user-report association {user_report.id} was not found"
+        raise UserReportNotFoundError(msg)
+    return user_report.user_id
 
 
 def require_user_household_to_link(

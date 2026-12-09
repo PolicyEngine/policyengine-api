@@ -66,6 +66,7 @@ from policyengine_api.services.v2.user_report_households.types import (
 from policyengine_api.services.v2.user_report_households.validators import (
     link_household_id,
     require_household,
+    require_link_owner,
     require_society_wide_report,
 )
 
@@ -133,7 +134,7 @@ def read_report_moves(
         link_years={row.year for row in rows},
     )
     return ReportLinkMoves(
-        user_id=user_report.user_id,
+        user_id=require_link_owner(user_report),
         user_report_id=user_report.id,
         report_id=user_report.report_id,
         user_household_ids=tuple(sorted({row.user_household_id for row in rows})),

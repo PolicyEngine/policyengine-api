@@ -58,6 +58,7 @@ from policyengine_api.services.v2.user_report_households.validators import (
     require_copy_agreed,
     require_household,
     require_link,
+    require_link_owner,
     require_run_of_link_report,
     require_society_wide_report,
     require_stored_link,
@@ -115,7 +116,7 @@ def _owned_user_report(
         if owner is None
         else read_owned_user_report_row(
             session,
-            user_id=owner.user_id,
+            owner=owner.user_id,
             country_id=country_id,
             association_id=user_report_id,
         ),
@@ -356,10 +357,11 @@ class V2UserReportHouseholdService:
                 ),
                 user_report_id=user_report.id,
             )
+            owner_id = require_link_owner(user_report)
             user_household = require_user_household_to_link(
                 read_owned_user_household_row(
                     session,
-                    user_id=user_report.user_id,
+                    user_id=owner_id,
                     country_id=country_id,
                     association_id=link_input.user_household_id,
                 ),
@@ -392,7 +394,7 @@ class V2UserReportHouseholdService:
                 copy_into_year=link_input.copy_into_year,
             )
             return LinkRequest(
-                user_id=user_report.user_id,
+                user_id=owner_id,
                 associations=LinkedAssociations(
                     user_report_id=user_report.id,
                     report_id=user_report.report_id,
@@ -452,7 +454,7 @@ class V2UserReportHouseholdService:
             user_report = require_user_report(
                 lock_owned_user_report_row(
                     session,
-                    user_id=request.user_id,
+                    owner=request.user_id,
                     country_id=country_id,
                     association_id=associations.user_report_id,
                 ),

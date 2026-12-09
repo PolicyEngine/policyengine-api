@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from policyengine_api.services.v2.identity.types import TeamReportPrincipal
 from policyengine_api.services.v2.user_reports.types import (
     SharedBaselineReformRead,
     SharedReportHouseholdRead,
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
         UserReportAssociation,
         UserReportUserHousehold,
     )
+    from policyengine_api.services.v2.identity.types import UserReportOwner
 
 
 def current_run_id(association: UserReportAssociation) -> UUID | None:
@@ -147,18 +149,28 @@ def user_report_page(
 def owned_user_report_input(
     fields: UserReportCreateFields,
     *,
-    user_id: UUID,
+    owner: UserReportOwner,
 ) -> UserReportCreationInput:
     """Add the resolved owner and serialize the growth settings and validation.
+
+    A team report has no user and records the client ID of the server that
+    created it.
 
     The current run is left out: the service stores it in the column for its
     report's kind (``current_run_columns``).
     """
+    user_id: UUID | None = None
+    created_by_client_id: str | None = None
+    if isinstance(owner, TeamReportPrincipal):
+        created_by_client_id = owner.client_id
+    else:
+        user_id = owner
     return UserReportCreationInput(
         **fields.model_dump(exclude={"provisions", "validation", "current_run_id"}),
         provisions=stored_growth_settings(fields.provisions),
         validation=stored_validation(fields.validation),
         user_id=user_id,
+        created_by_client_id=created_by_client_id,
     )
 
 

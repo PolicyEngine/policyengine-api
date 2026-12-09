@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from sqlalchemy import and_
 from sqlmodel import Session, col, select
 
 from policyengine_api.data.v2.models import (
@@ -13,27 +14,45 @@ from policyengine_api.data.v2.models import (
     UserPolicy,
     UserReportAssociation,
 )
+from policyengine_api.services.v2.identity.types import TeamReportPrincipal
 from policyengine_api.services.v2.user_reports.types import NamedReport
 
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from sqlalchemy import ColumnElement
+
+    from policyengine_api.services.v2.identity.types import UserReportOwner
     from policyengine_api.services.v2.user_reports.types import UserReportListing
+
+
+def _owned_by(owner: UserReportOwner) -> ColumnElement[bool]:
+    """Select the user's associations, or the team reports the server created."""
+    if isinstance(owner, TeamReportPrincipal):
+        return and_(
+            col(UserReportAssociation.user_id).is_(None),
+            col(UserReportAssociation.created_by_client_id) == owner.client_id,
+        )
+    return col(UserReportAssociation.user_id) == owner
 
 
 def read_owned_user_report_row(
     session: Session,
     *,
-    user_id: UUID,
+    owner: UserReportOwner,
     country_id: str,
     association_id: UUID,
 ) -> UserReportAssociation | None:
-    """Return the user's association with this id in this country, or None."""
+    """Return the owner's association with this id in this country, or None.
+
+    For a team-report principal, the owner is the server that created the
+    team report.
+    """
     return session.exec(
         select(UserReportAssociation).where(
             UserReportAssociation.id == association_id,
             UserReportAssociation.country_id == country_id,
-            UserReportAssociation.user_id == user_id,
+            _owned_by(owner),
         )
     ).one_or_none()
 
@@ -41,21 +60,22 @@ def read_owned_user_report_row(
 def lock_owned_user_report_row(
     session: Session,
     *,
-    user_id: UUID,
+    owner: UserReportOwner,
     country_id: str,
     association_id: UUID,
 ) -> UserReportAssociation | None:
-    """Return the user's association, locked (FOR UPDATE) until the transaction ends.
+    """Return the owner's association, locked (FOR UPDATE) until the transaction ends.
 
     A publish locks the same row, so an edit and a publish of one saved
-    report run one after the other.
+    report run one after the other. For a team-report principal, the owner
+    is the server that created the team report.
     """
     return session.exec(
         select(UserReportAssociation)
         .where(
             UserReportAssociation.id == association_id,
             UserReportAssociation.country_id == country_id,
-            UserReportAssociation.user_id == user_id,
+            _owned_by(owner),
         )
         .with_for_update()
     ).one_or_none()
