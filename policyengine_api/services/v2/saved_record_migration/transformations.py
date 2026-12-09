@@ -70,12 +70,12 @@ def pending_saved_reform(row: UserPolicy) -> PendingSavedRecord:
 
 
 def pending_saved_report(row: UserReportAssociation) -> PendingSavedRecord:
-    """Read a saved report holding only its API v1 report output."""
+    """Read a saved report holding only its API v1 report output.
+
+    A team report has no user, and the move reads none for a saved report.
+    """
     if row.legacy_report_id is None:
         msg = "a pending saved report holds an API v1 report"
-        raise ValueError(msg)
-    if row.user_id is None:
-        msg = "a pending saved report has a user, unlike a team report"
         raise ValueError(msg)
     return PendingSavedRecord(
         kind=SavedRecordKind.SAVED_REPORT,

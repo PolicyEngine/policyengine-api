@@ -123,11 +123,12 @@ TEAM_REPORT_CALLER = (
     "changes or deletes it here (404 for any other). No user's listing "
     "holds it, and anyone holding its ID reads it through "
     "GET /v2/shared-reports/{id}. It names a detailed-save report "
-    "(legacy_report_id is refused with 400) and links to no user-policy "
-    "association (user_policy_id and baseline_user_policy_id are refused "
-    "with 400). Its last_run_at is set by API v1, whatever the request "
-    "sends: the time it was saved, or the time an update last changed its "
-    "report or current run."
+    "(report_id) or a v1 report output (legacy_report_id), as a user's "
+    "association does, and links to no user-policy association "
+    "(user_policy_id and baseline_user_policy_id are refused with 400). "
+    "Its last_run_at is set by API v1, whatever the request sends: the time "
+    "it was saved, or the time an update last changed its report_id, "
+    "legacy_report_id or current run."
 )
 
 

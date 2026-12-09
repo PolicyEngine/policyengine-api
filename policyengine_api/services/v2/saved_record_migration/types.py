@@ -106,7 +106,9 @@ class PendingSavedRecord:
 
     kind: SavedRecordKind
     row_id: UUID
-    user_id: UUID
+    # None only for a team report, a saved report with no user. A saved
+    # reform always has one, which its saved dynamic takes.
+    user_id: UUID | None
     country_id: str
     legacy_id: int
     name: str | None = None
