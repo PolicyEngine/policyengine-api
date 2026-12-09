@@ -16,6 +16,7 @@ import pytest
 from policyengine_api.data.v2.catalog.region_references import (
     load_region_references,
 )
+from policyengine_api.data.v2.models import UserReportAssociation
 from policyengine_api.services.v2.policies.transformations import split_legacy_policy
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.transformations import (
@@ -24,6 +25,7 @@ from policyengine_api.services.v2.saved_record_migration.transformations import 
     closing_check,
     kept_policy_snapshot,
     migration_document,
+    pending_saved_report,
     relative_difference,
     sample_comparison_document,
 )
@@ -32,6 +34,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     FailureReason,
     MigrationOptions,
     MigrationRun,
+    PendingSavedRecord,
     PolicySide,
     ReportComparison,
     RowOutcome,
@@ -681,3 +684,32 @@ def test_only_a_window_of_two_years_or_more_is_a_budget_window(
     budget_window_years: int | None, size: int | None
 ) -> None:
     assert budget_window_size(budget_window_years) == size
+
+
+def test_a_pending_saved_report_may_have_no_user() -> None:
+    """A team report naming only an API v1 report output is moved like a user's.
+
+    The move reads no user for a saved report, so a team report, which has
+    none, is a pending record with no user.
+    """
+    team_report = UserReportAssociation(
+        id=FIRST_ROW,
+        user_id=None,
+        created_by_client_id="tracker-client",
+        country_id="us",
+        legacy_report_id=615,
+        name="HB 1 as introduced",
+        description="Scored when the bill was introduced",
+        budget_window_years=10,
+    )
+
+    assert pending_saved_report(team_report) == PendingSavedRecord(
+        kind=SavedRecordKind.SAVED_REPORT,
+        row_id=FIRST_ROW,
+        user_id=None,
+        country_id="us",
+        legacy_id=615,
+        name="HB 1 as introduced",
+        description="Scored when the bill was introduced",
+        budget_window_years=10,
+    )
