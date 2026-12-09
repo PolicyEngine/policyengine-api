@@ -440,7 +440,8 @@ class V2UserReportHouseholdService:
                 household_data=household.household_data,
             )
             # Raises HouseholdCopyRefusedError (422) for a household that
-            # can't be copied before a 409 asks the request to agree to a copy.
+            # can't be copied, so require_copy_agreed, which takes the copy,
+            # asks the request to agree to one (409) only once it is made.
             household_copy = (
                 copy_household_into_year(content, year)
                 if needs_copy_into_year(content, year)
@@ -448,6 +449,7 @@ class V2UserReportHouseholdService:
             )
             require_copy_agreed(
                 content,
+                household_copy=household_copy,
                 household_id=household_id,
                 year=year,
                 copy_into_year=link_input.copy_into_year,

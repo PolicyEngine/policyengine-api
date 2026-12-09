@@ -13,7 +13,6 @@ from policyengine_api.services.v2.households.validators import HouseholdNotFound
 from policyengine_api.services.v2.stored_reports.types import HouseholdReportRead
 from policyengine_api.services.v2.user_report_households.transformations import (
     household_input_years,
-    needs_copy_into_year,
 )
 from policyengine_api.services.v2.user_report_households.types import (
     CreatedHouseholdReport,
@@ -206,20 +205,23 @@ def link_year(report: LinkedReport, *, requested_year: int | None) -> int:
 def require_copy_agreed(
     household: HouseholdContent,
     *,
+    household_copy: HouseholdContent | None,
     household_id: UUID,
     year: int,
     copy_into_year: bool,
 ) -> None:
     """Refuse a household of another year unless the request agreed to a copy.
 
-    A household needs a copy unless its default year and every input year are
-    the link's year. Raise UserReportHouseholdConflictError, naming the
-    household's year and the link's, when it does and ``copy_into_year`` is
-    false. Call it once the copy has been made, so that a household that
-    can't be copied is refused with that reason rather than asked for an
-    agreement that can't succeed.
+    ``household_copy`` is the household's copy into the link's year, None
+    when it needs none (its default year and every input year are the
+    link's year). Raise UserReportHouseholdConflictError, naming the
+    household's year and the link's, when there is a copy and
+    ``copy_into_year`` is false. It takes the copy already made, so a
+    household that can't be copied has been refused with that reason
+    (HouseholdCopyRefusedError) before a request is asked to agree to a
+    copy.
     """
-    if copy_into_year or not needs_copy_into_year(household, year):
+    if household_copy is None or copy_into_year:
         return
     input_years = sorted(household_input_years(household.household_data))
     default_year = (
