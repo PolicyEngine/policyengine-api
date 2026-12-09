@@ -2262,7 +2262,9 @@ one year, with a household report calculated for it. The revision:
   user-report association (`uq_user_report_user_households_link` on
   `(user_report_id, user_household_id, year)`, which also serves lookups by
   user-report association). It is indexed on `user_household_id`,
-  `report_id` and `current_report_run_id`;
+  `report_id` and `current_report_run_id`. `user_id` has no index of its
+  own: the account export (`GET /v2/me/export`) finds a user's rows through
+  their user-report associations, whose `user_id` is indexed;
 - drops `user_report_household_reports`, which `6ec3d17299b6` added to link
   user-report associations to each other, and which nothing read or wrote;
 - adds `uq_user_household_associations_id_user_country` on

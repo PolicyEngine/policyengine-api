@@ -172,12 +172,20 @@ def read_all_link_rows(
 ) -> list[tuple[UserReportUserHousehold, UUID | None]]:
     """Return every link the user owns, in every country, in the order they were added.
 
-    Each comes with the household its household report calculates.
+    Each comes with the household its household report calculates. The links
+    are found through the user's user-report associations, by their indexed
+    ``user_id``: a link's ``user_id`` has no index of its own, and its key
+    gives it its user-report association's owner.
     """
     rows = session.exec(
         select(UserReportUserHousehold, col(Report.household_id))
+        .join(
+            UserReportAssociation,
+            col(UserReportAssociation.id)
+            == col(UserReportUserHousehold.user_report_id),
+        )
         .join(Report, col(Report.id) == col(UserReportUserHousehold.report_id))
-        .where(col(UserReportUserHousehold.user_id) == user_id)
+        .where(col(UserReportAssociation.user_id) == user_id)
         .order_by(
             col(UserReportUserHousehold.created_at), col(UserReportUserHousehold.id)
         )
