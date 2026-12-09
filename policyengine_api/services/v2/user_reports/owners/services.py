@@ -104,21 +104,25 @@ def validate_linked_user_policy(
 
 
 def saved_last_run_at(
-    session: Session, *, owner: UserReportOwner, report_id: UUID | None
+    session: Session,
+    *,
+    owner: UserReportOwner,
+    report_id: UUID | None,
+    sent: datetime | None,
 ) -> datetime | None:
-    """Return the last_run_at an association takes when saved.
+    """Return the last_run_at an association takes when saved or repointed.
 
     A team report has no user to have requested a run, so it takes the time
-    of the save, from API v1's clock, whether it names a detailed-save report
-    (``report_id``) or only a v1 report output (None). A user's is the user's
-    newest request for one of the detailed-save report's runs, or None, and
-    None without a detailed-save report; a user's association naming only a
-    v1 report output keeps the time sent, so its writes don't call this.
+    of the write, from API v1's clock, whether it names a detailed-save
+    report (``report_id``) or only a v1 report output (None). A user's
+    association naming a detailed-save report takes the user's newest
+    request for one of that report's runs, or None; one naming only a v1
+    report output keeps ``sent``, the time the caller sent.
     """
     if isinstance(owner, TeamReportPrincipal):
         return utc_now()
     if report_id is None:
-        return None
+        return sent
     return record_reads.read_newest_report_request(
         session, user_id=owner, report_id=report_id
     )

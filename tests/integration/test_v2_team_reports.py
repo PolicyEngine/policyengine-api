@@ -873,6 +873,37 @@ def test_a_team_reports_last_run_at_follows_its_api_v1_report(
     assert last_run_at(same_number.json()["result"]["item"]) == new_number_at
 
 
+def test_a_users_association_naming_an_api_v1_report_keeps_the_last_run_at_sent(
+    case: TeamReportCase,
+) -> None:
+    """Only a team report's last_run_at is API v1's; a user's is the one sent.
+
+    No user requests runs of an API v1 report output through API v2, so a
+    user's association naming one keeps the time the caller sends, on a save
+    and on a change of its number.
+    """
+    browser, _ = case.new_browser()
+    saved_time = "2020-01-01T00:00:00+00:00"
+    changed_time = "2021-06-01T12:00:00+00:00"
+
+    users_item = created_item(
+        browser.post(
+            f"{USER_REPORTS}{COUNTRY}",
+            json={**api_v1_report_body(case), "last_run_at": saved_time},
+        )
+    )
+    changed = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}",
+        json={"legacy_report_id": OTHER_API_V1_REPORT_ID, "last_run_at": changed_time},
+    )
+
+    assert last_run_at(users_item) == datetime.fromisoformat(saved_time)
+    assert changed.status_code == 200, changed.text
+    assert last_run_at(changed.json()["result"]["item"]) == datetime.fromisoformat(
+        changed_time
+    )
+
+
 def test_the_move_of_api_v1_report_outputs_moves_a_team_report(
     case: TeamReportCase,
 ) -> None:

@@ -279,7 +279,10 @@ def checked_update_values(
         and {"report_id", "last_run_at"} & association_input.model_fields_set
     ):
         values["last_run_at"] = saved_last_run_at(
-            session, owner=owner, report_id=report_id
+            session,
+            owner=owner,
+            report_id=report_id,
+            sent=values.get("last_run_at"),
         )
     return values
 
@@ -394,20 +397,16 @@ class V2UserReportService:
                     current_run_id=association_input.current_run_id,
                 )
             )
-            # A user's association naming only a v1 report output keeps the
-            # last_run_at sent; a team report's is always API v1's.
-            if association_input.report_id is not None or isinstance(
-                owner, TeamReportPrincipal
-            ):
-                creation_input = creation_input.model_copy(
-                    update={
-                        "last_run_at": saved_last_run_at(
-                            session,
-                            owner=owner,
-                            report_id=association_input.report_id,
-                        )
-                    }
-                )
+            creation_input = creation_input.model_copy(
+                update={
+                    "last_run_at": saved_last_run_at(
+                        session,
+                        owner=owner,
+                        report_id=association_input.report_id,
+                        sent=creation_input.last_run_at,
+                    )
+                }
+            )
             return user_report_read(create_user_report(session, creation_input))
 
     def get_user_report(

@@ -16,6 +16,7 @@ policy and a dynamic, with a saved dynamic of the same name when the API v1
 policy sets model assumptions; a saved household its API v1 household's
 copy; a saved report the report the simulation service finds or creates for
 the API v1 report's definition. Each row keeps its API v1 reference. Saved
+reports include team reports, user-report associations with no user. Saved
 simulations are only listed. Running it again picks up what is left.
 
 - ``--dry-run`` reads both databases and writes nothing; it calls no other
@@ -27,8 +28,8 @@ simulations are only listed. Running it again picks up what is left.
 - ``--kind`` keeps the run to those kinds of saved record (``saved_reform``,
   ``saved_household``, ``saved_report``, ``saved_simulation``; all without
   it), ``--country`` to one country (both without it), ``--limit`` to the
-  oldest N rows of each kind, and ``--user-id`` to those owners' rows. The
-  closing check covers the same rows.
+  oldest N rows of each kind, and ``--user-id`` to those owners' rows, so
+  never to a team report. The closing check covers the same rows.
 - ``--compare-sample N`` migrates nothing: it prints API v1's stored
   budgetary impact next to the newest successful run's for up to N
   migrated economy reports, starts no run and exits 0.
@@ -322,7 +323,10 @@ def _parser() -> argparse.ArgumentParser:
         action="append",
         type=_user_id,
         dest="user_ids",
-        help="Migrate this user's rows only; repeat for more users",
+        help=(
+            "Migrate this user's rows only, which no team report is; "
+            "repeat for more users"
+        ),
     )
     return parser
 
