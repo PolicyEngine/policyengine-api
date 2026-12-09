@@ -2312,16 +2312,31 @@ API v1's routes for the table are `GET` and `POST
 `POST` creates the household report through the simulation service outside
 any transaction, then inserts the row in a second transaction. That
 transaction first resolves the principal again, as both PATCHes' second
-transaction does below: a browser's user is held (`FOR SHARE`) until the row
-commits, so signing in can't move the browser's associations meanwhile; a
-browser that signed in while the household report was created is refused
-with 401; and a principal that now resolves to another user (its account
-deleted meanwhile) is answered 404. It then locks the user-household
-association (`FOR SHARE`) and then the user-report association (`FOR
-UPDATE`), the order
-`reassign_user_associations` updates them in, and refuses the row with 409
-when either association now names another household or report than it did
-before the household report was created.
+transaction does below, so a browser's user is held (`FOR SHARE`) until the
+row commits and signing in can't move the browser's associations meanwhile.
+A change to the principal's user while the household report was created is
+answered as follows:
+
+- a browser that signed in to an account with no user yet, so that its user
+  became the account's user, gets 401, since its credential now names a
+  signed-in user;
+- a signed-in account that was deleted gets 404: resolving the principal
+  gives it a new user, which owns no such user-report association;
+- a browser that signed in to an account that already had a user, which
+  moved the browser's associations to that user and deleted the browser's
+  user, and a browser that deleted its own account, get 404: resolving the
+  principal inserts the browser's user again under the same ID, which owns
+  neither association.
+
+It then locks the user-household association (`FOR SHARE`) and then the
+user-report association (`FOR UPDATE`), the order
+`reassign_user_associations` updates them in. When the user-household
+association isn't found, it reads the user-report association without a
+lock, so the order stays the same, and answers 404 when that is gone too
+(the last case above) or 422 when only the user-household association was
+deleted. It refuses the row with 409 when either association now names
+another household or report than it did before the household report was
+created.
 
 The rows move with their associations
 (`policyengine_api/services/v2/user_report_households/moves/services.py`).

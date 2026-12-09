@@ -79,10 +79,19 @@ def require_same_link_owner(
 
     ``requested_owner_id`` is the user whose user-report association the
     link was asked for, and ``owner_id`` the user the principal resolves to
-    when the link is stored: another one when the account was deleted, and
-    its principal given a new user, meanwhile. That user owns no such
-    association, so raise UserReportNotFoundError, as both PATCHes do when
-    the user they resolve again owns no association with the ID.
+    when the link is stored. They differ when a signed-in account was
+    deleted meanwhile and its principal given a new user. That user owns no
+    such association, so raise UserReportNotFoundError (404), as both
+    PATCHes do when the user they resolve again owns no association with
+    the ID.
+
+    The other changes to a principal's user never reach this check or pass
+    it. A browser converted in place into a signed-in user is refused with
+    401 while the principal is resolved, before this check. A browser
+    merged into an account that already had a user, or one that deleted
+    its own account, resolves to the same ID, because resolving inserts a
+    browser's missing user again under its ID, so it passes; the link POST
+    answers it with 404 when it then finds neither association.
     """
     if owner_id != requested_owner_id:
         msg = f"user-report association {user_report_id} was not found"

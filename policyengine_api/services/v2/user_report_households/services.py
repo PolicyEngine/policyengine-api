@@ -81,6 +81,7 @@ if TYPE_CHECKING:
     from sqlmodel import Session
 
     from policyengine_api.data.v2.models import (
+        UserHouseholdAssociation,
         UserReportAssociation,
         UserReportUserHousehold,
     )
@@ -124,6 +125,41 @@ def _owned_user_report(
             association_id=user_report_id,
         ),
         association_id=user_report_id,
+    )
+
+
+def _lock_user_household_to_link(
+    session: Session, request: LinkRequest, *, country_id: str
+) -> UserHouseholdAssociation:
+    """Return the link's user-household association, locked (FOR SHARE), or raise.
+
+    When the owner has no such user-household association, the user-report
+    association is read without a lock, so the lock order stays
+    user-household associations, then user-report associations. When it is
+    gone too, the owner's associations were deleted or moved to another user
+    since step (1): raise UserReportNotFoundError, as step (1) and both
+    PATCHes do for that state. Otherwise only the user-household
+    association was deleted: raise AssociationLinkNotFoundError.
+    """
+    associations = request.associations
+    user_household = link_reads.lock_owned_user_household_row(
+        session,
+        user_id=request.user_id,
+        country_id=country_id,
+        association_id=associations.user_household_id,
+    )
+    if user_household is None:
+        require_user_report(
+            read_owned_user_report_row(
+                session,
+                owner=request.user_id,
+                country_id=country_id,
+                association_id=associations.user_report_id,
+            ),
+            association_id=associations.user_report_id,
+        )
+    return require_user_household_to_link(
+        user_household, user_household_id=associations.user_household_id
     )
 
 
@@ -226,8 +262,11 @@ class V2UserReportHouseholdService:
         to agree to a copy, so only a copy that can be made is asked for.
 
         Raise UserReportNotFoundError (no such user-report association, or
-        the account was deleted while the report was created),
-        AssociationLinkNotFoundError (no such user-household association),
+        the owner's associations deleted or moved to another user while the
+        report was created: a deleted account, or a browser merged into an
+        account that already had a user), AssociationLinkNotFoundError (no
+        such user-household association, or one deleted while the report
+        was created),
         UserReportHouseholdConflictError (a report that isn't society-wide,
         an API v1 household, a year the report doesn't have, a household of
         another year that can be copied, without ``copy_into_year``, or an
@@ -456,17 +495,31 @@ class V2UserReportHouseholdService:
         """Step (3): insert the link while both associations still name the same.
 
         The principal is resolved again first, as both PATCHes' last
-        transaction does. A browser's user is then held (FOR SHARE) until
-        the link commits, so signing in can't move its associations
-        meanwhile, and a browser that signed in while the household report
-        was created is refused (StandardUserRequiresSignInError). A
-        principal that now resolves to another user than step (1) found
-        owns no such user-report association (UserReportNotFoundError).
+        transaction does, so a browser's user is held (FOR SHARE) until the
+        link commits and signing in can't move its associations meanwhile.
+        A change to the principal's user while the household report was
+        created is answered as follows:
+
+        - A browser that signed in to an account with no user yet, so that
+          its user became the account's user, is refused while the
+          principal is resolved (StandardUserRequiresSignInError, 401).
+        - A signed-in account that was deleted resolves to a new user,
+          which owns no such user-report association
+          (UserReportNotFoundError from require_same_link_owner, 404).
+        - A browser merged into an account that already had a user, which
+          moved its associations to that user and deleted its user, or a
+          browser that deleted its own account, resolves to its user
+          inserted again under the same ID, which owns neither
+          association: UserReportNotFoundError (404) once the
+          user-household association isn't found
+          (_lock_user_household_to_link).
+
         The user-household association is locked next (FOR SHARE), then the
         user-report association (FOR UPDATE): signing in moves a browser's
         associations in that order, so the two can't wait on each other. A
-        link an identical concurrent request stored first is returned with
-        ``created`` False.
+        user-household association deleted alone is refused with
+        AssociationLinkNotFoundError (422). A link an identical concurrent
+        request stored first is returned with ``created`` False.
         """
         associations = request.associations
         with self._database_session.transaction() as session:
@@ -477,14 +530,8 @@ class V2UserReportHouseholdService:
                 requested_owner_id=request.user_id,
                 user_report_id=associations.user_report_id,
             )
-            user_household = require_user_household_to_link(
-                link_reads.lock_owned_user_household_row(
-                    session,
-                    user_id=request.user_id,
-                    country_id=country_id,
-                    association_id=associations.user_household_id,
-                ),
-                user_household_id=associations.user_household_id,
+            user_household = _lock_user_household_to_link(
+                session, request, country_id=country_id
             )
             user_report = require_user_report(
                 lock_owned_user_report_row(

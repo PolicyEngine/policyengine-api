@@ -842,6 +842,24 @@ def test_a_user_report_association_changed_meanwhile_is_refused(
     assert link_rows(link_store) == 0
 
 
+def test_a_user_household_association_deleted_meanwhile_is_refused_with_422(
+    link_store: LinkStore,
+) -> None:
+    user_household_id = user_household(link_store, stored_household(link_store))
+    user_report_id = user_report(link_store, link_store.reports.economy_id)
+    link_store.creator.before_answering.append(
+        lambda: link_store.user_households.delete_user_household(
+            principal=ALICE, country_id="us", association_id=user_household_id
+        )
+    )
+
+    response = link(client_for(link_store), user_report_id, user_household_id)
+
+    assert response.status_code == 422, response.text
+    assert str(user_household_id) in response.json()["message"]
+    assert link_rows(link_store) == 0
+
+
 def test_a_browser_that_signs_in_while_its_household_report_is_created_gets_401(
     link_store: LinkStore,
 ) -> None:
