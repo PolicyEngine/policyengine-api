@@ -60,9 +60,9 @@ from tests.integration.simulation_rows import (
     RUN_VERSIONS,
     PublicApiRows,
     add_row,
-    add_row_to_stored_table,
     insert_public_api_rows,
     refused,
+    stored_table_class,
     v2_model,
 )
 
@@ -663,9 +663,9 @@ def _store_saved_report(session: Session, user_id: UUID, country_id: str) -> UUI
     ``UserReportAssociation`` has columns later revisions add.
     """
     saved_report_id = uuid4()
-    add_row_to_stored_table(
+    add_row(
         session,
-        UserReportAssociation.__tablename__,
+        stored_table_class(session, UserReportAssociation.__tablename__),
         id=saved_report_id,
         user_id=user_id,
         country_id=country_id,

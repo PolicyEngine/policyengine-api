@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
-import sqlalchemy as sa
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import delete, select
@@ -29,7 +28,7 @@ from policyengine_api.data.v2.models import User, UserReportAssociation
 from policyengine_api.data.v2.privileges import declared_privileges
 from tests.fixtures.database_sessions import grant_declared_v2_privileges
 from tests.fixtures.integration.alembic_v2 import alembic_v2_config, schema_shape
-from tests.integration.simulation_rows import add_row
+from tests.integration.simulation_rows import add_row, stored_table_class
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -49,16 +48,6 @@ SOURCE_INDEX = "ix_user_report_associations_copied_from_user_report_id"
 SERVER_CLIENT_ID = "AllowedServerClient0000000000001"
 # An API v1 report output needs no stored report.
 API_V1_REPORT_ID = 615
-# The columns a row has before the revision, enough to store one; the mapped
-# class names the revision's columns too, so it can't insert one then.
-ROWS_BEFORE_THE_REVISION = sa.table(
-    USER_REPORT_ASSOCIATIONS,
-    sa.column("id", sa.Uuid()),
-    sa.column("user_id", sa.Uuid()),
-    sa.column("created_by_client_id", sa.Text()),
-    sa.column("country_id", sa.String()),
-    sa.column("legacy_report_id", sa.BigInteger()),
-)
 
 
 def _revision_ids() -> set[str]:
@@ -87,16 +76,21 @@ def sessions(
 def _store_row_before_the_revision(
     session: Session, *, user_id: UUID | None, created_by_client_id: str | None = None
 ) -> UUID:
-    """Store a user-report association naming an API v1 report; return its ID."""
+    """Store a user-report association naming an API v1 report; return its ID.
+
+    It is stored through the table as the database holds it before the
+    revision: the head's ``UserReportAssociation`` names the revision's
+    columns too.
+    """
     association_id = uuid4()
-    session.execute(
-        sa.insert(ROWS_BEFORE_THE_REVISION).values(
-            id=association_id,
-            user_id=user_id,
-            created_by_client_id=created_by_client_id,
-            country_id="us",
-            legacy_report_id=API_V1_REPORT_ID,
-        )
+    add_row(
+        session,
+        stored_table_class(session, USER_REPORT_ASSOCIATIONS),
+        id=association_id,
+        user_id=user_id,
+        created_by_client_id=created_by_client_id,
+        country_id="us",
+        legacy_report_id=API_V1_REPORT_ID,
     )
     return association_id
 

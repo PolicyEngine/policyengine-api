@@ -32,9 +32,9 @@ from tests.integration.alembic_version_rows import current_revision
 from tests.integration.simulation_rows import (
     PublicApiRows,
     add_row,
-    add_row_to_stored_table,
     insert_public_api_rows,
     refused,
+    stored_table_class,
 )
 
 if TYPE_CHECKING:
@@ -145,9 +145,9 @@ def _save(
     session: Session, model: type[Any], user_id: UUID, **reference: object
 ) -> UUID:
     saved_item_id = uuid4()
-    add_row_to_stored_table(
+    add_row(
         session,
-        model.__tablename__,
+        stored_table_class(session, model.__tablename__),
         id=saved_item_id,
         user_id=user_id,
         country_id="us",
