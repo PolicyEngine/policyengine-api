@@ -2,7 +2,7 @@
 
 On app v3's API v2 routes, a standard user's out-of-date report re-runs by
 itself and each finished run becomes the user-report association's current
-run. An author's or admin's association, a team report, and a reader's copy
+run. An author's or admin's association, a team report, and any copy
 of one of those don't: their owner re-runs them and chooses the run their link
 shows (D8 · 6). Reads of a user-report association say which with
 ``owner_chooses_run``, set when the association is created and never changed

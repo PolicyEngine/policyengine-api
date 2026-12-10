@@ -125,9 +125,10 @@ TEAM_REPORTS_REVISION = "52651be86d9d"
 # of user_report_user_households links a user-household association to a
 # society-wide user-report association for a year. It drops the household run
 # tables revision's links between user-report associations. It is the parent
-# of the run choice revision.
+# of the revision recording who chooses a user report's runs.
 USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
-# The run choice revision, on the user-household links revision: a
+# The revision recording who chooses a user report's runs, on the
+# user-household links revision: a
 # user-report association records whether its runs change only when its owner
 # chooses, and the user-report association a copy was made from.
 USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"

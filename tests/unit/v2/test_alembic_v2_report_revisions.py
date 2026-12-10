@@ -3,8 +3,8 @@
 The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
-types (24b571d7d079), team reports (52651be86d9d) and the run choice
-revision (915fb5a82eb3). As in
+types (24b571d7d079), team reports (52651be86d9d) and who chooses a user
+report's runs (915fb5a82eb3). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """

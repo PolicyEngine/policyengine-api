@@ -11,7 +11,7 @@ hand-written (see below).
 Records which user-report associations' runs change only when their owner
 chooses (D8 · 6). App v3 re-runs a standard user's out-of-date report by
 itself and shows each finished run on its link; an author's or admin's
-association, a team report, and a reader's copy of one of those instead keep
+association, a team report, and any copy of one of those instead keep
 the run their owner chooses. user_report_associations gains the required
 owner_chooses_run, false unless set (server default false), and the nullable
 copied_from_user_report_id: the user-report association a copy was made
@@ -33,7 +33,8 @@ From the time this revision runs until the new release serves all traffic,
 and after any rollback to the previous release, it stores new rows with the
 defaults (not flagged, no source): a team report, or an author's or admin's
 association, saved through it then stays unflagged, and nothing flags it
-later. The downgrade drops the key, the index and both columns; upgrading
+later. It refuses a create sending copied_from_user_report_id (422), and its
+reads have no owner_chooses_run. The downgrade drops the key, the index and both columns; upgrading
 again flags team reports and authors' and admins' associations again, but
 copies lose their sources and the flags they took from them.
 """

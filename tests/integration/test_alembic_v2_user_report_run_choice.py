@@ -4,7 +4,7 @@ Revision 915fb5a82eb3, on 272001a4bb0f, adds two columns to
 ``user_report_associations`` (D8 · 6). ``owner_chooses_run`` is required and
 false unless set: true means the association's runs change only when its
 owner chooses, as for an author's or admin's association, a team report, or a
-reader's copy of one of those. ``copied_from_user_report_id`` names the
+copy of one of those. ``copied_from_user_report_id`` names the
 user-report association a copy was made from; its key to the same table sets
 it to null when that association is deleted, and it is indexed. The
 revision's one data step, the user's explicit migration decision (D8 · 6),

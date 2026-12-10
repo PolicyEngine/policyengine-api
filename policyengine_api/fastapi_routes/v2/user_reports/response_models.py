@@ -133,11 +133,12 @@ class UserReportItem(StrictUserReportAPIModel):
     ``owner_chooses_run`` is true when the saved report's runs change only
     when its owner chooses: app v3 doesn't re-run it by itself, and its owner
     chooses the run its link shows. It is set when the saved report is
-    created and never changes: true for an author's or admin's, a team
-    report, or a copy of a saved report where it is true.
+    created, or for one saved before API v1 recorded it, when that began,
+    and never changes: true for an author's or admin's, a team report, or a
+    copy of a saved report where it is true.
     ``copied_from_user_report_id`` is the user-report association it was
-    copied from, or null for one that isn't a copy or whose source was
-    deleted.
+    copied from; null for one that isn't a copy, whose source was deleted, or
+    that was saved before API v1 recorded sources.
     """
 
     id: UUID
