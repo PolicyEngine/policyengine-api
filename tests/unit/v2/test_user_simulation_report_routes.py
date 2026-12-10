@@ -130,6 +130,8 @@ def _report_read() -> UserReportRead:
         budget_window_years=10,
         last_run_at=LAST_RUN_AT,
         current_run_id=None,
+        owner_chooses_run=False,
+        copied_from_user_report_id=None,
         created_at=CREATED_AT,
         updated_at=CREATED_AT + timedelta(seconds=1),
     )

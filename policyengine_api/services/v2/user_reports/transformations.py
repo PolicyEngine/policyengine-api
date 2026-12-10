@@ -69,6 +69,8 @@ def user_report_read(association: UserReportAssociation) -> UserReportRead:
         budget_window_years=association.budget_window_years,
         last_run_at=association.last_run_at,
         current_run_id=current_run_id(association),
+        owner_chooses_run=association.owner_chooses_run,
+        copied_from_user_report_id=association.copied_from_user_report_id,
         created_at=association.created_at,
         updated_at=association.updated_at,
     )
@@ -122,6 +124,7 @@ def shared_user_report_read(
         ),
         last_run_at=association.last_run_at,
         current_run_id=current_run_id(association),
+        owner_chooses_run=association.owner_chooses_run,
         created_at=association.created_at,
         updated_at=association.updated_at,
         households=households,
@@ -150,11 +153,13 @@ def owned_user_report_input(
     fields: UserReportCreateFields,
     *,
     owner: UserReportOwner,
+    owner_chooses_run: bool,
 ) -> UserReportCreationInput:
     """Add the resolved owner and serialize the growth settings and validation.
 
     A team report has no user and records the client ID of the server that
-    created it.
+    created it. ``owner_chooses_run`` is what the service decided for the new
+    association (``V2UserReportService.create_user_report``).
 
     The current run is left out: the service stores it in the column for its
     report's kind (``current_run_columns``).
@@ -171,6 +176,7 @@ def owned_user_report_input(
         validation=stored_validation(fields.validation),
         user_id=user_id,
         created_by_client_id=created_by_client_id,
+        owner_chooses_run=owner_chooses_run,
     )
 
 
