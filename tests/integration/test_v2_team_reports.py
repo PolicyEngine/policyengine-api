@@ -964,6 +964,79 @@ def test_the_move_of_api_v1_report_outputs_moves_a_team_report(
     )
 
 
+def test_a_moved_association_takes_another_report_as_a_team_or_a_users_does(
+    case: TeamReportCase,
+) -> None:
+    """Naming another API v2 report replaces both references the move left.
+
+    The move of API v1 report outputs keeps an association's API v1 report
+    number and adds the API v2 report made of it. An update naming another
+    API v2 report clears the number, which no longer describes the report,
+    so a re-scored bill keeps its team report and link. Naming the same
+    report keeps both; naming another API v1 report number is still refused,
+    since the API v2 report stays. A user's association is treated the same.
+    """
+    report = case.report
+    browser, _ = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_report_body(case))
+    )
+    team_item = case.create_team_report(api_v1_report_body(case))
+    with case.runtime_sessions.begin() as session:
+        for association_id in (users_item["id"], team_item["id"]):
+            assert saved_record_migration_updates.set_saved_report_report(
+                session,
+                row_id=UUID(association_id),
+                legacy_report_id=API_V1_REPORT_ID,
+                report_id=report.report_id,
+            )
+    users_path = f"{USER_REPORTS}/{users_item['id']}{COUNTRY}"
+    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+    moved_report = as_json({"report_id": report.report_id})
+    new_number = {"legacy_report_id": OTHER_API_V1_REPORT_ID}
+    other_report = as_json(
+        {"report_id": report.other_report_id, "current_run_id": report.other_run_id}
+    )
+
+    responses = {
+        name: (
+            browser.patch(users_path, json=body),
+            case.team_server.patch(team_path, body),
+        )
+        for name, body in (
+            ("moved_report", moved_report),
+            ("new_number", new_number),
+            ("other_report", other_report),
+        )
+    }
+
+    for users_response, team_response in (
+        responses["moved_report"],
+        responses["other_report"],
+    ):
+        assert users_response.status_code == 200, users_response.text
+        assert team_response.status_code == 200, team_response.text
+    users_refusal, team_refusal = responses["new_number"]
+    assert users_refusal.status_code == 400, users_refusal.text
+    assert team_refusal.status_code == 400, team_refusal.text
+    assert team_refusal.json()["message"] == users_refusal.json()["message"]
+    kept = responses["moved_report"][1].json()["result"]["item"]
+    assert (kept["report_id"], kept["legacy_report_id"]) == (
+        str(report.report_id),
+        API_V1_REPORT_ID,
+    )
+    users_row = case.stored_row(users_item["id"])
+    team_row = case.stored_row(team_item["id"])
+    assert (
+        team_row["report_id"],
+        team_row["legacy_report_id"],
+        team_row["current_report_run_id"],
+    ) == (report.other_report_id, None, report.other_run_id)
+    assert without(team_row, COLUMNS_THAT_DIFFER) == without(
+        users_row, COLUMNS_THAT_DIFFER
+    )
+
+
 def test_moving_a_users_associations_moves_no_team_report(
     case: TeamReportCase,
 ) -> None:
