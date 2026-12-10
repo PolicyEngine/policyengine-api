@@ -2218,7 +2218,10 @@ What a null user means elsewhere:
   the move gives it its API v2 report too. A run kept to some users selects
   only their associations. An update naming another API v2 report for an
   association the move left holding both references clears its
-  `legacy_report_id`, so a team report keeps its ID across re-scores.
+  `legacy_report_id`; one naming a new API v1 report number is still refused.
+  So a client that re-scores team reports with API v1 report numbers changes
+  to API v2 reports when the move runs, with its re-scores stopped from just
+  before the move until its change is live, and each team report keeps its ID.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check

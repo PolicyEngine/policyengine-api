@@ -6,9 +6,9 @@ connected to detailed-save reports, and only the production migration writes
 saved reports holding both. An update naming another detailed-save report
 for one of those clears its v1 report number; naming the same report keeps
 both, and naming a v1 report output is refused. A detailed-save report is
-checked with a SELECT
-in the write's own transaction; one deleted before the write commits is
-refused by the ``RESTRICT`` foreign key, which is answered as not found too.
+checked with a SELECT in the write's own transaction; one deleted before the
+write commits is refused by the ``RESTRICT`` foreign key, which is answered
+as not found too.
 A saved report naming one gives that report's own budget window as
 ``budget_window_years``, or none for a report without a window of two or
 more years. Its ``last_run_at`` is the owner's newest request for one of
@@ -279,9 +279,9 @@ def checked_update_values(
     )
     if isinstance(owner, TeamReportPrincipal):
         return team_report_update_values(association, values)
-    # An update can't clear a reference, so one supplying report_id leaves a
-    # detailed-save report named; one supplying only last_run_at to an
-    # association naming only a v1 report output keeps the time sent.
+    # An update never sets a reference to null, so one supplying report_id
+    # leaves a detailed-save report named; one supplying only last_run_at to
+    # an association naming only a v1 report output keeps the time sent.
     if {"report_id", "last_run_at"} & association_input.model_fields_set:
         values["last_run_at"] = saved_last_run_at(
             session,
@@ -543,9 +543,9 @@ class V2UserReportService:
         the saved report naming both, except that an update naming another
         detailed-save report for one the move of v1 report outputs left
         holding both clears its ``legacy_report_id`` (and one naming the same
-        report keeps both); AssociationBudgetWindowConflictError
-        when it would leave a ``budget_window_years`` that disagrees with the
-        named report's budget window, PublishedUserReportRepointError when it
+        report keeps both); AssociationBudgetWindowConflictError when it would
+        leave a ``budget_window_years`` that disagrees with the named
+        report's budget window, PublishedUserReportRepointError when it
         would name another report for a published saved report,
         PublishedUserReportNameRequiredError when it would clear a published
         saved report's name, the page's title, and UserReportNotFoundError if

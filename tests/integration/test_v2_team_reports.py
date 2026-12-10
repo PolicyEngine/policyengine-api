@@ -1020,11 +1020,12 @@ def test_a_moved_association_takes_another_report_as_a_team_or_a_users_does(
     assert users_refusal.status_code == 400, users_refusal.text
     assert team_refusal.status_code == 400, team_refusal.text
     assert team_refusal.json()["message"] == users_refusal.json()["message"]
-    kept = responses["moved_report"][1].json()["result"]["item"]
-    assert (kept["report_id"], kept["legacy_report_id"]) == (
-        str(report.report_id),
-        API_V1_REPORT_ID,
-    )
+    for kept_response in responses["moved_report"]:
+        kept = kept_response.json()["result"]["item"]
+        assert (kept["report_id"], kept["legacy_report_id"]) == (
+            str(report.report_id),
+            API_V1_REPORT_ID,
+        )
     users_row = case.stored_row(users_item["id"])
     team_row = case.stored_row(team_item["id"])
     assert (

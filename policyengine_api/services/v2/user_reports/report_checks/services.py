@@ -3,8 +3,8 @@
 A user-report association names a detailed-save report or a v1 report
 output, never both after an update that names one, except one the move of v1
 report outputs left holding both that keeps its report. A detailed-save
-report's
-budget window must agree with the association's ``budget_window_years``, and
+report's budget window must agree with the association's
+``budget_window_years``, and
 the association's current run, the run of that report its page shows, must
 be one of the report's runs: a budget window's budget-window run, else a
 report run. The report itself is read by the caller, in the write's
