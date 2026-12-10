@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import delete, insert
+from sqlalchemy import MetaData, Table, delete, insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
@@ -52,6 +52,20 @@ def add_row(session: Session, model: type[Any], **values: object) -> None:
     Columns not given take the model's defaults, then the database's.
     """
     session.execute(insert(model).values(**values))
+
+
+def add_row_to_stored_table(
+    session: Session, table_name: str, **values: object
+) -> None:
+    """Insert one row of ``table_name`` as the database holds the table now.
+
+    For a test at an earlier revision, where the head's mapped class has
+    columns the table doesn't have yet: the table is read from the database
+    inside the session's transaction, only the columns given are sent, and
+    the rest take the database's defaults.
+    """
+    stored_table = Table(table_name, MetaData(), autoload_with=session.connection())
+    session.execute(insert(stored_table).values(**values))
 
 
 def v2_model(table_name: str) -> type[Any]:

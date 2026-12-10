@@ -32,6 +32,7 @@ from tests.integration.alembic_version_rows import current_revision
 from tests.integration.simulation_rows import (
     PublicApiRows,
     add_row,
+    add_row_to_stored_table,
     insert_public_api_rows,
     refused,
 )
@@ -56,8 +57,9 @@ SAVED_ITEM_KEYS = {
         "simulations",
     ),
 }
-# Each association table's mapped class. Neither table's columns change between
-# the previous revision and the head.
+# Each association table's mapped class, which deletes the rows a test stored.
+# Rows are stored into each table as the database holds it, since
+# user_report_associations gains columns after the previous revision.
 SAVED_ITEM_MODELS: dict[str, type[Any]] = {
     "user_report_associations": UserReportAssociation,
     "user_simulation_associations": UserSimulationAssociation,
@@ -143,9 +145,9 @@ def _save(
     session: Session, model: type[Any], user_id: UUID, **reference: object
 ) -> UUID:
     saved_item_id = uuid4()
-    add_row(
+    add_row_to_stored_table(
         session,
-        model,
+        model.__tablename__,
         id=saved_item_id,
         user_id=user_id,
         country_id="us",
