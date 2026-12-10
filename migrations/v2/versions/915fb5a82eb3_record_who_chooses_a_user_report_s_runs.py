@@ -15,7 +15,8 @@ association, a team report, and a reader's copy of one of those instead keep
 the run their owner chooses. user_report_associations gains the required
 owner_chooses_run, false unless set (server default false), and the nullable
 copied_from_user_report_id: the user-report association a copy was made
-from. Its key to the same table, fk_user_report_associations_copied_from,
+from, which was in the same country and named the same report when the copy
+was made. Its key to the same table, fk_user_report_associations_copied_from,
 sets it to null when that association is deleted, and it is indexed, so
 that deletion finds the copies naming it. API v1 sets both when an
 association is created and never changes them.
@@ -27,10 +28,14 @@ then: team reports, which have no user, and the associations of users whose
 type is author or admin when it runs. Copies saved before it name no source
 and stay unflagged, as decided. It leaves updated_at as it is.
 
-API v1's previous release doesn't map the two columns. During a deploy's
-traffic shift it stores new rows with the defaults (not flagged, no source)
-and reads neither column. The downgrade drops the key, the index and both
-columns.
+API v1's previous release doesn't map the two columns and reads neither.
+From the time this revision runs until the new release serves all traffic,
+and after any rollback to the previous release, it stores new rows with the
+defaults (not flagged, no source): a team report, or an author's or admin's
+association, saved through it then stays unflagged, and nothing flags it
+later. The downgrade drops the key, the index and both columns; upgrading
+again flags team reports and authors' and admins' associations again, but
+copies lose their sources and the flags they took from them.
 """
 
 from typing import Sequence, Union

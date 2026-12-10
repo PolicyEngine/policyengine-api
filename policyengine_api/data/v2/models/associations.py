@@ -348,8 +348,9 @@ class UserReportAssociation(TimestampedModel, table=True):
     created, true for an author's or admin's association, a team report, or a
     copy of an association where it is true, and never changes it after.
     ``copied_from_user_report_id`` names the user-report association a copy
-    was made from, in the same country and naming the same report; deleting
-    that association sets it to null and leaves the copy's flag.
+    was made from, which was in the same country and named the same report
+    when the copy was made (either may be changed later); deleting that
+    association sets it to null and leaves the copy's flag.
 
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without

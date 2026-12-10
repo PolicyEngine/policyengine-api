@@ -2449,7 +2449,8 @@ run their owner chooses. The generated part:
 - adds `user_report_associations.owner_chooses_run`, a required boolean
   whose server default is `false`;
 - adds the nullable `copied_from_user_report_id`: the user-report association
-  a copy was made from, in the same country and naming the same report;
+  a copy was made from, which was in the same country and named the same
+  report when the copy was made (either may be repointed later);
 - adds `fk_user_report_associations_copied_from`, from that column to
   `user_report_associations (id)`, `ON DELETE SET NULL`: deleting the source
   leaves the copy, its flag included, with no source. The name is set in the
@@ -2472,15 +2473,25 @@ have no user, and the associations of users whose type is `author` or `admin`
 then. Copies saved before the revision name no source and stay unflagged, as
 decided. It leaves `updated_at` as it is. The operations are otherwise
 exactly as generated. The downgrade drops the key, the index and both
-columns.
+columns. Upgrading again flags team reports and authors' and admins'
+associations again, but copies lose their sources and the flags they took
+from them.
 
 Deploying it:
 
-- **Releases from before the revision** don't map either column. One still
-  serving during a deploy's traffic shift, or restored by a rollback, stores
-  new associations with the defaults (not flagged, no source) and reads
-  neither column, so its answers are unchanged. An association an author or
-  admin saves through it stays unflagged.
+- **Releases from before the revision** don't map either column. The
+  release job upgrades the schema before it promotes the new release, so the
+  previous release keeps serving from the time the revision runs until the
+  new release serves all traffic, and again after any rollback. It reads
+  neither column, so its answers are unchanged, but it stores new
+  associations with the defaults (not flagged, no source): a team report, or
+  an author's or admin's association, saved through it then stays unflagged,
+  and nothing flags it later. Every team report should be flagged, so the
+  ones saved then are the team reports (`user_id IS NULL`) whose
+  `owner_chooses_run` is false; setting it on them is a change to production
+  data outside a revision, a decision for a person. An author's or admin's
+  unflagged association saved then can't be told apart afterwards from one
+  they saved while still a standard user.
 - **The simulation service's models.** Its
   `policyengine-simulation-persistence` doesn't model
   `user_report_associations`, so its schema comparison is unaffected.

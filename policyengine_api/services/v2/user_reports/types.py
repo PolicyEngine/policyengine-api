@@ -307,8 +307,9 @@ class UserReportCreateFields(_ReportPresentationFields):
     report the saved report's page shows: one of its report runs, or a budget
     window's budget-window run; none when left out.
     ``copied_from_user_report_id`` names the user-report association a copy
-    is made from, whoever owns it, in the same country and naming the same
-    report; the copy's ``owner_chooses_run`` follows it.
+    is made from, whoever owns it, which must be in the same country and name
+    the same report when the copy is made; the copy's ``owner_chooses_run``
+    follows it.
     """
 
     country_id: CountryId
@@ -320,9 +321,10 @@ class UserReportCreateFields(_ReportPresentationFields):
     copied_from_user_report_id: ResourceId | None = Field(
         default=None,
         description=(
-            "The user-report association this one is a copy of, in the same "
-            "country and naming the same report. The copy's owner_chooses_run "
-            "is true when that association's is."
+            "The user-report association this one is a copy of, of any "
+            "owner, which must be in the same country (422 otherwise) and name "
+            "the same report (400 otherwise). The copy's owner_chooses_run is "
+            "true when that association's is."
         ),
     )
 

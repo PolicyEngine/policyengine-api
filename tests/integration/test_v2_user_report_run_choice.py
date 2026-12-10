@@ -478,6 +478,44 @@ def test_a_copy_names_its_sources_report_and_an_existing_source(
     assert len(read_items(reader.get(f"{USER_REPORTS}{COUNTRY}"))) == 1
 
 
+def test_a_moved_source_is_copied_by_either_of_its_reports(
+    case: RunChoiceCase,
+) -> None:
+    """A source the move of API v1 report outputs repointed names both reports.
+
+    The move keeps the API v1 report number beside the API v2 report it moved
+    the output to, so a copy naming either matches the source.
+    """
+    admin = case.owner_client("admin")
+    source = created_item(admin.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
+    with case.owner_sessions.begin() as session:
+        session.execute(
+            update(UserReportAssociation)
+            .where(col(UserReportAssociation.id) == UUID(source["id"]))
+            .values(legacy_report_id=API_V1_REPORT_ID)
+        )
+    reader = case.owner_client("browser")
+
+    copies = [
+        reader.post(
+            f"{USER_REPORTS}{COUNTRY}",
+            json=case.body(copied_from_user_report_id=source["id"]),
+        ),
+        reader.post(
+            f"{USER_REPORTS}{COUNTRY}",
+            json={
+                "country_id": "us",
+                "legacy_report_id": API_V1_REPORT_ID,
+                "copied_from_user_report_id": source["id"],
+            },
+        ),
+    ]
+
+    assert [run_choice(created_item(copy)) for copy in copies] == [
+        (True, source["id"])
+    ] * 2
+
+
 def test_deleting_the_source_keeps_the_copys_flag(case: RunChoiceCase) -> None:
     admin = case.owner_client("admin")
     source = created_item(admin.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
