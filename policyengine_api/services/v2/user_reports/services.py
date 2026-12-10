@@ -3,7 +3,10 @@
 A saved report names a detailed-save report (``report_id``) or a v1 report
 output (``legacy_report_id``), never both: v1 report numbers are not
 connected to detailed-save reports, and only the production migration writes
-saved reports holding both. A detailed-save report is checked with a SELECT
+saved reports holding both. An update naming another detailed-save report
+for one of those clears its v1 report number; naming the same report keeps
+both, and naming a v1 report output is refused. A detailed-save report is
+checked with a SELECT
 in the write's own transaction; one deleted before the write commits is
 refused by the ``RESTRICT`` foreign key, which is answered as not found too.
 A saved report naming one gives that report's own budget window as
@@ -95,6 +98,7 @@ from policyengine_api.services.v2.user_reports.owners.services import (
 )
 from policyengine_api.services.v2.user_reports.report_checks.services import (
     current_run_after_update,
+    moved_references_after_update,
     require_one_report_after_update,
     validate_current_run,
     validate_saved_budget_window,
@@ -265,6 +269,7 @@ def checked_update_values(
                 user_policy_id=getattr(association_input, link_field),
             )
     values = user_report_update_values(association_input)
+    values |= moved_references_after_update(association, association_input)
     report_id = values.get("report_id", association.report_id)
     values |= current_run_after_update(
         session,
@@ -535,7 +540,10 @@ class V2UserReportService:
         ``report_id`` in the write's transaction, as on create, and a supplied
         saved-reform link must name the owner's saved policy in this country.
         Raise AssociationReferenceConflictError when the update would leave
-        the saved report naming both, AssociationBudgetWindowConflictError
+        the saved report naming both, except that an update naming another
+        detailed-save report for one the move of v1 report outputs left
+        holding both clears its ``legacy_report_id`` (and one naming the same
+        report keeps both); AssociationBudgetWindowConflictError
         when it would leave a ``budget_window_years`` that disagrees with the
         named report's budget window, PublishedUserReportRepointError when it
         would name another report for a published saved report,

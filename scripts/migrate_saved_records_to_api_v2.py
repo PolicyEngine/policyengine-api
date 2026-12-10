@@ -15,8 +15,10 @@ reference stands for: a saved reform its API v1 policy's copy, split into a
 policy and a dynamic, with a saved dynamic of the same name when the API v1
 policy sets model assumptions; a saved household its API v1 household's
 copy; a saved report the report the simulation service finds or creates for
-the API v1 report's definition. Each row keeps its API v1 reference. Saved
-reports include team reports, user-report associations with no user. Saved
+the API v1 report's definition. Each row keeps its API v1 reference; a
+saved report drops it when an update names another API v2 report for it.
+Saved reports include team reports, user-report associations with no user.
+Saved
 simulations are only listed. Running it again picks up what is left.
 
 - ``--dry-run`` reads both databases and writes nothing; it calls no other

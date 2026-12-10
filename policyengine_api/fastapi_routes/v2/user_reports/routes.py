@@ -346,7 +346,13 @@ def build_v2_user_report_router(
         },
         summary="Update or repoint one of the current user's saved reports",
         description=(
-            "Updates the fields sent. A saved report that names a detailed-save "
+            "Updates the fields sent. Naming both report_id and "
+            "legacy_report_id is refused with 400. A saved report the move of "
+            "v1 report outputs left holding both, its v1 report output and the "
+            "detailed-save report made of it, takes another detailed-save "
+            "report (report_id) and drops its legacy_report_id; naming a "
+            "legacy_report_id for it is refused with 400. "
+            "A saved report that names a detailed-save "
             "report after the update, and whose report_id or last_run_at the "
             "request sends, answers last_run_at as the owner's newest request for "
             "one of that report's runs through /v2/reports, or null. "

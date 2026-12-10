@@ -2216,7 +2216,9 @@ What a null user means elsewhere:
   at the API v2 report of its API v1 report output on the same row. A team
   report names an API v1 report output as a user's association does, so
   the move gives it its API v2 report too. A run kept to some users selects
-  only their associations.
+  only their associations. An update naming another API v2 report for an
+  association the move left holding both references clears its
+  `legacy_report_id`, so a team report keeps its ID across re-scores.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check
