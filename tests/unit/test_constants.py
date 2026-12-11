@@ -53,6 +53,19 @@ FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 # (PolicyEngine/policyengine.py#783).
 FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
 
+# The first policyengine-core release with all of core's cheaper calculations:
+# from 3.37.0 a microsimulation builds no weights for core's own reads, and
+# from 3.37.2 a parameter node at an instant resolves each child when it is
+# first read, instead of building the whole parameter tree for every instant.
+FIRST_CORE_RELEASE_WITH_CHEAPER_CALCULATIONS = Version("3.37.2")
+
+# The first policyengine-us release in the 2.2 release series, the one .py's
+# certified US data supports, that builds a reform's tax-benefit system from
+# the already built default system instead of reloading every parameter and
+# variable file (PolicyEngine/policyengine-us#12062, backported from
+# PolicyEngine/policyengine-us#11129).
+FIRST_US_RELEASE_DERIVING_REFORM_SYSTEMS = Version("2.2.3")
+
 
 class TestBundleDatasetDisplayLabels:
     @pytest.mark.parametrize(
@@ -366,6 +379,35 @@ print(
         ``target=cliff`` results counted the lost income as cliff gaps.
         """
         assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
+
+    def test__requests_name_a_bundle_with_cheaper_core_calculations(self):
+        """API v1's economy requests run on core's cheaper calculations.
+
+        Economy requests send ``POLICYENGINE_VERSION`` as
+        ``policyengine_version``, and the simulation service runs each request
+        on the app it deployed for that version, which installs the
+        policyengine-core release in that version's bundle.
+        ``POLICYENGINE_CORE_VERSION`` is read from the same bundle manifest.
+        """
+        assert (
+            Version(POLICYENGINE_CORE_VERSION)
+            >= FIRST_CORE_RELEASE_WITH_CHEAPER_CALCULATIONS
+        )
+
+    def test__requests_name_a_bundle_deriving_us_reform_systems(self):
+        """API v1's US economy requests build each reform system from the baseline's.
+
+        The simulation service's app for ``POLICYENGINE_VERSION`` installs the
+        policyengine-us release in that version's bundle, which
+        ``COUNTRY_PACKAGE_VERSIONS["us"]`` reads from the bundle manifest.
+        Before the release in ``FIRST_US_RELEASE_DERIVING_REFORM_SYSTEMS``,
+        every US reform loaded all of policyengine-us's parameter and variable
+        files again to build its tax-benefit system.
+        """
+        assert (
+            Version(COUNTRY_PACKAGE_VERSIONS["us"])
+            >= FIRST_US_RELEASE_DERIVING_REFORM_SYSTEMS
+        )
 
     def test__uses_policyengine_bundle_versions_for_us_uk_and_core(self):
         expected_versions = self._expected_bundle_versions()
