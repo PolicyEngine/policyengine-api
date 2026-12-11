@@ -4,12 +4,30 @@ import json
 import uuid
 from dataclasses import dataclass
 
+from packaging.version import InvalidVersion
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.orm import get_v1_session_factory
-from policyengine_api.data.v1_models import Simulation, SimulationRun
+from policyengine_api.data.v1_models import (
+    LEGACY_SIMULATION_VERSION_LENGTH,
+    Simulation,
+    SimulationRun,
+)
+from policyengine_api.runtime_cache.dependencies import get_runtime_cache_context
+from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    HouseholdResultKey,
+    HouseholdResultVerificationCache,
+    evidence_matches,
+    verified_result,
+)
+from policyengine_api.services.final_results import (
+    apply_result_values,
+    changes_stored_result,
+    store_output_verification,
+)
 from policyengine_api.spm import validate_spm_calculation_provenance
 from policyengine_api.utils.population_identity import (
     canonical_numeric_household_id,
@@ -19,6 +37,10 @@ from policyengine_api.utils.population_identity import (
 
 class InvalidSimulationIdError(Exception):
     """Raised when a simulation ID is not a non-negative integer."""
+
+
+class SimulationAlreadyCompleteError(Exception):
+    """Raised when an update would change the result of a complete simulation."""
 
 
 @dataclass(frozen=True)
@@ -35,9 +57,11 @@ class SimulationService:
     def __init__(
         self,
         session_factory: sessionmaker[Session] | None = None,
+        verification_cache: HouseholdResultVerificationCache | None = None,
     ) -> None:
         """Use this session factory, or the application's v1 one if omitted."""
         self._injected_session_factory = session_factory
+        self._verification_cache = verification_cache
 
     @property
     def _sessions(self) -> sessionmaker[Session]:
@@ -55,7 +79,9 @@ class SimulationService:
         if country_id is not None:
             statement = statement.where(Simulation.country_id == country_id)
         if for_update:
-            statement = statement.with_for_update()
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
         return session.scalar(statement)
 
     @staticmethod
@@ -84,11 +110,74 @@ class SimulationService:
             return True
         return False
 
+    @classmethod
+    def final_output_verification(cls, simulation: Simulation) -> dict[str, str] | None:
+        """Return evidence for a complete result protected from changes."""
+        if simulation.status != "complete" or cls._has_stale_spm_output(
+            simulation.output
+        ):
+            return None
+        evidence = verified_result(simulation.output, simulation.output_verification)
+        if evidence is None:
+            return None
+        try:
+            installed = CalculationRuntime.installed(simulation.country_id)
+            producer = CalculationRuntime.from_evidence(evidence)
+            local_versions = installed.version_order()
+            producing_versions = producer.version_order()
+        except (InvalidVersion, KeyError):
+            return None
+        if producing_versions > local_versions or producer == installed:
+            return evidence
+        return None
+
+    def _update_output_verification(
+        self,
+        session: Session,
+        simulation: Simulation,
+        previous_evidence: dict[str, str] | None,
+    ) -> None:
+        output = simulation.output
+        evidence = (
+            previous_evidence
+            if previous_evidence is not None
+            and evidence_matches(output, previous_evidence)
+            else None
+        )
+        population_id = simulation.population_id
+        if (
+            isinstance(output, dict)
+            and simulation.population_type == "household"
+            and population_id.isascii()
+            and population_id.isdecimal()
+        ):
+            cache = self._verification_cache
+            if cache is None:
+                context = get_runtime_cache_context()
+                cache = HouseholdResultVerificationCache(
+                    context.client, context.namespace
+                )
+            key = HouseholdResultKey(
+                simulation.country_id,
+                population_id.lstrip("0") or "0",
+                simulation.policy_id,
+            )
+            runtime = CalculationRuntime.installed(simulation.country_id)
+            evidence = cache.find(key, output, runtime.report_cache_version) or evidence
+        store_output_verification(session, simulation, evidence)
+        if (
+            evidence is not None
+            and len(evidence["model_version"]) <= LEGACY_SIMULATION_VERSION_LENGTH
+        ):
+            simulation.api_version = evidence["model_version"]
+
     def ensure_simulation_dual_write_state(
         self,
         session: Session,
         simulation_id: int,
         country_id: str | None = None,
+        *,
+        writing_output: bool = False,
     ) -> Simulation:
         """Lock a simulation and bring its spec and run rows up to date in ``session``.
 
@@ -110,6 +199,7 @@ class SimulationService:
         if self._has_stale_spm_output(simulation.output):
             simulation.status = "pending"
             simulation.output = None
+            simulation.output_verification = None
             simulation.error_message = None
 
         spec = {
@@ -125,6 +215,8 @@ class SimulationService:
                 select(SimulationRun)
                 .where(SimulationRun.simulation_id == simulation_id)
                 .order_by(SimulationRun.run_sequence.desc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         if not runs:
@@ -148,7 +240,10 @@ class SimulationService:
                 runs[0],
             )
             mutable.status = simulation.status
-            mutable.output = simulation.output
+            if writing_output:
+                apply_result_values(mutable, {"output": simulation.output})
+            else:
+                mutable.output = simulation.output
             mutable.error_message = simulation.error_message
             mutable.simulation_spec_snapshot_json = spec
             mutable.country_package_version = simulation.api_version
@@ -282,19 +377,17 @@ class SimulationService:
         with self._sessions() as session:
             return self._select_simulation(session, simulation_id, country_id)
 
-    def update_simulation(
-        self,
-        country_id: str,
-        simulation_id: int,
-        status: str | None = None,
-        output: dict | list | str | None = None,
-        error_message: str | None = None,
-    ) -> Simulation | None:
-        """Apply the given status, output or error message and sync the run history.
+    @staticmethod
+    def _update_values(
+        status: str | None,
+        output: dict | list | str | None,
+        error_message: str | None,
+    ) -> dict:
+        """Return the fields an update sets, with output decoded and its SPM checked.
 
-        Return None when nothing was given. The simulation is restamped with the current
-        country package version. Raise ValueError for output with legacy ``spm_config``
-        or an invalid SPM receipt, and LookupError if the simulation does not exist.
+        Null fields, and output that decodes to null, set nothing. Raise ValueError
+        for a completion without output, output with legacy ``spm_config`` or an
+        invalid SPM receipt.
         """
         values = {
             key: value
@@ -305,10 +398,13 @@ class SimulationService:
             }.items()
             if value is not None
         }
-        if not values:
-            return None
         if isinstance(values.get("output"), str):
             values["output"] = json.loads(values["output"])
+            if values["output"] is None:
+                del values["output"]
+        if values.get("status") == "complete" and "output" not in values:
+            msg = "output is required when status is 'complete'"
+            raise ValueError(msg)
         output_value = values.get("output")
         if isinstance(output_value, dict) and "spm_config" in output_value:
             msg = "Completed simulation output must not include legacy spm_config"
@@ -321,6 +417,29 @@ class SimulationService:
                 **output_value,
                 "spm_provenance": receipt.model_dump(mode="json", by_alias=True),
             }
+        return values
+
+    def update_simulation(
+        self,
+        country_id: str,
+        simulation_id: int,
+        status: str | None = None,
+        output: dict | list | str | None = None,
+        error_message: str | None = None,
+    ) -> Simulation | None:
+        """Apply the given status, output or error message and sync the run history.
+
+        Return None when nothing was given; a JSON-encoded null output counts as
+        none. A complete output verified against a current server calculation
+        (or a newer model's calculation) is final if its SPM output is current.
+        A repeat leaves it unchanged. A conflicting
+        update raises SimulationAlreadyCompleteError. Raise ValueError for
+        a completion without output, output with legacy ``spm_config`` or an
+        invalid SPM receipt, and LookupError if the simulation does not exist.
+        """
+        values = self._update_values(status, output, error_message)
+        if not values:
+            return None
         with self._sessions.begin() as session:
             simulation = self._select_simulation(
                 session,
@@ -331,11 +450,23 @@ class SimulationService:
             if simulation is None:
                 msg = f"Simulation #{simulation_id} not found"
                 raise LookupError(msg)
-            for key, value in values.items():
-                setattr(simulation, key, value)
-            simulation.api_version = COUNTRY_PACKAGE_VERSIONS.get(country_id)
+            if self.final_output_verification(simulation) is not None:
+                if changes_stored_result(simulation, values):
+                    msg = (
+                        f"Simulation #{simulation_id} is complete; "
+                        "its result cannot be changed"
+                    )
+                    raise SimulationAlreadyCompleteError(msg)
+                return simulation
+            previous_evidence = verified_result(
+                simulation.output, simulation.output_verification
+            )
+            apply_result_values(simulation, values)
+            if "output" in values or status == "complete":
+                self._update_output_verification(session, simulation, previous_evidence)
             return self.ensure_simulation_dual_write_state(
                 session,
                 simulation_id,
                 country_id,
+                writing_output="output" in values,
             )

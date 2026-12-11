@@ -294,6 +294,9 @@ class UserProfile(V1Base):
     user_since: Mapped[int] = mapped_column(BigInteger)
 
 
+LEGACY_SIMULATION_VERSION_LENGTH = 10
+
+
 class Simulation(V1Base):
     """A v1 simulation of one policy on a household or geography population.
 
@@ -304,12 +307,15 @@ class Simulation(V1Base):
     __tablename__ = "simulations"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     country_id: Mapped[str] = mapped_column(String(3))
-    api_version: Mapped[str] = mapped_column(String(10))
+    api_version: Mapped[str] = mapped_column(String(LEGACY_SIMULATION_VERSION_LENGTH))
     population_id: Mapped[str] = mapped_column(String(255))
     population_type: Mapped[str] = mapped_column(String(50))
     policy_id: Mapped[int]
     status: Mapped[str] = mapped_column(String(32), server_default=text("'pending'"))
     output: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    output_verification: Mapped[dict[str, str] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
     error_message: Mapped[str | None] = mapped_column(Text)
     simulation_spec_json: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
     simulation_spec_schema_version: Mapped[int | None]
@@ -325,13 +331,21 @@ class ReportOutput(V1Base):
     """
 
     __tablename__ = "report_outputs"
+    __table_args__ = (
+        UniqueConstraint("creation_key", name="uq_report_outputs_creation_key"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     country_id: Mapped[str] = mapped_column(String(3))
     simulation_1_id: Mapped[int]
     simulation_2_id: Mapped[int | None]
     api_version: Mapped[str] = mapped_column(String(10))
+    # New rows reserve their lookup identity. Historical rows retain their IDs.
+    creation_key: Mapped[str | None] = mapped_column(CHAR(64))
     status: Mapped[str] = mapped_column(String(32), server_default=text("'pending'"))
     output: Mapped[Any | None] = mapped_column(JSON(none_as_null=True))
+    output_verification: Mapped[dict[str, str] | None] = mapped_column(
+        JSON(none_as_null=True)
+    )
     error_message: Mapped[str | None] = mapped_column(Text)
     year: Mapped[str | None] = mapped_column(String(255), server_default=text("'2025'"))
     report_kind: Mapped[str | None] = mapped_column(String(64))

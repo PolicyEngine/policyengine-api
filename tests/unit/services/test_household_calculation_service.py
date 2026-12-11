@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    POLICYENGINE_CORE_VERSION,
+    POLICYENGINE_VERSION,
+    get_report_output_cache_version,
+)
 from policyengine_api.data.v1_models import (
     Household,
     Policy,
@@ -93,6 +98,8 @@ def _identity() -> HouseholdCalculationIdentity:
         policy_hash="policy-hash",
         country_package_version=COUNTRY_PACKAGE_VERSIONS["us"],
         policyengine_version=POLICYENGINE_VERSION,
+        policyengine_core_version=POLICYENGINE_CORE_VERSION,
+        report_cache_version=get_report_output_cache_version("us"),
         spm=INSTALLED_SPM_SELECTION,
     )
 

@@ -48,6 +48,8 @@ def _identity(spm: dict | None) -> HouseholdCalculationIdentity:
         policy_hash="policy-a",
         country_package_version="1.2.3",
         policyengine_version="4.5.6",
+        policyengine_core_version="4.5.6",
+        report_cache_version="r3abc12345",
         spm=spm,
     )
 
