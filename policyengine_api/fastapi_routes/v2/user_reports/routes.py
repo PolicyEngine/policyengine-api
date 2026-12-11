@@ -123,11 +123,12 @@ TEAM_REPORT_CALLER = (
     "changes or deletes it here (404 for any other). No user's listing "
     "holds it, and anyone holding its ID reads it through "
     "GET /v2/shared-reports/{id}. It names a detailed-save report "
-    "(legacy_report_id is refused with 400) and links to no user-policy "
-    "association (user_policy_id and baseline_user_policy_id are refused "
-    "with 400). Its last_run_at is set by API v1, whatever the request "
-    "sends: the time it was saved, or the time an update last changed its "
-    "report or current run."
+    "(report_id) or a v1 report output (legacy_report_id), as a user's "
+    "association does, and links to no user-policy association "
+    "(user_policy_id and baseline_user_policy_id are refused with 400). "
+    "Its last_run_at is set by API v1, whatever the request sends: the time "
+    "it was saved, or the time an update last changed its report_id, "
+    "legacy_report_id or current run."
 )
 
 
@@ -345,7 +346,13 @@ def build_v2_user_report_router(
         },
         summary="Update or repoint one of the current user's saved reports",
         description=(
-            "Updates the fields sent. A saved report that names a detailed-save "
+            "Updates the fields sent. Naming both report_id and "
+            "legacy_report_id is refused with 400. A saved report the move of "
+            "v1 report outputs left holding both, its v1 report output and the "
+            "detailed-save report made of it, takes another detailed-save "
+            "report (report_id) and drops its legacy_report_id; naming a "
+            "legacy_report_id for it is refused with 400. "
+            "A saved report that names a detailed-save "
             "report after the update, and whose report_id or last_run_at the "
             "request sends, answers last_run_at as the owner's newest request for "
             "one of that report's runs through /v2/reports, or null. "
@@ -488,8 +495,8 @@ def build_v2_team_report_router(
         response_class=Response,
         summary="Delete a team report",
         description=(
-            f"{TEAM_REPORT_CALLER} Deletes the team report; the detailed-save "
-            "report it names stays."
+            f"{TEAM_REPORT_CALLER} Deletes the team report; the report it "
+            "names, detailed-save or v1, stays."
         ),
     )
     def delete_team_report(

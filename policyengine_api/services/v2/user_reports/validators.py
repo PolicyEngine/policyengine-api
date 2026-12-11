@@ -43,10 +43,6 @@ class TeamReportReferenceError(AssociationReferenceConflictError):
 
 # A team report has no user, so no user-policy association is its own.
 TEAM_REPORT_POLICY_LINK_MESSAGE = "A team report can't link to user-policy associations"
-# The move of v1 report outputs reads each association's user.
-TEAM_REPORT_V1_REPORT_MESSAGE = (
-    "A team report names an API v2 report, not an API v1 report number"
-)
 
 
 class PublishedUserReportRepointError(AssociationConflictError):
