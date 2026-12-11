@@ -6,27 +6,37 @@ user, which a server holding the team-report permission writes through the
 same service functions. A team report names a detailed-save report or a v1
 report output, as a user's association does, and links to no user-policy
 association. No user requests its runs, so API v1 sets its ``last_run_at``.
+
+A new association's ``owner_chooses_run`` is true when its runs change only
+when its owner chooses: a team report, an author's or admin's association,
+or a copy of an association where it is true.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from policyengine_api.data.v2.models import UserType
 from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
     resolve_principal_user_in_session,
 )
 from policyengine_api.services.v2.identity.types import TeamReportPrincipal
+from policyengine_api.services.v2.identity.validators import user_type_meets_minimum
 from policyengine_api.services.v2.report_run_records.database_connectors import (
     reads as record_reads,
 )
 from policyengine_api.services.v2.user_reports.database_connectors.reads import (
+    lock_copy_source_row,
     read_owned_user_policy_exists,
 )
+from policyengine_api.services.v2.user_reports.types import UserReportCreator
 from policyengine_api.services.v2.user_reports.validators import (
     TEAM_REPORT_POLICY_LINK_MESSAGE,
     TeamReportReferenceError,
+    require_copy_names_source_report,
+    require_copy_source,
     require_owned_user_policy,
 )
 
@@ -40,6 +50,9 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.identity.types import (
         UserReportOwner,
         UserReportPrincipal,
+    )
+    from policyengine_api.services.v2.user_reports.types import (
+        UserReportCreateFields,
     )
 
 
@@ -57,6 +70,53 @@ def resolve_writer_owner_in_session(
     return resolve_principal_user_in_session(
         session, principal, country_id=country_id
     ).user_id
+
+
+def resolve_creator_in_session(
+    session: Session, principal: UserReportPrincipal, *, country_id: str
+) -> UserReportCreator:
+    """Return who a new association belongs to, as ``resolve_writer_owner_in_session``.
+
+    A team report's runs change only when its server chooses. A user's
+    association's change only when the user chooses if the user is an author
+    or admin now; a later change of the user's type leaves the association
+    as it is.
+    """
+    if isinstance(principal, TeamReportPrincipal):
+        return UserReportCreator(owner=principal, owner_chooses_run=True)
+    user = resolve_principal_user_in_session(session, principal, country_id=country_id)
+    return UserReportCreator(
+        owner=user.user_id,
+        owner_chooses_run=user_type_meets_minimum(user.user_type, UserType.AUTHOR),
+    )
+
+
+def copy_source_owner_chooses_run(
+    session: Session, fields: UserReportCreateFields
+) -> bool:
+    """Return the ``owner_chooses_run`` of the association a copy is made from.
+
+    False when the new association names no source. The source may belong to
+    anyone, but must be in the same country, or CopySourceNotFoundError is
+    raised, and name the copy's report, or CopySourceReportConflictError is
+    raised. It is locked until the write's transaction ends.
+    """
+    source_id = fields.copied_from_user_report_id
+    if source_id is None:
+        return False
+    source = require_copy_source(
+        lock_copy_source_row(
+            session, country_id=fields.country_id, association_id=source_id
+        ),
+        source_id=source_id,
+        country_id=fields.country_id,
+    )
+    require_copy_names_source_report(
+        source,
+        report_id=fields.report_id,
+        legacy_report_id=fields.legacy_report_id,
+    )
+    return source.owner_chooses_run
 
 
 def resolve_reader_owner_in_session(

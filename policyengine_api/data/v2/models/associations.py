@@ -342,6 +342,16 @@ class UserReportAssociation(TimestampedModel, table=True):
     ``user_id`` is required, and its key to this table needs a row with that
     user.
 
+    ``owner_chooses_run`` says that the association's runs change only when
+    its owner chooses: app v3 doesn't re-run it by itself, and its owner
+    chooses the run its link shows. API v1 sets it when the association is
+    created, true for an author's or admin's association, a team report, or a
+    copy of an association where it is true, and never changes it after.
+    ``copied_from_user_report_id`` names the user-report association a copy
+    was made from, which was in the same country and named the same report
+    when the copy was made (either may be changed later); deleting that
+    association sets it to null and leaves the copy's flag.
+
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
     values. A policy keeps only the yearly values that growth gives, so app v3
@@ -384,6 +394,13 @@ class UserReportAssociation(TimestampedModel, table=True):
             ["budget_window_runs.id", "budget_window_runs.report_id"],
             name="fk_user_report_associations_current_budget_window_run",
             ondelete="RESTRICT",
+        ),
+        # The association a copy was made from; see the class docstring.
+        sa.ForeignKeyConstraint(
+            ["copied_from_user_report_id"],
+            ["user_report_associations.id"],
+            name="fk_user_report_associations_copied_from",
+            ondelete="SET NULL",
         ),
         sa.CheckConstraint(
             "current_report_run_id IS NULL OR current_budget_window_run_id IS NULL",
@@ -470,6 +487,12 @@ class UserReportAssociation(TimestampedModel, table=True):
     # The run the saved report's page shows; see the class docstring.
     current_report_run_id: UUID | None = Field(default=None, index=True)
     current_budget_window_run_id: UUID | None = Field(default=None, index=True)
+    # Whether only the owner changes the runs, and a copy's source; see the
+    # class docstring.
+    owner_chooses_run: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
+    copied_from_user_report_id: UUID | None = Field(default=None, index=True)
     # Retired; see the module docstring.
     country: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=255)

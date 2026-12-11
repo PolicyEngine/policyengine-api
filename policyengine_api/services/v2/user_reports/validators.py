@@ -45,6 +45,51 @@ class TeamReportReferenceError(AssociationReferenceConflictError):
 TEAM_REPORT_POLICY_LINK_MESSAGE = "A team report can't link to user-policy associations"
 
 
+class CopySourceNotFoundError(AssociationLinkNotFoundError):
+    """A copy names a source association the country doesn't have (422)."""
+
+
+class CopySourceReportConflictError(AssociationReferenceConflictError):
+    """A copy names another report than the association it is copied from (400)."""
+
+
+COPY_SOURCE_REPORT_MESSAGE = (
+    "A copy names the same report as the user-report association it is copied from"
+)
+
+
+def require_copy_source(
+    source: UserReportAssociation | None, *, source_id: UUID, country_id: str
+) -> UserReportAssociation:
+    """Return the association a copy is made from, or raise CopySourceNotFoundError."""
+    if source is None:
+        msg = (
+            f"User-report association {source_id} was not found in country "
+            f"{country_id!r}"
+        )
+        raise CopySourceNotFoundError(msg)
+    return source
+
+
+def require_copy_names_source_report(
+    source: UserReportAssociation,
+    *,
+    report_id: UUID | None,
+    legacy_report_id: int | None,
+) -> None:
+    """Raise CopySourceReportConflictError unless the copy names its source's report.
+
+    The copy names the same detailed-save report, or the same v1 report
+    output, as its source. A source the move of v1 report outputs has
+    repointed names both, so a copy naming either matches it.
+    """
+    names_source_report = (report_id is not None and report_id == source.report_id) or (
+        legacy_report_id is not None and legacy_report_id == source.legacy_report_id
+    )
+    if not names_source_report:
+        raise CopySourceReportConflictError(COPY_SOURCE_REPORT_MESSAGE)
+
+
 class PublishedUserReportRepointError(AssociationConflictError):
     """A published saved report can't name another report until withdrawn (409)."""
 

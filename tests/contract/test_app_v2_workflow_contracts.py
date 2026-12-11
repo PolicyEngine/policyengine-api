@@ -151,11 +151,13 @@ def test_shared_reports_are_read_without_a_credential() -> None:
     assert [(request.method, request.headers) for request in shared_reads] == [
         ("GET", ())
     ]
-    # The owner and the owner's saved-reform IDs stay private.
+    # The owner, the owner's saved-reform IDs and the association the owner's
+    # copy was made from stay private.
     assert not {
         "result.item.user_id",
         "result.item.user_policy_id",
         "result.item.baseline_user_policy_id",
+        "result.item.copied_from_user_report_id",
     } & set(shared_reads[0].stable_response_fields)
 
 

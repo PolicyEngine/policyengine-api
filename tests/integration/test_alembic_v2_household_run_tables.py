@@ -62,6 +62,7 @@ from tests.integration.simulation_rows import (
     add_row,
     insert_public_api_rows,
     refused,
+    stored_table_class,
     v2_model,
 )
 
@@ -656,11 +657,15 @@ def _household_report_links(session: Session) -> type[Any]:
 
 
 def _store_saved_report(session: Session, user_id: UUID, country_id: str) -> UUID:
-    """Store a user's saved row of an API v1 report output in ``country_id``."""
+    """Store a user's saved row of an API v1 report output in ``country_id``.
+
+    It is stored into the table as this revision has it: the head's
+    ``UserReportAssociation`` has columns later revisions add.
+    """
     saved_report_id = uuid4()
     add_row(
         session,
-        UserReportAssociation,
+        stored_table_class(session, UserReportAssociation.__tablename__),
         id=saved_report_id,
         user_id=user_id,
         country_id=country_id,

@@ -3,7 +3,8 @@
 The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
-types (24b571d7d079) and team reports (52651be86d9d). As in
+types (24b571d7d079), team reports (52651be86d9d) and who chooses a user
+report's runs (915fb5a82eb3). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -25,6 +26,8 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     SAVED_REPORT_CURRENT_RUNS_REVISION,
     SHARED_REPORTS_REVISION,
     TEAM_REPORTS_REVISION,
+    USER_REPORT_RUN_CHOICE_REVISION,
+    USER_REPORT_USER_HOUSEHOLDS_REVISION,
     WITHHELD_AREA_CODES_REVISION,
 )
 
@@ -370,3 +373,90 @@ def test_team_reports_revision_is_generated_as_is() -> None:
         ) == [("user_report_associations", "user_id", nullable)]
         # Three operations; op.f only marks a constraint name as final.
         assert len(re.findall(r"\bop\.(?!f\()\w+\(", body)) == 3
+
+
+def test_run_choice_revision_is_generated_with_one_data_step() -> None:
+    """A user-report association records who chooses its runs, and a copy's source.
+
+    It is generated on the user-household links revision, with its ID chosen
+    through ``--rev-id``. ``user_report_associations`` gains the required
+    ``owner_chooses_run``, false unless set, and the optional
+    ``copied_from_user_report_id``, indexed, whose key to the same table sets
+    it to null when that association is deleted. Its one hand-written step,
+    the user's explicit migration decision (D8 · 6), runs once the column
+    exists and sets it for team reports and for authors' and admins'
+    associations. The downgrade removes exactly what the upgrade adds.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == USER_REPORT_USER_HOUSEHOLDS_REVISION
+    ]
+    assert [child.revision for child in children] == [USER_REPORT_RUN_CHOICE_REVISION]
+    assert children[0].path is not None
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+    table = "user_report_associations"
+    source_key = "fk_user_report_associations_copied_from"
+    source_index = "ix_user_report_associations_copied_from_user_report_id"
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
+        f"--rev-id {USER_REPORT_RUN_CHOICE_REVISION}" in revision
+    )
+    assert "D8 · 6" in revision
+    assert sorted(re.findall(r"op\.\w+", upgrade)) == [
+        "op.add_column",
+        "op.add_column",
+        "op.create_foreign_key",
+        "op.create_index",
+        "op.execute",
+        "op.f",
+    ]
+    assert re.search(
+        rf"op\.add_column\('{table}', sa\.Column\('owner_chooses_run', "
+        r"sa\.Boolean\(\), server_default=sa\.text\('false'\), nullable=False\)\)",
+        upgrade,
+    )
+    assert re.search(
+        rf"op\.add_column\('{table}', sa\.Column\('copied_from_user_report_id', "
+        r"sa\.(?:Uuid|UUID)\(\), nullable=True\)\)",
+        upgrade,
+    )
+    assert re.search(
+        rf"op\.create_index\(op\.f\('{source_index}'\), '{table}', "
+        r"\['copied_from_user_report_id'\], unique=False\)",
+        upgrade,
+    )
+    assert re.search(
+        rf"op\.create_foreign_key\('{source_key}', '{table}', '{table}', "
+        r"\['copied_from_user_report_id'\], \['id'\], ondelete='SET NULL'\)",
+        upgrade,
+    )
+    # The data step sets the column the generated operations add.
+    assert upgrade.count("Approved hand-written data step") == 1
+    assert upgrade.index("'owner_chooses_run'") < upgrade.index("op.execute(")
+    assert sorted(re.findall(r"op\.\w+", downgrade)) == [
+        "op.drop_column",
+        "op.drop_column",
+        "op.drop_constraint",
+        "op.drop_index",
+        "op.f",
+    ]
+    assert sorted(re.findall(rf"op\.drop_column\('{table}', '(\w+)'\)", downgrade)) == [
+        "copied_from_user_report_id",
+        "owner_chooses_run",
+    ]
+    assert re.search(
+        rf"op\.drop_constraint\('{source_key}', '{table}', type_='foreignkey'\)",
+        downgrade,
+    )
+    assert re.search(
+        rf"op\.drop_index\(op\.f\('{source_index}'\), table_name='{table}'\)",
+        downgrade,
+    )
+    assert "op.bulk_insert(" not in revision

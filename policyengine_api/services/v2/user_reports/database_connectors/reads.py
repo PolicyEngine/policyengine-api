@@ -96,6 +96,28 @@ def read_user_report_row(
     ).one_or_none()
 
 
+def lock_copy_source_row(
+    session: Session,
+    *,
+    country_id: str,
+    association_id: UUID,
+) -> UserReportAssociation | None:
+    """Read the association a copy is made from, whoever owns it, or None.
+
+    It is locked (FOR SHARE) until the transaction ends, so it is neither
+    deleted nor repointed to another report before the copy naming it is
+    stored.
+    """
+    return session.exec(
+        select(UserReportAssociation)
+        .where(
+            UserReportAssociation.id == association_id,
+            UserReportAssociation.country_id == country_id,
+        )
+        .with_for_update(read=True)
+    ).one_or_none()
+
+
 def read_user_report_rows(
     session: Session,
     listing: UserReportListing,

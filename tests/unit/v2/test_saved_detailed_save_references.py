@@ -151,7 +151,10 @@ def save_report(session: Session, *, operation: str, report_id: UUID) -> None:
         create_user_report(
             session,
             UserReportCreationInput(
-                country_id="us", user_id=uuid4(), report_id=report_id
+                country_id="us",
+                user_id=uuid4(),
+                report_id=report_id,
+                owner_chooses_run=False,
             ),
         )
         return

@@ -124,16 +124,23 @@ TEAM_REPORTS_REVISION = "52651be86d9d"
 # The user-household links revision, on the team reports revision: each row
 # of user_report_user_households links a user-household association to a
 # society-wide user-report association for a year. It drops the household run
-# tables revision's links between user-report associations.
+# tables revision's links between user-report associations. It is the parent
+# of the revision recording who chooses a user report's runs.
 USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
+# The revision recording who chooses a user report's runs, on the
+# user-household links revision: a
+# user-report association records whether its runs change only when its owner
+# chooses, and the user-report association a copy was made from.
+USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_USER_HOUSEHOLDS_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_RUN_CHOICE_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        USER_REPORT_RUN_CHOICE_REVISION,
         USER_REPORT_USER_HOUSEHOLDS_REVISION,
         TEAM_REPORTS_REVISION,
         HOUSEHOLD_RUN_TABLES_REVISION,

@@ -536,6 +536,8 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "budget_window_years",
                     "last_run_at",
                     "current_run_id",
+                    "owner_chooses_run",
+                    "copied_from_user_report_id",
                 ),
                 patch_fields=(
                     "report_id",
@@ -573,6 +575,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.item.baseline_reform",
                     "result.item.last_run_at",
                     "result.item.current_run_id",
+                    "result.item.owner_chooses_run",
                     "result.item.created_at",
                     "result.item.updated_at",
                     "result.item.households",

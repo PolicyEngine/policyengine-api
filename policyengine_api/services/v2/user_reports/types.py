@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from policyengine_api.data.v2.models.reports import ReportType
+    from policyengine_api.services.v2.identity.types import UserReportOwner
 
 MAXIMUM_PROVISIONS_BYTES = 64 * 1024
 REPORT_SOURCE_NOTE_MAX_LENGTH = 10_000
@@ -305,6 +306,10 @@ class UserReportCreateFields(_ReportPresentationFields):
     detailed-save reports. ``current_run_id`` is the run of the detailed-save
     report the saved report's page shows: one of its report runs, or a budget
     window's budget-window run; none when left out.
+    ``copied_from_user_report_id`` names the user-report association a copy
+    is made from, whoever owns it, which must be in the same country and name
+    the same report when the copy is made; the copy's ``owner_chooses_run``
+    follows it.
     """
 
     country_id: CountryId
@@ -313,6 +318,15 @@ class UserReportCreateFields(_ReportPresentationFields):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     current_run_id: ResourceId | None = None
+    copied_from_user_report_id: ResourceId | None = Field(
+        default=None,
+        description=(
+            "The user-report association this one is a copy of, of any "
+            "owner, which must be in the same country (422 otherwise) and name "
+            "the same report (400 otherwise). The copy's owner_chooses_run is "
+            "true when that association's is."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_report_reference(self) -> UserReportCreateFields:
@@ -326,7 +340,9 @@ class UserReportCreationInput(StrictUserReportModel):
 
     A user's association has a ``user_id``; a team report has none, and
     ``created_by_client_id`` is the Auth0 client ID of the server that
-    created it.
+    created it. ``owner_chooses_run`` says that its runs change only when its
+    owner chooses, and ``copied_from_user_report_id`` names the association
+    it is a copy of.
     """
 
     country_id: CountryId
@@ -345,6 +361,20 @@ class UserReportCreationInput(StrictUserReportModel):
     last_run_at: AwareDatetime | None = None
     current_report_run_id: ResourceId | None = None
     current_budget_window_run_id: ResourceId | None = None
+    owner_chooses_run: bool
+    copied_from_user_report_id: ResourceId | None = None
+
+
+@dataclass(frozen=True)
+class UserReportCreator:
+    """Who a new user-report association belongs to, and whether that flags it.
+
+    ``owner_chooses_run`` is true for a team report and for an author's or
+    admin's association, by the creator's type when it is created.
+    """
+
+    owner: UserReportOwner
+    owner_chooses_run: bool
 
 
 class UserReportUpdateInput(_ReportPresentationFields):
@@ -406,6 +436,9 @@ class UserReportRead:
     detailed-save report the saved report's page shows, or None.
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform (``indexed_growth_settings``), or None.
+    ``owner_chooses_run`` says that its runs change only when its owner
+    chooses, and ``copied_from_user_report_id`` names the association it is a
+    copy of, or None.
     """
 
     id: UUID
@@ -423,6 +456,8 @@ class UserReportRead:
     budget_window_years: int | None
     last_run_at: datetime | None
     current_run_id: UUID | None
+    owner_chooses_run: bool
+    copied_from_user_report_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -464,6 +499,8 @@ class SharedUserReportRead:
     ``provisions`` the growth settings of each indexed change in its reform.
     ``households`` are the user-household associations linked to the
     user-report association, in the order they were added.
+    ``owner_chooses_run`` says that its runs change only when its owner
+    chooses; the association it may be a copy of stays private.
     """
 
     id: UUID
@@ -478,6 +515,7 @@ class SharedUserReportRead:
     baseline_reform: SharedBaselineReformRead | None
     last_run_at: datetime | None
     current_run_id: UUID | None
+    owner_chooses_run: bool
     created_at: datetime
     updated_at: datetime
     households: tuple[SharedReportHouseholdRead, ...]

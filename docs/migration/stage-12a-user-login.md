@@ -607,7 +607,7 @@ takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
 legacy_report_id, name, source_note, provisions, validation,
 budget_window_years, baseline_reform, last_run_at, current_run_id,
-created_at, updated_at}`:
+owner_chooses_run, created_at, updated_at, households}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -619,6 +619,10 @@ created_at, updated_at}`:
   budget window's budget-window run, as `GET /v2/reports/{id}?run_id=` takes
   it. Only the owner sets it, saving the report or with `PATCH`; there is no
   re-run from a shared link.
+- `owner_chooses_run` is true when the report's runs change only when its
+  owner chooses (D8 · 6): an author's or admin's saved report, a team report,
+  or a copy of one of those. The saved report it may be a copy of
+  (`copied_from_user_report_id`, on the owner's reads) is left out.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.

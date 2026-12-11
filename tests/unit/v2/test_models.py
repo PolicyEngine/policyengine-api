@@ -653,6 +653,8 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
         "report_runs.report_id",
         "budget_window_runs.id",
         "budget_window_runs.report_id",
+        # The user-report association a copy was made from (D8 · 6).
+        "user_report_associations.id",
     }
     simulation_key = simulations.foreign_key("simulation_id")
     assert simulation_key.target == "simulations.id"
@@ -672,6 +674,11 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
         assert (run_key.target, run_key.ondelete) == (f"{run_table}.id", "RESTRICT")
     user_policy_key = reports.foreign_keys_of("user_policy_id")[0]
     assert user_policy_key.ondelete == "SET NULL"
+    copy_source_key = reports.foreign_key("copied_from_user_report_id")
+    assert (copy_source_key.target, copy_source_key.ondelete) == (
+        "user_report_associations.id",
+        "SET NULL",
+    )
     validation_type = report_columns.validation.type
     postgres_type = validation_type.dialect_impl(postgresql.dialect())
     assert isinstance(postgres_type, postgresql.JSONB)

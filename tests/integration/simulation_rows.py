@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete, insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.automap import automap_base
 from sqlmodel import col
 
 from policyengine_api.data.v2 import models as v2_models
@@ -26,6 +27,7 @@ from policyengine_api.data.v2.models import (
     TaxBenefitModel,
     TaxBenefitModelVersion,
 )
+from tests.fixtures.database_sessions import schema_inspector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -52,6 +54,29 @@ def add_row(session: Session, model: type[Any], **values: object) -> None:
     Columns not given take the model's defaults, then the database's.
     """
     session.execute(insert(model).values(**values))
+
+
+def _map_no_relationships(*_arguments: object, **_options: object) -> None:
+    """Tell automap to map no relationship between the tables' classes."""
+
+
+def stored_table_class(session: Session, table_name: str) -> type[Any]:
+    """Map ``table_name`` as the database holds it now, on a registry of its own.
+
+    For a test at an earlier revision, where the head's mapped class has
+    columns the table doesn't have yet. SQLAlchemy's automap maps the table
+    from what the database's Inspector describes inside the session's
+    transaction; ``add_row`` with the class sends only the columns given, and
+    the rest take the database's defaults.
+    """
+    revision_classes = automap_base()
+    revision_classes.prepare(
+        autoload_with=schema_inspector(session),
+        reflection_options={"only": [table_name]},
+        generate_relationship=_map_no_relationships,
+    )
+    stored_class: type[Any] = revision_classes.classes[table_name]
+    return stored_class
 
 
 def v2_model(table_name: str) -> type[Any]:

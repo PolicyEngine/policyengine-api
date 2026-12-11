@@ -130,6 +130,15 @@ class UserReportItem(StrictUserReportAPIModel):
     policy keeps only the yearly values that growth gives. It is temporary:
     the settings will move into policies. ``user_id`` is null only for a team
     report, which only the team-report routes answer.
+    ``owner_chooses_run`` is true when the saved report's runs change only
+    when its owner chooses: app v3 doesn't re-run it by itself, and its owner
+    chooses the run its link shows. It is set when the saved report is
+    created, or for one saved before API v1 recorded it, when that began,
+    and never changes: true for an author's or admin's, a team report, or a
+    copy of a saved report where it is true.
+    ``copied_from_user_report_id`` is the user-report association it was
+    copied from; null for one that isn't a copy, whose source was deleted, or
+    that was saved before API v1 recorded sources.
     """
 
     id: UUID
@@ -147,6 +156,8 @@ class UserReportItem(StrictUserReportAPIModel):
     budget_window_years: int | None
     last_run_at: datetime | None
     current_run_id: UUID | None
+    owner_chooses_run: bool
+    copied_from_user_report_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -190,7 +201,8 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     and ``provisions`` the growth settings of its reform's indexed changes, as
     on the owner's read. ``households`` are the user-household associations
     linked to the user-report association, in the order they were added;
-    empty when there are none.
+    empty when there are none. ``owner_chooses_run`` is as on the owner's
+    read; the saved report it may be a copy of is left out.
     """
 
     id: UUID
@@ -205,6 +217,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     baseline_reform: SharedBaselineReformItem | None
     last_run_at: datetime | None
     current_run_id: UUID | None
+    owner_chooses_run: bool
     created_at: datetime
     updated_at: datetime
     households: list[SharedReportHouseholdItem]

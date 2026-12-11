@@ -1174,6 +1174,8 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.owner_chooses_run",
+            "result.item.copied_from_user_report_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1204,6 +1206,8 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.owner_chooses_run",
+            "result.item.copied_from_user_report_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1288,6 +1292,8 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.owner_chooses_run",
+            "result.item.copied_from_user_report_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1318,6 +1324,8 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.owner_chooses_run",
+            "result.item.copied_from_user_report_id",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1397,6 +1405,7 @@
             "result.item.baseline_reform",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.owner_chooses_run",
             "result.item.created_at",
             "result.item.updated_at",
             "result.item.households"

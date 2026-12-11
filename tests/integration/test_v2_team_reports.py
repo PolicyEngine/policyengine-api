@@ -97,7 +97,9 @@ COUNTRY = "?country_id=us"
 TEAM_REPORT_PERMISSION = "team_reports:write"
 # Columns a team report and a user's association of the same report differ in.
 # Who holds a row and when it was written: a team report's last_run_at is
-# the time it was saved, a user's the user's newest request for a run.
+# the time it was saved, a user's the user's newest request for a run. A team
+# report's runs change only when its server chooses (owner_chooses_run),
+# while a signed-out browser's change by themselves.
 COLUMNS_THAT_DIFFER = {
     "id",
     "user_id",
@@ -105,10 +107,17 @@ COLUMNS_THAT_DIFFER = {
     "created_at",
     "updated_at",
     "last_run_at",
+    "owner_chooses_run",
 }
 # Fields of a shared read that differ between two associations of one report,
-# with last_run_at as in COLUMNS_THAT_DIFFER.
-SHARED_FIELDS_THAT_DIFFER = {"id", "created_at", "updated_at", "last_run_at"}
+# with last_run_at and owner_chooses_run as in COLUMNS_THAT_DIFFER.
+SHARED_FIELDS_THAT_DIFFER = {
+    "id",
+    "created_at",
+    "updated_at",
+    "last_run_at",
+    "owner_chooses_run",
+}
 GROWTH_SETTINGS = {
     "path": "gov.irs.credits.ctc.refundable.individual_max",
     "growth": "gov.bls.cpi.cpi_u",

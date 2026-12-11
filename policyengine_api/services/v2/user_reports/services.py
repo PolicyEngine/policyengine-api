@@ -90,6 +90,8 @@ from policyengine_api.services.v2.user_reports.database_connectors.updates impor
     update_user_report,
 )
 from policyengine_api.services.v2.user_reports.owners.services import (
+    copy_source_owner_chooses_run,
+    resolve_creator_in_session,
     resolve_reader_owner_in_session,
     resolve_writer_owner_in_session,
     saved_last_run_at,
@@ -361,6 +363,12 @@ class V2UserReportService:
         null, whatever the caller sends. A ``current_run_id`` must be one of
         the detailed-save report's runs, or AssociationCurrentRunConflictError
         is raised; without one the saved report has no current run.
+
+        ``owner_chooses_run`` is true for a team report, for an author's or
+        admin's association, and for a copy whose
+        ``copied_from_user_report_id`` names an association where it is true.
+        That source must be in the country (else CopySourceNotFoundError) and
+        name the same report (else CopySourceReportConflictError).
         """
         country_id = association_input.country_id
         require_one_reference(
@@ -374,8 +382,12 @@ class V2UserReportService:
                 legacy_report_id=association_input.legacy_report_id,
             )
         with self._database_session.transaction() as session:
-            owner = resolve_writer_owner_in_session(
+            creator = resolve_creator_in_session(
                 session, principal, country_id=country_id
+            )
+            owner = creator.owner
+            source_chooses_run = copy_source_owner_chooses_run(
+                session, association_input
             )
             report = read_stored_report(
                 session, country_id=country_id, report_id=association_input.report_id
@@ -394,7 +406,9 @@ class V2UserReportService:
                     user_policy_id=linked_user_policy_id,
                 )
             creation_input = owned_user_report_input(
-                association_input, owner=owner
+                association_input,
+                owner=owner,
+                owner_chooses_run=creator.owner_chooses_run or source_chooses_run,
             ).model_copy(
                 update=validate_current_run(
                     session,

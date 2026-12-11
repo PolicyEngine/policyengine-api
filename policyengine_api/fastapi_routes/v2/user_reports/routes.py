@@ -77,7 +77,9 @@ SAVED_REPORT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "detailed-save report the saved report names. Or current_run_id "
             "is not a run of that report (a budget window's budget-window run, "
             "else one of its report runs), or the saved report names no "
-            "detailed-save report."
+            "detailed-save report. Or, on a create, the user-report "
+            "association named by copied_from_user_report_id names another "
+            "report."
         ),
     },
 }
@@ -283,7 +285,13 @@ def build_v2_user_report_router(
             "the saved report's page shows, as GET /v2/reports/{id}?run_id= "
             "takes it: one of its report runs, or a budget window's "
             "budget-window run (400 otherwise); without it the saved report "
-            "has no current run."
+            "has no current run. An optional copied_from_user_report_id names "
+            "the user-report association, of any owner, that the saved report "
+            "is a copy of: it must be in the same country (422 otherwise) and "
+            "name the same detailed-save report or v1 report output (400 "
+            "otherwise). The answer's owner_chooses_run is true when the "
+            "owner is an author or admin, or when the association copied from "
+            "has it true; it never changes after the create."
         ),
     )
     def create_user_report(
@@ -532,7 +540,9 @@ def build_v2_shared_report_router(
             "report's report_id, the household_id it calculates, and "
             "current_run_id, the run of that household report the page shows. "
             "The owner's user_id and user_household_id are left out; the list "
-            "is empty when there are none."
+            "is empty when there are none. owner_chooses_run is true when the "
+            "saved report's runs change only when its owner chooses, and the "
+            "user-report association it may be a copy of is left out."
         ),
     )
     def get_shared_report(
