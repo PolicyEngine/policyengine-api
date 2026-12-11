@@ -53,11 +53,11 @@ FIRST_RELEASE_WITH_STABLE_INEQUALITY_SORT = Version("6.20.4")
 # (PolicyEngine/policyengine.py#783).
 FIRST_RELEASE_RECORDING_DATASET_INPUTS = Version("6.20.5")
 
-# The first policyengine-core release with all of core's cheaper calculations:
+# The first policyengine-core release that does less work per calculation:
 # from 3.37.0 a microsimulation builds no weights for core's own reads, and
 # from 3.37.2 a parameter node at an instant resolves each child when it is
 # first read, instead of building the whole parameter tree for every instant.
-FIRST_CORE_RELEASE_WITH_CHEAPER_CALCULATIONS = Version("3.37.2")
+FIRST_CORE_RELEASE_RESOLVING_PARAMETERS_ON_FIRST_READ = Version("3.37.2")
 
 # The first policyengine-us release in the 2.2 release series, the one .py's
 # certified US data supports, that builds a reform's tax-benefit system from
@@ -380,8 +380,8 @@ print(
         """
         assert Version(POLICYENGINE_VERSION) >= FIRST_RELEASE_RECORDING_DATASET_INPUTS
 
-    def test__requests_name_a_bundle_with_cheaper_core_calculations(self):
-        """API v1's economy requests run on core's cheaper calculations.
+    def test__requests_name_a_bundle_resolving_core_parameters_on_first_read(self):
+        """API v1's economy requests run on a core that resolves parameters lazily.
 
         Economy requests send ``POLICYENGINE_VERSION`` as
         ``policyengine_version``, and the simulation service runs each request
@@ -391,18 +391,22 @@ print(
         """
         assert (
             Version(POLICYENGINE_CORE_VERSION)
-            >= FIRST_CORE_RELEASE_WITH_CHEAPER_CALCULATIONS
+            >= FIRST_CORE_RELEASE_RESOLVING_PARAMETERS_ON_FIRST_READ
         )
 
     def test__requests_name_a_bundle_deriving_us_reform_systems(self):
-        """API v1's US economy requests build each reform system from the baseline's.
+        """API v1's US economy requests build reform systems from the default system.
 
         The simulation service's app for ``POLICYENGINE_VERSION`` installs the
         policyengine-us release in that version's bundle, which
         ``COUNTRY_PACKAGE_VERSIONS["us"]`` reads from the bundle manifest.
         Before the release in ``FIRST_US_RELEASE_DERIVING_REFORM_SYSTEMS``,
         every US reform loaded all of policyengine-us's parameter and variable
-        files again to build its tax-benefit system.
+        files again to build its tax-benefit system. From that release, a
+        reform's system is derived from the already built default system
+        whenever that system is unchanged since it was built
+        (``CountryTaxBenefitSystem.can_derive_reform_systems``), and rebuilt
+        otherwise.
         """
         assert (
             Version(COUNTRY_PACKAGE_VERSIONS["us"])
