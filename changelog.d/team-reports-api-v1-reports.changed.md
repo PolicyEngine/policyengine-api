@@ -1,1 +1,0 @@
-An update naming another API v2 report for a user-report association the move of API v1 report outputs left holding both references, a user's or a team report, now clears its API v1 report number instead of being refused with 400. One naming the same API v2 report keeps both references, and one naming an API v1 report number is still refused.

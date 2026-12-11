@@ -1,1 +1,0 @@
-Team reports (`/v2/team-reports`) may name an API v1 report output with `legacy_report_id`, as `/v2/user-reports` does, and a change of it sets the team report's `last_run_at`. The move of API v1 report outputs to API v2 reports now moves team reports too.

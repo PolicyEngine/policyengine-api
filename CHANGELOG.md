@@ -1,3 +1,14 @@
+## [5.75.0] - 2026-12-11
+
+### Added
+
+- Team reports (`/v2/team-reports`) may name an API v1 report output with `legacy_report_id`, as `/v2/user-reports` does, and a change of it sets the team report's `last_run_at`. The move of API v1 report outputs to API v2 reports now moves team reports too.
+
+### Changed
+
+- An update naming another API v2 report for a user-report association the move of API v1 report outputs left holding both references, a user's or a team report, now clears its API v1 report number instead of being refused with 400. One naming the same API v2 report keeps both references, and one naming an API v1 report number is still refused.
+
+
 ## [5.74.0] - 2026-12-09
 
 ### Added
