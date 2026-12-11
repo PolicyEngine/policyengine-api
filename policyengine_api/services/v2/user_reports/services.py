@@ -3,9 +3,12 @@
 A saved report names a detailed-save report (``report_id``) or a v1 report
 output (``legacy_report_id``), never both: v1 report numbers are not
 connected to detailed-save reports, and only the production migration writes
-saved reports holding both. A detailed-save report is checked with a SELECT
-in the write's own transaction; one deleted before the write commits is
-refused by the ``RESTRICT`` foreign key, which is answered as not found too.
+saved reports holding both. An update naming another detailed-save report
+for one of those clears its v1 report number; naming the same report keeps
+both, and naming a v1 report output is refused. A detailed-save report is
+checked with a SELECT in the write's own transaction; one deleted before the
+write commits is refused by the ``RESTRICT`` foreign key, which is answered
+as not found too.
 A saved report naming one gives that report's own budget window as
 ``budget_window_years``, or none for a report without a window of two or
 more years. Its ``last_run_at`` is the owner's newest request for one of
@@ -23,12 +26,13 @@ or a signed-out browser), and v1 references are checked in a short read-only
 v1 transaction before the v2 transaction opens. A team report is the one
 exception: a user-report association with no user, which a server holding
 the team-report permission writes through the same functions with a
-``TeamReportPrincipal``. It names a detailed-save report, never a v1
-report output, and links to no user-policy association. No user requests
-its runs, so API v1 sets its ``last_run_at`` to the time it was saved, or
-the time an update last changed its report or current run. Reads never
-provision a
-browser's unauthenticated user; one that does not exist yet owns no records.
+``TeamReportPrincipal``. It names a detailed-save report or a v1 report
+output, as a user's association does, and links to no user-policy
+association. No user requests its runs, so API v1 sets its
+``last_run_at`` to the time it was saved, or the time an update last
+changed its report, detailed-save or v1, or its current run. Reads never
+provision a browser's unauthenticated user; one that does not exist yet
+owns no records.
 An optional ``user_policy_id`` (the saved reform the report was run from) and
 an optional ``baseline_user_policy_id`` (the saved reform it was compared with)
 must each name the same owner's saved policy in the same country.
@@ -87,7 +91,6 @@ from policyengine_api.services.v2.user_reports.database_connectors.updates impor
 )
 from policyengine_api.services.v2.user_reports.owners.services import (
     copy_source_owner_chooses_run,
-    require_writer_may_name_v1_report,
     resolve_creator_in_session,
     resolve_reader_owner_in_session,
     resolve_writer_owner_in_session,
@@ -97,6 +100,7 @@ from policyengine_api.services.v2.user_reports.owners.services import (
 )
 from policyengine_api.services.v2.user_reports.report_checks.services import (
     current_run_after_update,
+    moved_references_after_update,
     require_one_report_after_update,
     validate_current_run,
     validate_saved_budget_window,
@@ -150,7 +154,6 @@ if TYPE_CHECKING:
 __all__ = [
     "current_run_after_update",
     "require_one_report_after_update",
-    "require_writer_may_name_v1_report",
     "resolve_reader_owner_in_session",
     "resolve_writer_owner_in_session",
     "saved_last_run_at",
@@ -268,6 +271,7 @@ def checked_update_values(
                 user_policy_id=getattr(association_input, link_field),
             )
     values = user_report_update_values(association_input)
+    values |= moved_references_after_update(association, association_input)
     report_id = values.get("report_id", association.report_id)
     values |= current_run_after_update(
         session,
@@ -277,12 +281,15 @@ def checked_update_values(
     )
     if isinstance(owner, TeamReportPrincipal):
         return team_report_update_values(association, values)
-    if (
-        report_id is not None
-        and {"report_id", "last_run_at"} & association_input.model_fields_set
-    ):
+    # An update never sets a reference to null, so one supplying report_id
+    # leaves a detailed-save report named; one supplying only last_run_at to
+    # an association naming only a v1 report output keeps the time sent.
+    if {"report_id", "last_run_at"} & association_input.model_fields_set:
         values["last_run_at"] = saved_last_run_at(
-            session, owner=owner, report_id=report_id
+            session,
+            owner=owner,
+            report_id=report_id,
+            sent=values.get("last_run_at"),
         )
     return values
 
@@ -337,9 +344,10 @@ class V2UserReportService:
         """Save a report for the principal, provisioning its v2 user if needed.
 
         A team-report principal saves a team report, with no user, which
-        names a detailed-save report: a ``legacy_report_id`` raises
-        TeamReportReferenceError before any v1 read, and so does a
-        saved-reform link. Its ``last_run_at`` is the time of the save.
+        names a detailed-save report or a v1 report output as a user's
+        association does; a saved-reform link raises
+        TeamReportReferenceError. Its ``last_run_at`` is the time of the
+        save, whichever report it names.
 
         A request naming both a report_id and a legacy_report_id raises
         AssociationReferenceConflictError. A v1 report is checked first, in a
@@ -368,7 +376,6 @@ class V2UserReportService:
             detailed_save_id=association_input.report_id,
             legacy_id=association_input.legacy_report_id,
         )
-        require_writer_may_name_v1_report(principal, association_input.legacy_report_id)
         if association_input.legacy_report_id is not None:
             self._require_legacy_report(
                 country_id=country_id,
@@ -409,16 +416,16 @@ class V2UserReportService:
                     current_run_id=association_input.current_run_id,
                 )
             )
-            if association_input.report_id is not None:
-                creation_input = creation_input.model_copy(
-                    update={
-                        "last_run_at": saved_last_run_at(
-                            session,
-                            owner=owner,
-                            report_id=association_input.report_id,
-                        )
-                    }
-                )
+            creation_input = creation_input.model_copy(
+                update={
+                    "last_run_at": saved_last_run_at(
+                        session,
+                        owner=owner,
+                        report_id=association_input.report_id,
+                        sent=creation_input.last_run_at,
+                    )
+                }
+            )
             return user_report_read(create_user_report(session, creation_input))
 
     def get_user_report(
@@ -547,9 +554,12 @@ class V2UserReportService:
         ``report_id`` in the write's transaction, as on create, and a supplied
         saved-reform link must name the owner's saved policy in this country.
         Raise AssociationReferenceConflictError when the update would leave
-        the saved report naming both, AssociationBudgetWindowConflictError
-        when it would leave a ``budget_window_years`` that disagrees with the
-        named report's budget window, PublishedUserReportRepointError when it
+        the saved report naming both, except that an update naming another
+        detailed-save report for one the move of v1 report outputs left
+        holding both clears its ``legacy_report_id`` (and one naming the same
+        report keeps both); AssociationBudgetWindowConflictError when it would
+        leave a ``budget_window_years`` that disagrees with the named
+        report's budget window, PublishedUserReportRepointError when it
         would name another report for a published saved report,
         PublishedUserReportNameRequiredError when it would clear a published
         saved report's name, the page's title, and UserReportNotFoundError if
@@ -561,11 +571,11 @@ class V2UserReportService:
         update leaves named, or AssociationCurrentRunConflictError is raised,
         and null clears it; an update naming another report without one
         clears the current run. A team-report principal updates only team
-        reports, which have no user; one names a detailed-save report from its
-        creation, which can't be cleared, and a ``legacy_report_id`` or a
-        saved-reform link raises TeamReportReferenceError, the former before
-        any v1 read. A team report's ``last_run_at`` becomes the time of an
-        update that changes its report or current run, whatever is sent.
+        reports, which have no user, and names a detailed-save report or a
+        v1 report output as a user does; a saved-reform link raises
+        TeamReportReferenceError. A team report's ``last_run_at`` becomes the
+        time of an update that changes its report, detailed-save or v1, or
+        its current run, whatever is sent.
 
         A user's update naming another report moves the user-report
         association's household links with it, each to a household report of
@@ -582,7 +592,6 @@ class V2UserReportService:
             detailed_save_id=association_input.report_id,
             legacy_id=association_input.legacy_report_id,
         )
-        require_writer_may_name_v1_report(principal, association_input.legacy_report_id)
         if association_input.legacy_report_id is not None:
             self._require_legacy_report(
                 country_id=country_id,

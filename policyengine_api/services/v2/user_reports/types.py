@@ -382,9 +382,12 @@ class UserReportUpdateInput(_ReportPresentationFields):
 
     At least one field must be supplied. ``report_id`` repoints the saved
     report to another detailed-save report and ``legacy_report_id`` to another
-    v1 report output; neither can be cleared, and a saved report never comes
-    to name both. The saved-reform links are cleared with null, and so is
-    ``current_run_id``, the run of the detailed-save report the page shows.
+    v1 report output. Neither can be set to null, and an update never leaves
+    a saved report naming both: one naming another detailed-save report for a
+    saved report the production migration left holding both clears its
+    ``legacy_report_id``. The saved-reform links are cleared with null, and
+    so is ``current_run_id``, the run of the detailed-save report the page
+    shows.
     ``provisions`` replaces the growth settings the saved report keeps, and
     null clears them.
     """

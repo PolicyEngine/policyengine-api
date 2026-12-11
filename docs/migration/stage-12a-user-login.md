@@ -734,8 +734,11 @@ detailed-save `simulation_id` or `report_id` beside the v1
   would leave a saved record naming both, is 400. Only the production
   migration writes saved records holding both. A record holding both can
   still be renamed.
-- Neither reference can be cleared. No route looks a detailed-save record up
-  by its v1 number, and no read starts a run.
+- Neither reference can be set to null. An update naming another
+  detailed-save report for a saved report the production migration left
+  holding both clears its v1 report number; one naming the same report keeps
+  both, and one naming a v1 report number is 400. No route looks a
+  detailed-save record up by its v1 number, and no read starts a run.
 - A detailed-save report stores its own budget window
   (`reports.budget_window_size`), so a saved report naming one gives the same
   `budget_window_years`, or null for a report without a window of two or more

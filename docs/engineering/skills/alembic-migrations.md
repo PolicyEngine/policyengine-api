@@ -2210,10 +2210,18 @@ What a null user means elsewhere:
   `user_report_user_households`, whose `user_id` is required too and whose
   key to `user_report_associations` names that user, so the database
   refuses a row that names a team report when the transaction commits.
-- **Moving API v1 report outputs to API v2 reports.** That move reads each
-  association's user, so it selects only associations that have one, and
-  the user-report service refuses a `legacy_report_id` from the team-report
-  routes: a team report names an API v2 report.
+- **Moving API v1 report outputs to API v2 reports.** That move reads no
+  association's user for a saved report: it selects every association
+  holding only a `legacy_report_id`, team reports included, and points each
+  at the API v2 report of its API v1 report output on the same row. A team
+  report names an API v1 report output as a user's association does, so
+  the move gives it its API v2 report too. A run kept to some users selects
+  only their associations. An update naming another API v2 report for an
+  association the move left holding both references clears its
+  `legacy_report_id`; one naming a new API v1 report number is still refused.
+  So a client that re-scores team reports with API v1 report numbers changes
+  to API v2 reports when the move runs, with its re-scores stopped from just
+  before the move until its change is live, and each team report keeps its ID.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check

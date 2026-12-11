@@ -48,6 +48,12 @@ from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
 from policyengine_api.services.v2.saved_record_migration.database_connectors import (
     reads as saved_record_migration_reads,
 )
+from policyengine_api.services.v2.saved_record_migration.database_connectors import (
+    updates as saved_record_migration_updates,
+)
+from policyengine_api.services.v2.saved_record_migration.transformations import (
+    pending_saved_report,
+)
 from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
@@ -123,11 +129,10 @@ GROWTH_SETTINGS = {
 VALIDATION = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
 # An API v1 report output that default_legacy_references says exists in the US.
 API_V1_REPORT_ID = 615
+# Another API v1 report output that default_legacy_references says exists.
+OTHER_API_V1_REPORT_ID = 616
 # An API v1 report number that default_legacy_references says the US lacks.
 UNKNOWN_API_V1_REPORT_ID = 999
-TEAM_REPORT_V1_REPORT_MESSAGE = (
-    "A team report names an API v2 report, not an API v1 report number"
-)
 
 
 @dataclass(frozen=True)
@@ -358,6 +363,16 @@ def created_item(response: Response) -> dict[str, Any]:
 
 def without(fields: dict[str, Any], names: set[str]) -> dict[str, Any]:
     return {name: value for name, value in fields.items() if name not in names}
+
+
+def api_v1_report_body(case: TeamReportCase) -> dict[str, Any]:
+    """Return the case's association body, naming only an API v1 report output."""
+    return {
+        **case.body(),
+        "report_id": None,
+        "current_run_id": None,
+        "legacy_report_id": API_V1_REPORT_ID,
+    }
 
 
 def shared_item(client: TestClient, association_id: str) -> dict[str, Any]:
@@ -779,83 +794,257 @@ def test_no_household_link_joins_a_team_report(
             session.commit()
 
 
-def test_a_team_report_names_no_api_v1_report(case: TeamReportCase) -> None:
-    """A team report names an API v2 report, never only an API v1 report output.
+def test_a_team_report_may_name_an_api_v1_report(case: TeamReportCase) -> None:
+    """A team report names an API v1 report output as a user's association does.
 
-    The move of API v1 report outputs to API v2 reports reads each
-    association's user, so a team report holding only an API v1 report
-    would carry a null user into it. The team routes refuse the number
-    before reading API v1, so one API v1 doesn't hold is refused the same way.
+    The state-legislative tracker scores bills through API v1, so each bill's
+    report is an API v1 report number. Both routes check the number in
+    API v1 the same way, and answer one API v1 doesn't hold the same way.
     """
     browser, _ = case.new_browser()
-    api_v1_body = {
-        **case.body(),
-        "report_id": None,
-        "current_run_id": None,
-        "legacy_report_id": API_V1_REPORT_ID,
-    }
-    users_association = browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_body)
-    team_item = case.create_team_report(case.body())
-    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+    api_v1_body = api_v1_report_body(case)
 
-    responses = [case.team_server.post(f"{TEAM_REPORTS}{COUNTRY}", api_v1_body)] + [
-        case.team_server.patch(team_path, {"legacy_report_id": api_v1_report_id})
-        for api_v1_report_id in (API_V1_REPORT_ID, UNKNOWN_API_V1_REPORT_ID)
-    ]
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_body)
+    )
+    team_item = case.create_team_report(api_v1_body)
+    reader = case.reader()
+    users_shared = shared_item(reader, users_item["id"])
+    team_shared = shared_item(reader, team_item["id"])
+    unknown_number = {"legacy_report_id": UNKNOWN_API_V1_REPORT_ID}
+    users_refusal = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}", json=unknown_number
+    )
+    team_refusal = case.team_server.patch(
+        f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}", unknown_number
+    )
 
-    assert users_association.status_code == 201, users_association.text
-    assert [response.status_code for response in responses] == [400] * 3, [
-        response.text for response in responses
-    ]
-    assert {response.json()["message"] for response in responses} == {
-        TEAM_REPORT_V1_REPORT_MESSAGE
-    }
-    row = case.stored_row(team_item["id"])
-    assert (row["report_id"], row["legacy_report_id"]) == (case.report.report_id, None)
+    users_row = case.stored_row(users_item["id"])
+    team_row = case.stored_row(team_item["id"])
+    assert (team_row["report_id"], team_row["legacy_report_id"]) == (
+        None,
+        API_V1_REPORT_ID,
+    )
+    assert (team_row["user_id"], team_row["created_by_client_id"]) == (
+        None,
+        ALLOWED_CLIENT_ID,
+    )
+    assert without(team_row, COLUMNS_THAT_DIFFER) == without(
+        users_row, COLUMNS_THAT_DIFFER
+    )
+    assert without(team_item, COLUMNS_THAT_DIFFER) == without(
+        users_item, COLUMNS_THAT_DIFFER
+    )
+    assert without(team_shared, SHARED_FIELDS_THAT_DIFFER) == without(
+        users_shared, SHARED_FIELDS_THAT_DIFFER
+    )
+    assert users_refusal.status_code == 422, users_refusal.text
+    assert team_refusal.status_code == users_refusal.status_code, team_refusal.text
+    assert team_refusal.json()["message"] == users_refusal.json()["message"]
+    assert case.stored_row(team_item["id"])["legacy_report_id"] == API_V1_REPORT_ID
 
 
-def test_the_move_of_api_v1_report_outputs_selects_no_team_report(
+def test_a_team_reports_last_run_at_follows_its_api_v1_report(
     case: TeamReportCase,
 ) -> None:
-    """The move reads each association's user, so it leaves team reports out.
+    """A save naming an API v1 report output sets it, and so does a new number.
 
-    The routes never write a team report holding only an API v1 report
-    output; this one is written straight to the table, as only a person could.
+    API v1's clock sets it, whatever the server sends; a change that names
+    the same API v1 report output again leaves it.
     """
-    with case.owner_sessions.begin() as session:
-        team_report = UserReportAssociation(
-            user_id=None,
-            created_by_client_id=ALLOWED_CLIENT_ID,
-            country_id="us",
-            legacy_report_id=API_V1_REPORT_ID,
-        )
-        session.add(team_report)
-        session.flush()
-        team_report_id = team_report.id
-    case.created.team_report_ids.append(team_report_id)
+    sent_time = "2020-01-01T00:00:00Z"
+    before_save = datetime.now(UTC)
+    team_item = case.create_team_report(
+        {**api_v1_report_body(case), "last_run_at": sent_time}
+    )
+    after_save = datetime.now(UTC)
+    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+
+    before_new_number = datetime.now(UTC)
+    new_number = case.team_server.patch(
+        team_path,
+        {"legacy_report_id": OTHER_API_V1_REPORT_ID, "last_run_at": sent_time},
+    )
+    after_new_number = datetime.now(UTC)
+    same_number = case.team_server.patch(
+        team_path,
+        {"legacy_report_id": OTHER_API_V1_REPORT_ID, "last_run_at": sent_time},
+    )
+
+    saved_at = last_run_at(team_item)
+    assert before_save <= saved_at <= after_save
+    assert new_number.status_code == 200, new_number.text
+    assert same_number.status_code == 200, same_number.text
+    new_number_item = new_number.json()["result"]["item"]
+    assert new_number_item["legacy_report_id"] == OTHER_API_V1_REPORT_ID
+    new_number_at = last_run_at(new_number_item)
+    assert before_new_number <= new_number_at <= after_new_number
+    assert last_run_at(same_number.json()["result"]["item"]) == new_number_at
+
+
+def test_a_users_association_naming_an_api_v1_report_keeps_the_last_run_at_sent(
+    case: TeamReportCase,
+) -> None:
+    """Only a team report's last_run_at is API v1's; a user's is the one sent.
+
+    No user requests runs of an API v1 report output through API v2, so a
+    user's association naming one keeps the time the caller sends, on a save
+    and on a change of its number, and keeps the stored time when a change
+    sends none.
+    """
     browser, _ = case.new_browser()
+    saved_time = "2020-01-01T00:00:00+00:00"
+    changed_time = "2021-06-01T12:00:00+00:00"
+
     users_item = created_item(
         browser.post(
             f"{USER_REPORTS}{COUNTRY}",
-            json={
-                **case.body(),
-                "report_id": None,
-                "current_run_id": None,
-                "legacy_report_id": API_V1_REPORT_ID,
-            },
+            json={**api_v1_report_body(case), "last_run_at": saved_time},
         )
+    )
+    changed = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}",
+        json={"legacy_report_id": OTHER_API_V1_REPORT_ID, "last_run_at": changed_time},
+    )
+    changed_without_time = browser.patch(
+        f"{USER_REPORTS}/{users_item['id']}{COUNTRY}",
+        json={"legacy_report_id": API_V1_REPORT_ID},
+    )
+
+    assert last_run_at(users_item) == datetime.fromisoformat(saved_time)
+    for response in (changed, changed_without_time):
+        assert response.status_code == 200, response.text
+        assert last_run_at(response.json()["result"]["item"]) == (
+            datetime.fromisoformat(changed_time)
+        )
+
+
+def test_the_move_of_api_v1_report_outputs_moves_a_team_report(
+    case: TeamReportCase,
+) -> None:
+    """The move selects a team report naming only an API v1 report output.
+
+    It reads no user for a saved report: it gives the row the API v2 report
+    of its API v1 report output, which a team report takes as a user's
+    association does. A run kept to some users still selects only theirs.
+    """
+    browser, browser_user_id = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_report_body(case))
+    )
+    team_item = case.create_team_report(api_v1_report_body(case))
+    team_report_id = UUID(team_item["id"])
+    read_pending = (
+        saved_record_migration_reads.read_saved_reports_holding_only_v1_reports
     )
 
     with case.runtime_sessions() as session:
-        pending = (
-            saved_record_migration_reads.read_saved_reports_holding_only_v1_reports(
+        every_pending = {
+            row.id: pending_saved_report(row)
+            for row in read_pending(
                 session, country_ids=["us"], user_ids=None, limit=None
             )
+        }
+        users_pending = {
+            row.id
+            for row in read_pending(
+                session, country_ids=["us"], user_ids=[browser_user_id], limit=None
+            )
+        }
+    with case.runtime_sessions.begin() as session:
+        pointed = saved_record_migration_updates.set_saved_report_report(
+            session,
+            row_id=team_report_id,
+            legacy_report_id=API_V1_REPORT_ID,
+            report_id=case.report.report_id,
         )
 
-    pending_ids = {row.id for row in pending}
-    assert UUID(users_item["id"]) in pending_ids
-    assert team_report_id not in pending_ids
+    assert {UUID(users_item["id"]), team_report_id} <= every_pending.keys()
+    team_record = every_pending[team_report_id]
+    assert (team_record.user_id, team_record.legacy_id) == (None, API_V1_REPORT_ID)
+    assert users_pending == {UUID(users_item["id"])}
+    assert pointed
+    moved = case.team_server.get(f"{TEAM_REPORTS}/{team_report_id}{COUNTRY}")
+    assert moved.status_code == 200, moved.text
+    moved_item = moved.json()["result"]["item"]
+    assert (moved_item["report_id"], moved_item["legacy_report_id"]) == (
+        str(case.report.report_id),
+        API_V1_REPORT_ID,
+    )
+
+
+def test_a_moved_association_takes_another_report_as_a_team_or_a_users_does(
+    case: TeamReportCase,
+) -> None:
+    """Naming another API v2 report replaces both references the move left.
+
+    The move of API v1 report outputs keeps an association's API v1 report
+    number and adds the API v2 report made of it. An update naming another
+    API v2 report clears the number, which no longer describes the report,
+    so a re-scored bill keeps its team report and link. Naming the same
+    report keeps both; naming another API v1 report number is still refused,
+    since the API v2 report stays. A user's association is treated the same.
+    """
+    report = case.report
+    browser, _ = case.new_browser()
+    users_item = created_item(
+        browser.post(f"{USER_REPORTS}{COUNTRY}", json=api_v1_report_body(case))
+    )
+    team_item = case.create_team_report(api_v1_report_body(case))
+    with case.runtime_sessions.begin() as session:
+        for association_id in (users_item["id"], team_item["id"]):
+            assert saved_record_migration_updates.set_saved_report_report(
+                session,
+                row_id=UUID(association_id),
+                legacy_report_id=API_V1_REPORT_ID,
+                report_id=report.report_id,
+            )
+    users_path = f"{USER_REPORTS}/{users_item['id']}{COUNTRY}"
+    team_path = f"{TEAM_REPORTS}/{team_item['id']}{COUNTRY}"
+    moved_report = as_json({"report_id": report.report_id})
+    new_number = {"legacy_report_id": OTHER_API_V1_REPORT_ID}
+    other_report = as_json(
+        {"report_id": report.other_report_id, "current_run_id": report.other_run_id}
+    )
+
+    responses = {
+        name: (
+            browser.patch(users_path, json=body),
+            case.team_server.patch(team_path, body),
+        )
+        for name, body in (
+            ("moved_report", moved_report),
+            ("new_number", new_number),
+            ("other_report", other_report),
+        )
+    }
+
+    for users_response, team_response in (
+        responses["moved_report"],
+        responses["other_report"],
+    ):
+        assert users_response.status_code == 200, users_response.text
+        assert team_response.status_code == 200, team_response.text
+    users_refusal, team_refusal = responses["new_number"]
+    assert users_refusal.status_code == 400, users_refusal.text
+    assert team_refusal.status_code == 400, team_refusal.text
+    assert team_refusal.json()["message"] == users_refusal.json()["message"]
+    for kept_response in responses["moved_report"]:
+        kept = kept_response.json()["result"]["item"]
+        assert (kept["report_id"], kept["legacy_report_id"]) == (
+            str(report.report_id),
+            API_V1_REPORT_ID,
+        )
+    users_row = case.stored_row(users_item["id"])
+    team_row = case.stored_row(team_item["id"])
+    assert (
+        team_row["report_id"],
+        team_row["legacy_report_id"],
+        team_row["current_report_run_id"],
+    ) == (report.other_report_id, None, report.other_run_id)
+    assert without(team_row, COLUMNS_THAT_DIFFER) == without(
+        users_row, COLUMNS_THAT_DIFFER
+    )
 
 
 def test_moving_a_users_associations_moves_no_team_report(
