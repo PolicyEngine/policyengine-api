@@ -79,16 +79,17 @@ V2_USER_RESOURCE_SEGMENTS = frozenset(
         "admin",
     }
 )
-# /v2/household-calculations, /v2/reports and /v2/simulations read only
-# Supabase, and compute or create only through the Cloud Run simulation
-# service's v2 routes, whatever their route groups' database, entrypoint and
-# compute flags select. A household calculation's submission reads the
-# countries row, household and policy and sends the calculation there; a
-# report's or simulation's create checks the country and policies and sends
-# the request there; a read reads the tables and calls nothing. They read none
-# of those flags, so none of them is checked for their log records.
+# /v2/household-calculations, /v2/household-run-calculations, /v2/reports and
+# /v2/simulations read only Supabase, and compute or create only through the
+# Cloud Run simulation service's v2 routes, whatever their route groups'
+# database, entrypoint and compute flags select. A household calculation's
+# submission reads the countries row, household and policy and sends the
+# calculation there; a report's or simulation's create, and a request for a
+# household report run's extra calculations, check the stored rows and send the
+# request there; a read reads the tables and calls nothing. They read none of
+# those flags, so none of them is checked for their log records.
 V2_SIMULATION_SERVICE_SEGMENTS = frozenset(
-    {"household-calculations", "reports", "simulations"}
+    {"household-calculations", "household-run-calculations", "reports", "simulations"}
 )
 V2_SIMULATION_SERVICE_ENTRYPOINT = "cloud_run_simulation_entrypoint"
 V2_SIMULATION_SERVICE_COMPUTE = "v2_primary"

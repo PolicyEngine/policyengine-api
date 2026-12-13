@@ -9,6 +9,7 @@ from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationFailure,
     HouseholdCalculationRead,
     HouseholdCalculationSubmitted,
+    InlineHouseholdCalculationInput,
     StoredExecutionFailure,
     StoredExecutionResult,
 )
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import HouseholdJob
     from policyengine_api.services.v2.household_calculations.types import (
         HouseholdCalculationAccepted,
-        HouseholdCalculationInput,
+        HouseholdCalculationSubmission,
         HouseholdJobStatusName,
     )
 
@@ -88,12 +89,26 @@ def household_calculation_read(
 
 
 def household_calculation_submitted(
-    calculation: HouseholdCalculationInput,
+    calculation: HouseholdCalculationSubmission,
     accepted: HouseholdCalculationAccepted,
     *,
     year: int,
 ) -> HouseholdCalculationSubmitted:
-    """Return the accepted calculation with what it calculates."""
+    """Return the accepted calculation with what it calculates.
+
+    A household given in the request names no stored household, policy or
+    dynamic.
+    """
+    if isinstance(calculation, InlineHouseholdCalculationInput):
+        return HouseholdCalculationSubmitted(
+            calculation_id=accepted.calculation_id,
+            status=accepted.status,
+            country_id=calculation.country_id,
+            household_id=None,
+            policy_id=None,
+            dynamic_id=None,
+            year=year,
+        )
     return HouseholdCalculationSubmitted(
         calculation_id=accepted.calculation_id,
         status=accepted.status,

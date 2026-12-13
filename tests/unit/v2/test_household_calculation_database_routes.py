@@ -16,6 +16,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from flask import Flask
+from sqlalchemy import func, select
 
 from policyengine_api.asgi_factory import create_asgi_app
 from policyengine_api.data.v2.models import (
@@ -29,6 +30,7 @@ from policyengine_api.data.v2.models import (
     Policy,
     TaxBenefitModel,
     TaxBenefitModelVersion,
+    UserHouseholdAssociation,
 )
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.libs.simulation_household_calculations import (
@@ -70,7 +72,7 @@ from tests.fixtures.household_calculation_documents import JOB_ID
 from tests.unit.v2.household_calculation_support import FakeSimulation
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
@@ -217,19 +219,48 @@ def stored(sessions) -> dict[str, object]:
     return {name: row.id for name, row in rows.items()}
 
 
-def _sources(sessions: sessionmaker[Session]) -> HouseholdCalculationSources:
-    """Read the countries, households, policies and dynamics from ``sessions``."""
+def _sources(
+    sessions: sessionmaker[Session], *, running_version: str = RUNNING_VERSION
+) -> HouseholdCalculationSources:
+    """Read the countries, households, policies and dynamics from ``sessions``.
+
+    ``running_version`` is the .py version whose catalog the policy and
+    dynamic checks select.
+    """
     return HouseholdCalculationSources(
         countries=V2CountryService(CountryDatabaseSession(sessions)),
         households=V2HouseholdService(HouseholdDatabaseSession(sessions)),
         policies=V2PolicyService(
             PolicyDatabaseSession(sessions),
-            running_policyengine_version=RUNNING_VERSION,
+            running_policyengine_version=running_version,
         ),
         dynamics=V2DynamicService(
             DynamicDatabaseSession(sessions),
-            running_policyengine_version=RUNNING_VERSION,
+            running_policyengine_version=running_version,
         ),
+    )
+
+
+def _route_client(
+    service_factory: Callable[[], V2HouseholdCalculationService],
+) -> TestClient:
+    """Serve the routes with this household calculation service."""
+    dependencies = NativeRouteDependencies(
+        readiness_probe=lambda: True,
+        gateway_client_factory=lambda: None,
+        metadata_reader_factory=lambda: None,
+        v2_household_calculation_service_factory=service_factory,
+    )
+    settings = RouteImplementationSettings(
+        health=RouteImplementation.FLASK_FALLBACK,
+        specification=RouteImplementation.FLASK_FALLBACK,
+        metadata=RouteImplementation.FLASK_FALLBACK,
+    )
+    return TestClient(
+        create_asgi_app(
+            Flask(__name__), dependencies=dependencies, route_settings=settings
+        ),
+        raise_server_exceptions=False,
     )
 
 
@@ -247,23 +278,7 @@ def client(sessions, simulation) -> TestClient:
             simulation_factory=lambda: simulation,
         )
 
-    dependencies = NativeRouteDependencies(
-        readiness_probe=lambda: True,
-        gateway_client_factory=lambda: None,
-        metadata_reader_factory=lambda: None,
-        v2_household_calculation_service_factory=service,
-    )
-    settings = RouteImplementationSettings(
-        health=RouteImplementation.FLASK_FALLBACK,
-        specification=RouteImplementation.FLASK_FALLBACK,
-        metadata=RouteImplementation.FLASK_FALLBACK,
-    )
-    return TestClient(
-        create_asgi_app(
-            Flask(__name__), dependencies=dependencies, route_settings=settings
-        ),
-        raise_server_exceptions=False,
-    )
+    return _route_client(service)
 
 
 def _body(stored, policy: str | None) -> dict[str, object]:
@@ -438,23 +453,7 @@ def client_with_simulation_client(sessions, simulation_recorder) -> TestClient:
             ),
         )
 
-    dependencies = NativeRouteDependencies(
-        readiness_probe=lambda: True,
-        gateway_client_factory=lambda: None,
-        metadata_reader_factory=lambda: None,
-        v2_household_calculation_service_factory=service,
-    )
-    settings = RouteImplementationSettings(
-        health=RouteImplementation.FLASK_FALLBACK,
-        specification=RouteImplementation.FLASK_FALLBACK,
-        metadata=RouteImplementation.FLASK_FALLBACK,
-    )
-    return TestClient(
-        create_asgi_app(
-            Flask(__name__), dependencies=dependencies, route_settings=settings
-        ),
-        raise_server_exceptions=False,
-    )
+    return _route_client(service)
 
 
 def test_the_submission_carries_the_request_and_callers_observability_ids(
@@ -605,3 +604,385 @@ def test_a_dynamic_is_sent_to_the_simulation_service_only_when_named(
     )
     assert sent_with["dynamic_id"] == str(stored["running_dynamic"])
     assert "dynamic_id" not in sent_without
+
+
+# A household given in the request rather than stored, with one plain value
+# per variable: the inline form of the request.
+INLINE_HOUSEHOLD = {
+    "people": {"you": {"age": 40, "employment_income": 30_000}},
+    "tax_units": {"your tax unit": {"members": ["you"], "income_tax": None}},
+    "households": {
+        "your household": {"members": ["you"], "household_net_income": None}
+    },
+}
+INLINE_YEAR = 2026
+WHOLE_PERIOD = "2026-01-01.2100-12-31"
+
+
+def _inline_body(**changes: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "country_id": "us",
+        "year": INLINE_YEAR,
+        "household": INLINE_HOUSEHOLD,
+    }
+    body.update(changes)
+    return body
+
+
+def _row_counts(sessions: sessionmaker[Session]) -> dict[str, int]:
+    """Count the stored households, policies and user-household associations."""
+    with sessions() as session:
+        return {
+            model.__name__: session.execute(
+                select(func.count()).select_from(model)
+            ).scalar_one()
+            for model in (Household, Policy, UserHouseholdAssociation)
+        }
+
+
+def test_an_inline_household_is_sent_to_sim_and_nothing_is_stored(
+    sessions, client_with_simulation_client, stored, simulation_recorder
+) -> None:
+    stored_before = _row_counts(sessions)
+    policy = {
+        KEPT_PARAMETER: {WHOLE_PERIOD: 0.3},
+        # A model assumption, which /calculate accepts in a policy too.
+        KEPT_ASSUMPTION: {WHOLE_PERIOD: 0.2},
+    }
+    axes = [[{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}]]
+
+    spm = {"geography_kind": "national"}
+
+    response = client_with_simulation_client.post(
+        CALCULATIONS,
+        json=_inline_body(
+            policy=policy, axes=axes, add_missing_variables=True, spm=spm
+        ),
+    )
+
+    assert response.status_code == 202
+    assert response.json()["result"]["item"] == {
+        "calculation_id": str(JOB_ID),
+        "status": "pending",
+        "country_id": "us",
+        "household_id": None,
+        "policy_id": None,
+        "dynamic_id": None,
+        "year": INLINE_YEAR,
+    }
+    (request,) = simulation_recorder.requests
+    assert json.loads(request.content) == {
+        "country": "us",
+        "household": INLINE_HOUSEHOLD,
+        "year": INLINE_YEAR,
+        "policy": policy,
+        "add_missing_variables": True,
+        "axes": axes,
+        "spm": spm,
+    }
+    assert _row_counts(sessions) == stored_before
+
+
+@pytest.mark.parametrize(
+    "policy_changes",
+    [pytest.param({}, id="omitted"), pytest.param({"policy": None}, id="null")],
+)
+def test_an_inline_household_without_a_policy_is_sent_as_current_law(
+    client_with_simulation_client, stored, simulation_recorder, policy_changes
+) -> None:
+    response = client_with_simulation_client.post(
+        CALCULATIONS, json=_inline_body(**policy_changes)
+    )
+
+    assert response.status_code == 202
+    (request,) = simulation_recorder.requests
+    assert json.loads(request.content) == {
+        "country": "us",
+        "household": INLINE_HOUSEHOLD,
+        "year": INLINE_YEAR,
+        "add_missing_variables": False,
+    }
+
+
+def test_an_inline_policy_setting_parameters_the_running_catalog_lacks_is_refused(
+    client, stored, simulation
+) -> None:
+    policy = {
+        name: {WHOLE_PERIOD: 0.1}
+        for name in (KEPT_PARAMETER, REMOVED_PARAMETER, REMOVED_ASSUMPTION)
+    }
+
+    response = client.post(CALCULATIONS, json=_inline_body(policy=policy))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            "The policy sets parameters the running catalog version does not "
+            f"have: {REMOVED_PARAMETER}, {REMOVED_ASSUMPTION}"
+        ),
+        "code": "missing_parameters",
+        "missing_parameters": [REMOVED_PARAMETER, REMOVED_ASSUMPTION],
+    }
+    assert simulation.submissions == []
+
+
+def test_an_inline_value_keyed_by_months_of_the_year_is_sent_unchanged(
+    client_with_simulation_client, stored, simulation_recorder
+) -> None:
+    household = {
+        "people": {
+            "you": {
+                "age": 40,
+                "employment_income": {"2026-01": 4_000, "2026-02": 4_000.5},
+            }
+        },
+        "spm_units": {
+            "your spm unit": {
+                "members": ["you"],
+                "snap": {"2026-01": None, "2026-02": None},
+            }
+        },
+        "households": {
+            "your household": {"members": ["you"], "household_net_income": None}
+        },
+    }
+
+    response = client_with_simulation_client.post(
+        CALCULATIONS, json=_inline_body(household=household)
+    )
+
+    assert response.status_code == 202
+    (request,) = simulation_recorder.requests
+    sent = json.loads(request.content)["household"]
+    assert sent == household
+    assert list(sent["people"]["you"]["employment_income"]) == ["2026-01", "2026-02"]
+
+
+def _with_income(income: object) -> dict[str, object]:
+    """Return the inline household with the person's income given as ``income``."""
+    return {
+        **INLINE_HOUSEHOLD,
+        "people": {"you": {"age": 40, "employment_income": income}},
+    }
+
+
+INCOME_LOCATION = "household.people.you.employment_income"
+
+
+@pytest.mark.parametrize(
+    ("household", "location"),
+    [
+        pytest.param(
+            {**INLINE_HOUSEHOLD, "people": {"you": {"age": {"2026": 40}}}},
+            "household.people.you.age",
+            id="a person's input by year",
+        ),
+        pytest.param(
+            {
+                **INLINE_HOUSEHOLD,
+                "households": {
+                    "your household": {
+                        "members": ["you"],
+                        "household_net_income": {"2026": None},
+                    }
+                },
+            },
+            "household.households.your household.household_net_income",
+            id="a group's requested output by year",
+        ),
+        pytest.param(
+            _with_income({"2027-01": 4_000}),
+            INCOME_LOCATION,
+            id="months of another year",
+        ),
+        pytest.param(
+            _with_income({"2026": 48_000, "2026-01": 4_000}),
+            INCOME_LOCATION,
+            id="the year and a month",
+        ),
+        pytest.param(
+            _with_income({"month:2026-01:1": 4_000}),
+            INCOME_LOCATION,
+            id="a month written another way",
+        ),
+        pytest.param(
+            _with_income({"2026-13": 4_000}), INCOME_LOCATION, id="no such month"
+        ),
+        pytest.param(_with_income({}), INCOME_LOCATION, id="no period"),
+        pytest.param(
+            _with_income({"2026-01": {"2025": 4_000}}),
+            INCOME_LOCATION,
+            id="a month's value by another period",
+        ),
+        pytest.param(
+            _with_income({"2026-01": 4_000, "2026-02": {}}),
+            INCOME_LOCATION,
+            id="a month's value with no period",
+        ),
+        pytest.param(
+            _with_income({"2026-01": [1, 2]}),
+            INCOME_LOCATION,
+            id="a month's values as a list",
+        ),
+        pytest.param(
+            _with_income({"2026-01": 4_000, "2026-02": [4_000]}),
+            INCOME_LOCATION,
+            id="a later month's value as a list",
+        ),
+    ],
+)
+def test_an_inline_value_given_by_another_period_is_refused(
+    client, stored, simulation, household, location
+) -> None:
+    response = client.post(CALCULATIONS, json=_inline_body(household=household))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            f"{location} is neither one plain value nor values by month of "
+            f"{INLINE_YEAR}. An inline household gives each variable one plain "
+            f"value for the request's year, {INLINE_YEAR}, or one plain value "
+            f"for each month of that year it names, keyed like {INLINE_YEAR}-01."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+def test_axes_inside_an_inline_household_are_refused(
+    client, stored, simulation
+) -> None:
+    axes = [[{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}]]
+
+    response = client.post(
+        CALCULATIONS, json=_inline_body(household={**INLINE_HOUSEHOLD, "axes": axes})
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            "household.axes is not accepted: send the axes in the request's axes field."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize("period", ["2027", "2026-01", 2025])
+def test_an_inline_axis_in_another_period_than_the_year_is_refused(
+    client, stored, simulation, period
+) -> None:
+    axes = [
+        [{"name": "employment_income", "count": 3, "min": 0, "max": 60_000}],
+        [
+            {"name": "age", "count": 2, "min": 20, "max": 60},
+            {
+                "name": "pension_income",
+                "count": 2,
+                "min": 0,
+                "max": 10_000,
+                "period": period,
+            },
+        ],
+    ]
+
+    response = client.post(CALCULATIONS, json=_inline_body(axes=axes))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            f"axes[1][1].period is {period!r}. An inline household's axes vary "
+            f"the request's year: give no period, or {INLINE_YEAR}."
+        ),
+    }
+    assert simulation.submissions == []
+
+
+@pytest.mark.parametrize(
+    "period",
+    [
+        pytest.param("2026", id="year-as-text"),
+        pytest.param(2026, id="year-as-number"),
+        pytest.param(None, id="no-period"),
+    ],
+)
+def test_an_inline_axis_in_the_year_is_submitted(
+    client, stored, simulation, period
+) -> None:
+    axes = [
+        [
+            {
+                "name": "employment_income",
+                "count": 3,
+                "min": 0,
+                "max": 60_000,
+                "period": period,
+            }
+        ]
+    ]
+
+    response = client.post(CALCULATIONS, json=_inline_body(axes=axes))
+
+    assert response.status_code == 202
+    (sent,) = simulation.submissions
+    assert sent.year == INLINE_YEAR
+    assert sent.household == INLINE_HOUSEHOLD
+
+
+def test_an_inline_policy_passes_when_the_running_version_has_no_catalog(
+    sessions, stored, simulation
+) -> None:
+    def service() -> V2HouseholdCalculationService:
+        return V2HouseholdCalculationService(
+            sources=_sources(sessions, running_version="9.9.9"),
+            database_session=HouseholdCalculationDatabaseSession(sessions),
+            simulation_factory=lambda: simulation,
+        )
+
+    response = _route_client(service).post(
+        CALCULATIONS,
+        json=_inline_body(policy={REMOVED_PARAMETER: {WHOLE_PERIOD: 0.1}}),
+    )
+
+    assert response.status_code == 202
+    (sent,) = simulation.submissions
+    assert sent.policy == {REMOVED_PARAMETER: {WHOLE_PERIOD: 0.1}}
+
+
+def test_an_inline_household_in_a_country_without_household_calculations_is_refused(
+    sessions, client, stored, simulation
+) -> None:
+    with sessions.begin() as session:
+        country = session.get(Country, "us")
+        # Society-wide reports need household calculations, so both go.
+        country.society_wide_enabled = False
+        country.household_enabled = False
+
+    response = client.post(CALCULATIONS, json=_inline_body())
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": "Household calculations are not available for country us.",
+    }
+    assert simulation.submissions == []
+
+
+def test_an_inline_policy_whose_catalog_cannot_be_queried_answers_503(
+    sessions, client, stored, simulation
+) -> None:
+    with sessions.begin() as session:
+        drop_tables(session, TaxBenefitModelVersion)
+
+    response = client.post(
+        CALCULATIONS, json=_inline_body(policy={KEPT_PARAMETER: {WHOLE_PERIOD: 0.3}})
+    )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "error",
+        "message": "V2 household calculation storage is unavailable",
+    }
+    assert simulation.submissions == []

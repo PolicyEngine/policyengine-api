@@ -9,14 +9,14 @@ def insert_outdated_report_output(
     """Save a report output under the previous report-output cache version.
 
     The cache version is computed with the ``report_output`` schema version set
-    to 2, and the schema version is set back to 3 before the record is saved,
+    to 3, and the schema version is set back to 4 before the record is saved,
     so the record reads as outdated against the current cache version.
     ``fields`` are the record's other columns, e.g. its simulation IDs, year
     and output; its status is "complete" unless given.
     """
-    monkeypatch.setitem(constants.RUNTIME_CACHE_SCHEMA_VERSIONS, "report_output", 2)
-    outdated_cache_version = get_report_output_cache_version(country_id)
     monkeypatch.setitem(constants.RUNTIME_CACHE_SCHEMA_VERSIONS, "report_output", 3)
+    outdated_cache_version = get_report_output_cache_version(country_id)
+    monkeypatch.setitem(constants.RUNTIME_CACHE_SCHEMA_VERSIONS, "report_output", 4)
     assert outdated_cache_version != get_report_output_cache_version(country_id)
     with orm_session_factory.begin() as session:
         outdated = ReportOutput(

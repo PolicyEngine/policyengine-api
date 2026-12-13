@@ -18,6 +18,9 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.user_dynamics.types import UserDynamicRead
     from policyengine_api.services.v2.user_households.types import UserHouseholdRead
     from policyengine_api.services.v2.user_policies.types import UserPolicyRead
+    from policyengine_api.services.v2.user_report_households.types import (
+        UserReportHouseholdRead,
+    )
     from policyengine_api.services.v2.user_reports.types import UserReportRead
     from policyengine_api.services.v2.user_simulations.types import UserSimulationRead
 
@@ -84,7 +87,12 @@ class AccountRead:
 
 @dataclass(frozen=True)
 class AccountExport:
-    """A user's account and every association it owns, across countries."""
+    """A user's account and every association it owns, across countries.
+
+    ``user_report_households`` are the household links of the user's
+    user-report associations, each linking one of its user-household
+    associations for one year.
+    """
 
     # Null when an unauthenticated principal has not saved anything yet.
     user: AccountRead | None
@@ -93,6 +101,7 @@ class AccountExport:
     households: tuple[UserHouseholdRead, ...]
     simulations: tuple[UserSimulationRead, ...]
     reports: tuple[UserReportRead, ...]
+    user_report_households: tuple[UserReportHouseholdRead, ...]
 
 
 @dataclass(frozen=True)

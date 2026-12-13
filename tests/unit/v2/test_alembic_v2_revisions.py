@@ -22,12 +22,17 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "countries",
         "dynamic_parameter_values",
         "dynamic_parameters",
+        "household_run_calculations",
+        "household_run_variables",
         "legacy_household_mappings",
         "legacy_policy_mappings",
         "legacy_user_mappings",
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
+        "published_report_images",
+        "published_report_versions",
+        "published_reports",
         "labor_supply_decile_responses",
         "labor_supply_responses",
         "simulation_runs",
@@ -37,6 +42,7 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "user_identities",
         "user_invitations",
         "user_report_run_associations",
+        "user_report_user_households",
         "user_type_changes",
         "withheld_area_codes",
     }
@@ -85,16 +91,64 @@ USER_DYNAMICS_REVISION = "d417fe8b1b17"
 # The dynamic parameter tables revision, on the user dynamics revision, and
 # parent of the parameter values dynamic_id drop.
 DYNAMIC_PARAMETER_TABLES_REVISION = "7f7335f0eb31"
-# The parameter values dynamic_id drop, on the dynamic parameter tables revision.
+# The parameter values dynamic_id drop, on the dynamic parameter tables revision,
+# and parent of the published reports revision.
 PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION = "1c651058fac5"
+# The published reports revision, on the parameter values dynamic_id drop, and
+# parent of the inline household jobs revision.
+PUBLISHED_REPORTS_REVISION = "8c867f67f87f"
+# The inline household jobs revision, on the published reports revision: a
+# household job may hold a household sent in the request. It is the parent
+# of the published report images revision.
+INLINE_HOUSEHOLD_JOBS_REVISION = "b2d498bf5fa3"
+# The published report images revision, on the inline household jobs revision,
+# and parent of the saved reports' current runs revision.
+PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
+# The saved reports' current runs revision, on the published report images
+# revision: a saved report stores the run of its report its page shows. It is
+# the parent of the report types revision.
+SAVED_REPORT_CURRENT_RUNS_REVISION = "7dcd2cd14330"
+# The report types revision, on the saved reports' current runs revision:
+# every report names its type. It is the parent of the household run tables
+# revision.
+REPORT_TYPES_REVISION = "24b571d7d079"
+# The household run tables revision, on the report types revision: household
+# runs' variables and extra calculations, and household reports' saved rows
+# linked to an economy report's. It is the parent of the team reports
+# revision.
+HOUSEHOLD_RUN_TABLES_REVISION = "6ec3d17299b6"
+# The team reports revision, on the household run tables revision: a
+# user-report association may have no user. It is the parent of the
+# user-household links revision.
+TEAM_REPORTS_REVISION = "52651be86d9d"
+# The user-household links revision, on the team reports revision: each row
+# of user_report_user_households links a user-household association to a
+# society-wide user-report association for a year. It drops the household run
+# tables revision's links between user-report associations. It is the parent
+# of the revision recording who chooses a user report's runs.
+USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
+# The revision recording who chooses a user report's runs, on the
+# user-household links revision: a
+# user-report association records whether its runs change only when its owner
+# chooses, and the user-report association a copy was made from.
+USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_RUN_CHOICE_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        USER_REPORT_RUN_CHOICE_REVISION,
+        USER_REPORT_USER_HOUSEHOLDS_REVISION,
+        TEAM_REPORTS_REVISION,
+        HOUSEHOLD_RUN_TABLES_REVISION,
+        REPORT_TYPES_REVISION,
+        SAVED_REPORT_CURRENT_RUNS_REVISION,
+        PUBLISHED_REPORT_IMAGES_REVISION,
+        INLINE_HOUSEHOLD_JOBS_REVISION,
+        PUBLISHED_REPORTS_REVISION,
         PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
         DYNAMIC_PARAMETER_TABLES_REVISION,
         USER_DYNAMICS_REVISION,
@@ -1050,59 +1104,6 @@ def test_withheld_area_codes_revision_creates_only_the_table_and_its_type() -> N
     for body in (upgrade, downgrade):
         assert "op.execute(" not in body
         assert "op.bulk_insert(" not in body
-
-
-def test_shared_reports_revision_is_generated_with_one_documented_correction() -> None:
-    """The shared reports revision lets identical requests share reports and runs.
-
-    It is generated on the withheld area codes revision, with one correction:
-    ``user_report_run_associations.trigger`` reuses the report runs'
-    ``v2_report_run_trigger`` type. It creates only that table, writes no
-    data, makes three per-user columns nullable (the integration shape test
-    checks the direction), and its downgrade reverses what the upgrade does.
-    """
-    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
-    children = [
-        revision
-        for revision in script.walk_revisions()
-        if revision.down_revision == WITHHELD_AREA_CODES_REVISION
-    ]
-    assert len(children) == 1
-    assert children[0].revision == SHARED_REPORTS_REVISION
-    revision = Path(children[0].path).read_text(encoding="utf-8")
-    upgrade = revision[
-        revision.index("def upgrade()") : revision.index("def downgrade()")
-    ]
-    downgrade = revision[revision.index("def downgrade()") :]
-
-    assert (
-        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
-        in revision
-    )
-    assert revision.count("Dialect correction:") == 1
-    assert re.search(
-        r"""name=["']v2_report_run_trigger["'],\s*create_type=False""", upgrade
-    )
-    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", upgrade) == [
-        "user_report_run_associations"
-    ]
-    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", downgrade) == [
-        "user_report_run_associations"
-    ]
-    assert upgrade.count("op.add_column(") == downgrade.count("op.drop_column(") == 8
-    # The per-user columns of shared rows become nullable, and back.
-    for body in (upgrade, downgrade):
-        assert sorted(
-            re.findall(r"""op\.alter_column\(\s*["'](\w+)["'],\s*["'](\w+)["']""", body)
-        ) == [
-            ("budget_window_runs", "trigger"),
-            ("report_runs", "trigger"),
-            ("reports", "label"),
-        ]
-        assert "op.execute(" not in body
-        assert "op.bulk_insert(" not in body
-    assert "op.drop_column(" not in upgrade
-    assert "op.drop_table(" not in upgrade
 
 
 def test_user_invitations_revision_adds_its_table_and_the_dismissal_column() -> None:

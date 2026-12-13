@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         EconomyResult,
     )
     from policyengine_api.services.v2.stored_reports.household_results.types import (
+        CalculatedVariables,
         HouseholdReportFailure,
         HouseholdReportResult,
     )
@@ -46,11 +47,8 @@ if TYPE_CHECKING:
 # A report's status is its run's (the run a read answers), or not_run while it
 # has none, as a report migrated from v1 has none.
 ReportStatusName = Literal["not_run", "pending", "running", "succeeded", "failed"]
-# What a report compares: two economy simulations, two household simulations,
-# or two economy simulations in each year of a budget window.
-ReportKind = Literal["economy", "household", "budget_window"]
-# The kinds whose runs are their report runs; a budget window's are its
-# budget-window runs.
+# The report types whose runs are their report runs; a budget window's are its
+# budget-window runs. A report's type is ``reports.type`` (``ReportType``).
 ReportRunsKind = Literal["economy", "household"]
 # How far a side's cliff calculation has got: not_calculated while its
 # simulation run has none, else its calculation's status (failed once its
@@ -203,11 +201,13 @@ class HouseholdReportRead(HouseholdReportSummaryRead):
 
     ``result`` holds the calculated households once that run has succeeded;
     ``failure`` says why each side failed once it has failed. Both are None
-    otherwise.
+    otherwise. ``calculated_variables`` names the variables each side's run
+    calculates, whatever its status, and is None for a report with no run.
     """
 
     result: HouseholdReportResult | None
     failure: HouseholdReportFailure | None
+    calculated_variables: CalculatedVariables | None
 
 
 @dataclass(frozen=True)
@@ -324,7 +324,9 @@ class StoredReportRows:
     run, each is the report's default: its newest succeeded run that wasn't
     forced (for a window, not recalculated), else its newest such run of any
     status, or None; the service may put the requesting user's newest
-    recorded run, or a run the caller names, in its place.
+    recorded run, or a run the caller names, in its place. A read of one
+    year of a window puts that year's report run in ``run``, beside the
+    window run and its years.
     ``saved_report_name`` and ``saved_report_description`` are the requesting
     user's saved report's, the report's label and description, or None.
     """

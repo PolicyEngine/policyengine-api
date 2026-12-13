@@ -288,6 +288,60 @@ def test_a_user_reads_the_window_run_of_their_newest_recorded_year(
     assert [year["year"] for year in item["run"]["years"]] == [2026, 2027]
 
 
+def test_a_users_year_read_answers_that_year_of_their_newest_recorded_window_run(
+    owner_sessions: sessionmaker[Session],
+    catalog: CatalogRows,
+    runtime_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+) -> None:
+    asker = browsers[0]
+    with owner_sessions.begin() as session:
+        asked = store_window(
+            session,
+            catalog,
+            years=(2026, 2027),
+            settings=RunSettings(versions=CURRENT_VERSIONS, status="running"),
+        )
+        newer = store_window(
+            session,
+            catalog,
+            years=(2026, 2027),
+            settings=RunSettings(
+                versions=NEWER_VERSIONS,
+                status="pending",
+                created_at=STARTED_AT + timedelta(days=1),
+            ),
+            report=asked.report,
+        )
+    simulation_service = JoiningSimulationService(
+        owner_sessions,
+        catalog,
+        joined_run=JoinedRun(
+            report_id=asked.report.report_id,
+            report_run_id=asked.year_run_ids[0],
+            budget_window_run_id=asked.window_run_id,
+        ),
+    )
+    client = client_for(runtime_sessions, simulation_service)
+    response = client.post(
+        f"/v2/reports/{asked.report.report_id}/runs?country_id=us",
+        json={},
+        headers=as_browser(asker),
+    )
+    assert response.status_code == 201, response.text
+    year_path = f"/v2/reports/{asked.report.report_id}?country_id=us&year=2027"
+
+    asker_read = client.get(year_path, headers=as_browser(asker))
+    anonymous_read = client.get(year_path)
+
+    assert (asker_read.status_code, anonymous_read.status_code) == (200, 200)
+    asker_item = asker_read.json()["result"]["item"]
+    assert asker_item["kind"] == "economy"
+    assert asker_item["run"]["id"] == str(asked.year_run_ids[1])
+    anonymous_item = anonymous_read.json()["result"]["item"]
+    assert anonymous_item["run"]["id"] == str(newer.year_run_ids[1])
+
+
 def test_a_reports_label_and_description_are_the_users_saved_reports(
     owner_sessions: sessionmaker[Session],
     catalog: CatalogRows,

@@ -2,8 +2,9 @@
 
 The statements run as whichever role the Session acts as, so a test can
 check what that role may do. Tests write inside a transaction they roll back.
-``add_row`` writes one row of a mapped class, and ``refused`` expects the
-statements inside it to fail.
+``add_row`` writes one row of a mapped class, ``refused`` expects the
+statements inside it to fail, and ``v2_model`` finds the mapped class of a
+table by the table's name.
 """
 
 from __future__ import annotations
@@ -16,14 +17,17 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import delete, insert
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.automap import automap_base
 from sqlmodel import col
 
+from policyengine_api.data.v2 import models as v2_models
 from policyengine_api.data.v2.models import (
     Dataset,
     Household,
     TaxBenefitModel,
     TaxBenefitModelVersion,
 )
+from tests.fixtures.database_sessions import schema_inspector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -50,6 +54,41 @@ def add_row(session: Session, model: type[Any], **values: object) -> None:
     Columns not given take the model's defaults, then the database's.
     """
     session.execute(insert(model).values(**values))
+
+
+def _map_no_relationships(*_arguments: object, **_options: object) -> None:
+    """Tell automap to map no relationship between the tables' classes."""
+
+
+def stored_table_class(session: Session, table_name: str) -> type[Any]:
+    """Map ``table_name`` as the database holds it now, on a registry of its own.
+
+    For a test at an earlier revision, where the head's mapped class has
+    columns the table doesn't have yet. SQLAlchemy's automap maps the table
+    from what the database's Inspector describes inside the session's
+    transaction; ``add_row`` with the class sends only the columns given, and
+    the rest take the database's defaults.
+    """
+    revision_classes = automap_base()
+    revision_classes.prepare(
+        autoload_with=schema_inspector(session),
+        reflection_options={"only": [table_name]},
+        generate_relationship=_map_no_relationships,
+    )
+    stored_class: type[Any] = revision_classes.classes[table_name]
+    return stored_class
+
+
+def v2_model(table_name: str) -> type[Any]:
+    """Return the API v2 model that maps ``table_name``; fail when none does."""
+    mapped_classes = [
+        value
+        for value in vars(v2_models).values()
+        if isinstance(value, type)
+        and getattr(value, "__tablename__", None) == table_name
+    ]
+    assert len(mapped_classes) == 1, f"one API v2 model should map {table_name}"
+    return mapped_classes[0]
 
 
 def insert_public_api_rows(session: Session) -> PublicApiRows:

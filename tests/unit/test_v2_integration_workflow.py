@@ -113,3 +113,23 @@ def test_the_job_publishes_dynamic_parameters_into_their_own_tables() -> None:
         "tests/integration/test_v2_catalog_publication_dynamic_parameters.py" in command
         for command in commands
     )
+
+
+def test_the_job_runs_the_saved_record_migration_tests() -> None:
+    """The one-time saved-record migration's cross-database tests run (D4 · 1).
+
+    They read API v1's rows in MySQL and write the API v2 tables in
+    PostgreSQL as policyengine_v2_runtime, after the schema upgrades and the
+    role grants.
+    """
+    commands = _step_commands(_runtime_job())
+    grants_verified = commands.index(
+        "uv run --frozen --extra dev python scripts/reconcile_v2_privileges.py verify"
+    )
+
+    for test_file in (
+        "tests/integration/test_v2_saved_record_migration.py",
+        "tests/integration/test_v2_saved_record_migration_failures.py",
+    ):
+        (command,) = [command for command in commands if test_file in command]
+        assert commands.index(command) > grants_verified

@@ -35,6 +35,7 @@ from policyengine_api_simulation_client.models import (
     EconomySimulationRequest,
     HouseholdCalculationRequest,
     HouseholdReportRequest,
+    InlineHouseholdCalculationRequest,
     ReportRerunRequest,
 )
 
@@ -62,6 +63,8 @@ from policyengine_api.libs.simulation_service_operations import (
 from policyengine_api.request_context import _asgi_observability_id
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationAccepted,
+    HouseholdCalculationAxis,
+    InlineHouseholdCalculationInput,
 )
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceAnswerUnreadableError,
@@ -123,6 +126,7 @@ ENVIRONMENT_VARIABLES = (
 # The generated models of the request bodies API v1 sends.
 GENERATED_REQUEST_MODELS = (
     HouseholdCalculationRequest,
+    InlineHouseholdCalculationRequest,
     EconomySimulationRequest,
     EconomyReportRequest,
     BudgetWindowReportRequest,
@@ -289,6 +293,8 @@ HOUSEHOLD_CALCULATION_CHANGES = {
         ],
         "spm": NULL_SPM_OPTIONS,
     },
+    "a list of variables": {"variables": ["household_net_income", "snap"]},
+    "an empty list of variables": {"variables": []},
 }
 
 
@@ -382,6 +388,95 @@ def test_household_calculation_answers_the_generated_parser_refuses_are_read(
     assert [serialization.model_name for serialization in serializations] == [
         "HouseholdCalculationRequest"
     ]
+
+
+def inline_calculation_input(**changes: object) -> InlineHouseholdCalculationInput:
+    """Return a calculation of a household given in the request, for 2026."""
+    fields: dict[str, object] = {
+        "country_id": "us",
+        "year": 2026,
+        "household": {
+            "people": {"you": {"age": 40, "employment_income": 30_000.5}},
+            "households": {
+                "your household": {
+                    "members": ["you"],
+                    "household_net_income": None,
+                }
+            },
+        },
+    }
+    fields.update(changes)
+    return InlineHouseholdCalculationInput.model_validate(fields)
+
+
+INLINE_CALCULATION_CHANGES = {
+    "current law": {},
+    "every option": {
+        "policy": {
+            "gov.irs.credits.ctc.amount.base[0].amount": {
+                "2026-01-01.2100-12-31": 3_000,
+                "2027-01-01": 3_500.5,
+            },
+            "gov.simulation.labor_supply_responses.elasticities.income": {
+                "2026-01-01.2100-12-31": -0.05,
+            },
+        },
+        "add_missing_variables": True,
+        "axes": [
+            [{"name": "employment_income", "count": 3, "min": 0, "max": 90_000.5}],
+            [{"name": "age", "count": 2, "min": 20, "max": 60, "index": 0}],
+        ],
+        "spm": EVERY_SPM_OPTION,
+    },
+    "options named as null": {
+        "policy": None,
+        "axes": [
+            [
+                {
+                    "name": "employment_income",
+                    "count": 2,
+                    "min": 0,
+                    "max": 1,
+                    "period": None,
+                    "index": None,
+                }
+            ]
+        ],
+        "spm": NULL_SPM_OPTIONS,
+    },
+    "a list of variables": {"variables": ["household_net_income", "snap"]},
+    "an empty list of variables": {"variables": []},
+}
+
+
+@pytest.mark.parametrize("case", list(INLINE_CALCULATION_CHANGES))
+def test_an_inline_household_calculation_is_sent_by_the_generated_operation(
+    case: str,
+) -> None:
+    calculation = inline_calculation_input(**INLINE_CALCULATION_CHANGES[case])
+    hand_built_body = household_calculation_request(calculation)
+    expected = generated_request(
+        submit_household_calculation._get_kwargs(
+            body=InlineHouseholdCalculationRequest.from_dict(hand_built_body)
+        )
+    )
+    service = ScriptedService(202, HOUSEHOLD_JOB_ACCEPTED)
+
+    with recorded_serializations() as serializations:
+        accepted = service.household_client().submit(calculation)
+
+    assert accepted == HouseholdCalculationAccepted(
+        calculation_id=JOB_ID, status="pending"
+    )
+    assert_sent_through_generated_operation(
+        service.sent_request(),
+        serializations,
+        expected=expected,
+        model_name="InlineHouseholdCalculationRequest",
+        hand_built_body=hand_built_body,
+    )
+    assert "household_id" not in hand_built_body
+    assert hand_built_body["year"] == 2026
 
 
 SIMULATION_CHANGES = {
@@ -543,6 +638,9 @@ REPORT_CASES = {
         baseline={"dynamic_id": str(DYNAMIC_ID)},
         reform={"policy_id": str(POLICY_ID), "dynamic_id": str(OTHER_DYNAMIC_ID)},
     ),
+    "a household report listing its variables": household_report_case(
+        variables=["household_net_income", "snap"]
+    ),
 }
 
 
@@ -669,6 +767,10 @@ RERUN_CHANGES = {
     "with force": {"force": True},
     "with cliffs": {"include_cliffs": True},
     "with force and cliffs": {"force": True, "include_cliffs": True},
+    "a household report's, listing its variables": {
+        "kind": "household",
+        "variables": ("household_net_income", "snap"),
+    },
 }
 STARTED_RUN = StartedReportRun(
     report_run_id=UUID(RERUN_STARTED["report_run_id"]),
@@ -833,5 +935,125 @@ def test_a_body_the_generated_model_would_change_is_not_sent(
 
     with pytest.raises(ValueError, match=changed_field):
         send(http_client, hand_built_body)
+
+    assert service.requests == []
+
+
+# Extra calculations of a household report's run, as API v1 asks for them.
+HOUSEHOLD_RUN_CALCULATION_CHANGES = {
+    "variables alone": {},
+    "variables and axes": {
+        "axes": [
+            [
+                HouseholdCalculationAxis(
+                    name="employment_income", count=3, min=0, max=90_000.5
+                )
+            ],
+            [
+                HouseholdCalculationAxis(
+                    name="age", count=2, min=20, max=60, period="2026", index=1
+                )
+            ],
+        ]
+    },
+    "axes naming options as null": {
+        "axes": [
+            [
+                HouseholdCalculationAxis(
+                    name="employment_income",
+                    count=2,
+                    min=0,
+                    max=1,
+                    period=None,
+                    index=None,
+                )
+            ]
+        ]
+    },
+}
+
+
+@pytest.mark.parametrize("case", list(HOUSEHOLD_RUN_CALCULATION_CHANGES))
+def test_extra_calculations_are_sent_by_the_generated_operation(case: str) -> None:
+    # Imported here: the client release that adds the operation is pinned
+    # with the change these tests precede.
+    from policyengine_api_simulation_client.api.default import (
+        create_household_run_calculations,
+    )
+    from policyengine_api_simulation_client.models import (
+        HouseholdRunCalculationRequest,
+    )
+
+    from policyengine_api.libs.simulation_household_run_calculations import (
+        household_run_calculations_request,
+    )
+    from tests.unit.libs.test_simulation_household_run_calculations import (
+        CALCULATIONS_CREATED,
+        REFORM_CALCULATION_ID,
+        calculations_input,
+        created_calculations,
+    )
+
+    request = calculations_input(**HOUSEHOLD_RUN_CALCULATION_CHANGES[case])
+    hand_built_body = household_run_calculations_request(request)
+    expected = generated_request(
+        create_household_run_calculations._get_kwargs(
+            request.report_id,
+            request.report_run_id,
+            body=HouseholdRunCalculationRequest.from_dict(hand_built_body),
+        )
+    )
+    service = ScriptedService(201, CALCULATIONS_CREATED)
+
+    with pytest.MonkeyPatch.context() as patch:
+        serializations: list[Serialization] = []
+        patch.setattr(
+            HouseholdRunCalculationRequest,
+            "to_dict",
+            _recording_to_dict(HouseholdRunCalculationRequest.to_dict, serializations),
+        )
+        created = service.report_client().create_household_run_calculations(request)
+
+    assert created == created_calculations(REFORM_CALCULATION_ID)
+    assert_sent_through_generated_operation(
+        service.sent_request(),
+        serializations,
+        expected=expected,
+        model_name="HouseholdRunCalculationRequest",
+        hand_built_body=hand_built_body,
+    )
+
+
+def test_an_extra_calculation_body_the_generated_model_would_change_is_not_sent() -> (
+    None
+):
+    # Imported here: the client release that adds the operation is pinned
+    # with the change these tests precede.
+    from policyengine_api.libs.simulation_household_run_calculations import (
+        household_run_calculations_request,
+    )
+    from policyengine_api.libs.simulation_service_operations import (
+        post_household_run_calculations,
+    )
+    from tests.unit.libs.test_simulation_household_run_calculations import (
+        calculations_input,
+    )
+
+    request = calculations_input()
+    service = ScriptedService(201, {})
+    http_client = simulation_service_http_client(
+        transport=httpx.MockTransport(service.answer)
+    )
+
+    with pytest.raises(ValueError, match="field_the_model_lacks"):
+        post_household_run_calculations(
+            http_client,
+            request.report_id,
+            request.report_run_id,
+            {
+                **household_run_calculations_request(request),
+                "field_the_model_lacks": 1,
+            },
+        )
 
     assert service.requests == []

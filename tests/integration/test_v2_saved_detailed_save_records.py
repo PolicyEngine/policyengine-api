@@ -30,6 +30,7 @@ from policyengine_api.services.v2.user_reports.database_session import (
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
 from policyengine_api.services.v2.user_reports.types import (
+    NamedReport,
     UserReportCreateFields,
     UserReportUpdateInput,
 )
@@ -260,6 +261,14 @@ def test_a_saved_report_is_repointed_only_to_a_stored_report(
     assert repointed.report_id == second.report_id
 
 
+def _an_economy_report(
+    _session: Session, *, country_id: str, report_id: UUID
+) -> NamedReport:
+    """Answer the saved-report write's read as if the report were stored."""
+    del country_id
+    return NamedReport(id=report_id, type="economy", budget_window_size=None)
+
+
 def test_a_report_gone_after_the_check_is_refused_by_its_foreign_key(
     monkeypatch: pytest.MonkeyPatch,
     catalogs: dict[str, CatalogRows],
@@ -267,9 +276,7 @@ def test_a_report_gone_after_the_check_is_refused_by_its_foreign_key(
     runtime_sessions: sessionmaker,
 ) -> None:
     # As if the report were deleted between the check and the insert.
-    monkeypatch.setattr(
-        report_services, "read_report_exists", lambda *_args, **_kwargs: True
-    )
+    monkeypatch.setattr(report_services, "read_named_report", _an_economy_report)
     missing_report_id = uuid4()
 
     with pytest.raises(AssociationReportNotFoundError, match=str(missing_report_id)):
@@ -299,9 +306,7 @@ def test_a_report_gone_before_a_repoint_is_refused_by_its_foreign_key(
         ),
     )
     # As if the new report were deleted between the check and the update.
-    monkeypatch.setattr(
-        report_services, "read_report_exists", lambda *_args, **_kwargs: True
-    )
+    monkeypatch.setattr(report_services, "read_named_report", _an_economy_report)
     missing_report_id = uuid4()
 
     with pytest.raises(

@@ -273,7 +273,7 @@ integration fixtures built on it (`tests/integration/conftest.py`):
 | Function or fixture | What it gives or does |
 | --- | --- |
 | `v2_owner_sessions(url)`; fixture `v2_owner_sessions` | Session factories of the disposable v2 PostgreSQL database's owner, its superuser. |
-| `v2_role_sessions(url, role)`; fixture `v2_sessions_as_role(role)` | Session factories whose every connection starts as `role` (PostgreSQL's `role` startup option), so every statement is checked against its privileges. |
+| `v2_role_sessions(url, role, *, read_only=False)`; fixture `v2_sessions_as_role(role)` | Session factories whose every connection starts as `role` (PostgreSQL's `role` startup option), so every statement is checked against its privileges. With `read_only`, every transaction is READ ONLY, as in a command's `unpooled_v2_read_only_sessions`. |
 | `v1_sessions(url)`; fixture `v1_sessions` | API v1's Session factories of the disposable MySQL database. |
 | `sqlite_v2_sessions(foreign_keys=False)` | Session factories of a new in-memory SQLite copy of the v2 schema, whose savepoints behave as on PostgreSQL (Python 3.12's sqlite3 `autocommit=False`); with `foreign_keys`, SQLite enforces the foreign keys. |
 | `sqlite_v1_sessions(json_serializer=None)` | API v1's Session factories of a new in-memory SQLite copy of its schema, with SQLite numbering policies. |
@@ -313,8 +313,9 @@ and `refused(session, ...)`.
   `parameter_values.dynamic_id` was until revision `1c651058fac5`, and the
   per-user and cliff columns of `reports`, `report_runs` and
   `budget_window_runs` were until revision `4e30076d4b9f`, has no statement
-  through the model: `update(Model).values(column=...)` raises
-  `AttributeError`, a constructor value is never stored, and `Model.column`
+  through the model: `update(Model).values(column=...)` and
+  `insert(Model).values(column=...)` raise `AttributeError` whatever their
+  synchronization, a constructor value is never stored, and `Model.column`
   is the table's Core column, which the rule rules out even in a `select`. A
   test that sets or selects one maps it on a column-only class of a registry
   of its own, of the kind `tests.integration.privilege_statements` holds, and
@@ -550,7 +551,7 @@ and a revision runs once per database, so it can't repair drift.
 | `policyengine_v2_catalog_writer` | `scripts/publish_v2_metadata_catalog.py`, which also runs `ANALYZE` on nine catalog tables after every publication, with `MAINTAIN` (PostgreSQL 17) |
 | `policyengine_stage12_<environment>` | The simulation API and its Modal worker, on the temporary comparison-run tables |
 | `policyengine_v2_simulation_service` | The simulation API on Cloud Run: creates simulations, reports, their runs, budget-window runs, household jobs and simulation runs' cliff calculations, and reads the policy, dynamic, household and catalog rows a run needs. It updates only the status, Modal call ID, error and completion columns of the runs, household jobs and cliff calculations whose Modal calls it starts, and the status, error and completion columns of a budget-window run, which it fails at once when Modal refuses the calls of the window's first years |
-| `policyengine_v2_modal_worker` | The simulation API's Modal workers: write their runs', household jobs' and cliff calculations' status and results, and budget-window runs' status, and read the rows a run needs. It updates only a run's or cliff calculation's status, Modal call ID, error, time and result columns, and a budget-window run's status, error and time columns: each year's coordinator starts the window's next unstarted year when its own year finishes, the last year to finish marks the window succeeded, and a failed year fails it. The workers' code, not the database, keeps a worker to its own run |
+| `policyengine_v2_modal_worker` | The simulation API's Modal workers: write their runs', household jobs' and cliff calculations' status and results, and budget-window runs' status, and read the rows a run needs. It updates only a run's or cliff calculation's status, Modal call ID, error, time and result columns, and a budget-window run's status, error and time columns: each year's coordinator starts the window's next unstarted year when its own year finishes, the last year to finish marks the window succeeded, and a failed year fails it. The workers' code, not the database, keeps a worker to its own run. It also deletes household jobs: a simulation service deploy that changes versions deletes the finished jobs of households sent in the request, and only its statement keeps the deletion to those jobs |
 
 Every v2 table has an entry for every role, so "no access" is a decision, not
 an omission. A privilege is declared on the whole table, or with
@@ -1798,3 +1799,727 @@ compares the revision and its downgrade with the parent schema built from
 the base, and checks that rows survive, the new index, a downgrade through
 `7f7335f0eb31` and back, what a row still naming a dynamic becomes, and the
 deploy's privilege steps.
+
+### API v2 published reports
+
+Revision `8c867f67f87f` (parent `1c651058fac5`) was autogenerated after the
+models gained `PublishedReport` and `PublishedReportVersion`
+(`policyengine_api/data/v2/models/published_reports.py`) and
+`UserReportAssociation` a unique constraint on `(id, report_id)`. It adds:
+
+- `published_reports`, one row per saved report an author published as a
+  public page, keyed by the saved report's ID (`user_report_id`). Its
+  composite foreign key `fk_published_reports_user_report_report`
+  (`(user_report_id, report_id)` to `user_report_associations (id,
+  report_id)`, `ON DELETE CASCADE`, `ON UPDATE RESTRICT`) deletes the page
+  with its saved report, and so with its owner's account, and refuses to
+  repoint a published saved report;
+- `published_report_versions`, one row per run a page has shown, naming
+  exactly one of `report_run_id` and `budget_window_run_id`
+  (`ck_published_report_versions_one_run`), both `ON DELETE RESTRICT`, and
+  each at most once per page; deleting the page deletes its versions;
+- `uq_user_report_associations_id_report_id`, the unique constraint the
+  composite key references.
+
+Three names are given in the model, because the naming convention's are
+longer than PostgreSQL's 63-character limit:
+`fk_published_reports_user_report_report`,
+`uq_published_report_versions_user_report_window_run` and
+`fk_published_report_versions_window_run_budget_window_runs`.
+
+**One post-generation correction**, for an objectively incorrect order:
+Alembic generated `uq_user_report_associations_id_report_id` after
+`published_reports`, whose foreign key references it, and PostgreSQL
+refuses a foreign key to columns without a unique constraint. The upgrade
+creates the constraint first, and the downgrade drops it after the tables.
+The operations are otherwise as generated. The downgrade drops both tables
+with their rows. `tests/unit/v2/test_alembic_v2_report_revisions.py` checks
+the revision file and its one correction, and
+`tests/integration/test_alembic_v2_published_reports.py`, which the Alembic
+v2 check runs, downgrades to the parent and upgrades again.
+`tests/integration/test_v2_published_reports.py`, which the cross-database
+integration check runs, checks the keys and the refusals as API v1's runtime
+role, which holds `SELECT, INSERT, UPDATE, DELETE` on `published_reports` and
+`SELECT, INSERT, DELETE` on `published_report_versions`.
+
+### API v2 household jobs of households sent in the request
+
+Revision `b2d498bf5fa3` (parent `8c867f67f87f`) was autogenerated, with its ID
+given by `--rev-id`, after `HouseholdJob` gained two columns and three checks.
+It has no post-generation correction. It was first generated on
+`1c651058fac5`; when `master` gained the published reports revision
+`8c867f67f87f` on the same parent, it was generated again on `8c867f67f87f`,
+with the same operations, since the two revisions change different tables. A
+`/calculate` caller's calculation gets a `household_jobs` ID but no stored
+household, policy or user-household association (the user's decision of
+2026-11-28 for D3), so a job can hold the household it calculates:
+
+- `household_id` becomes nullable;
+- `household_situation` (`json`) keeps the situation the caller sent, in
+  `/calculate`'s shape, and `policy_parameter_values` (`json`) the parameter
+  values sent with it, each parameter's values by period. API v1's model
+  maps both with `JSON(none_as_null=True)`, so it writes a Python `None` as
+  SQL NULL, not JSON `null`, and the simulation service's must too: the
+  checks refuse a JSON `null` situation, and parameter values of any kind on
+  a stored household's job, but accept a JSON `null` or a non-object as the
+  parameter values of a sent household's job;
+- `ck_household_jobs_one_household_source` requires exactly one of
+  `household_id` and `household_situation`;
+  `ck_household_jobs_household_situation_object` requires the situation to be
+  a JSON object; `ck_household_jobs_inline_policy` allows parameter values only
+  on a job with a situation and no `policy_id`, that is, values sent with the
+  household. A job with neither a policy ID nor parameter values calculates
+  current law.
+
+`request_data` keeps only the calculation's options. The simulation service's
+whole-table `INSERT` and the other roles' whole-table `SELECT` cover the new
+columns. A sent household's job is kept until a simulation service deploy
+changes the versions it ran on: that deploy then deletes the finished ones,
+as `policyengine_v2_modal_worker`, the way the deploy's precompute
+recalculates baselines only for new versions (the user's decision for
+D3 · 2, 2026-11-30). So `privileges.py` lets that role delete
+`household_jobs` rows. PostgreSQL grants `DELETE` on the whole table, so the
+deletion's statement, in the simulation service, keeps it to jobs with no
+household ID. The grant reaches staging and production through the deploy's
+privilege step, not through the revision.
+
+The one-source check is written as two `AND` clauses joined by `OR` rather
+than `(household_id IS NULL) <> (household_situation IS NULL)`. PostgreSQL
+prints the `<>` form with no outer parentheses, and reflection strips the
+first and last parenthesis of what it prints (as for
+`ck_report_runs_cliff_impact_complete` above), so a later revision that drops
+the check would recreate it with a condition that doesn't parse.
+`json_typeof` is PostgreSQL's, so the object check is declared with
+`ddl_if(dialect="postgresql")`: Alembic still generates it, and SQLite's copy
+of the schema in the unit tests leaves it out, since SQLite refuses a check
+naming a function it lacks.
+
+**What must be in production first:** nothing. Every release that serves
+during the deploy writes `household_id` on each job and names neither new
+column, so its jobs pass the checks. API v1's
+`GET /v2/household-calculations/{calculation_id}` answers a null
+`household_id` for a job without one. The simulation service's table models
+must then gain the two columns and the checks (D3 · 3); until they do, its
+comparison with API v1's tables fails, and requests are not affected.
+
+**The downgrade** drops the checks and the columns, with their values, and
+makes `household_id` required again, so it fails, and changes nothing, while
+any job has no household ID.
+`tests/integration/test_alembic_v2_inline_household_jobs.py` compares the
+revision and its downgrade with the parent schema, and checks each check's
+refusals, a stored household's job written as the releases before the
+revision write them, the simulation service's role writing a sent
+household's job, API v1's runtime role reading it, the Modal worker role
+deleting a finished one, and the refused downgrade.
+`tests/unit/v2/test_alembic_v2_household_job_revisions.py` reads the revision
+file and checks its operations.
+
+### API v2 published reports' card images
+
+Revision `50430a2da57f` (parent `b2d498bf5fa3`) was autogenerated after the
+models gained `PublishedReportImage`
+(`policyengine_api/data/v2/models/published_reports.py`). It adds
+`published_report_images`, a published report's card image, which the
+research page's listing shows:
+
+- keyed by the page's saved report ID (`user_report_id`), so a page has at
+  most one; its foreign key
+  `fk_published_report_images_user_report_id_published_reports`
+  (`ON DELETE CASCADE`) deletes the image with the page, and so when the
+  page is withdrawn, its saved report deleted or its owner's account
+  deleted;
+- `media_type`, `sha256` and `data` (`bytea`), with three checks:
+  `ck_published_report_images_media_type` (`image/png`, `image/jpeg` or
+  `image/webp`; never SVG, which can carry scripts),
+  `ck_published_report_images_sha256` (64 lower-case hexadecimal digits, as
+  `sha256_digest_check` writes it) and `ck_published_report_images_size`
+  (`length(data) <= 1048576`: at most 1 MiB; `length` counts a `bytea`'s
+  bytes, and a BLOB's in SQLite);
+- `created_at` and `updated_at`.
+
+The operations are exactly as generated. The downgrade drops the table with
+its rows. `tests/unit/v2/test_alembic_v2_report_revisions.py` checks the
+revision file, and `tests/integration/test_alembic_v2_published_report_images.py`,
+which the Alembic v2 check runs, downgrades to the parent and upgrades again.
+`tests/integration/test_v2_published_reports.py`, which the cross-database
+integration check runs, checks the key, the checks and the deletions as
+API v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on the
+table.
+
+### API v2 saved reports' current runs
+
+Revision `7dcd2cd14330` (parent `50430a2da57f`, ID chosen with `--rev-id`)
+was autogenerated after `UserReportAssociation`
+(`policyengine_api/data/v2/models/associations.py`) and `ReportRun`
+(`policyengine_api/data/v2/models/reports.py`) changed. A saved report stores
+the run of its report its page shows (D1 · 0a), which the API answers as
+`current_run_id`:
+
+- `user_report_associations` gains two nullable columns, each indexed:
+  `current_report_run_id`, a report run of an economy or household report,
+  and `current_budget_window_run_id`, a budget window's budget-window run;
+- each is a foreign key together with `report_id`
+  (`fk_user_report_associations_current_report_run` to `report_runs (id,
+  report_id)`, `fk_user_report_associations_current_budget_window_run` to
+  `budget_window_runs (id, report_id)`), `ON DELETE RESTRICT`, so the run is
+  one of the saved report's own report's and can't be deleted while a saved
+  report shows it. The keys check the run's report, not its kind: a budget
+  window's years are report runs of the window, and only API v2's write
+  check refuses one as the window's current run;
+- `ck_user_report_associations_one_current_run` allows at most one of them,
+  and `ck_user_report_associations_current_run_report` allows either only
+  with `report_id`, since a key with a null column isn't checked;
+- `report_runs` gains `uq_report_runs_id_report` on `(id, report_id)`, which
+  the first key refers to; `budget_window_runs` already had
+  `uq_budget_window_runs_id_report`.
+
+The operations are exactly as generated. Existing saved reports start with
+no current run. The downgrade drops the two columns, with the runs they hold,
+and the constraints.
+
+Deploying it:
+
+- **The simulation service's models.** PolicyEngine/policyengine-sim-api
+  models `report_runs` in `policyengine-simulation-persistence` and compares
+  its constraints by name with the tables this repository's `master` builds
+  (its weekly `public-api-schema-drift.yml`, and its pull requests' job at
+  its pinned commit). Its `ReportRun` needs `uq_report_runs_id_report` too,
+  or that weekly comparison fails once this revision is on `master`.
+- **Releases from before the revision.** One still serving during a
+  deploy's traffic shift, or restored by a rollback, doesn't know the
+  columns: repointing a saved report that has a current run to another
+  report doesn't clear it, so the new key refuses the update. Nothing sets a
+  current run until app v3 sends one.
+
+`tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision
+file. `tests/integration/test_alembic_v2_saved_report_current_runs.py`, which the
+Alembic v2 check runs, compares the revision and its downgrade with the
+parent schema and checks each refusal as the database's owner.
+`tests/integration/test_v2_saved_report_current_runs.py`, which the
+cross-database integration check runs, checks the routes as API v1's runtime
+role.
+
+### API v2 report types
+
+Revision `24b571d7d079` (parent `7dcd2cd14330`, ID chosen with `--rev-id`)
+was autogenerated after `Report.type`
+(`policyengine_api/data/v2/models/reports.py`) became required. Every report
+names its type (D1 · 8): `economy`, `household` or `budget_window`, and API v1
+reads `reports.type` to tell them apart. The generated part:
+
+- makes `reports.type` NOT NULL;
+- adds `ck_reports_type`: the type is one of the three, it is `household`
+  exactly when `household_id` is set, and `budget_window` exactly when
+  `budget_window_size` is set. `ck_reports_budget_window_size` already
+  refuses a report with both.
+
+It has one hand-written data step, before the generated operations: **the
+user's explicit migration decision (D1 · 8, 2026-12-03)**, which "Mandatory
+generation rule" and "V2 application-data migrations" require. Until D1 · 7a
+the simulation service stored a budget window's type as `economy`, and some
+reports have no type, so the step sets every report whose type differs from
+the one its columns give: `household` with a `household_id`, `budget_window`
+with a `budget_window_size`, `economy` otherwise. Any other stored type is
+replaced. The operations are otherwise exactly as generated. The downgrade
+drops the check and makes the column nullable again; the types the step set
+stay, since the earlier schema allows them.
+
+The step's `UPDATE` and the generated `SET NOT NULL` and `ADD CONSTRAINT` each
+read the whole of `reports`, which stays locked until the migration
+transaction commits, so the simulation service's writes and API v1's reads of
+the table wait for them.
+
+Deploying it:
+
+- **The simulation service must write `budget_window` first.**
+  PolicyEngine/policyengine-sim-api writes every `reports` row. D1 · 7a makes
+  it store a budget window's type as `budget_window`; that change must be
+  deployed in an environment before this revision runs there, or the check
+  refuses the service's next budget window.
+- **The simulation service's models.** Its `Report` in
+  `policyengine-simulation-persistence` keeps `type` nullable and has no
+  `ck_reports_type` until D1 · 9, which also moves its pinned commit of this
+  repository. Until then its weekly comparison with the tables this
+  repository's `master` builds (`public-api-schema-drift.yml`) reports both.
+- **Releases from before the revision** work out a report's type from
+  `household_id` and `budget_window_size`, which the check keeps in agreement
+  with `type`, so one still serving during a deploy's traffic shift, or
+  restored by a rollback, answers the same.
+
+`tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision file
+and its one data step. `tests/integration/test_alembic_v2_report_types.py`,
+which the Alembic v2 check runs, stores reports at the parent as the
+simulation service stored them, checks the types the upgrade sets, compares
+the revision and its downgrade with the parent schema, and checks each
+refusal as the database's owner.
+
+### API v2 household runs' tables and household report links
+
+Revision `6ec3d17299b6` (parent `24b571d7d079`, ID chosen with `--rev-id`)
+was autogenerated after `HouseholdRunVariables` and `HouseholdRunCalculation`
+(`policyengine_api/data/v2/models/simulations.py`) and
+`UserReportHouseholdReport` (`policyengine_api/data/v2/models/associations.py`)
+were added (D2 · 3a). It was generated on `7dcd2cd14330`; when `master`
+gained the report types revision `24b571d7d079` on the same parent, its
+`down_revision` moved to `24b571d7d079`, and generating it again from there
+gives the same operations. App v3 calculates a household report's default
+view with the report's run, its other views with stored extra calculations of
+each side's run, and keeps a saved economy report's households as saved
+household reports linked to it. It adds three tables:
+
+- `household_run_variables`: the variables a household simulation run
+  calculated, one row per run (`simulation_run_id` is the primary key), as a
+  JSON array of names. A household run with no row calculated every variable,
+  as every run stored before the revision did.
+- `household_run_calculations`: one extra calculation of a household
+  simulation run, such as an earnings variation, and its result, modelled on
+  `cliff_impacts`. `variables` and `axes` (null for the household as entered)
+  are the request, `calculation_key` the SHA-256 of the two in the format
+  `key_version` names. `uq_household_run_calculations_unfailed`, a partial
+  unique index on `(simulation_run_id, key_version, calculation_key)` where
+  `status <> 'failed'` (also declared for SQLite), lets identical requests
+  join one calculation; a failed one never counts. It has the run tables'
+  completion check, a check that exactly a succeeded calculation has a
+  `result`, and an index on `(status, started_at)` for finding unfinished
+  calculations by age. The model writes an absent `axes` or `result` as SQL
+  NULL, not JSON `null`, which that check needs.
+- `user_report_household_reports`: links an economy report's or budget
+  window's saved row (`user_report_id`) to a household report's saved row
+  (`household_user_report_id`), with the owner (`user_id`) and country
+  (`country_id`) of both, at most once per pair (`uq_user_report_household_reports_link`),
+  never a row to itself (`ck_user_report_household_reports_two_rows`), and
+  indexed on `household_user_report_id`. Nothing read or wrote it, and
+  revision `272001a4bb0f` drops it: D2 · 3d links user-household
+  associations to a user-report association instead (see "API v2
+  user-household associations linked to user-report associations").
+
+Both household tables carry `simulation_id` and `simulation_type`, with two
+composite keys, both `ON DELETE CASCADE`: `(simulation_run_id, simulation_id)`
+to `simulation_runs (id, simulation_id)`, and `(simulation_id,
+simulation_type)` to `simulations (id, simulation_type)`, with a check that
+the type is `household`. So the database accepts their rows only for a
+household simulation's run, and deleting the run or its simulation deletes
+them. PostgreSQL-only checks hold `variables` to a non-empty JSON array, and
+`axes`, when set, to a JSON array. The link table's two keys,
+`(user_report_id, user_id, country_id)` and `(household_user_report_id,
+user_id, country_id)`, go to `user_report_associations (id, user_id,
+country_id)`, both `ON DELETE CASCADE ON UPDATE CASCADE`: the database
+refuses a link between two owners' or two countries' rows, or one to a team
+report, which has no user (see "API v2 team reports"), and deleting
+either row, or the owner, deletes the link. Signing in to an account that
+already has a user moves each of the browser's saved rows to that user with
+one `UPDATE` per table (`reassign_user_associations`), and the update cascade
+gives each link the new owner; without it, that update would fail on the
+link's key. Deleting an economy report's saved row deletes only its links;
+the household rows listed only under it are API v2's to delete. The
+three keys' targets are new unique constraints: `uq_simulations_id_type`,
+`uq_simulation_runs_id_simulation` and
+`uq_user_report_associations_id_user_country`.
+
+It has two post-generation corrections, commented in the revision:
+`simulation_type` and `status` reuse the existing `v2_simulation_type` and
+`v2_simulation_status` types (`postgresql.ENUM(..., create_type=False)`), as
+`bc334f9877b7` does for `cliff_impacts.status`; and the three unique
+constraints are created before the tables whose keys refer to them, and
+dropped after those tables, where Alembic generated them after the tables in
+the upgrade and before them in the downgrade, which PostgreSQL refuses. The
+downgrade leaves the two types to the tables that still use them.
+
+Privileges: the simulation service may read and insert
+`household_run_variables`, and the Modal worker and API v1's runtime role may
+read them; nobody may change or delete one. `household_run_calculations` is
+granted as `cliff_impacts` is: the simulation service inserts a calculation
+and records or fails its Modal call, the Modal worker claims it and writes its
+state and `result`, API v1 reads it, and neither simulation role may change
+the run or request a calculation names, or delete one. API v1's runtime role
+alone reads, inserts, updates and deletes `user_report_household_reports`.
+
+The revision writes no data and changes no column, and API v1's previous
+release, which doesn't map the new tables, keeps working. The downgrade drops
+the three tables, with every recorded variable list, calculation and link, and
+the three constraints.
+
+Deploying it:
+
+- **The simulation service's models.** PolicyEngine/policyengine-sim-api
+  models `simulations` and `simulation_runs` and compares their constraints by
+  name with the tables this repository's `master` builds (its weekly
+  `public-api-schema-drift.yml`, and its pull requests' job at its pinned
+  commit). That weekly comparison fails once this revision is on `master`,
+  until its `Simulation` and `SimulationRun` gain `uq_simulations_id_type` and
+  `uq_simulation_runs_id_simulation`, which D2 · 3b adds together with its
+  models of the two household tables.
+- **Locks while it runs.** The revision runs in one transaction, and each new
+  unique constraint takes an `ACCESS EXCLUSIVE` lock on its table to build its
+  index: `simulation_runs`, then `simulations`, then
+  `user_report_associations`. Each lock is held until the migration commits,
+  so every read and write of a locked table waits in a queue for that long:
+  the three index builds, plus however long the migration waits for each
+  next table's lock, which nothing bounds (it sets no `lock_timeout`).
+  Statements with a statement timeout fail once they reach it (API v1's is
+  set in `policyengine_api/data/v2/database.py`); statements without one,
+  such as some of the simulation service's and the Modal workers' updates of
+  `simulation_runs`, wait until the commit. A transaction that has already
+  used `simulations` and then needs `simulation_runs` can deadlock with the
+  migration: for example the simulation service inserting a simulation and
+  then its run, or an API v1 request that reads a simulation and then its
+  runs in one transaction. PostgreSQL then aborts one of the two
+  transactions; when it aborts the migration, the upgrade rolls back whole
+  and the deploy's migration step fails, and it can be run again. Deploy it
+  when few reports are running.
+
+`tests/unit/v2/test_alembic_v2_household_run_revisions.py` checks the
+revision file. `tests/integration/test_alembic_v2_household_run_tables.py`,
+which the Alembic v2 check runs, compares the revision and its downgrade with
+the parent schema and checks each refusal and cascade as the database's
+owner, and that moving a browser's saved rows at sign-in moves their links. `tests/integration/test_v2_simulation_role_privileges.py` runs the
+simulation service's and Modal workers' writes of the two household tables as
+their roles.
+
+### API v2 team reports
+
+Revision `52651be86d9d` (parent `6ec3d17299b6`, ID chosen with `--rev-id`)
+was autogenerated, with no correction, after `UserReportAssociation`
+(`policyengine_api/data/v2/models/associations.py`) made `user_id` optional
+and gained `created_by_client_id` (D8 · 3). A team report is a user-report
+association with no user, which PolicyEngine's servers set up for the team to
+share. A server whose client-credentials token carries the
+`team_reports:write` permission creates one through `/v2/team-reports`, and
+only that server reads it there, changes it or deletes it; anyone holding its ID reads it
+through `/v2/shared-reports/{id}`. The revision makes
+`user_report_associations.user_id` nullable, adds the nullable
+`created_by_client_id` (text: the creating server's Auth0 client ID), and adds
+`ck_user_report_associations_user_or_client`, which requires exactly one of
+the two. `user_id`'s foreign key to `users`, its index and the unique
+`(id, user_id, country_id)` are unchanged. It writes no data: every existing
+row has a user and no client ID, as the check requires.
+
+What a null user means elsewhere:
+
+- **Listings and owner reads.** Each selects rows by `user_id = <the user's
+  ID>`, which never matches a null, so no user's listing, export or read holds
+  a team report. Moving a browser's associations to an account at sign-in
+  (`reassign_user_associations`) selects by the browser user's ID too. The
+  team-report routes select by `user_id IS NULL` and the calling server's
+  client ID, so another server holding the permission finds none it didn't
+  create.
+- **Household report links.** A `user_report_household_reports` link's
+  `user_id` is required, and both its keys need a `user_report_associations`
+  row with that user, so the database refuses a link that joins a team
+  report. Revision `272001a4bb0f` replaces that table with
+  `user_report_user_households`, whose `user_id` is required too and whose
+  key to `user_report_associations` names that user, so the database
+  refuses a row that names a team report when the transaction commits.
+- **Moving API v1 report outputs to API v2 reports.** That move reads no
+  association's user for a saved report: it selects every association
+  holding only a `legacy_report_id`, team reports included, and points each
+  at the API v2 report of its API v1 report output on the same row. A team
+  report names an API v1 report output as a user's association does, so
+  the move gives it its API v2 report too. A run kept to some users selects
+  only their associations. An update naming another API v2 report for an
+  association the move left holding both references clears its
+  `legacy_report_id`; one naming a new API v1 report number is still refused.
+  So a client that re-scores team reports with API v1 report numbers changes
+  to API v2 reports when the move runs, with its re-scores stopped from just
+  before the move until its change is live, and each team report keeps its ID.
+
+API v1's previous release maps `user_id` as required and doesn't map
+`created_by_client_id`. It writes only users' associations, which the check
+accepts with the column null, and reads a team report only through
+`/v2/shared-reports/{id}`, whose answer leaves both out, so one still serving
+during a deploy's traffic shift answers the same. The
+simulation service's `policyengine-simulation-persistence` doesn't model
+`user_report_associations`, so its schema comparison is unaffected.
+
+The downgrade drops the check and the column and makes `user_id` required
+again, which PostgreSQL refuses while any team report exists. Deleting them first is a decision for a person, since
+nothing else holds them.
+
+`tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision file.
+`tests/integration/test_alembic_v2_team_reports.py`, which the Alembic v2
+check runs, compares the revision and its downgrade with the parent schema,
+checks the user-or-client check as the database's owner, and that the
+downgrade is refused while a team report exists.
+`tests/integration/test_v2_team_reports.py` compares team reports with users'
+associations through the routes.
+
+### API v2 user-household associations linked to user-report associations
+
+Revision `272001a4bb0f` (parent `52651be86d9d`, ID chosen with `--rev-id`)
+was autogenerated after `UserReportUserHousehold` replaced
+`UserReportHouseholdReport` in
+`policyengine_api/data/v2/models/associations.py` and
+`UserHouseholdAssociation` gained a unique constraint (D2 · 3d). It was
+generated on `6ec3d17299b6`; when `master` gained the team reports revision
+`52651be86d9d` on the same parent, its `down_revision` moved to
+`52651be86d9d`, and generating it again from there gives the same
+operations, with the same correction. App v3
+shows households on a society-wide report's Household tab: each is a
+user-household association linked to the report's user-report association for
+one year, with a household report calculated for it. The revision:
+
+- adds `user_report_user_households`, one row per link, with
+  `TimestampedModel`'s `id`, `created_at` and `updated_at`:
+  `user_report_id` (the user-report association of an economy report or a
+  budget window), `user_household_id` (the user-household association),
+  `user_id` and `country_id` (the owner and country of both), `year` (the
+  year the household report calculates, 1900 to 2200 by
+  `ck_user_report_user_households_year`), `report_id` (the household report)
+  and `current_report_run_id` (the run of it the Household tab shows). A
+  user-household association is linked at most once a year under each
+  user-report association (`uq_user_report_user_households_link` on
+  `(user_report_id, user_household_id, year)`, which also serves lookups by
+  user-report association). It is indexed on `user_household_id`,
+  `report_id` and `current_report_run_id`. `user_id` has no index of its
+  own: the account export (`GET /v2/me/export`) finds a user's rows through
+  their user-report associations, whose `user_id` is indexed;
+- drops `user_report_household_reports`, which `6ec3d17299b6` added to link
+  user-report associations to each other, and which nothing read or wrote;
+- adds `uq_user_household_associations_id_user_country` on
+  `user_household_associations (id, user_id, country_id)`, which one of the
+  new table's keys refers to.
+
+The new table's keys:
+
+- `fk_user_report_user_households_user_report`, `(user_report_id, user_id,
+  country_id)` to `user_report_associations (id, user_id, country_id)`
+  (`uq_user_report_associations_id_user_country`), and
+  `fk_user_report_user_households_user_household`, `(user_household_id,
+  user_id, country_id)` to `user_household_associations (id, user_id,
+  country_id)`: both `ON DELETE CASCADE ON UPDATE CASCADE DEFERRABLE
+  INITIALLY DEFERRED`. The database refuses a row that joins two owners' or
+  two countries' associations, or one that names a team report, which has
+  no user (see "API v2 team reports"), and deleting either association, or
+  the owner, deletes the row. PostgreSQL checks the two keys when the
+  transaction commits, because signing in to an account that already has a
+  user moves the browser's associations with one `UPDATE` per table
+  (`reassign_user_associations` in
+  `policyengine_api/services/v2/identity/database_connectors/updates.py`),
+  user-household associations before user-report associations. The first
+  update's cascade gives the row the new `user_id`, which its user-report
+  association has only after the second update; a key checked at once would
+  refuse the first update. So a row that breaks either key is refused at
+  `COMMIT`, not by its `INSERT` or `UPDATE`. The cascades themselves run at
+  once.
+- `fk_user_report_user_households_report_id_reports`, `report_id` to
+  `reports (id)`, and `fk_user_report_user_households_current_report_run`,
+  `(current_report_run_id, report_id)` to `report_runs (id, report_id)`
+  (`uq_report_runs_id_report`), both `ON DELETE RESTRICT`: the run is one of
+  the report's runs, and neither the report nor the run can be deleted while
+  a row names it. The run's key names the report too, so either key may be
+  the one that refuses a missing report or the report's deletion.
+
+Report types live on `reports`, so the database can't check them: API v1
+checks that the user-report association names an economy report or a budget
+window, and that `report_id` is a household report.
+
+API v1's routes for the table are `GET` and `POST
+/v2/user-reports/{user_report_id}/households` and `PATCH` and `DELETE
+/v2/user-reports/{user_report_id}/households/{link_id}`
+(`policyengine_api/fastapi_routes/v2/user_report_households/routes.py`).
+`POST` creates the household report through the simulation service outside
+any transaction, then inserts the row in a second transaction. That
+transaction first resolves the principal again, as both PATCHes' second
+transaction does below, so a browser's user is held (`FOR SHARE`) until the
+row commits and signing in can't move the browser's associations meanwhile.
+A change to the principal's user while the household report was created is
+answered as follows:
+
+- a browser that signed in to an account with no user yet, so that its user
+  became the account's user, gets 401, since its credential now names a
+  signed-in user;
+- a signed-in account that was deleted gets 404: resolving the principal
+  gives it a new user, which owns no such user-report association;
+- a browser that signed in to an account that already had a user, which
+  moved the browser's associations to that user and deleted the browser's
+  user, and a browser that deleted its own account, get 404: resolving the
+  principal inserts the browser's user again under the same ID, which owns
+  neither association.
+
+It then locks the user-household association (`FOR SHARE`) and then the
+user-report association (`FOR UPDATE`), the order
+`reassign_user_associations` updates them in. When the user-household
+association isn't found, it reads the user-report association without a
+lock, so the order stays the same, and answers 404 when that is gone too
+(the last case above) or 422 when only the user-household association was
+deleted. It refuses the row with 409 when either association now names
+another household or report than it did before the household report was
+created.
+
+The rows move with their associations
+(`policyengine_api/services/v2/user_report_households/moves/services.py`).
+`PATCH /v2/user-reports/{association_id}` naming another report moves each
+of the association's rows to a household report of the household its current
+household report calculates, under the new report's policies and dynamics;
+the new report must be an economy report or a budget window that calculates
+every row's year (409 otherwise). `PATCH /v2/team-reports/{association_id}`
+runs the same service function for a team report and reads no rows, since
+none names a team report. `PATCH
+/v2/user-households/{association_id}` naming another household moves each of
+the association's rows to a household report of that household, or of its
+copy into the row's year, under the policies and dynamics of the row's own
+report. Both run as `POST` does: the PATCH's own transaction reads the rows
+and writes nothing; the copies and household reports are created outside any
+transaction; a second transaction locks the user-household associations,
+then the user-report associations, then the rows (`FOR UPDATE`), the order
+`POST` and `reassign_user_associations` use, refuses with 409, changing
+nothing, when the association, its rows or a row's user-report association
+changed since the first read, and otherwise applies the PATCH and points each
+row at its new household report and run. Both PATCHes lock their association
+(`FOR UPDATE`) while they read its rows, so `POST` can't add a row to an
+association whose PATCH found none and changes it in the same transaction.
+
+It has one post-generation correction, commented in the revision, as in
+`6ec3d17299b6`: the unique constraint on `user_household_associations` is
+created before the new table and dropped after it, where Alembic generated
+it after the table in the upgrade and before it in the downgrade, which
+PostgreSQL refuses. The downgrade's `CREATE TABLE` of
+`user_report_household_reports` is as generated, from the table as the
+database described it.
+
+Privileges: API v1's runtime role reads, inserts, updates and deletes
+`user_report_user_households`; no other role has any access.
+`user_household_associations` gains no privilege.
+
+The revision writes no data and changes no column. API v1's previous
+release maps `user_report_household_reports` but never queries it, and
+doesn't map the new table, so it keeps working; nothing writes the new table
+until API v1's routes for it are deployed. The downgrade drops
+`user_report_user_households`, with every link row, and the unique
+constraint, and creates `user_report_household_reports` again, empty.
+
+Deploying it:
+
+- **The simulation service's models.** PolicyEngine/policyengine-sim-api
+  compares, by name, the columns, constraints and indexes of the tables it
+  writes (`simulations`, `reports`, `simulation_runs`, `budget_window_runs`,
+  `report_runs`, `household_jobs`, `cliff_impacts`, the household run tables
+  and the result tables), and the columns it reads of API v1's input tables,
+  with the tables this repository's `master` builds (its weekly
+  `public-api-schema-drift.yml`, and its pull requests' job at its pinned
+  commit). It models neither `user_household_associations` nor any other
+  `user_*` table, and reads only the constraints defined on the tables it
+  compares, so the new table's keys to `reports` and `report_runs` aren't
+  compared. It needs no change.
+- **Locks while it runs.** The revision runs in one transaction, and each
+  lock is held until the migration commits. In order, it takes `ACCESS
+  EXCLUSIVE` on `user_household_associations`, to build the new unique
+  constraint's index; `SHARE ROW EXCLUSIVE` on `report_runs`, then
+  `reports`, then `user_report_associations`, to add the new keys'
+  triggers; and `ACCESS EXCLUSIVE` on `user_report_associations`, since
+  dropping `user_report_household_reports` removes its keys' triggers from
+  that table. Every read and write of the two association tables waits for
+  the commit, sign-in's moves included. Reads of `reports` and `report_runs`
+  go on, but the simulation service's and the Modal workers' inserts and
+  updates of them wait. The waits last for the index build plus however long
+  the migration waits for each next table's lock, which nothing bounds (it
+  sets no `lock_timeout`). Statements with a statement timeout fail once
+  they reach it (API v1's is set in `policyengine_api/data/v2/database.py`);
+  statements without one wait until the commit. A transaction that holds one
+  of these tables and then needs one the migration already holds can
+  deadlock with it: for example the simulation service inserting a report
+  and then its run in one transaction, or an API v1 transaction that reads a
+  user-report association and then a user-household association. PostgreSQL
+  then aborts one of the two transactions; when it aborts the migration, the
+  upgrade rolls back whole and the deploy's migration step fails, and it can
+  be run again. Deploy it when few reports are running. The downgrade takes
+  `ACCESS EXCLUSIVE` on all four tables, `reports` and `report_runs`
+  included, since dropping the new table removes its keys' triggers from
+  them.
+
+`tests/unit/v2/test_alembic_v2_user_report_user_household_revisions.py`
+checks the revision file.
+`tests/integration/test_alembic_v2_user_report_user_households.py`, which the
+Alembic v2 check runs, compares the revision and its downgrade with the
+parent schema, and checks as the database's owner each refusal (the commit
+refusing a row of two owners or two countries), the cascades, `RESTRICT` on
+the report and the run, and that moving a browser's associations at sign-in
+moves the link rows. `tests/integration/test_alembic_v2_household_run_tables.py`
+now runs at `6ec3d17299b6`, and maps `user_report_household_reports` from the
+database, since API v1 no longer has a class for it.
+`tests/integration/test_v2_team_reports.py` checks that the database refuses
+a row naming a team report, and
+`tests/unit/v2/test_user_report_household_team_reports.py` that the link
+routes find no team report, that its shared read lists no households, and
+that a team report's update moves no rows.
+
+### API v2 which user-report associations' owners choose their runs
+
+Revision `915fb5a82eb3` (parent `272001a4bb0f`, ID chosen with `--rev-id`)
+was autogenerated after `UserReportAssociation`
+(`policyengine_api/data/v2/models/associations.py`) gained
+`owner_chooses_run` and `copied_from_user_report_id` (D8 · 6). App v3 re-runs
+a standard user's out-of-date report by itself and shows each finished run on
+its link. An author's or admin's user-report association, a team report (see
+"API v2 team reports"), and any copy of one of those instead keep the
+run their owner chooses. The generated part:
+
+- adds `user_report_associations.owner_chooses_run`, a required boolean
+  whose server default is `false`;
+- adds the nullable `copied_from_user_report_id`: the user-report association
+  a copy was made from, which was in the same country and named the same
+  report when the copy was made (either may be repointed later);
+- adds `fk_user_report_associations_copied_from`, from that column to
+  `user_report_associations (id)`, `ON DELETE SET NULL`: deleting the source
+  leaves the copy, its flag included, with no source. The name is set in the
+  model, because the naming convention's would be longer than PostgreSQL's
+  63 characters;
+- indexes the column (`ix_user_report_associations_copied_from_user_report_id`),
+  so deleting an association finds the copies naming it.
+
+API v1 sets both columns when an association is created and never changes
+them: `PATCH` refuses either. `owner_chooses_run` is true when the creator is
+an author or admin at that moment, for a team report, and for a copy whose
+source's is true. A later change of a user's type leaves their associations
+as they are.
+
+It has one hand-written data step, after the generated operations: **the
+user's explicit migration decision (D8 · 6, 2026-12-10)**, which "Mandatory
+generation rule" and "V2 application-data migrations" require. It sets
+`owner_chooses_run` for the rows that exist when it runs: team reports, which
+have no user, and the associations of users whose type is `author` or `admin`
+then. Copies saved before the revision name no source and stay unflagged, as
+decided. It leaves `updated_at` as it is. The operations are otherwise
+exactly as generated. The downgrade drops the key, the index and both
+columns. Upgrading again flags team reports and authors' and admins'
+associations again, but copies lose their sources and the flags they took
+from them.
+
+Deploying it:
+
+- **Releases from before the revision** don't map either column. The
+  release job upgrades the schema before it promotes the new release, so the
+  previous release keeps serving from the time the revision runs until the
+  new release serves all traffic, and again after any rollback. It reads
+  neither column, so its answers are unchanged, but it stores new
+  associations with the defaults (not flagged, no source): a team report, or
+  an author's or admin's association, saved through it then stays unflagged,
+  and nothing flags it later. It also refuses, with 422, a create that sends
+  `copied_from_user_report_id`, and its reads have no `owner_chooses_run`, so
+  app v3 must not send the one or rely on the other until the new release
+  serves all traffic. Every team report should be flagged, so the
+  ones saved then are the team reports (`user_id IS NULL`) whose
+  `owner_chooses_run` is false; setting it on them is a change to production
+  data outside a revision, a decision for a person. An author's or admin's
+  unflagged association saved then can't be told apart afterwards from one
+  they saved while still a standard user.
+- **The simulation service's models.** Its
+  `policyengine-simulation-persistence` doesn't model
+  `user_report_associations`, so its schema comparison is unaffected.
+- **Locks while it runs.** The revision runs in one transaction. Adding the
+  columns takes `ACCESS EXCLUSIVE` on `user_report_associations` until the
+  migration commits, so every read and write of the table waits for the
+  index build, the key's check of existing rows (all null) and the data
+  step's `UPDATE`, which also reads `users`. Statements with a statement
+  timeout fail once they reach it (API v1's is set in
+  `policyengine_api/data/v2/database.py`).
+
+`tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision file
+and its one data step.
+`tests/integration/test_alembic_v2_user_report_run_choice.py`, which the
+Alembic v2 check runs, compares the revision and its downgrade with the parent
+schema, stores associations of each user type and a team report at the
+parent and checks the flags the upgrade sets, and checks that deleting a
+source clears a copy's source and keeps its flag.
+`tests/integration/test_v2_user_report_run_choice.py` checks the flag and the
+source through the routes.

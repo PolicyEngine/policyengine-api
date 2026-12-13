@@ -350,7 +350,13 @@ def store_report(  # noqa: PLR0913  # the session and catalog, then each column 
         Report,
         id=report.report_id,
         country=catalog.country,
-        type="economy",
+        type=(
+            "household"
+            if household_id is not None
+            else "economy"
+            if budget_window_size is None
+            else "budget_window"
+        ),
         tax_benefit_model_id=catalog.model_id,
         policy_id=catalog.policy_id,
         baseline_simulation_id=report.baseline_simulation_id,

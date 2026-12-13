@@ -301,7 +301,7 @@ def test_report_definition_and_run_columns_are_separated() -> None:
     report = model_columns("reports")
     report_run = model_columns("report_runs")
 
-    assert report.type.nullable
+    assert not report.type.nullable
     assert {
         "country",
         "type",
@@ -606,9 +606,20 @@ def test_associations_are_v1_anchored_without_client_refs() -> None:
         assert reference_check == (
             f"{reference}_id IS NOT NULL OR legacy_{reference}_id IS NOT NULL"
         )
-        # No uniqueness involves the owner, so a merge at sign-in can move
-        # any association to another user unchanged.
-        assert table.unique_column_sets == {("id", "country_id")}
+        # Each uniqueness includes the row's ID, so a merge at sign-in can move
+        # any association to another user unchanged. A user-report
+        # association's (id, report_id) is what a published report's key
+        # references. The (id, user_id, country_id) of a user-report
+        # association and of a user-household association are what a
+        # user_report_user_households row's two keys reference.
+        assert table.unique_column_sets == {
+            "report": {
+                ("id", "country_id"),
+                ("id", "report_id"),
+                ("id", "user_id", "country_id"),
+            },
+            "household": {("id", "country_id"), ("id", "user_id", "country_id")},
+        }.get(reference, {("id", "country_id")})
 
 
 def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
@@ -637,22 +648,58 @@ def test_saved_simulations_and_reports_name_stored_v2_rows() -> None:
         "user_policies.id",
         "countries.id",
         "reports.id",
+        # The current run is a run of the saved report's report (D1 · 0a).
+        "report_runs.id",
+        "report_runs.report_id",
+        "budget_window_runs.id",
+        "budget_window_runs.report_id",
+        # The user-report association a copy was made from (D8 · 6).
+        "user_report_associations.id",
     }
     simulation_key = simulations.foreign_key("simulation_id")
     assert simulation_key.target == "simulations.id"
     assert simulation_key.ondelete == "RESTRICT"
-    report_key = reports.foreign_key("report_id")
-    assert report_key.target == "reports.id"
+    # report_id is also in the current-run keys; its own key names reports.
+    (report_key,) = (
+        reference
+        for reference in reports.foreign_keys_of("report_id")
+        if reference.target == "reports.id"
+    )
     assert report_key.ondelete == "RESTRICT"
+    for run_column, run_table in (
+        ("current_report_run_id", "report_runs"),
+        ("current_budget_window_run_id", "budget_window_runs"),
+    ):
+        run_key = reports.foreign_key(run_column)
+        assert (run_key.target, run_key.ondelete) == (f"{run_table}.id", "RESTRICT")
     user_policy_key = reports.foreign_keys_of("user_policy_id")[0]
     assert user_policy_key.ondelete == "SET NULL"
-    for column_name in ("provisions", "validation"):
-        column_type = report_columns[column_name].type
-        postgres_type = column_type.dialect_impl(postgresql.dialect())
-        assert isinstance(postgres_type, postgresql.JSONB)
+    copy_source_key = reports.foreign_key("copied_from_user_report_id")
+    assert (copy_source_key.target, copy_source_key.ondelete) == (
+        "user_report_associations.id",
+        "SET NULL",
+    )
+    validation_type = report_columns.validation.type
+    postgres_type = validation_type.dialect_impl(postgresql.dialect())
+    assert isinstance(postgres_type, postgresql.JSONB)
     assert set(sa.inspect(UserSimulationAssociation).relationships.keys()) == {"user"}
     assert set(sa.inspect(UserReportAssociation).relationships.keys()) == {"user"}
     assert "user_associations" not in sa.inspect(Simulation).relationships
+
+
+def test_saved_reports_map_the_growth_settings_column() -> None:
+    """Saved reports keep their indexed changes' growth settings in ``provisions``.
+
+    API v2 maps the column again (D1 · 10), JSONB on PostgreSQL and nullable,
+    until project 17's back-end stage moves the settings into policies and
+    drops it.
+    """
+    columns = model_columns("user_report_associations")
+    assert "provisions" in columns
+    assert columns.provisions.nullable
+    postgres_type = columns.provisions.type.dialect_impl(postgresql.dialect())
+    assert isinstance(postgres_type, postgresql.JSONB)
+    assert stored_v2_table("user_report_associations").columns["provisions"].nullable
 
 
 def test_user_policy_records_v3_reform_fields() -> None:
@@ -1051,4 +1098,41 @@ def test_user_invitations_hold_each_invitation_and_only_its_token_hash() -> None
     assert set(stored_invitations.index_columns.values()) == {
         ("invited_by_user_id",),
         ("accepted_by_user_id",),
+    }
+
+
+def test_a_published_reports_card_image_is_kept_with_its_page() -> None:
+    """A published report has at most one card image, deleted with the page.
+
+    It holds the image's bytes, its media type (PNG, JPEG or WebP, never SVG)
+    and the SHA-256 of the bytes in lower-case hexadecimal, and the database
+    refuses any other type, another spelling of the digest, or more than 1 MiB.
+    """
+    columns = model_columns("published_report_images")
+    stored = stored_v2_table("published_report_images")
+
+    assert set(columns.keys()) == {
+        "user_report_id",
+        "media_type",
+        "sha256",
+        "data",
+        "created_at",
+        "updated_at",
+    }
+    for column in columns:
+        assert not column.nullable, column.name
+    assert isinstance(columns["data"].type, sa.LargeBinary)
+    assert columns["sha256"].type.length == 64
+    assert stored.primary_key == ("user_report_id",)
+    assert stored.references_by_column == {
+        "user_report_id": ("published_reports", "CASCADE"),
+    }
+    assert stored.checks == {
+        "ck_published_report_images_media_type": (
+            "media_type IN ('image/png', 'image/jpeg', 'image/webp')"
+        ),
+        "ck_published_report_images_sha256": (
+            "length(sha256) = 64 AND ltrim(sha256, '0123456789abcdef') = ''"
+        ),
+        "ck_published_report_images_size": "length(data) <= 1048576",
     }

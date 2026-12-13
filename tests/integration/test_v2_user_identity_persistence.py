@@ -646,6 +646,8 @@ def test_non_finite_numbers_never_reach_jsonb(sessions) -> None:
         "breadcrumb": "Child Tax Credit amount",
         "baseline_value": 2000,
         "value": 3000,
+        "growth": "gov.bls.cpi.cpi_u",
+        "growth_round_to": 100.0,
     }
 
     stored = services.reports.create_user_report(
@@ -654,19 +656,27 @@ def test_non_finite_numbers_never_reach_jsonb(sessions) -> None:
             {"country_id": "us", "legacy_report_id": 615, "provisions": [provision]}
         ),
     )
-    with pytest.raises(ValidationError):
-        UserReportCreateFields.model_validate(
-            {
-                "country_id": "us",
-                "legacy_report_id": 616,
-                "provisions": [{**provision, "value": float("inf")}],
-            }
-        )
+    for non_finite in ({"value": float("inf")}, {"growth_round_to": float("nan")}):
+        with pytest.raises(ValidationError):
+            UserReportCreateFields.model_validate(
+                {
+                    "country_id": "us",
+                    "legacy_report_id": 616,
+                    "provisions": [{**provision, **non_finite}],
+                }
+            )
 
+    # A saved report keeps the growth settings of its reform's indexed changes.
     with sessions() as session:
         row = session.get(UserReportAssociation, stored.id)
     assert row is not None
-    assert row.provisions == [provision]
+    assert row.provisions == [
+        {
+            "path": "gov.irs.credits.ctc.amount",
+            "growth": "gov.bls.cpi.cpi_u",
+            "growth_round_to": 100.0,
+        }
+    ]
 
 
 def test_report_budget_windows_persist_within_the_api_window_limit(sessions) -> None:
@@ -783,6 +793,7 @@ def test_account_deletion_leaves_reports_which_name_no_user(
         add_row(
             session,
             Report,
+            type="economy",
             id=report_id,
             country="us",
             tax_benefit_model_id=public_api_rows.model_id,

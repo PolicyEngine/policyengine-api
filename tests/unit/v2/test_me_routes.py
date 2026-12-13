@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -38,6 +39,9 @@ from policyengine_api.services.v2.user_invitations.validators import (
     InviterNotAdminError,
 )
 from policyengine_api.services.v2.user_policies.types import UserPolicyRead
+from policyengine_api.services.v2.user_report_households.types import (
+    UserReportHouseholdRead,
+)
 from policyengine_api.services.v2.user_reports.types import UserReportRead
 from policyengine_api.services.v2.user_types.validators import (
     LastAdminDeletionError,
@@ -54,6 +58,16 @@ from tests.unit.v2.user_route_support import (
 )
 
 RECORD_ID = UUID("00000000-0000-0000-0000-000000000065")
+# The detailed-save report a saved report names, and its current run.
+REPORT_ID = UUID("00000000-0000-0000-0000-000000000067")
+CURRENT_RUN_ID = UUID("00000000-0000-0000-0000-000000000068")
+# A household link of the user-report association: the user-household
+# association, its household report, the household and the report's run.
+LINK_ID = UUID("00000000-0000-0000-0000-000000000069")
+USER_HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-00000000006a")
+HOUSEHOLD_REPORT_ID = UUID("00000000-0000-0000-0000-00000000006b")
+HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-00000000006c")
+HOUSEHOLD_RUN_ID = UUID("00000000-0000-0000-0000-00000000006d")
 UNAUTHENTICATED_HEADERS = {"PolicyEngine-Unauthenticated-User": str(BROWSER_USER_ID)}
 
 
@@ -80,6 +94,7 @@ def _result(name: str, _kwargs: dict):
             households=(),
             simulations=(),
             reports=(),
+            user_report_households=(),
         )
     if name == "upgrade_account":
         return AccountUpgrade(
@@ -139,6 +154,7 @@ def test_account_responses_carry_an_author_or_admin_type(user_type: str) -> None
                 households=(),
                 simulations=(),
                 reports=(),
+                user_report_households=(),
             ),
             "upgrade_account": AccountUpgrade(
                 account=account, outcome=AccountConversionOutcome.MERGED
@@ -203,6 +219,7 @@ def test_export_and_delete_me() -> None:
         "households": [],
         "simulations": [],
         "reports": [],
+        "user_report_households": [],
     }
     assert deleted.status_code == 204
     assert deleted.content == b""
@@ -285,18 +302,13 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         user_policy_id=None,
         baseline_user_policy_id=None,
         source_note=long_text,
-        provisions=[
-            {
-                "path": long_text,
-                "breadcrumb": "b",
-                "baseline_value": 1,
-                "value": 2,
-                "retired_key": True,
-            }
-        ],
+        provisions=[{"path": long_text, "growth": "current_law", "retired_key": True}],
         validation={"matched_at": long_text, "map_model_version": "1"},
         budget_window_years=None,
         last_run_at=None,
+        current_run_id=None,
+        owner_chooses_run=False,
+        copied_from_user_report_id=None,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )
@@ -310,6 +322,7 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
                 households=(),
                 simulations=(),
                 reports=(odd_report,),
+                user_report_households=(),
             )
         return _result(name, kwargs)
 
@@ -324,8 +337,104 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         "ref": long_text,
         "confidence": None,
     }
-    assert body["reports"][0]["provisions"][0]["path"] == long_text
-    assert "retired_key" not in body["reports"][0]["provisions"][0]
+    assert body["reports"][0]["source_note"] == long_text
+    assert body["reports"][0]["provisions"] == [
+        {"path": long_text, "growth": "current_law"}
+    ]
+
+
+def test_export_answers_the_current_run_of_each_saved_report() -> None:
+    """A saved detailed-save report's current run reaches the export as stored."""
+    saved_report = UserReportRead(
+        id=RECORD_ID,
+        country_id="us",
+        user_id=OWNER_ID,
+        report_id=REPORT_ID,
+        legacy_report_id=None,
+        name="Child benefit",
+        description=None,
+        user_policy_id=None,
+        baseline_user_policy_id=None,
+        source_note=None,
+        provisions=None,
+        validation=None,
+        budget_window_years=None,
+        last_run_at=None,
+        current_run_id=CURRENT_RUN_ID,
+        owner_chooses_run=False,
+        copied_from_user_report_id=None,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    def result(name: str, kwargs: dict):
+        if name == "export_account":
+            return replace(_result(name, kwargs), reports=(saved_report,))
+        return _result(name, kwargs)
+
+    client, _service = _client(RecordingService(result))
+
+    exported = client.get("/v2/me/export?country_id=us")
+
+    assert exported.status_code == 200
+    assert [
+        (item["report_id"], item["current_run_id"])
+        for item in exported.json()["result"]["reports"]
+    ] == [(str(REPORT_ID), str(CURRENT_RUN_ID))]
+
+
+def test_export_answers_the_household_links_of_the_principals_user_reports() -> None:
+    """Each household link reaches the export with the link routes' fields."""
+    household_link = UserReportHouseholdRead(
+        id=LINK_ID,
+        user_report_id=RECORD_ID,
+        user_household_id=USER_HOUSEHOLD_ID,
+        year=2026,
+        report_id=HOUSEHOLD_REPORT_ID,
+        household_id=HOUSEHOLD_ID,
+        current_run_id=HOUSEHOLD_RUN_ID,
+        created_at=CREATED_AT,
+        updated_at=CREATED_AT,
+    )
+
+    def result(name: str, kwargs: dict):
+        if name == "export_account":
+            return replace(
+                _result(name, kwargs), user_report_households=(household_link,)
+            )
+        return _result(name, kwargs)
+
+    client, _service = _client(RecordingService(result))
+
+    exported = client.get("/v2/me/export?country_id=us")
+
+    assert exported.status_code == 200, exported.text
+    assert exported.json()["result"]["user_report_households"] == [
+        {
+            "id": str(LINK_ID),
+            "user_report_id": str(RECORD_ID),
+            "user_household_id": str(USER_HOUSEHOLD_ID),
+            "year": 2026,
+            "report_id": str(HOUSEHOLD_REPORT_ID),
+            "household_id": str(HOUSEHOLD_ID),
+            "current_run_id": str(HOUSEHOLD_RUN_ID),
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }
+    ]
+
+
+def test_openapi_documents_the_exports_household_links() -> None:
+    client, _service = _client()
+
+    schema = client.get("/v2/openapi.json").json()
+    operation = schema["paths"]["/v2/me/export"]["get"]
+    export_schema = schema["components"]["schemas"]["MeExportResult"]
+
+    assert export_schema["properties"]["user_report_households"]["items"][
+        "$ref"
+    ].endswith("/UserReportHouseholdItem")
+    assert "user_report_households" in operation["description"]
 
 
 def test_unauthenticated_principals_reach_every_account_operation() -> None:
@@ -380,6 +489,7 @@ def test_absent_unauthenticated_users_read_as_not_found_and_export_empty() -> No
             households=(),
             simulations=(),
             reports=(),
+            user_report_households=(),
         )
 
     client, _service = _client(
@@ -399,6 +509,7 @@ def test_absent_unauthenticated_users_read_as_not_found_and_export_empty() -> No
         "households": [],
         "simulations": [],
         "reports": [],
+        "user_report_households": [],
     }
 
 

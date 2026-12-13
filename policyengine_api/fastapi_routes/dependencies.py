@@ -21,13 +21,16 @@ from policyengine_api.fastapi_routes.resource_service_protocols import (
     V2DynamicResourceService,
     V2HouseholdCalculationResourceService,
     V2HouseholdResourceService,
+    V2HouseholdRunCalculationResourceService,
     V2PolicyResourceService,
+    V2PublishedReportResourceService,
     V2StoredReportResourceService,
     V2StoredSimulationResourceService,
     V2UserDynamicResourceService,
     V2UserHouseholdResourceService,
     V2UserInvitationResourceService,
     V2UserPolicyResourceService,
+    V2UserReportHouseholdResourceService,
     V2UserReportResourceService,
     V2UserSimulationResourceService,
     V2UserTypeResourceService,
@@ -38,6 +41,7 @@ from policyengine_api.fastapi_routes.v2.metadata.response_cache_support import (
 from policyengine_api.fastapi_routes.v2.user_auth_support import (
     authenticate_account_request,
     forwarded_user_credential,
+    team_report_principal,
 )
 from policyengine_api.libs.server_credentials import CallerKind
 from policyengine_api.libs.user_auth import (
@@ -62,9 +66,14 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.associations.types import (
         LegacyReferenceChecker,
     )
+    from policyengine_api.services.v2.household_calculations.services import (
+        V2HouseholdCalculationService,
+    )
     from policyengine_api.services.v2.identity.types import (
         AccountPrincipal,
+        TeamReportPrincipal,
     )
+    from policyengine_api.services.v2.policies.services import V2PolicyService
     from policyengine_api.services.v2.simulation_service.types import (
         SimulationServiceClient,
     )
@@ -79,14 +88,17 @@ __all__ = [
     "V2DynamicResourceService",
     "V2HouseholdCalculationResourceService",
     "V2HouseholdResourceService",
+    "V2HouseholdRunCalculationResourceService",
     "V2MetadataResourceReader",
     "V2PolicyResourceService",
+    "V2PublishedReportResourceService",
     "V2StoredReportResourceService",
     "V2StoredSimulationResourceService",
     "V2UserDynamicResourceService",
     "V2UserHouseholdResourceService",
     "V2UserInvitationResourceService",
     "V2UserPolicyResourceService",
+    "V2UserReportHouseholdResourceService",
     "V2UserReportResourceService",
     "V2UserSimulationResourceService",
     "V2UserTypeResourceService",
@@ -166,7 +178,8 @@ def _default_v2_country_service_factory() -> V2CountryResourceService:
     return V2CountryService(CountryDatabaseSession(get_v2_session_factory()))
 
 
-def _default_v2_policy_service_factory() -> V2PolicyResourceService:
+def _default_v2_policy_service() -> V2PolicyService:
+    """Build the policy service on the v2 database, for the running .py version."""
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
     )
@@ -179,6 +192,10 @@ def _default_v2_policy_service_factory() -> V2PolicyResourceService:
         PolicyDatabaseSession(get_v2_session_factory()),
         running_policyengine_version=_running_policyengine_version(),
     )
+
+
+def _default_v2_policy_service_factory() -> V2PolicyResourceService:
+    return _default_v2_policy_service()
 
 
 def _default_v2_dynamic_service_factory() -> V2DynamicResourceService:
@@ -213,6 +230,33 @@ def _default_v2_household_service_factory() -> V2HouseholdResourceService:
 def _default_v2_household_calculation_service_factory() -> (
     V2HouseholdCalculationResourceService
 ):
+    return _default_v2_household_calculation_service()
+
+
+def _default_v2_household_run_calculation_service_factory() -> (
+    V2HouseholdRunCalculationResourceService
+):
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.household_run_calculations.database_session import (  # noqa: E501  # a module path can't be split across lines
+        HouseholdRunCalculationDatabaseSession,
+    )
+    from policyengine_api.services.v2.household_run_calculations.services import (
+        V2HouseholdRunCalculationService,
+    )
+
+    return V2HouseholdRunCalculationService(
+        HouseholdRunCalculationDatabaseSession(get_v2_session_factory()),
+        submissions=_default_simulation_submissions(),
+    )
+
+
+def _default_v2_household_calculation_service() -> V2HouseholdCalculationService:
+    """Build the household calculation service on the v2 database.
+
+    Household report submissions check their variables through it too.
+    """
     from policyengine_api.data.v2.database import (
         get_v2_session_factory,
     )
@@ -230,11 +274,15 @@ def _default_v2_household_calculation_service_factory() -> (
         sources=HouseholdCalculationSources(
             countries=_default_v2_country_service_factory(),
             households=_default_v2_household_service_factory(),
-            policies=_default_v2_policy_service_factory(),
+            # The policy service itself, not the policy routes' protocol: a
+            # calculation also checks parameter values given in the request
+            # against the running catalog, which no policy route does.
+            policies=_default_v2_policy_service(),
             dynamics=_default_v2_dynamic_service_factory(),
         ),
         database_session=HouseholdCalculationDatabaseSession(get_v2_session_factory()),
         simulation_factory=process_simulation_household_calculation_client,
+        running_policyengine_version=_running_policyengine_version(),
     )
 
 
@@ -260,6 +308,7 @@ def _default_simulation_submissions() -> SimulationServiceClient:
         households=_default_v2_household_service_factory(),
         policies=_default_v2_policy_service_factory(),
         dynamics=_default_v2_dynamic_service_factory(),
+        variables=_default_v2_household_calculation_service(),
         client_factory=process_simulation_service_client,
     )
 
@@ -365,6 +414,17 @@ def _default_require_user(
     )
 
 
+def _default_require_team_report_server() -> TeamReportPrincipal:
+    """Return the server acting on team reports, as the credential check found it.
+
+    Fails closed. The request's credential check has already answered 401
+    to an invalid credential or an unlisted server's; this answers 401
+    without a credential, and 403 to a user's credential or to a server
+    whose token lacks the team-report permission.
+    """
+    return team_report_principal(current_request_caller())
+
+
 def _default_optional_user(
     request: Request,
     credentials: Annotated[
@@ -453,6 +513,8 @@ def _default_v2_user_household_service_factory() -> V2UserHouseholdResourceServi
     return V2UserHouseholdService(
         UserHouseholdDatabaseSession(get_v2_session_factory()),
         _default_legacy_reference_checker(),
+        reports=_default_v2_stored_report_service_factory(),
+        households=_default_v2_household_service_factory(),
     )
 
 
@@ -485,6 +547,53 @@ def _default_v2_user_report_service_factory() -> V2UserReportResourceService:
     return V2UserReportService(
         UserReportDatabaseSession(get_v2_session_factory()),
         _default_legacy_reference_checker(),
+        reports=_default_v2_stored_report_service_factory(),
+    )
+
+
+def _default_v2_user_report_household_service_factory() -> (
+    V2UserReportHouseholdResourceService
+):
+    from policyengine_api.data.v2.database import get_v2_session_factory
+    from policyengine_api.services.v2.user_report_households.database_session import (
+        UserReportHouseholdDatabaseSession,
+    )
+    from policyengine_api.services.v2.user_report_households.services import (
+        V2UserReportHouseholdService,
+    )
+
+    return V2UserReportHouseholdService(
+        UserReportHouseholdDatabaseSession(get_v2_session_factory()),
+        reports=_default_v2_stored_report_service_factory(),
+        households=_default_v2_household_service_factory(),
+    )
+
+
+def _default_v2_published_report_service_factory() -> V2PublishedReportResourceService:
+    from policyengine_api.data.v2.database import (
+        get_v2_session_factory,
+    )
+    from policyengine_api.services.v2.published_reports.database_session import (
+        PublishedReportDatabaseSession,
+    )
+    from policyengine_api.services.v2.published_reports.services import (
+        V2PublishedReportService,
+    )
+    from policyengine_api.services.v2.stored_reports.database_session import (
+        StoredReportDatabaseSession,
+    )
+    from policyengine_api.services.v2.stored_reports.services import (
+        V2StoredReportService,
+    )
+
+    # The public read reads reports only, so the report service needs no
+    # submissions or run records.
+    return V2PublishedReportService(
+        PublishedReportDatabaseSession(get_v2_session_factory()),
+        reports=V2StoredReportService(
+            StoredReportDatabaseSession(get_v2_session_factory()),
+            current_versions=_current_package_versions,
+        ),
     )
 
 
@@ -590,6 +699,9 @@ class NativeRouteDependencies:
     v2_household_calculation_service_factory: (
         Callable[[], V2HouseholdCalculationResourceService] | None
     ) = None
+    v2_household_run_calculation_service_factory: (
+        Callable[[], V2HouseholdRunCalculationResourceService] | None
+    ) = None
     v2_stored_report_service_factory: (
         Callable[[], V2StoredReportResourceService] | None
     ) = None
@@ -611,6 +723,12 @@ class NativeRouteDependencies:
     v2_user_report_service_factory: Callable[[], V2UserReportResourceService] | None = (
         None
     )
+    v2_user_report_household_service_factory: (
+        Callable[[], V2UserReportHouseholdResourceService] | None
+    ) = None
+    v2_published_report_service_factory: (
+        Callable[[], V2PublishedReportResourceService] | None
+    ) = None
     v2_account_service_factory: Callable[[], V2AccountResourceService] | None = None
     v2_user_type_service_factory: Callable[[], V2UserTypeResourceService] | None = None
     v2_user_invitation_service_factory: (
@@ -626,6 +744,12 @@ class NativeRouteDependencies:
     require_user: Callable[..., AccountPrincipal] = _default_require_user
     # The account of a route a user may call without signing in, or None.
     optional_user: Callable[..., AccountPrincipal | None] = _default_optional_user
+    # The team-report routes attach this at router level. The default reads
+    # the server credential the check before routing found, and fails closed
+    # (401/403); tests may replace it with a callable returning a principal.
+    require_team_report_server: Callable[..., TeamReportPrincipal] = (
+        _default_require_team_report_server
+    )
 
     @classmethod
     def defaults(cls) -> NativeRouteDependencies:
@@ -642,6 +766,9 @@ class NativeRouteDependencies:
             v2_household_calculation_service_factory=(
                 _default_v2_household_calculation_service_factory
             ),
+            v2_household_run_calculation_service_factory=(
+                _default_v2_household_run_calculation_service_factory
+            ),
             v2_stored_report_service_factory=_default_v2_stored_report_service_factory,
             v2_stored_simulation_service_factory=(
                 _default_v2_stored_simulation_service_factory
@@ -655,6 +782,12 @@ class NativeRouteDependencies:
                 _default_v2_user_simulation_service_factory
             ),
             v2_user_report_service_factory=_default_v2_user_report_service_factory,
+            v2_user_report_household_service_factory=(
+                _default_v2_user_report_household_service_factory
+            ),
+            v2_published_report_service_factory=(
+                _default_v2_published_report_service_factory
+            ),
             v2_account_service_factory=_default_v2_account_service_factory,
             v2_user_type_service_factory=_default_v2_user_type_service_factory,
             v2_user_invitation_service_factory=(
@@ -662,4 +795,5 @@ class NativeRouteDependencies:
             ),
             require_user=_default_require_user,
             optional_user=_default_optional_user,
+            require_team_report_server=_default_require_team_report_server,
         )

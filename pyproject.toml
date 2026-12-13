@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.59.1"
+version = "5.76.0"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -50,14 +50,24 @@ dependencies = [
     # versions certified by this PolicyEngine bundle. Cloud Run installs the
     # complete frozen environment from uv.lock; the generic image installs
     # this requirement directly.
-    "policyengine[models]==6.20.0",
+    "policyengine[models]==6.20.5",
     # The simulation service's generated client, which builds the requests of
-    # the detailed-save API's household calculation, simulation and report
-    # routes (policyengine_api.libs.simulation_service_operations). The pin is
-    # a release whose request models hold every field those requests send;
-    # moving it is its own change, tested by
-    # tests/unit/libs/test_simulation_generated_client.py.
-    "policyengine-api-simulation-client==0.20261127.430",
+    # API v2's household calculation, simulation and report routes, and the
+    # one-time migration command's run-free report create
+    # (policyengine_api.libs.simulation_service_operations). The pin is a
+    # release whose request models hold every field those requests send,
+    # including the inline household calculation's
+    # (InlineHouseholdCalculationRequest, from 0.20261201.450), the list
+    # of variables either household calculation names (variables, from
+    # 0.20261202.458) and the list a household report's create or re-run
+    # names (variables, from 0.20261207.481), and that has
+    # create_report_without_run (from 0.20261201.454) and
+    # create_household_run_calculations (from 0.20261207.481); moving it is
+    # its own change, tested by
+    # tests/unit/libs/test_simulation_generated_client.py,
+    # tests/unit/libs/test_simulation_household_run_calculations.py and
+    # tests/unit/libs/test_simulation_reports_without_runs.py.
+    "policyengine-api-simulation-client==0.20261207.481",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -285,6 +295,8 @@ ignore_imports = [
     "policyengine_api.data.v2.models.policies -> sqlmodel",
     "policyengine_api.data.v2.models.policy_mappings -> sqlalchemy",
     "policyengine_api.data.v2.models.policy_mappings -> sqlmodel",
+    "policyengine_api.data.v2.models.published_reports -> sqlalchemy",
+    "policyengine_api.data.v2.models.published_reports -> sqlmodel",
     "policyengine_api.data.v2.models.reports -> sqlalchemy",
     "policyengine_api.data.v2.models.reports -> sqlmodel",
     "policyengine_api.data.v2.models.run_results -> sqlalchemy",
@@ -409,12 +421,15 @@ banned-module-level-imports = [
     "policyengine_api.libs.postmark_email",
     "policyengine_api.libs.simulation_household_calculations",
     "policyengine_api.libs.simulation_reports",
+    "policyengine_api.libs.simulation_reports_without_runs",
     "policyengine_api.services.v2.countries.database_session",
     "policyengine_api.services.v2.countries.services",
     "policyengine_api.services.v2.dynamics.database_session",
     "policyengine_api.services.v2.dynamics.services",
     "policyengine_api.services.v2.household_calculations.database_session",
     "policyengine_api.services.v2.household_calculations.services",
+    "policyengine_api.services.v2.household_run_calculations.database_session",
+    "policyengine_api.services.v2.household_run_calculations.services",
     "policyengine_api.services.v2.households.database_session",
     "policyengine_api.services.v2.households.services",
     "policyengine_api.services.v2.legacy_refs.database_session",
@@ -423,8 +438,13 @@ banned-module-level-imports = [
     "policyengine_api.services.v2.metadata.services",
     "policyengine_api.services.v2.policies.database_session",
     "policyengine_api.services.v2.policies.services",
+    "policyengine_api.services.v2.published_reports.database_session",
+    "policyengine_api.services.v2.published_reports.services",
     "policyengine_api.services.v2.report_run_records.database_session",
     "policyengine_api.services.v2.report_run_records.services",
+    "policyengine_api.services.v2.saved_record_migration.copies.services",
+    "policyengine_api.services.v2.saved_record_migration.database_session",
+    "policyengine_api.services.v2.saved_record_migration.services",
     "policyengine_api.services.v2.simulation_service.services",
     "policyengine_api.services.v2.stored_reports.database_session",
     "policyengine_api.services.v2.stored_reports.services",
@@ -441,6 +461,8 @@ banned-module-level-imports = [
     "policyengine_api.services.v2.user_invitations.services",
     "policyengine_api.services.v2.user_policies.database_session",
     "policyengine_api.services.v2.user_policies.services",
+    "policyengine_api.services.v2.user_report_households.database_session",
+    "policyengine_api.services.v2.user_report_households.services",
     "policyengine_api.services.v2.user_reports.database_session",
     "policyengine_api.services.v2.user_reports.services",
     "policyengine_api.services.v2.user_simulations.database_session",
@@ -462,6 +484,8 @@ runtime-evaluated-base-classes = [
     "policyengine_api.data.v2.models.run_results.UKAreaImpactBase",
     "policyengine_api.fastapi_routes.v2.errors_support.V2ErrorResponse",
     "policyengine_api.fastapi_routes.v2.households.document_models.HouseholdEntityRecord",
+    "policyengine_api.fastapi_routes.v2.household_calculations.response_models.HouseholdCalculationSuccessResponse",
+    "policyengine_api.fastapi_routes.v2.household_calculations.response_models.StrictHouseholdCalculationAPIModel",
     "policyengine_api.fastapi_routes.v2.households.document_models.StrictHouseholdDocumentModel",
     "policyengine_api.fastapi_routes.v2.households.response_models.HouseholdSuccessResponse",
     "policyengine_api.fastapi_routes.v2.households.response_models.StrictHouseholdAPIModel",
@@ -495,6 +519,8 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.associations.types.StrictAssociationModel",
     "policyengine_api.services.v2.dynamics.types.DynamicCreationInput",
     "policyengine_api.services.v2.household_calculations.types.HouseholdCalculationInput",
+    "policyengine_api.services.v2.household_calculations.types.InlineHouseholdCalculationInput",
+    "policyengine_api.services.v2.household_calculations.types.StrictCalculationModel",
     "policyengine_api.services.v2.households.types.HouseholdCreationInput",
     "policyengine_api.services.v2.households.types.StrictHouseholdInput",
     "policyengine_api.services.v2.metadata.types.MetadataModelVersion",
@@ -502,6 +528,9 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.policies.types.PolicyCreationInput",
     "policyengine_api.services.v2.policies.types.ResolvedPolicyCreationInput",
     "policyengine_api.services.v2.policies.types.StrictPolicyInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationCreateInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationUpdateInput",
+    "policyengine_api.services.v2.published_reports.types.PublicationVersionInput",
     "policyengine_api.services.v2.simulation_service.types.BudgetWindowReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.EconomyReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.EconomySimulationCreationInput",
@@ -523,6 +552,8 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.user_policies.types.UserPolicyCreateFields",
     "policyengine_api.services.v2.user_policies.types.UserPolicyCreationInput",
     "policyengine_api.services.v2.user_policies.types.UserPolicyUpdateInput",
+    "policyengine_api.services.v2.user_report_households.types.UserReportHouseholdCreateFields",
+    "policyengine_api.services.v2.user_report_households.types.UserReportHouseholdUpdateInput",
     "policyengine_api.services.v2.user_reports.types.StrictUserReportModel",
     "policyengine_api.services.v2.user_reports.types.UserReportCreateFields",
     "policyengine_api.services.v2.user_reports.types.UserReportUpdateInput",

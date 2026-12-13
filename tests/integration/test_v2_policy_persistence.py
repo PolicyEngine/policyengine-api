@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
@@ -22,6 +23,7 @@ from policyengine_api.data.v2.models import (
 from policyengine_api.services.v2.policies.services import (
     create_resolved_policy,
     mirror_legacy_policy_in_session,
+    read_complete_policy,
 )
 from policyengine_api.services.v2.policies.transformations import (
     canonical_policy_document,
@@ -30,6 +32,7 @@ from policyengine_api.services.v2.policies.transformations import (
 from policyengine_api.services.v2.policies.types import (
     CanonicalPolicyContent,
     LegacyPolicySnapshot,
+    PolicyCreationResult,
     ResolvedPolicyCreationInput,
 )
 from policyengine_api.services.v2.policies.validators import (
@@ -394,6 +397,50 @@ def test_empty_and_distinct_policy_content_persist_independently(
                 .where(ParameterValue.policy_id == first.policy_id)
             )
         assert empty_value_count == 0
+    finally:
+        if model_id is not None:
+            _cleanup(v2_owner_sessions, model_id)
+
+
+def test_a_policy_with_as_many_values_as_v2_accepts_is_stored_and_read_whole(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    # 5,000 values, the most a v2 policy may hold; v1 policy 99494 holds 2,638.
+    model_id = None
+    try:
+        with v2_owner_sessions.begin() as session:
+            model, version, parameter = _catalog(session)
+            model_id = model.id
+            first_day = datetime(2026, 1, 1, tzinfo=UTC)
+            largest = ResolvedPolicyCreationInput(
+                country_id="us",
+                tax_benefit_model_id=model.id,
+                tax_benefit_model_version_id=version.id,
+                policyengine_version=version.version,
+                parameter_values=[
+                    {
+                        "parameter_id": parameter.id,
+                        "value": day,
+                        "start_date": first_day + timedelta(days=day),
+                    }
+                    for day in range(5_000)
+                ],
+            )
+            created = create_resolved_policy(session, largest)
+
+        # Creating it again compares every stored value with the request's.
+        with v2_owner_sessions.begin() as session:
+            repeated = create_resolved_policy(session, largest)
+        with v2_owner_sessions() as session:
+            stored = read_complete_policy(
+                session, country_id="us", policy_id=created.policy_id
+            )
+
+        assert created.created is True
+        assert repeated == PolicyCreationResult(
+            policy_id=created.policy_id, created=False
+        )
+        assert [value.value for value in stored.parameter_values] == list(range(5_000))
     finally:
         if model_id is not None:
             _cleanup(v2_owner_sessions, model_id)

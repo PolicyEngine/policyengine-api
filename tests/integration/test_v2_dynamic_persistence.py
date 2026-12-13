@@ -9,7 +9,9 @@ assumptions are ``dynamic_parameters`` rows and a dynamic's values
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -277,6 +279,41 @@ def test_identical_dynamic_content_is_stored_once_and_read_back(
             US_INCOME_ELASTICITY,
             US_MTR_DELTA,
         }
+
+
+def test_a_dynamic_with_as_many_values_as_v2_accepts_is_stored_and_read_whole(
+    runtime_sessions, us_catalog
+) -> None:
+    # 5,000 values, the most a v2 dynamic may hold: 2,500 for each of two
+    # model assumptions.
+    first_day = datetime(2026, 1, 1, tzinfo=UTC)
+    largest = NativeDynamicCreationInput(
+        country_id="us",
+        tax_benefit_model_id=us_catalog.model_id,
+        parameter_values=[
+            {
+                "parameter_id": us_catalog.parameter_ids[name],
+                "value": day,
+                "start_date": first_day + timedelta(days=day),
+            }
+            for name in (US_INCOME_ELASTICITY, US_MTR_DELTA)
+            for day in range(2_500)
+        ],
+    )
+    service = _dynamic_service(runtime_sessions)
+
+    created = service.create_dynamic(largest)
+    # Creating it again compares every stored value with the request's.
+    repeated = service.create_dynamic(largest)
+    read = service.get_dynamic(country_id="us", dynamic_id=created.item.id)
+
+    assert created.created is True
+    assert repeated.created is False
+    assert repeated.item.id == created.item.id
+    assert Counter(value.parameter_name for value in read.parameter_values) == {
+        US_INCOME_ELASTICITY: 2_500,
+        US_MTR_DELTA: 2_500,
+    }
 
 
 def test_a_dynamic_is_read_only_in_its_own_country(

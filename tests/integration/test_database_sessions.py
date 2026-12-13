@@ -40,6 +40,7 @@ from tests.fixtures.database_sessions import (
     query_plan,
     schema_inspector,
     truncate,
+    v2_role_sessions,
 )
 from tests.integration.simulation_rows import add_row, insert_public_api_rows
 
@@ -267,6 +268,26 @@ def test_unpooled_v2_read_only_sessions_refuse_writes(
         with pytest.raises(DBAPIError, match="read-only transaction"):
             add_row(session, TaxBenefitModel, name=f"read-only-{uuid4().hex[:12]}")
 
+    assert countries
+
+
+def test_read_only_role_sessions_act_as_their_role_and_refuse_writes(
+    disposable_v2_database_url: str,
+    managed_v2_roles: ManagedV2Roles,
+) -> None:
+    runtime_role = managed_v2_roles.runtime
+    with (
+        v2_role_sessions(
+            disposable_v2_database_url, runtime_role, read_only=True
+        ) as sessions,
+        sessions() as session,
+    ):
+        acting_as = _current_user(session)
+        countries = session.scalars(select(col(Country.id))).all()
+        with pytest.raises(DBAPIError, match="read-only transaction"):
+            add_row(session, TaxBenefitModel, name=f"read-only-{uuid4().hex[:12]}")
+
+    assert acting_as == runtime_role
     assert countries
 
 

@@ -26,6 +26,12 @@ from policyengine_api.fastapi_routes.v2.user_households.response_models import (
     UserHouseholdPageResponse,
     UserHouseholdPageResult,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.move_support import (
+    answer_link_moves,
+)
+from policyengine_api.fastapi_routes.v2.user_report_households.response_models import (
+    link_move_responses,
+)
 from policyengine_api.fastapi_routes.v2.user_resources_support import (
     enforce_user_write_request_size,
     user_resource_operation,
@@ -177,6 +183,23 @@ def build_v2_user_household_router(
     @router.patch(
         "/user-households/{association_id}",
         response_model=UserHouseholdDetailResponse,
+        responses=link_move_responses(
+            USER_HOUSEHOLD_ERROR_RESPONSES,
+            conflict=(
+                "Or the user-household association is linked to user-report "
+                "associations (/v2/user-reports/{user_report_id}/households) and "
+                "the update leaves it naming only an API v1 household; or the "
+                "association, its links or their user-report associations "
+                "changed while the household reports its links move to were "
+                "created. Nothing was changed."
+            ),
+            unprocessable=(
+                "Or the household can't be copied into a link's year (inputs for "
+                "more than one year, or a value set by a period other than a year "
+                "or ETERNITY), or the households service refuses the copy (the "
+                "message says why)."
+            ),
+        ),
         summary="Update or repoint one of the current user's saved households",
         description=(
             "The row keeps its id, owner and creation time. Changing "
@@ -185,7 +208,17 @@ def build_v2_user_household_router(
             "alone points the row at that v2 household, which must exist in the "
             "same country, and clears legacy_household_id. Supplied together, both "
             "are stored, and household_id must be the copy of legacy_household_id "
-            "when one exists."
+            "when one exists. An update naming another household moves the "
+            "user-household association's links "
+            "(/v2/user-reports/{user_report_id}/households): each comes to name a "
+            "new household report of that household, or of its copy into the "
+            "link's year, under the policies and dynamics of the link's report, "
+            "with the variables its current run calculated, created through the "
+            "simulation service. A linked association can't be left naming only "
+            "an API v1 household (409). A change to the association, its links or "
+            "their user-report associations while those household reports are "
+            "created answers 409, and a failure creating them answers as adding a "
+            "link does; either way nothing changes."
         ),
     )
     def patch_user_household_route(
@@ -205,7 +238,7 @@ def build_v2_user_household_router(
                 result=UserHouseholdDetailResult(item=UserHouseholdItem.from_read(item))
             )
 
-        return user_resource_operation(patch)
+        return user_resource_operation(lambda: answer_link_moves(patch))
 
     @router.delete(
         "/user-households/{association_id}",

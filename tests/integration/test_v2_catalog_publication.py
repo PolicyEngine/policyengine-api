@@ -506,6 +506,7 @@ def test_republish_preserves_existing_run_and_dataset_version_records(
         )
         report = Report(
             country="us",
+            type="economy",
             tax_benefit_model_id=model.id,
             dataset_id=input_dataset.id,
             region_id=region.id,

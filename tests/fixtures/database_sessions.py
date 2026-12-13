@@ -115,7 +115,9 @@ def single_connection_v2_sessions(
 
 
 @contextmanager
-def v2_role_sessions(database_url: str, role: str) -> Iterator[sessionmaker[Session]]:
+def v2_role_sessions(
+    database_url: str, role: str, *, read_only: bool = False
+) -> Iterator[sessionmaker[Session]]:
     """Yield Session factories whose every connection acts as ``role``.
 
     Each connection starts with ``role`` as its role (PostgreSQL's ``role``
@@ -123,12 +125,15 @@ def v2_role_sessions(database_url: str, role: str) -> Iterator[sessionmaker[Sess
     privileges, as in staging and production. ``act_as_owner`` would still
     switch a transaction to the user the connection logged in as, the
     database's owner, so a test acting as a role uses these factories, or
-    ``act_as`` on the owner's.
+    ``act_as`` on the owner's. With ``read_only``, every transaction is READ
+    ONLY, as in the sessions a command opens with
+    ``unpooled_v2_read_only_sessions``, so PostgreSQL refuses any write.
     """
     engine = create_engine(
         database_url,
         poolclass=NullPool,
         connect_args={"options": f"-c role={_plain_role_name(role)}"},
+        execution_options={"postgresql_readonly": True} if read_only else {},
     )
     try:
         yield build_v2_session_factory(engine)

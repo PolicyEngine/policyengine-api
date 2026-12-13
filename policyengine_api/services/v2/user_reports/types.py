@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Literal
 
@@ -28,6 +29,9 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
+    from policyengine_api.data.v2.models.reports import ReportType
+    from policyengine_api.services.v2.identity.types import UserReportOwner
+
 MAXIMUM_PROVISIONS_BYTES = 64 * 1024
 REPORT_SOURCE_NOTE_MAX_LENGTH = 10_000
 MAXIMUM_CALIBRATION_MATCHES = 500
@@ -51,7 +55,7 @@ class ReportProvisionInterval(StrictUserReportModel):
     """One dated value in a provision's schedule, from ``start_date`` to ``end_date``.
 
     Dates are ``YYYY-MM-DD`` strings and ``value`` is any finite JSON value.
-    ``parameter`` is optional, and is left out of the stored report when unset.
+    ``parameter`` is optional.
     """
 
     # The contract makes this key optional rather than nullable.
@@ -62,20 +66,24 @@ class ReportProvisionInterval(StrictUserReportModel):
 
 
 class ReportProvision(StrictUserReportModel):
-    """One provision of the report's reform: a parameter's baseline and reform values.
+    """One change in the report's reform, as app v3 sends it.
 
-    ``path`` is the parameter path and ``breadcrumb`` its readable label, and
-    ``intervals`` optionally gives a dated schedule. ``growth`` says how a value
-    set from one year on moves in later years (``fixed``, ``current_law`` or an
-    index's parameter path); the other ``growth_*`` fields say when it moves and
-    how grown values round. They are absent for a hand-set schedule.
+    ``path`` is the parameter path. ``growth`` says how a value set from one
+    year on moves in later years (``fixed``, ``current_law`` or an index's
+    parameter path); the other ``growth_*`` fields say when it moves and how
+    grown values round. They are absent for a hand-set schedule.
+
+    A saved report keeps only an indexed change's ``path`` and growth settings.
+    App v3 builds from before D1 · 5 also send the change's readable label
+    (``breadcrumb``), ``unit``, baseline and reform values and dated schedule
+    (``intervals``), which are checked and discarded.
     """
 
     path: str
-    breadcrumb: str
+    breadcrumb: str | None = None
     unit: str | None = None
-    baseline_value: FiniteJsonValue
-    value: FiniteJsonValue
+    baseline_value: FiniteJsonValue = None
+    value: FiniteJsonValue = None
     intervals: list[ReportProvisionInterval] | None = None
     # How a value set from one year on moves after it: 'fixed',
     # 'current_law', or an index's parameter path. The rest say when it
@@ -144,23 +152,110 @@ class ReportValidation(StrictUserReportModel):
 
 
 StoredJSONObject = dict[str, JsonValue]
+# The keys of a change's growth settings, under the names app v3 sends, and
+# the JSON types each holds.
+GROWTH_SETTING_TYPES: dict[str, tuple[type, ...]] = {
+    "growth": (str,),
+    "growth_start": (int,),
+    "growth_base": (int,),
+    "growth_round_to": (int, float),
+    "growth_round": (str,),
+}
+GROWTH_SETTING_KEYS = tuple(GROWTH_SETTING_TYPES)
 
 
-def stored_provisions(
+def _grows_with_an_index(growth: object) -> bool:
+    """Say whether ``growth`` moves a value with an index or with current law."""
+    return isinstance(growth, str) and growth not in {"", "fixed"}
+
+
+def stored_growth_settings(
     provisions: list[ReportProvision] | None,
 ) -> list[StoredJSONObject] | None:
-    """Serialize provisions exactly as supplied, enforcing the 64 KiB cap."""
+    """Return the growth settings a saved report keeps of a request's changes.
+
+    Each indexed change gives its ``path`` and the growth keys it sets. A change
+    held fixed, or with no growth, gives nothing, and values, labels and dated
+    schedules are discarded. A request that sends no list keeps none.
+    """
     if provisions is None:
         return None
-    stored = [
+    return [
+        provision.model_dump(
+            mode="json", include={"path", *GROWTH_SETTING_KEYS}, exclude_none=True
+        )
+        for provision in provisions
+        if _grows_with_an_index(provision.growth)
+    ]
+
+
+def _holds_json_type(value: object, expected_types: tuple[type, ...]) -> bool:
+    """Say whether a stored value holds one of ``expected_types``.
+
+    A boolean is not a number here, and a number for a float key must convert
+    to a finite float, as the response item requires.
+    """
+    if isinstance(value, bool) or not isinstance(value, expected_types):
+        return False
+    if float in expected_types and isinstance(value, int | float):
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    return True
+
+
+def _stored_growth_settings_of(item: object) -> StoredJSONObject | None:
+    """Return a stored item's ``path`` and the growth keys it sets, or None.
+
+    An item has settings when it is an object with a string ``path`` and an
+    indexed ``growth``, and every growth key it sets holds its JSON type
+    (``_holds_json_type``).
+    """
+    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+        return None
+    if not _grows_with_an_index(item.get("growth")):
+        return None
+    settings: StoredJSONObject = {"path": item["path"]}
+    for key, expected_types in GROWTH_SETTING_TYPES.items():
+        value = item.get(key)
+        if value is None:
+            continue
+        if not _holds_json_type(value, expected_types):
+            return None
+        settings[key] = value
+    return settings
+
+
+def indexed_growth_settings(stored: object) -> list[StoredJSONObject] | None:
+    """Read a saved report's ``provisions`` down to its growth settings.
+
+    Rows saved before D1 · 5 hold full copies of the reform's changes, each as
+    the request gave it, so a read keeps each indexed change's ``path`` and the
+    growth keys it sets, and skips every other item. A column that holds no
+    list gives no settings, so one row can never fail a list or an export.
+    """
+    if not isinstance(stored, list):
+        return None
+    return [
+        settings
+        for item in stored
+        if (settings := _stored_growth_settings_of(item)) is not None
+    ]
+
+
+def require_provisions_within_cap(provisions: list[ReportProvision] | None) -> None:
+    """Refuse provisions over 64 KiB serialized, as saves always have."""
+    if provisions is None:
+        return
+    supplied = [
         provision.model_dump(mode="json", exclude_unset=True)
         for provision in provisions
     ]
-    encoded = json.dumps(stored, separators=(",", ":"), ensure_ascii=False)
+    encoded = json.dumps(supplied, separators=(",", ":"), ensure_ascii=False)
     if len(encoded.encode("utf-8")) > MAXIMUM_PROVISIONS_BYTES:
         msg = "provisions must not exceed 64 KiB when serialized"
         raise ValueError(msg)
-    return stored
 
 
 def stored_validation(
@@ -176,14 +271,21 @@ class _ReportPresentationFields(StrictUserReportModel):
     name: AssociationName | None = None
     description: AssociationDescription | None = None
     source_note: ReportSourceNote | None = None
-    provisions: list[ReportProvision] | None = None
+    provisions: list[ReportProvision] | None = Field(
+        default=None,
+        description=(
+            "The changes in the report's reform. The saved report keeps the "
+            "path and growth settings of each indexed change; other changes, "
+            "values, labels and dated schedules are checked, then discarded."
+        ),
+    )
     validation: ReportValidation | None = None
     budget_window_years: BudgetWindowYears | None = None
     last_run_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def bound_provisions(self) -> _ReportPresentationFields:
-        stored_provisions(self.provisions)
+        require_provisions_within_cap(self.provisions)
         return self
 
 
@@ -201,7 +303,13 @@ class UserReportCreateFields(_ReportPresentationFields):
     The saved report names a detailed-save report of the country
     (``report_id``) or a v1 report output (``legacy_report_id``); a request
     naming both is refused, since v1 report numbers are not connected to
-    detailed-save reports.
+    detailed-save reports. ``current_run_id`` is the run of the detailed-save
+    report the saved report's page shows: one of its report runs, or a budget
+    window's budget-window run; none when left out.
+    ``copied_from_user_report_id`` names the user-report association a copy
+    is made from, whoever owns it, which must be in the same country and name
+    the same report when the copy is made; the copy's ``owner_chooses_run``
+    follows it.
     """
 
     country_id: CountryId
@@ -209,6 +317,16 @@ class UserReportCreateFields(_ReportPresentationFields):
     legacy_report_id: LegacyRecordId | None = None
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
+    current_run_id: ResourceId | None = None
+    copied_from_user_report_id: ResourceId | None = Field(
+        default=None,
+        description=(
+            "The user-report association this one is a copy of, of any "
+            "owner, which must be in the same country (422 otherwise) and name "
+            "the same report (400 otherwise). The copy's owner_chooses_run is "
+            "true when that association's is."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_report_reference(self) -> UserReportCreateFields:
@@ -218,10 +336,18 @@ class UserReportCreateFields(_ReportPresentationFields):
 
 
 class UserReportCreationInput(StrictUserReportModel):
-    """Complete persisted association values, including the resolved owner."""
+    """Complete persisted association values, including the resolved owner.
+
+    A user's association has a ``user_id``; a team report has none, and
+    ``created_by_client_id`` is the Auth0 client ID of the server that
+    created it. ``owner_chooses_run`` says that its runs change only when its
+    owner chooses, and ``copied_from_user_report_id`` names the association
+    it is a copy of.
+    """
 
     country_id: CountryId
-    user_id: UserId
+    user_id: UserId | None
+    created_by_client_id: str | None = None
     report_id: ResourceId | None = None
     legacy_report_id: LegacyRecordId | None = None
     name: AssociationName | None = None
@@ -233,6 +359,22 @@ class UserReportCreationInput(StrictUserReportModel):
     validation: StoredJSONObject | None = None
     budget_window_years: int | None = None
     last_run_at: AwareDatetime | None = None
+    current_report_run_id: ResourceId | None = None
+    current_budget_window_run_id: ResourceId | None = None
+    owner_chooses_run: bool
+    copied_from_user_report_id: ResourceId | None = None
+
+
+@dataclass(frozen=True)
+class UserReportCreator:
+    """Who a new user-report association belongs to, and whether that flags it.
+
+    ``owner_chooses_run`` is true for a team report and for an author's or
+    admin's association, by the creator's type when it is created.
+    """
+
+    owner: UserReportOwner
+    owner_chooses_run: bool
 
 
 class UserReportUpdateInput(_ReportPresentationFields):
@@ -240,14 +382,21 @@ class UserReportUpdateInput(_ReportPresentationFields):
 
     At least one field must be supplied. ``report_id`` repoints the saved
     report to another detailed-save report and ``legacy_report_id`` to another
-    v1 report output; neither can be cleared, and a saved report never comes
-    to name both. The saved-reform links are cleared with null.
+    v1 report output. Neither can be set to null, and an update never leaves
+    a saved report naming both: one naming another detailed-save report for a
+    saved report the production migration left holding both clears its
+    ``legacy_report_id``. The saved-reform links are cleared with null, and
+    so is ``current_run_id``, the run of the detailed-save report the page
+    shows.
+    ``provisions`` replaces the growth settings the saved report keeps, and
+    null clears them.
     """
 
     report_id: ResourceId | None = None
     legacy_report_id: LegacyRecordId | None = None
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
+    current_run_id: ResourceId | None = None
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserReportUpdateInput:
@@ -264,6 +413,7 @@ class UserReportUpdateInput(_ReportPresentationFields):
             "validation",
             "budget_window_years",
             "last_run_at",
+            "current_run_id",
         }
         supplied = self.model_fields_set.intersection(mutable_fields)
         if not supplied:
@@ -281,12 +431,19 @@ class UserReportRead:
     """A stored user-report association as the service returns it to its owner.
 
     Unlike SharedUserReportRead, it includes the owner, the description and the
-    owner's saved-reform links.
+    owner's saved-reform links; a team report has no owner (``user_id``
+    None) and no saved-reform links. ``current_run_id`` is the run of the
+    detailed-save report the saved report's page shows, or None.
+    ``provisions`` holds the growth settings of each indexed change in the
+    report's reform (``indexed_growth_settings``), or None.
+    ``owner_chooses_run`` says that its runs change only when its owner
+    chooses, and ``copied_from_user_report_id`` names the association it is a
+    copy of, or None.
     """
 
     id: UUID
     country_id: str
-    user_id: UUID
+    user_id: UUID | None
     report_id: UUID | None
     legacy_report_id: int | None
     name: str | None
@@ -298,6 +455,9 @@ class UserReportRead:
     validation: StoredJSONObject | None
     budget_window_years: int | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
+    owner_chooses_run: bool
+    copied_from_user_report_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -310,11 +470,37 @@ class SharedBaselineReformRead:
 
 
 @dataclass(frozen=True)
+class SharedReportHouseholdRead:
+    """A household linked to a user-report association, as its link's reader sees it.
+
+    ``id`` is the link row's. ``name`` is the user-household association's
+    name and ``year`` the year the household is calculated in.
+    ``report_id`` is the household report calculated for the link,
+    ``household_id`` the household that report calculates, and
+    ``current_run_id`` the run of it the page shows. The owner's user and
+    user-household association IDs are left out.
+    """
+
+    id: UUID
+    name: str | None
+    year: int
+    report_id: UUID
+    household_id: UUID
+    current_run_id: UUID
+
+
+@dataclass(frozen=True)
 class SharedUserReportRead:
     """What anyone holding a saved report's link may read.
 
     The owner and the owner's saved-reform IDs stay private; the reform the
-    report was compared with is named instead of linked.
+    report was compared with is named instead of linked. ``current_run_id`` is
+    the run of the detailed-save report the saved report's page shows, and
+    ``provisions`` the growth settings of each indexed change in its reform.
+    ``households`` are the user-household associations linked to the
+    user-report association, in the order they were added.
+    ``owner_chooses_run`` says that its runs change only when its owner
+    chooses; the association it may be a copy of stays private.
     """
 
     id: UUID
@@ -328,8 +514,26 @@ class SharedUserReportRead:
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
+    owner_chooses_run: bool
     created_at: datetime
     updated_at: datetime
+    households: tuple[SharedReportHouseholdRead, ...]
+
+
+@dataclass(frozen=True)
+class NamedReport:
+    """The detailed-save report a saved report names, as a write checks it.
+
+    ``type`` is the report's stored ``reports.type``: a budget window's runs
+    are budget-window runs, any other report's report runs.
+    ``budget_window_size`` is the report's window, which the saved report's
+    ``budget_window_years`` must agree with.
+    """
+
+    id: UUID
+    type: ReportType
+    budget_window_size: int | None
 
 
 @dataclass(frozen=True)

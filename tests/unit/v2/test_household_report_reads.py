@@ -212,6 +212,7 @@ def store_household_report(
     session.flush()
     report = Report(
         country=country,
+        type="household",
         tax_benefit_model_id=model.id,
         baseline_simulation_id=baseline.id,
         reform_simulation_id=None if reform is None else reform.id,
@@ -519,6 +520,7 @@ def store_economy_report(session: Session) -> UUID:
     session.flush()
     report = Report(
         country="us",
+        type="economy",
         tax_benefit_model_id=model.id,
         year=2026,
         inputs={"include_cliffs": False},

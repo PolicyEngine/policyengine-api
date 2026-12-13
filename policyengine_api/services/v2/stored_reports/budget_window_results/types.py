@@ -33,11 +33,13 @@ if TYPE_CHECKING:
 
 
 class BudgetWindowResultUnreadableError(ValueError):
-    """A succeeded budget-window run's years cannot give the window's result.
+    """A budget-window run's stored years cannot give what a read asks for.
 
-    A year of the window has no report run, or one that has not succeeded,
-    or its rows lack a budget figure every result has. The message names
-    what is missing, never a row's values.
+    For a succeeded window run's result: a year of the window has no report
+    run, or one that has not succeeded, or its rows lack a budget figure
+    every result has. For a read of one year: the window run read, whatever
+    its status, has no report run for that year. The message names what is
+    missing, never a row's values.
     """
 
 

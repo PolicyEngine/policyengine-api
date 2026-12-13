@@ -465,11 +465,19 @@ unauthenticated: a signed-in user's row is never locked.
 | No unauthenticated user with that ID | `none` | The identity's user is resolved, or provisioned, as on any request. |
 | The ID names a signed-in user (already converted, or anyone else's) | `none` | That user is never touched; the identity's user is resolved as on any request. |
 
-The association tables have no uniqueness involving the owner
+Every uniqueness on the association tables includes the row's ID
 (`client_ref` and its per-user constraints were removed), so a merge never
 conflicts. Association IDs do not change, so a report's `user_policy_id` link
-stays valid. `legacy_user_mappings` and `legacy_user_policy_mappings` belong
-only to signed-in users and are untouched.
+stays valid. Each table's rows move in one `UPDATE`, user-household
+associations before user-report associations. A `user_report_user_households`
+row, which links a user-household association to a society-wide user-report
+association for a year, names both associations together with their owner,
+through keys with `ON UPDATE CASCADE` that PostgreSQL checks when the
+transaction commits (`DEFERRABLE INITIALLY DEFERRED`): the first update's
+cascade gives the row the new owner, the second gives its user-report
+association that owner too, and the commit finds both keys valid.
+`legacy_user_mappings` and `legacy_user_policy_mappings` belong only to
+signed-in users and are untouched.
 
 Concurrency on Postgres:
 
@@ -540,9 +548,10 @@ Concurrency on Postgres:
   body-validation error is reported and before any service or database work,
   which bounds what can be stored. Caller fields are also bounded:
   `description` and `source_note` at 10,000 characters, report `provisions` at
-  64 KiB serialized, and the report `validation` snapshot at 500 calibration
-  matches and 200 scorecard programs, with bounded strings (64 to 1,024
-  characters). `provenance` was already bounded (enumerated fields and a
+  64 KiB serialized (a saved report keeps only the path and growth settings of
+  each indexed change, since D1 · 10), and the report `validation` snapshot at
+  500 calibration matches and 200 scorecard programs, with bounded strings (64
+  to 1,024 characters). `provenance` was already bounded (enumerated fields and a
   2,048-character `ref`). Every user-route float and JSON value also rejects
   NaN and Infinity with 422: Python's JSON parser accepts them but Postgres
   JSONB cannot store them.
@@ -588,6 +597,7 @@ contract shared with `policyengine-app-v2`. The generated route inventory is in
 | `POST /v2/me/upgrade?country_id=` | Requires the header too (422 without it); `{"item": MeItem, "outcome": ...}` | 401 (a bearer token is required) |
 | `DELETE /v2/me` | 204; deletes data, then the Auth0 user when configured; 409 for the last admin, deleting nothing | 204; deletes data, never calls Auth0 |
 | `/v2/user-policies`, `/v2/user-dynamics`, `/v2/user-households`, `/v2/user-simulations`, `/v2/user-reports` | POST (201), list, GET, PATCH, DELETE (204), owner-scoped | The same; reads never provision |
+| `/v2/user-reports/{id}/households`, `/v2/user-reports/{id}/households/{link_id}` | List and add the user-household associations linked to a user-report association of an economy report or budget window (201; 200 for a link already stored), PATCH `current_run_id`, DELETE (204); owner-scoped | The same; reads never provision |
 | `GET /v2/shared-reports/{id}?country_id=` | No credential: any user's saved report in that country, without its owner (404 when none) | The same |
 
 ### Shared reports
@@ -596,16 +606,116 @@ A saved report's ID is its shareable link, so `GET /v2/shared-reports/{id}`
 takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
 legacy_report_id, name, source_note, provisions, validation,
-budget_window_years, baseline_reform, last_run_at, created_at, updated_at}`:
+budget_window_years, baseline_reform, last_run_at, current_run_id,
+owner_chooses_run, created_at, updated_at, households}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
 - `baseline_reform` is `{"name": ...}` when the report was compared with one
   of the owner's saved reforms, and null otherwise, including after that
   reform is deleted.
-- Anyone holding the ID can read the report's name, source note, and
-  provisions. There is no shared list or search, and the owner routes stay
-  owner-scoped.
+- `current_run_id` is the run of the detailed-save report the report's page
+  shows, as on the owner's read (D1 · 0a): one of its report runs, or a
+  budget window's budget-window run, as `GET /v2/reports/{id}?run_id=` takes
+  it. Only the owner sets it, saving the report or with `PATCH`; there is no
+  re-run from a shared link.
+- `owner_chooses_run` is true when the report's runs change only when its
+  owner chooses (D8 · 6): an author's or admin's saved report, a team report,
+  or a copy of one of those. The saved report it may be a copy of
+  (`copied_from_user_report_id`, on the owner's reads) is left out.
+- Anyone holding the ID can read the report's name, source note, and the
+  growth settings of its reform's indexed changes (`provisions`). There is no
+  shared list or search, and the owner routes stay owner-scoped.
+
+### Published reports
+
+An author or admin publishes one of their saved reports as a public,
+read-only page that research posts can link to (D6 · 1). The page is linked
+by the saved report's ID and shows one succeeded run of the detailed-save
+report the saved report names. Every route takes `country_id`.
+
+| Route | Who | What it does |
+| --- | --- | --- |
+| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
+| `GET /v2/user-reports/{id}/publication` | The owner, any type | The page with every version, newest first. |
+| `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null. |
+| `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
+| `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its versions. 204. |
+| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2). |
+| `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `version_id` to read an earlier version. |
+| `PUT /v2/user-reports/{id}/publication/image` | The owner, author or admin | Uploads the page's card image as the raw body (D6 · 2), replacing any. 200. |
+| `DELETE /v2/user-reports/{id}/publication/image` | The owner, author or admin | Removes the card image. 204, or 404 when there is none. |
+| `GET /v2/published-reports/{id}/image` | Anyone, no credential | The card image. |
+
+- **Runs:** a version names one run: a report run of an economy or household
+  report, or a budget-window run of a budget window. It must have succeeded
+  (409 otherwise) and be one of the report's runs (404 otherwise). A page
+  shows each run at most once (409). Running the report again never moves
+  the page.
+- **Fields:** `summary` is 1 to 300 characters; `author_ids` are 1 to 10 IDs
+  from the website's `authors.json`, and `tags` up to 20 of its topic and
+  location tags, both lower-case words joined by hyphens and checked for
+  form only. `content` is an ordered list of at most 100 blocks, Markdown
+  (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
+  rendered without raw HTML) or an output card
+  (`{"type": "output", "output": <key>}`, by v3's key, each at most once);
+  a card left out is removed. One content serves every version. Request
+  bodies are at most 16 MiB.
+- **Past versions:** with `show_past_versions`, readers may open the page's
+  earlier versions; turned off, those stay stored and only the newest can
+  be read.
+- **Refusals:** a saved report is published once (409). One that names only
+  a v1 report output, or has no name (the page's title) or only blanks,
+  can't be published (409). An edit sends at least one field, none as null.
+- **The public read** answers the page's title (the saved report's name),
+  summary, author IDs, tags and content; the saved report's source note,
+  validation, budget window and the name of the reform it was compared with;
+  the version read and the versions a reader may open, each
+  with its run's versions and when the page moved to it; and the report
+  with that version's run, as `GET /v2/reports/{id}?run_id=` answers it,
+  labelled with the title. The owner, the saved report's `description` (the
+  owner's notes), the owner's saved-reform IDs and `last_run_at` are left
+  out. It never provisions a user.
+- **Deletes and repointing:** `published_reports` has a composite foreign
+  key `(user_report_id, report_id)` to `user_report_associations (id,
+  report_id)`, `ON DELETE CASCADE`, `ON UPDATE RESTRICT`. Deleting the saved
+  report, or its owner's account, deletes the page. Repointing a published
+  saved report to another report, or clearing or blanking its name (the
+  page's title),
+  is refused (409) until the page is withdrawn. A run a page has shown can't
+  be deleted.
+- **The listing** (D6 · 2) is for the website's research page
+  (`policyengine.org/{country}/research`), which lists published reports
+  among its posts. Each card has `id` (the saved report's ID, the page's
+  link), `title` (the saved report's name), `summary`, `author_ids`, `tags`,
+  `report_data_last_modified` and `image`. `report_data_last_modified` is
+  when the page last moved to a newer run, its newest version's date; an
+  edit of its text or card image changes the page reads' `updated_at`, not
+  it. The newest report data comes first, and the page is the shared
+  `items`, `offset`, `limit` (100 by default, at most 500) and `has_more`.
+  A card names nothing of the owner's, and the listing reads neither a
+  page's content nor its image's bytes.
+- **Card images** (`published_report_images`, D6 · 2): a page has at most
+  one, which the research page's listing card shows. It is a PNG, JPEG or
+  WebP of at most 1 MiB (413 above), recognised by its first bytes, which
+  the request's `Content-Type` must name (415 otherwise); never SVG, which
+  can carry scripts. Uploading or removing it sets the page's `updated_at`,
+  and withdrawing the page, deleting its saved report or deleting the
+  owner's account deletes it. The owner's read and the public read give
+  `image`: its `media_type` and `sha256`, or null. The image read's ETag is
+  the SHA-256, `Cache-Control` is `public, max-age=300`, a matching
+  `If-None-Match` gets 304 without the image's bytes being read, and
+  `X-Content-Type-Options: nosniff` and
+  `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
+  from treating it as anything but an image. Images are sent without gzip,
+  since PNG, JPEG and WebP are compressed already; replacing or removing an
+  image doesn't read the stored bytes either.
+- **Locks:** a publish and the saved report's PATCH lock the saved report's
+  row, and a page's edit, move and withdrawal, and its card image's upload
+  and removal, lock the page's, so each waits for another write of the same
+  row to finish.
+- **Not yet in the export:** `GET /v2/me/export` and admins' saved-items read
+  don't include published pages.
 
 ### Saved detailed-save simulations and reports
 
@@ -624,14 +734,22 @@ detailed-save `simulation_id` or `report_id` beside the v1
   would leave a saved record naming both, is 400. Only the production
   migration writes saved records holding both. A record holding both can
   still be renamed.
-- Neither reference can be cleared. No route looks a detailed-save record up
-  by its v1 number, and no read starts a run.
+- Neither reference can be set to null. An update naming another
+  detailed-save report for a saved report the production migration left
+  holding both clears its v1 report number; one naming the same report keeps
+  both, and one naming a v1 report number is 400. No route looks a
+  detailed-save record up by its v1 number, and no read starts a run.
 - A detailed-save report stores its own budget window
   (`reports.budget_window_size`), so a saved report naming one gives the same
   `budget_window_years`, or null for a report without a window of two or more
   years (a saved report stores a one-year window as null). Anything else is
   400, on create and on any update naming `report_id` or
-  `budget_window_years`; it is read in the write's transaction. A saved v1
+  `budget_window_years`. The write reads the report it names once, in its
+  transaction, and checks the window and any `current_run_id` against that
+  read: on create when it names one, and on an update that supplies
+  `report_id`, `budget_window_years` or `current_run_id`. An update that
+  supplies one of the last two without `report_id` reads the report the saved
+  report already names, and answers 404 if the country has none. A saved v1
   report keeps the `budget_window_years` it is given.
 
 `MeItem` is `{id, user_type, primary_country, first_name, last_name, email,
@@ -682,12 +800,16 @@ from the final SQLModel metadata. It has no post-generation corrections.
   reform the report was run from), `baseline_user_policy_id` →
   `user_policies.id` ON DELETE SET NULL (the saved reform it was compared
   with, when not current law; the baseline's name is that reform's name, so no
-  label is stored), `source_note`, `provisions jsonb` (each provision may carry
-  optional `growth`, `growth_start`, `growth_base`, `growth_round_to` and
-  `growth_round` settings), `validation jsonb`, and `budget_window_years smallint`
-  (the years of the budget window run with the report, from its year; NULL for
-  none, otherwise 2 to 75 by `ck_user_report_associations_budget_window_years`,
-  matching the economy route's limit).
+  label is stored), `source_note`, `provisions jsonb` (the growth settings of
+  each indexed change in the report's reform: its `path` and its `growth`,
+  `growth_start`, `growth_base`, `growth_round_to` and `growth_round` keys,
+  which app v3 reads to reopen the change as indexed; rows saved before D1 · 5
+  hold full copies of the reform's changes, which reads return as those
+  settings; project 17 moves the settings into policies and drops the column),
+  `validation jsonb`, and `budget_window_years smallint` (the years of the
+  budget window run with the report, from its year; NULL for none, otherwise 2
+  to 75 by `ck_user_report_associations_budget_window_years`, matching the
+  economy route's limit).
 - The old `country` and `label` columns on those two tables are retired but
   kept: `country` becomes nullable and nothing reads or writes either column.
   The previous Public API revision still maps them, so dropping them would

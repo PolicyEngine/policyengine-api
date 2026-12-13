@@ -1,3 +1,176 @@
+## [5.76.0] - 2026-12-11
+
+### Added
+
+- Reads of an API v2 user-report association now say whether its runs change only when its owner chooses (`owner_chooses_run`): true for an author's or admin's association, a team report, or a copy of one of those, and false for other users' associations. `GET /v2/shared-reports/{id}` and the owner's reads carry it. `POST /v2/user-reports` and `POST /v2/team-reports` take `copied_from_user_report_id`, the user-report association a copy is made from, which must be in the same country and name the same report; the copy's flag follows it, and only the owner's reads show the source. A v2 revision adds both columns and flags existing team reports and authors' and admins' associations.
+
+
+## [5.75.0] - 2026-12-11
+
+### Added
+
+- Team reports (`/v2/team-reports`) may name an API v1 report output with `legacy_report_id`, as `/v2/user-reports` does, and a change of it sets the team report's `last_run_at`. The move of API v1 report outputs to API v2 reports now moves team reports too.
+
+### Changed
+
+- An update naming another API v2 report for a user-report association the move of API v1 report outputs left holding both references, a user's or a team report, now clears its API v1 report number instead of being refused with 400. One naming the same API v2 report keeps both references, and one naming an API v1 report number is still refused.
+
+
+## [5.74.0] - 2026-12-09
+
+### Added
+
+- API v1 links a user's households to their society-wide reports. `GET` and `POST /v2/user-reports/{user_report_id}/households` list and add the user-household associations linked to a user-report association naming an economy report or a budget window, each for one year of the report and calculated in a new household report under the report's baseline and reform policies and dynamics; `copy_into_year: true` links a copy of a household of another year, moved into the link's year; a household that can't be copied (inputs for more than one year, or a value set by a period other than a year or `ETERNITY`) is refused with 422 whether or not `copy_into_year` is sent. `PATCH /v2/user-reports/{user_report_id}/households/{link_id}` sets the run of the household report the link shows, and `DELETE` removes the link. A `PATCH /v2/user-reports/{association_id}` naming another report, or a `PATCH /v2/user-households/{association_id}` naming another household, moves the association's links to new household reports under the new report, or of the new household (copied into a link's year where it needs it), and answers 409, changing nothing, when the new report isn't an economy report or a budget window calculating every linked year, or when the association or its links changed while the household reports were created. `GET /v2/shared-reports/{association_id}` lists the user-report association's links as `households`, in the order they were added: each link's ID, its user-household association's name, the year, the household report, the household that report calculates and the run the page shows, without the owner's IDs. `GET /v2/me/export` lists the user's links as `user_report_households`, with the fields the link routes answer.
+
+
+## [5.73.0] - 2026-12-09
+
+### Added
+
+- API v2 adds team reports, user-report associations with no user: a server whose token carries the `team_reports:write` permission creates, reads, changes and deletes its own through `/v2/team-reports`, which runs the same code as `/v2/user-reports`, and anyone holding a team report's ID reads it through `/v2/shared-reports/{id}`. `user_report_associations.user_id` is now nullable, beside a new `created_by_client_id`, and so is `user_id` in the user-report responses' schema.
+
+
+## [5.72.0] - 2026-12-08
+
+### Added
+
+- API v1's `/v2/reports` takes the variables a household report's runs calculate, on creating the report and on running it again, and reading a household report names the variables each side's run calculates (`calculated_variables`). `POST /v2/reports/{report_id}/runs/{run_id}/household-calculations` requests extra calculations of a household report's run, and `GET /v2/household-run-calculations/{calculation_id}` reads one.
+
+
+## [5.71.0] - 2026-12-04
+
+### Added
+
+- API v2's database stores the variables each household simulation run calculated, household runs' stored extra calculations, and links from an economy report's saved row to household reports' saved rows of the same owner and country.
+
+
+## [5.70.1] - 2026-12-04
+
+### Changed
+
+- Test catalog publication of installed US bracket scales on the American Opportunity Credit schedule instead of the IRS premium tax credit phase-out folder, which policyengine-us is removing.
+
+
+## [5.70.0] - 2026-12-04
+
+### Added
+
+- Saved reports keep the growth settings of their reform's indexed changes again, for now. `/v2/user-reports` saves and updates store in `provisions` the `path` and the `growth`, `growth_start`, `growth_base`, `growth_round_to` and `growth_round` keys of each change whose `growth` is `current_law` or an index, and discard other changes and every value, label and dated schedule; a change's `breadcrumb`, `baseline_value` and `value` are now optional. The owner's reads, `/v2/shared-reports/{id}`, `/v2/me/export` and `/v2/admin/users/{user_id}/saved-items` return the settings, and rows that still hold a full copy of the reform's changes are read down to them. API v2 maps `user_report_associations.provisions` again, with no revision; published reports still don't return it. A later change moves the settings into policies and drops the column.
+
+
+## [5.69.1] - 2026-12-04
+
+### Changed
+
+- Every API v2 report now names its type in `reports.type`: `economy`, `household` or `budget_window`. A v2 revision sets each stored report's type from whether it names a household or has a budget window (the simulation service stored budget windows as `economy` before), then makes the column required and adds the check `ck_reports_type`, which refuses a type that disagrees with those columns. API v1 reads the stored type to tell report types apart, and saving or updating a saved report reads the report it names once.
+
+
+## [5.69.0] - 2026-12-03
+
+### Removed
+
+- Saved reports no longer store a copy of their reform's changes: `/v2/user-reports`, `/v2/shared-reports/{id}`, `/v2/me/export`, `/v2/admin/users/{user_id}/saved-items` and published reports no longer return `provisions`, and API v1 stops mapping `user_report_associations.provisions`. Rows saved before keep their copies, which nothing reads, until a later revision drops the column. Saves and updates still accept `provisions` from older app builds and discard it.
+
+
+## [5.68.1] - 2026-12-03
+
+### Fixed
+
+- Update the PolicyEngine bundle to 6.20.5. From 6.0.0 to 6.20.4, .py built US simulations from a dataset without listing most of the dataset's inputs, so policyengine-us recalculated marginal tax rates without the household's income other than earnings, its age and its location, and `target=cliff` economy results counted the lost income as cliff gaps. 6.20.5 lists the inputs, so US marginal tax rates and `target=cliff` results calculated from datasets keep the household's inputs. US labor supply responses, which read marginal tax rates, change too: in .py's example, one earner's response to a reform moves from -$591.09 to policyengine-us's -$655.38.
+
+
+## [5.68.0] - 2026-12-03
+
+### Added
+
+- `POST /v2/household-calculations` accepts `variables`, a list of at most 10,000 distinct variable names, for a stored household and for one given in the request: the simulation service adds each listed variable where the household has no value for the year and calculates it, as `add_missing_variables: true` does for every variable. API v1 refuses with a 422 (`code` `unknown_variables`, naming them) any listed name the running catalog version lacks, checking none when that .py version has no published catalog for the country; it refuses a list given with `add_missing_variables` true, and sends the list to the simulation service only when it is given.
+
+
+## [5.67.2] - 2026-12-03
+
+### Fixed
+
+- Stop serving economy results and saved reports from before the UK budget headline counted employer National Insurance (PolicyEngine/policyengine-sim-api#1171). Each one is calculated again the next time it is requested, US ones included.
+
+
+## [5.67.1] - 2026-12-02
+
+### Fixed
+
+- Stored UK reports read their tax and benefit budget figures from the `gov_tax` and `gov_spending` rows the simulation service writes from PolicyEngine/policyengine-sim-api#1171, which count employer National Insurance, and fall back to `household_tax` and `household_benefits` for reports stored before it.
+
+
+## [5.67.0] - 2026-12-02
+
+### Added
+
+- A saved report (`/v2/user-reports`) stores which run of its report its page shows, as `current_run_id`: one of the report's runs, or a budget window's budget-window run. The owner sets it when saving the report and with `PATCH`, which refuses a run of another report and clears it when naming another report without one of its runs; the owner's reads and `GET /v2/shared-reports/{id}` return it.
+
+
+## [5.66.1] - 2026-12-02
+
+### Changed
+
+- Update the PolicyEngine bundle to 6.20.4. Its inequality outputs rank households with equal incomes in the order of their rows, so a report gives the same Gini coefficient and income shares on every host. It also brings in 6.20.1 to 6.20.3: policyengine-uk 2.179.2, policyengine-core 3.34.10 and a new certified UK data release, which change UK household calculations, UK metadata and UK economy results. policyengine-core's reform and caching fixes may also change some US household results, and the /v2/ model catalog gets a 6.20.4 version for both countries.
+
+
+## [5.66.0] - 2026-12-01
+
+### Added
+
+- Add API v1's one-time command that gives saved reforms, saved households and saved reports holding only an API v1 reference their API v2 records, splitting each API v1 policy's model assumptions into a dynamic, with a dry run, a mode that drops parameters the running catalog lacks, and a closing check. Each saved report's report is found or created through the simulation service's `POST /reports/without-run`, which starts no run.
+
+### Changed
+
+- API v1's staging Cloud Run service lets a request run for up to 900 seconds instead of 300, so a slow household calculation on staging answers instead of ending in a 504 while it keeps running. Production keeps 300 seconds.
+
+
+## [5.65.0] - 2026-12-01
+
+### Added
+
+- `POST /v2/household-calculations` also calculates a household given in the request, `{country_id, year, household, policy?, axes?, add_missing_variables?, spm?}`, with one plain value per variable for that year, or values by month of that year: API v1 checks it and the parameter values against the running catalog, sends them to the simulation service, and answers with no household or policy ID, storing neither.
+
+
+## [5.64.0] - 2026-12-01
+
+### Added
+
+- GET /v2/reports/{report_id} takes year to read one year of a budget window as an economy report: the window's definition, that year's report run of the window run read (by run_id, or as a read without year picks it), and once that run has succeeded, the year's full economy result. A year outside the window answers 404, and year on a report that is not a budget window 422.
+
+
+## [5.63.0] - 2026-12-01
+
+### Added
+
+- Annual economy responses also relay, while a run is computing, the expected durations and elapsed times the simulation entrypoint reports for a running job: `expected_duration_seconds`, `expected_duration_p90_seconds`, `stage_expected_seconds` and `estimate_sample_count`, from a progress plan measured on production runs, and the server-measured `elapsed_seconds` and `stage_elapsed_seconds`. They are read apart from the stage fields, so an invalid one never drops the stage fields: an invalid elapsed time is left out alone, and an invalid figure from the measured plan leaves out that plan's four fields.
+
+
+## [5.62.0] - 2026-11-30
+
+### Added
+
+- Anyone can list a country's published reports as the research page's cards at `GET /v2/published-reports` (title, summary, authors, tags, `report_data_last_modified` and the card image); authors and admins can upload and remove a published report's card image (`PUT` and `DELETE /v2/user-reports/{id}/publication/image`; PNG, JPEG or WebP, at most 1 MiB), which anyone reads at `GET /v2/published-reports/{id}/image`.
+
+### Changed
+
+- API v2 policies and dynamics now hold up to 5,000 dated values, up from 1,000, so the dual-write copy and the migration accept the largest real v1 policy (2,638 values).
+
+
+## [5.61.0] - 2026-11-30
+
+### Added
+
+- Household jobs can hold a household and parameter values sent in the request instead of naming a stored household and policy, `GET /v2/household-calculations/{calculation_id}` answers a null `household_id` for such a job, and the simulation service's Modal worker role may delete household jobs.
+
+
+## [5.60.0] - 2026-11-30
+
+### Added
+
+- Authors and admins can publish one of their saved reports as a public, read-only page (`POST /v2/user-reports/{id}/publication`), edit it, move it to a newer succeeded run as a new version, and withdraw it; anyone reads a published report, with no credential, at `GET /v2/published-reports/{id}`.
+
+
 ## [5.59.1] - 2026-11-27
 
 ### Changed

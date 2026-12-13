@@ -26,7 +26,6 @@ from policyengine_api.libs.simulation_entrypoint import (
     ModalSimulationExecution,
     SimulationAPIModal,
     SimulationEntrypointClient,
-    SimulationRunProgress,
     resolve_simulation_entrypoint_url,
 )
 from policyengine_api.observability.identifiers import (
@@ -45,6 +44,7 @@ from tests.fixtures.libs.simulation_entrypoint import (
     MOCK_BATCH_POLL_RESPONSE_FAILED,
     MOCK_BATCH_POLL_RESPONSE_RUNNING,
     MOCK_BATCH_SUBMIT_RESPONSE_SUCCESS,
+    MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
     MOCK_HEALTH_RESPONSE,
     MOCK_MODAL_BASE_URL,
     MOCK_MODAL_JOB_ID,
@@ -1162,6 +1162,37 @@ class TestSimulationAPIModal:
             assert execution.run_progress is None
 
         @pytest.mark.usefixtures("mock_modal_logger")
+        def test__given_running_job_with_expected_and_elapsed_times__then_reads_them(
+            self,
+            mock_httpx_client,
+        ):
+            # Given - a job whose progress plan was measured from production runs
+            mock_httpx_client.get.return_value = create_mock_httpx_response(
+                status_code=202,
+                json_data={
+                    **MOCK_POLL_RESPONSE_RUNNING,
+                    "stage": "simulating",
+                    "progress": 41,
+                    "progress_max": 88,
+                    "stage_started_at": "2026-10-13T12:00:17Z",
+                    **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+                },
+            )
+            api = SimulationAPIModal()
+
+            # When
+            execution = api.get_execution_by_id(MOCK_MODAL_JOB_ID)
+
+            # Then
+            assert execution.run_progress.to_dict() == {
+                "stage": "simulating",
+                "progress": 41,
+                "progress_max": 88,
+                "stage_started_at": "2026-10-13T12:00:17Z",
+                **MOCK_EXPECTED_AND_ELAPSED_TIME_FIELDS,
+            }
+
+        @pytest.mark.usefixtures("mock_modal_logger")
         def test__given_job_id__then_polls_correct_endpoint(
             self,
             mock_httpx_client,
@@ -1207,17 +1238,6 @@ class TestSimulationAPIModal:
 
             log_payload = mock_modal_logger.log_struct.call_args.args[0]
             assert MOCK_MODAL_JOB_ID in log_payload["message"]
-
-    class TestSimulationRunProgress:
-        def test__given_unknown_stage__then_keeps_it(self):
-            run_progress = SimulationRunProgress.from_status(
-                {"status": "running", "stage": "a_future_stage", "progress": 40}
-            )
-
-            assert run_progress.to_dict() == {
-                "stage": "a_future_stage",
-                "progress": 40,
-            }
 
     class TestGetBudgetWindowBatchById:
         @pytest.mark.usefixtures("mock_modal_logger")

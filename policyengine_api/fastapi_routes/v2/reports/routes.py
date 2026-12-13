@@ -32,9 +32,15 @@ from policyengine_api.fastapi_routes.dependencies import (
 )
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
 from policyengine_api.fastapi_routes.v2.errors_support import (
-    BEARER_CHALLENGE,
-    V2ErrorMapping,
     v2_error_response,
+)
+from policyengine_api.fastapi_routes.v2.report_creation_support import (
+    REPORT_ERROR_MAPPINGS,
+    REPORT_REFUSALS,
+    answer_report_creation,
+    report_read_path,
+    report_run_not_recorded_answer,
+    requester_refused,
 )
 from policyengine_api.fastapi_routes.v2.reports.request_models import (
     ReportCreateRequest,
@@ -43,13 +49,10 @@ from policyengine_api.fastapi_routes.v2.reports.response_models import (
     CREATE_RESPONSES,
     READ_RESPONSES,
     REPORT_ERROR_RESPONSES,
-    CreatedReportUnreadableResponse,
     ReportDetailResponse,
     ReportDetailResult,
     ReportListResponse,
     ReportListResult,
-    ReportRunNotRecordedResponse,
-    UnavailableAfterReportCreatedResponse,
     report_item,
     report_summary_item,
 )
@@ -63,11 +66,8 @@ from policyengine_api.fastapi_routes.v2.reports.run_models import (
     report_run_list_result,
 )
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
-    SUBMISSION_ERROR_MAPPINGS,
-    SUBMISSION_REFUSALS,
     created_record_unreadable_answer,
     simulation_resource_operation,
-    unavailable_after_creation_answer,
 )
 from policyengine_api.fastapi_routes.v2.user_resources_support import (
     request_size_limit,
@@ -82,37 +82,21 @@ from policyengine_api.services.v2.identity.types import AccountPrincipal
 from policyengine_api.services.v2.identity.validators import (
     StandardUserRequiresSignInError,
 )
-from policyengine_api.services.v2.report_run_records.validators import (
-    ReportRunRecordStorageError,
-)
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceConflictError,
-    SimulationServiceUnavailableError,
-)
-from policyengine_api.services.v2.stored_reports.budget_window_results.types import (
-    BudgetWindowResultUnreadableError,
-)
-from policyengine_api.services.v2.stored_reports.economy_results.types import (
-    EconomyResultUnreadableError,
-)
-from policyengine_api.services.v2.stored_reports.household_results.types import (
-    HouseholdResultUnreadableError,
 )
 from policyengine_api.services.v2.stored_reports.validators import (
-    CliffsNotAvailableError,
-    CreatedReportUnreadableError,
-    ForcedRerunRequiresAdminError,
     ForcedRerunRequiresSignInError,
-    ReportRunNotFoundError,
     ReportRunNotRecordedError,
-    ReportStorageError,
     RerunReportUnreadableError,
-    StoredReportNotFoundError,
 )
 
-MAXIMUM_REPORT_REQUEST_BYTES = 16 * 1024
+# A household report's list of variables holds up to 10,000 names: a list
+# of that many names of 60 characters is about 615 KiB of JSON, within the
+# limit, though one of that many 255-character names (about 2.5 MiB) is not.
+MAXIMUM_REPORT_REQUEST_BYTES = 1024 * 1024
 enforce_report_request_size = request_size_limit(
-    MAXIMUM_REPORT_REQUEST_BYTES, label="16 KiB"
+    MAXIMUM_REPORT_REQUEST_BYTES, label="1 MiB"
 )
 ReportCreateQueryDependency = Annotated[
     ReportCreateQuery, Depends(query_dependency(ReportCreateQuery))
@@ -126,36 +110,6 @@ ReportDetailQueryDependency = Annotated[
 ReportRunsQueryDependency = Annotated[
     ReportRunsQuery, Depends(query_dependency(ReportRunsQuery))
 ]
-
-# Refusals a caller can act on carry their own message and are not logged.
-REPORT_REFUSALS: tuple[type[Exception], ...] = (
-    StoredReportNotFoundError,
-    ReportRunNotFoundError,
-    ForcedRerunRequiresAdminError,
-    CliffsNotAvailableError,
-    *SUBMISSION_REFUSALS,
-)
-REPORT_ERROR_MAPPINGS = (
-    V2ErrorMapping((StoredReportNotFoundError, ReportRunNotFoundError), 404),
-    V2ErrorMapping((ForcedRerunRequiresAdminError,), 403),
-    V2ErrorMapping((CliffsNotAvailableError,), 422),
-    *SUBMISSION_ERROR_MAPPINGS,
-    V2ErrorMapping(
-        (
-            EconomyResultUnreadableError,
-            HouseholdResultUnreadableError,
-            BudgetWindowResultUnreadableError,
-        ),
-        500,
-        "The report's stored result cannot be read",
-    ),
-    # SUBMISSION_ERROR_MAPPINGS answers a missing v2 database configuration.
-    V2ErrorMapping(
-        (ReportStorageError, ReportRunRecordStorageError),
-        503,
-        "V2 report storage is unavailable",
-    ),
-)
 
 
 def _service_factory(
@@ -181,11 +135,6 @@ def _report_operation(
     )
 
 
-def _read_path(report_id: UUID, country_id: str, run_id: UUID) -> str:
-    """Return the path that reads the report with its run ``run_id``."""
-    return f"/v2/reports/{report_id}?country_id={country_id}&run_id={run_id}"
-
-
 def _rerun_unreadable_message(error: RerunReportUnreadableError) -> str:
     """Say where to read the run a re-run started, or its report's runs.
 
@@ -201,18 +150,40 @@ def _rerun_unreadable_message(error: RerunReportUnreadableError) -> str:
         )
     return (
         f"{started}, but the report could not be read back. Read it with GET "
-        f"{_read_path(error.report_id, error.country_id, error.run_id)} rather "
+        f"{report_read_path(error.report_id, error.country_id, error.run_id)} rather "
         "than running it again."
     )
 
 
-def _requester_refused(
-    error: StandardUserRequiresSignInError | ForcedRerunRequiresSignInError,
-) -> JSONResponse:
-    """Answer a browser credential naming a signed-in user, as user routes do."""
-    return v2_error_response(
-        401, str(error), headers={"WWW-Authenticate": BEARER_CHALLENGE}
-    )
+def _read_report(
+    service: V2StoredReportResourceService,
+    report_id: UUID,
+    query: ReportDetailQuery,
+    requester: AccountPrincipal | None,
+) -> ReportDetailResponse | JSONResponse:
+    """Read the report, or one year of its budget window when the query names one.
+
+    A browser credential naming a signed-in user is refused with a 401.
+    """
+    try:
+        if query.year is None:
+            report = service.get_report(
+                country_id=query.country_id,
+                report_id=report_id,
+                run_id=query.run_id,
+                requester=requester,
+            )
+        else:
+            report = service.get_budget_window_year(
+                country_id=query.country_id,
+                report_id=report_id,
+                year=query.year,
+                run_id=query.run_id,
+                requester=requester,
+            )
+    except StandardUserRequiresSignInError as error:
+        return requester_refused(error)
+    return ReportDetailResponse(result=ReportDetailResult(item=report_item(report)))
 
 
 def _list_or_search(
@@ -239,7 +210,7 @@ def _list_or_search(
                 requester=requester,
             )
     except StandardUserRequiresSignInError as error:
-        return _requester_refused(error)
+        return requester_refused(error)
     return ReportListResponse(
         result=ReportListResult(
             items=[report_summary_item(report) for report in reports]
@@ -253,23 +224,6 @@ def _list_or_search(
 OPTIONAL_USER_CREDENTIAL: dict[str, Any] = {"security": [{}]}
 
 
-def _not_recorded(error: ReportRunNotRecordedError) -> JSONResponse:
-    """Answer a run whose request could not be recorded with 503 naming the run.
-
-    The failure logged is the record's own, the error's cause.
-    """
-    cause = error.__cause__
-    return unavailable_after_creation_answer(
-        "v2_report_run_not_recorded",
-        cause if isinstance(cause, Exception) else error,
-        ReportRunNotRecordedResponse(
-            message=str(error),
-            report_id=error.report_id,
-            run_id=error.run_id,
-        ),
-    )
-
-
 def _create_report(
     service: V2StoredReportResourceService,
     body: ReportCreateRequest,
@@ -277,45 +231,16 @@ def _create_report(
 ) -> ReportDetailResponse | JSONResponse:
     """Create the report and answer it as stored.
 
-    A report the simulation service created answers 502 with its
-    ``report_id`` and ``run_id`` when it cannot be read back, and 503 with
-    its ``report_id`` when the service failed its run; one whose request
-    could not be recorded for its user answers 503 with its ``report_id``
-    and ``run_id``. A requester's unauthenticated credential naming a
-    signed-in user answers 401. Every other failure is raised, for the
-    route's error mappings to answer.
+    The failures that name a report the simulation service created, and a
+    requester's unauthenticated credential naming a signed-in user, are
+    answered as ``answer_report_creation`` says. Every other failure is
+    raised, for the route's error mappings to answer.
     """
-    try:
-        report = service.create_report(body, requester=requester)
-    except StandardUserRequiresSignInError as error:
-        return _requester_refused(error)
-    except ReportRunNotRecordedError as error:
-        return _not_recorded(error)
-    except CreatedReportUnreadableError as error:
-        return created_record_unreadable_answer(
-            "v2_created_report_unreadable",
-            error,
-            CreatedReportUnreadableResponse(
-                message=(
-                    f"The simulation service created report {error.report_id}, "
-                    "but it could not be read back. Read it with GET "
-                    f"{_read_path(error.report_id, error.country_id, error.run_id)} "
-                    "rather than submitting it again."
-                ),
-                report_id=error.report_id,
-                run_id=error.run_id,
-            ),
-        )
-    except SimulationServiceUnavailableError as error:
-        if error.created_record_id is None:
-            raise
-        return unavailable_after_creation_answer(
-            "v2_report_unavailable_after_creation",
-            error,
-            UnavailableAfterReportCreatedResponse(
-                message=str(error), report_id=error.created_record_id
-            ),
-        )
+    report = answer_report_creation(
+        lambda: service.create_report(body, requester=requester)
+    )
+    if isinstance(report, JSONResponse):
+        return report
     return ReportDetailResponse(result=ReportDetailResult(item=report_item(report)))
 
 
@@ -344,12 +269,13 @@ def _rerun_report(
             report_id=report_id,
             force=body.force,
             include_cliffs=body.include_cliffs,
+            variables=body.variables,
             requester=requester,
         )
     except (StandardUserRequiresSignInError, ForcedRerunRequiresSignInError) as error:
-        return _requester_refused(error)
+        return requester_refused(error)
     except ReportRunNotRecordedError as error:
-        return _not_recorded(error)
+        return report_run_not_recorded_answer(error)
     except SimulationServiceConflictError as error:
         conflict = ReportRerunConflictResponse(message=str(error), run_id=error.run_id)
         return JSONResponse(status_code=409, content=conflict.model_dump(mode="json"))
@@ -394,8 +320,16 @@ def _add_report_run_routes(
             "side reuses a run of its own simulation that succeeded on those "
             "versions; with force, both simulations are calculated again. A "
             "household report's sides are always calculated again, so force "
-            "changes nothing for it. With include_cliffs, the simulation "
-            "service also starts a cliff calculation for each of an economy "
+            "changes nothing for it. A household report's re-run may list the "
+            "variables its new runs calculate (variables), checked as a new "
+            "household report's are; any other report listing variables "
+            "answers 422 before anything is asked. A run the re-run joins keeps "
+            "the variables it was created with, which the report read's "
+            "calculated_variables names; request others with POST "
+            "/v2/reports/{report_id}/runs/{run_id}/household-calculations. With "
+            "include_cliffs, the "
+            "simulation service also starts a cliff calculation for each of an "
+            "economy "
             "report run's simulation runs that has none, or whose newest one "
             "failed, and the answer's cliffs says how far they have got. A "
             "simulation service that doesn't calculate cliffs per simulation "
@@ -496,7 +430,10 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "household calculations instead (a household-only country does), "
             "and the household it names must be stored in the country, with a "
             "default year; its simulations each calculate that household in its "
-            "default year. A budget window (kind budget_window) is checked as an "
+            "default year. A household report may list the variables its runs "
+            "calculate (variables), each checked last against the running "
+            "catalog version; without a list, its runs calculate every "
+            "variable. A budget window (kind budget_window) is checked as an "
             "economy report is; the simulation service creates a budget-window "
             "run with a report run for each year, and starts its years. label "
             "and description are optional and stored nowhere: a report's name and "
@@ -585,11 +522,20 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "once both have succeeded. A household report's "
             "result is each simulation's calculated household, as "
             "/v2/household-calculations answers one, and a failed run gives each "
-            "side's error. A budget window's run is a budget-window run with a "
+            "side's error, and calculated_variables names the variables each "
+            "side's run calculates, whatever its status (a side is null when it "
+            "calculates every variable); request others with POST "
+            "/v2/reports/{report_id}/runs/{run_id}/household-calculations. A "
+            "budget window's run is a budget-window run with a "
             "report run per year, and its result today's budget-window format: "
-            "each year's budget figures and their totals. A report with no run, "
-            "such as one migrated from v1, answers its definition with no result; "
-            "reading starts no run."
+            "each year's budget figures and their totals. With year, a budget "
+            "window answers that year as an economy report (kind economy): the "
+            "window's definition with that year, the year's report run of the "
+            "window run read (by run_id, else as without year), its cliffs, and "
+            "once that run has succeeded, the year's full economy result. A year "
+            "outside the window answers 404, and year on a report that isn't a "
+            "budget window 422. A report with no run, such as one migrated from "
+            "v1, answers its definition with no result; reading starts no run."
         ),
     )
     def get_report(
@@ -598,18 +544,7 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
         requester: Annotated[AccountPrincipal | None, Depends(optional_user)],
     ) -> ReportDetailResponse | JSONResponse:
         def read() -> ReportDetailResponse | JSONResponse:
-            try:
-                report = service_factory().get_report(
-                    country_id=query.country_id,
-                    report_id=report_id,
-                    run_id=query.run_id,
-                    requester=requester,
-                )
-            except StandardUserRequiresSignInError as error:
-                return _requester_refused(error)
-            return ReportDetailResponse(
-                result=ReportDetailResult(item=report_item(report))
-            )
+            return _read_report(service_factory(), report_id, query, requester)
 
         return _report_operation(read)
 

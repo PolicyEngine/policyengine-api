@@ -23,6 +23,9 @@ from policyengine_api.fastapi_routes.v2.errors_support import V2ErrorResponse
 from policyengine_api.fastapi_routes.v2.household_calculations.routes import (
     build_v2_household_calculation_router,
 )
+from policyengine_api.fastapi_routes.v2.household_run_calculations.routes import (
+    build_v2_household_run_calculation_router,
+)
 from policyengine_api.fastapi_routes.v2.households.routes import (
     build_v2_household_router,
 )
@@ -46,6 +49,17 @@ from policyengine_api.fastapi_routes.v2.metadata.parameter_routes import (
     build_v2_metadata_parameter_router,
 )
 from policyengine_api.fastapi_routes.v2.policies.routes import build_v2_policy_router
+from policyengine_api.fastapi_routes.v2.published_reports.image_routes import (
+    build_v2_publication_image_router,
+    build_v2_published_report_image_router,
+)
+from policyengine_api.fastapi_routes.v2.published_reports.listing_routes import (
+    build_v2_published_report_listing_router,
+)
+from policyengine_api.fastapi_routes.v2.published_reports.routes import (
+    build_v2_published_report_router,
+    build_v2_user_report_publication_router,
+)
 from policyengine_api.fastapi_routes.v2.reports.routes import build_v2_report_router
 from policyengine_api.fastapi_routes.v2.simulations.routes import (
     build_v2_simulation_router,
@@ -59,8 +73,12 @@ from policyengine_api.fastapi_routes.v2.user_households.routes import (
 from policyengine_api.fastapi_routes.v2.user_policies.routes import (
     build_v2_user_policy_router,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.routes import (
+    build_v2_user_report_household_router,
+)
 from policyengine_api.fastapi_routes.v2.user_reports.routes import (
     build_v2_shared_report_router,
+    build_v2_team_report_router,
     build_v2_user_report_router,
 )
 from policyengine_api.fastapi_routes.v2.user_simulations.routes import (
@@ -82,12 +100,20 @@ def build_v2_router(
     router.include_router(build_v2_admin_invitation_router(dependencies))
     router.include_router(build_v2_user_report_router(dependencies))
     router.include_router(build_v2_shared_report_router(dependencies))
+    router.include_router(build_v2_team_report_router(dependencies))
+    router.include_router(build_v2_user_report_household_router(dependencies))
+    router.include_router(build_v2_user_report_publication_router(dependencies))
+    router.include_router(build_v2_published_report_listing_router(dependencies))
+    router.include_router(build_v2_published_report_router(dependencies))
+    router.include_router(build_v2_publication_image_router(dependencies))
+    router.include_router(build_v2_published_report_image_router(dependencies))
     router.include_router(build_v2_user_simulation_router(dependencies))
     router.include_router(build_v2_user_household_router(dependencies))
     router.include_router(build_v2_user_policy_router(dependencies))
     router.include_router(build_v2_user_dynamic_router(dependencies))
     router.include_router(build_v2_household_router(dependencies))
     router.include_router(build_v2_household_calculation_router(dependencies))
+    router.include_router(build_v2_household_run_calculation_router(dependencies))
     router.include_router(build_v2_policy_router(dependencies))
     router.include_router(build_v2_dynamic_router(dependencies))
     router.include_router(build_v2_report_router(dependencies))

@@ -17,6 +17,9 @@ from policyengine_api.fastapi_routes.v2.user_households.response_models import (
 from policyengine_api.fastapi_routes.v2.user_policies.response_models import (
     UserPolicyItem,
 )
+from policyengine_api.fastapi_routes.v2.user_report_households.response_models import (
+    UserReportHouseholdItem,
+)
 from policyengine_api.fastapi_routes.v2.user_reports.response_models import (
     UserReportItem,
 )
@@ -156,6 +159,9 @@ class MeExportResult(StrictAccountAPIModel):
     The export covers every country, not only the requested one.
     ``GET /v2/me/export`` returns the current user's, and
     ``GET /v2/admin/users/{user_id}/saved-items`` a signed-in user's, to admins.
+    ``user_report_households`` are the household links of the user's
+    user-report associations, each as
+    ``GET /v2/user-reports/{user_report_id}/households`` lists it.
     """
 
     # Null when an unauthenticated user has not saved anything yet.
@@ -165,6 +171,7 @@ class MeExportResult(StrictAccountAPIModel):
     households: list[UserHouseholdItem]
     simulations: list[UserSimulationItem]
     reports: list[UserReportItem]
+    user_report_households: list[UserReportHouseholdItem]
 
     @classmethod
     def from_export(cls, export: AccountExport) -> MeExportResult:
@@ -180,6 +187,10 @@ class MeExportResult(StrictAccountAPIModel):
                 UserSimulationItem.from_read(item) for item in export.simulations
             ],
             reports=[UserReportItem.from_read(item) for item in export.reports],
+            user_report_households=[
+                UserReportHouseholdItem.from_read(item)
+                for item in export.user_report_households
+            ],
         )
 
 

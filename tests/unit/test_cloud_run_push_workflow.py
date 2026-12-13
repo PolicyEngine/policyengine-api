@@ -4,13 +4,25 @@ from __future__ import annotations
 
 import re
 
+import pytest
+import yaml
+
+from tests.fixtures.integration.live_household_calculations import (
+    V1_CALCULATION_TIMEOUT_SECONDS,
+)
 from tests.unit.cloud_run_deploy_support import (
     PRODUCTION_CLOUD_RUN_SERVICE,
     REPO,
+    REQUEST_TIMEOUT_VARIABLE,
     STAGING_CLOUD_RUN_SERVICE,
+    STAGING_DEPLOY_JOB,
+    deploy_step_request_timeout_setting,
     job_needs,
     job_step,
     push_workflow_jobs,
+    required_runtime_env,
+    run_script,
+    script_env,
 )
 from tests.unit.cloud_run_deploy_support import (
     push_workflow as _push_workflow,
@@ -26,6 +38,11 @@ CLOUD_RUN_SERVICE_SCRIPTS = (
     "scripts/set_cloud_run_revision.sh",
 )
 LIVE_TESTS_STEP = "Run live staging tests, one pytest worker per test"
+LIVE_TESTS_JOB = "parallel-live-simulation-tests-staging-cloud-run"
+LIVE_TESTS_JOB_LIMIT_MINUTES = 45
+# The live job's two pytest runs together: 17 to 20 minutes in recent release
+# runs.
+LIVE_TEST_RUNS_SECONDS = 20 * 60
 RELEASE_TESTS_JOB = "release-tests"
 RELEASE_COMMIT_CONDITION = (
     "(github.repository == 'PolicyEngine/policyengine-api')\n"
@@ -143,6 +160,70 @@ def test_push_workflow_pins_cloud_run_scaling_per_job():
     assert "CLOUD_RUN_WEB_CONCURRENCY" not in workflow
 
 
+PRODUCTION_DEPLOY_JOB = "deploy-cloud-run-candidate"
+STAGING_REQUEST_TIMEOUT_SECONDS = "900"
+DEFAULT_REQUEST_TIMEOUT_SECONDS = "300"
+
+
+def _names_of_jobs_that_set(variable_name: str, jobs: dict[str, dict]) -> set[str]:
+    """Return the jobs whose own env, or one of whose steps' env, sets it."""
+    job_names = set()
+    for job_name, job in jobs.items():
+        environment_blocks = [job.get("env") or {}]
+        environment_blocks.extend(
+            step.get("env") or {} for step in job.get("steps") or []
+        )
+        if any(variable_name in block for block in environment_blocks):
+            job_names.add(job_name)
+    return job_names
+
+
+def test_only_the_staging_deploy_raises_the_cloud_run_request_timeout():
+    """Staging's revisions let a request run for 900 s; production's keep 300 s.
+
+    No other job sets the timeout, so production keeps cloud_run_env.sh's
+    default. Why staging needs more: "Request timeout" in
+    docs/migration/cloud-run-operations.md.
+    """
+    workflow = yaml.safe_load(_push_workflow())
+    jobs = workflow["jobs"]
+
+    assert REQUEST_TIMEOUT_VARIABLE not in (workflow.get("env") or {})
+    assert _names_of_jobs_that_set(REQUEST_TIMEOUT_VARIABLE, jobs) == {
+        STAGING_DEPLOY_JOB
+    }
+    assert deploy_step_request_timeout_setting(STAGING_DEPLOY_JOB) == {
+        REQUEST_TIMEOUT_VARIABLE: STAGING_REQUEST_TIMEOUT_SECONDS
+    }
+
+
+@pytest.mark.parametrize(
+    ("deploy_job", "expected_timeout_seconds"),
+    [
+        (STAGING_DEPLOY_JOB, STAGING_REQUEST_TIMEOUT_SECONDS),
+        (PRODUCTION_DEPLOY_JOB, DEFAULT_REQUEST_TIMEOUT_SECONDS),
+    ],
+)
+def test_each_deploy_job_passes_its_request_timeout_to_gcloud(
+    deploy_job: str, expected_timeout_seconds: str
+):
+    """The deploy script, given the deploy step's timeout setting, deploys with it."""
+    timeout_setting = deploy_step_request_timeout_setting(deploy_job)
+
+    result = run_script(
+        ".github/scripts/deploy_cloud_run_candidate.sh",
+        script_env(
+            **required_runtime_env(),
+            CLOUD_RUN_IMAGE_URI="us-central1-docker.pkg.dev/project/repo/api:sha",
+            CLOUD_RUN_TAG="stage3-test",
+            **timeout_setting,
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f"--timeout {expected_timeout_seconds} " in result.stdout
+
+
 def _workflow_job_names(workflow: str) -> list[str]:
     return re.findall(r"^  ([a-zA-Z0-9_-]+):$", workflow, flags=re.MULTILINE)
 
@@ -245,8 +326,16 @@ def _assert_live_tests_run_in_parallel_after_readiness(
         in (live_test_script[household_checks:])
     )
     assert "-n 4" in live_test_script[household_checks - 200 : household_checks]
-    # They wait on Modal; 30 minutes leaves room for both runs.
-    assert "timeout-minutes: 30" in parallel_live_tests
+    # They wait on Modal, and the parity check waits up to
+    # V1_CALCULATION_TIMEOUT_SECONDS for each API v1 answer. The limit leaves
+    # room for the two pytest runs together and one answer that takes the
+    # full wait; two such answers in a row on one worker don't fit.
+    live_job_limit_minutes = push_workflow_jobs()[LIVE_TESTS_JOB]["timeout-minutes"]
+    assert live_job_limit_minutes == LIVE_TESTS_JOB_LIMIT_MINUTES
+    assert (
+        live_job_limit_minutes * 60
+        >= LIVE_TEST_RUNS_SECONDS + V1_CALCULATION_TIMEOUT_SECONDS
+    )
     assert "tests/integration/test_live_v2_policies.py" not in parallel_live_tests
     assert (
         "API_BASE_URL: ${{ needs.deploy-cloud-run-staging.outputs.url }}"

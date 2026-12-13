@@ -6,21 +6,23 @@ from typing import TYPE_CHECKING, TypeVar
 
 from policyengine_api.data.v2.models import UserType
 from policyengine_api.services.v2.identity.validators import user_type_meets_minimum
+from policyengine_api.services.v2.stored_reports.budget_window_results.types import (
+    BudgetWindowResultUnreadableError,
+)
 from policyengine_api.services.v2.stored_reports.economy_results.types import (
     EconomyResultUnreadableError,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from uuid import UUID
 
-    from policyengine_api.data.v2.models import ReportRun
+    from policyengine_api.data.v2.models import BudgetWindowRun, Report, ReportRun
+    from policyengine_api.data.v2.models.reports import ReportType
     from policyengine_api.services.v2.report_run_records.types import (
         CheckedRequester,
     )
-    from policyengine_api.services.v2.stored_reports.types import (
-        ReportKind,
-        StoredReportRows,
-    )
+    from policyengine_api.services.v2.stored_reports.types import StoredReportRows
 
 # A report run, or a budget window's budget-window run.
 RunT = TypeVar("RunT")
@@ -32,6 +34,14 @@ class StoredReportNotFoundError(LookupError):
 
 class ReportRunNotFoundError(LookupError):
     """The report has no run with the ID a read names."""
+
+
+class BudgetWindowYearNotFoundError(LookupError):
+    """A read names a year outside the report's budget window."""
+
+
+class NotABudgetWindowError(ValueError):
+    """A read names a year of a report that isn't a budget window."""
 
 
 class ReportStorageError(RuntimeError):
@@ -75,10 +85,100 @@ class CliffsNotAvailableError(ValueError):
     """
 
 
-def require_cliffs_available(kind: ReportKind, *, include_cliffs: bool) -> None:
-    """Raise CliffsNotAvailableError when a re-run of a ``kind`` asks for cliffs."""
-    if include_cliffs and kind != "economy":
-        name = "a household report" if kind == "household" else "a budget window"
+# How a refusal names each type of report.
+_REPORT_TYPE_NAMES: dict[ReportType, str] = {
+    "economy": "an economy report",
+    "household": "a household report",
+    "budget_window": "a budget window",
+}
+
+
+class VariablesNotAvailableError(ValueError):
+    """A re-run listed variables to calculate for a report that takes no list.
+
+    Only a household report's simulation runs calculate a household, so only
+    its re-run may list the variables to calculate: an economy report's and a
+    budget window's calculate a region's data.
+    """
+
+    def __init__(self, report_type: ReportType) -> None:
+        """Name the report's type, ``report_type``, in the message."""
+        super().__init__(
+            "Only a household report lists the variables to calculate; this "
+            f"report is {_REPORT_TYPE_NAMES[report_type]}"
+        )
+        self.report_type = report_type
+
+
+def require_variables_available(
+    report_type: ReportType, variables: Sequence[str] | None
+) -> None:
+    """Raise VariablesNotAvailableError when a non-household re-run lists variables."""
+    if variables is not None and report_type != "household":
+        raise VariablesNotAvailableError(report_type)
+
+
+def require_budget_window_year(report: Report, *, year: int) -> None:
+    """Allow a read of ``year`` of the report only for a year of its budget window.
+
+    The window is ``report.budget_window_size`` years from its first year,
+    ``report.year``. Raise NotABudgetWindowError when the report's type is
+    economy or household, and BudgetWindowYearNotFoundError when ``year`` is
+    outside the window or the window names no first year.
+    """
+    if report.type != "budget_window":
+        described = (
+            "an economy report" if report.type == "economy" else "a household report"
+        )
+        msg = (
+            f"Report {report.id} is {described}, not a budget window, so it has "
+            f"no year {year}"
+        )
+        raise NotABudgetWindowError(msg)
+    first_year, window_size = report.year, report.budget_window_size
+    # The database requires a budget window's size (ck_reports_type), so only
+    # its first year can be missing.
+    if first_year is None or window_size is None:
+        msg = (
+            f"Report {report.id}'s budget window names no first year, so it has "
+            f"no year {year}"
+        )
+        raise BudgetWindowYearNotFoundError(msg)
+    last_year = first_year + window_size - 1
+    if not first_year <= year <= last_year:
+        msg = (
+            f"Report {report.id}'s budget window covers {first_year} to "
+            f"{last_year}, not {year}"
+        )
+        raise BudgetWindowYearNotFoundError(msg)
+
+
+def require_window_year_run(
+    window_run: BudgetWindowRun | None, year_runs: Sequence[ReportRun], *, year: int
+) -> ReportRun | None:
+    """Return the window run's report run for ``year``, or None without a window run.
+
+    The simulation service stores every year's report run with its window
+    run, so a window run lacking the year is a stored state it never writes:
+    raise BudgetWindowResultUnreadableError for it, rather than read the year
+    as never run.
+    """
+    if window_run is None:
+        return None
+    year_run = next((run for run in year_runs if run.year == year), None)
+    if year_run is None:
+        msg = f"budget-window run {window_run.id} has no report run for {year}"
+        raise BudgetWindowResultUnreadableError(msg)
+    return year_run
+
+
+def require_cliffs_available(report_type: ReportType, *, include_cliffs: bool) -> None:
+    """Raise CliffsNotAvailableError when a re-run asks for cliffs it can't have.
+
+    Only an economy report's simulation runs have cliff calculations.
+    """
+    if include_cliffs and report_type != "economy":
+        name = "a household report" if report_type == "household" else "a budget window"
         msg = f"include_cliffs: {name} has no cliff impacts, so it cannot be true"
         raise CliffsNotAvailableError(msg)
 

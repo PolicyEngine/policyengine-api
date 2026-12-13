@@ -1,8 +1,8 @@
 """Durable report-definition and report-run operations for API v2-alpha.
 
-``set_report_type`` and ``create_report_run`` lock ``reports`` rows with
-``SELECT ... FOR UPDATE``, which needs ``UPDATE`` on ``reports``; no managed
-role holds it, so none can run them. ``complete_report_run`` sets
+``create_report_run`` locks ``reports`` rows with ``SELECT ... FOR
+UPDATE``, which needs ``UPDATE`` on ``reports``; no managed role holds it,
+so none can run it. ``complete_report_run`` sets
 ``markdown``, which no managed role may update either. The simulation API
 creates and completes reports and report runs with its own code.
 """
@@ -35,10 +35,6 @@ class ReportNotFoundError(LookupError):
 
 class ReportRunNotFoundError(LookupError):
     """Raised when a requested durable report run does not exist."""
-
-
-class ReportTypeImmutableError(ValueError):
-    """Raised when a report type change would reinterpret existing runs."""
 
 
 class ReportRunStateError(ValueError):
@@ -80,30 +76,6 @@ def _locked_report(session: Session, report_id: UUID) -> Report:
     if report is None:
         msg = f"report {report_id} does not exist"
         raise ReportNotFoundError(msg)
-    return report
-
-
-def set_report_type(
-    session: Session,
-    *,
-    report_id: UUID,
-    report_type: str | None,
-) -> Report:
-    """Set a report's optional type only while it has no execution history."""
-    report = _locked_report(session, report_id)
-    if report.type == report_type:
-        return report
-
-    existing_run_id = session.exec(
-        select(ReportRun.id).where(ReportRun.report_id == report_id).limit(1)
-    ).first()
-    if existing_run_id is not None:
-        msg = "report type is immutable after the first report run"
-        raise ReportTypeImmutableError(msg)
-
-    report.type = report_type
-    session.add(report)
-    session.flush()
     return report
 
 

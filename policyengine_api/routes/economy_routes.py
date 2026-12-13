@@ -166,7 +166,8 @@ def get_economic_impact(
 
     A policy ID of 0 means current law. The result stays ``computing`` until the
     simulation finishes, and while computing the body also carries the stage
-    fields the Simulation Entrypoint reports. Invalid query parameters give 400,
+    fields and the expected and elapsed times the Simulation Entrypoint
+    reports. Invalid query parameters give 400,
     as does a ``time_period`` outside the country's ``ECONOMY_YEARS``, with
     the code ``DATASET_YEAR_UNAVAILABLE`` in ``errors``, even when a result for
     it is stored. A policy ID the country does not have gives 404. A stored
@@ -225,8 +226,9 @@ def get_economic_impact(
         "message": None,
         "result": result_dict["data"],
     }
-    # Stage fields from the Simulation Entrypoint, only while computing and
-    # only when the entrypoint reports them, so other bodies keep their shape.
+    # Stage fields and expected and elapsed times from the Simulation
+    # Entrypoint, only while computing and only when the entrypoint reports
+    # them, so other bodies keep their shape.
     if (
         result_dict["status"] == "computing"
         and economic_impact_result.run_progress is not None

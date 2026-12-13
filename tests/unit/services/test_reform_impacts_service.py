@@ -226,32 +226,41 @@ def test_a_failed_records_seconds_left_count_down_to_its_expiry() -> None:
     assert service.get_reform_impact_seconds_left(stored_failure) == 90
 
 
-def test_impact_cached_under_previous_economy_schema_version_is_not_matched(
-    service,
+@pytest.mark.parametrize(
+    "earlier_schema_version",
+    [
+        # Results cached under 3 can hold decile relative changes as percentages
+        # (x100) from the simulation API (PolicyEngine/policyengine-sim-api#827).
+        3,
+        # Results cached under 4 can hold a UK budget headline that leaves out
+        # employer National Insurance (PolicyEngine/policyengine-sim-api#1170).
+        4,
+    ],
+)
+def test_impact_cached_under_an_earlier_economy_schema_version_is_not_matched(
+    service, earlier_schema_version
 ):
-    # Economy results cached under schema version 3 can hold decile relative
-    # changes as percentages (x100) from the simulation API
-    # (PolicyEngine/policyengine-sim-api#827). A lookup built from the
-    # current cache version must not find them.
+    # A lookup built from the current cache version must not find a result
+    # cached under an earlier one.
     current_cache_version = get_economy_impact_cache_version(SCOPE.country_id)
     with pytest.MonkeyPatch.context() as schema_version_patch:
         schema_version_patch.setitem(
-            constants.RUNTIME_CACHE_SCHEMA_VERSIONS, "economy_impact", 3
+            constants.RUNTIME_CACHE_SCHEMA_VERSIONS,
+            "economy_impact",
+            earlier_schema_version,
         )
-        percentage_decile_cache_version = get_economy_impact_cache_version(
-            SCOPE.country_id
-        )
+        earlier_cache_version = get_economy_impact_cache_version(SCOPE.country_id)
 
-    options_hash = "decile-hash"
+    options_hash = "earlier-hash"
     stale_identity = ReformImpactIdentity(
         scope=SCOPE,
-        api_version=percentage_decile_cache_version,
+        api_version=earlier_cache_version,
         options_hash=options_hash,
     )
     service.set_reform_impact(
         stale_identity,
         ReformImpactExecution(
-            execution_id="percentage-decile-job",
+            execution_id="earlier-version-job",
             start_time=datetime(2026, 7, 1),
         ),
         options={"hash": options_hash},
@@ -259,8 +268,8 @@ def test_impact_cached_under_previous_economy_schema_version_is_not_matched(
         reform_impact_json={},
     )
     service.set_complete_reform_impact(
-        "percentage-decile-job",
-        reform_impact_json={"decile": {"relative": {"1": 1.5}}},
+        "earlier-version-job",
+        reform_impact_json={"budget": {"budgetary_impact": 1.5}},
     )
 
     current_identity = ReformImpactIdentity(
@@ -271,7 +280,7 @@ def test_impact_cached_under_previous_economy_schema_version_is_not_matched(
 
     assert [
         impact.execution_id for impact in service.get_all_reform_impacts(stale_identity)
-    ] == ["percentage-decile-job"]
+    ] == ["earlier-version-job"]
     assert service.get_all_reform_impacts(current_identity) == []
     assert (
         service.get_all_reform_impacts_by_options_hash_prefix(

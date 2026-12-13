@@ -723,6 +723,13 @@ _SIMULATION_RESOURCE_REQUESTS = (
     _SimulationResourceRequest(
         "POST", "/v2/simulations", "simulation", "economy", "v2_primary"
     ),
+    _SimulationResourceRequest(
+        "GET",
+        "/v2/household-run-calculations/00000000-0000-0000-0000-000000000001",
+        "report",
+        None,
+        None,
+    ),
 )
 
 

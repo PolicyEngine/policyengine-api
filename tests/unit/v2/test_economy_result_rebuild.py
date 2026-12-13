@@ -325,6 +325,79 @@ def test_a_uk_result_without_a_state_income_tax_row_reports_none_collected() -> 
     )
 
 
+# A UK report's tax and benefit rows, by the names the simulation service gave
+# them before PolicyEngine/policyengine-sim-api#1171.
+EARLIER_UK_BUDGET_NAMES = {
+    "gov_tax": "household_tax",
+    "gov_spending": "household_benefits",
+}
+
+
+def _renamed_uk_budget_rows(rows: EconomyResultRows) -> tuple[Any, ...]:
+    """Return a UK report's tax and benefit rows by their earlier names."""
+    return tuple(
+        row.model_copy(
+            update={"variable_name": EARLIER_UK_BUDGET_NAMES[row.variable_name]}
+        )
+        for row in rows.budget_summary
+        if row.variable_name in EARLIER_UK_BUDGET_NAMES
+    )
+
+
+def test_a_uk_result_reads_its_tax_and_benefits_from_the_government_accounts() -> None:
+    output = uk_economy_result()
+    rows = stored_rows(output, country="uk")
+
+    stored_names = {row.variable_name for row in rows.budget_summary}
+    assert {"gov_tax", "gov_spending"} <= stored_names
+    assert not {"household_tax", "household_benefits"} & stored_names
+    budget = result_transformations.economy_result(rows).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_uk_result_stored_before_the_rename_reads_its_household_rows() -> None:
+    output = uk_economy_result()
+    rows = stored_rows(output, country="uk")
+    earlier = replace(
+        rows,
+        budget_summary=(
+            *(
+                row
+                for row in rows.budget_summary
+                if row.variable_name not in EARLIER_UK_BUDGET_NAMES
+            ),
+            *_renamed_uk_budget_rows(rows),
+        ),
+    )
+
+    budget = result_transformations.economy_result(earlier).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_uk_result_holding_both_namings_reads_the_government_accounts() -> None:
+    output = uk_economy_result()
+    rows = stored_rows(output, country="uk")
+    household_rows = tuple(
+        row.model_copy(update={"change": row.change + 1_000.0})
+        for row in _renamed_uk_budget_rows(rows)
+    )
+    both = replace(rows, budget_summary=(*rows.budget_summary, *household_rows))
+
+    budget = result_transformations.economy_result(both).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_uk_result_without_its_tax_row_is_unreadable_and_names_gov_tax() -> None:
+    rows = _without(
+        stored_rows(uk_economy_result(), country="uk"),
+        "budget_summary",
+        lambda row: row.variable_name != "gov_tax",
+    )
+
+    with pytest.raises(EconomyResultUnreadableError, match="no gov_tax row"):
+        result_transformations.economy_result(rows)
+
+
 def test_an_intra_decile_breakdown_without_rows_has_empty_categories() -> None:
     rows = stored_rows(us_economy_result(), country="us")
     rows = replace(

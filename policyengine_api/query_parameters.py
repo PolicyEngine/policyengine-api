@@ -160,6 +160,14 @@ def parse_integer_query_value(value: object) -> object:
     return int(value) if isinstance(value, str) else value
 
 
+# The bounds come before the parsing, so the OpenAPI document names them.
+BudgetWindowYearQueryValue = Annotated[
+    int,
+    Field(ge=1900, le=2200, description="A year of the report's budget window"),
+    BeforeValidator(parse_integer_query_value),
+]
+
+
 EconomyRegion = Annotated[str, Field(min_length=1, description="Sub-national region")]
 EconomyYear = Annotated[
     str, Field(pattern=r"^[0-9]{4}$", description="Four-digit calendar year")
@@ -478,6 +486,8 @@ class ReportDetailQuery(CountryQuery):
     report, or a budget-window run of a budget window. Without it the report
     is read with the requesting user's newest recorded run, else its newest
     succeeded run that wasn't forced, else its newest run that wasn't forced.
+    ``year`` reads one year of a budget window, as an economy report: that
+    year's report run of the window run read.
     """
 
     run_id: ResourceId | None = Field(
@@ -489,10 +499,43 @@ class ReportDetailQuery(CountryQuery):
             "forced, else the newest run that wasn't forced."
         ),
     )
+    year: BudgetWindowYearQueryValue | None = Field(
+        default=None,
+        description=(
+            "A year of a budget window to read as an economy report: that "
+            "year's report run of the window run read, and its result. Only a "
+            "budget window takes it."
+        ),
+    )
+
+
+class PublishedReportCollectionQuery(CountryQuery, PaginationQuery):
+    """Query contract for a page of a country's published reports, as cards."""
+
+
+class PublishedReportQuery(CountryQuery):
+    """Query contract for reading a published report in a country.
+
+    ``version_id`` names the version to read: the newest, or an earlier one
+    while its author shows past versions. Without it, the newest is read.
+    """
+
+    version_id: ResourceId | None = Field(
+        default=None,
+        description=(
+            "The published report's version to read: its newest, or an "
+            "earlier one while its author shows past versions. Without it, "
+            "the newest."
+        ),
+    )
 
 
 class ReportRunsQuery(CountryQuery):
     """Query contract for a report's runs in a country: listing or starting one."""
+
+
+class HouseholdRunCalculationQuery(CountryQuery):
+    """Query contract for an extra calculation of one of a country's household runs."""
 
 
 class ReportCollectionQuery(CountryQuery):

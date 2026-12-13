@@ -1,7 +1,9 @@
 """The result of a household report: each simulation's calculated household.
 
 A household report's simulations each calculate the report's stored
-household under one policy. The household function stores each simulation
+household under one policy. Each side's run calculates the variables its
+report's request listed, which ``household_run_variables`` records, or
+every variable, with no row there. The household function stores each simulation
 run's calculation in ``simulation_runs.household_result``, as the same
 result document a household calculation stores in ``household_jobs.result``
 (``household_calculations.types.StoredExecutionResult``), or, for a
@@ -74,6 +76,19 @@ class HouseholdReportSideFailure:
 
 
 @dataclass(frozen=True)
+class CalculatedVariables:
+    """The variables each side's simulation run calculated, sorted.
+
+    A side is None when its run calculated every variable: one created before
+    requests could list variables, or by a request that listed none.
+    ``reform`` is also None for a report of the baseline alone.
+    """
+
+    baseline: tuple[str, ...] | None
+    reform: tuple[str, ...] | None
+
+
+@dataclass(frozen=True)
 class HouseholdReportFailure:
     """Why each side of a failed household report run failed, where it says.
 
@@ -87,3 +102,18 @@ class HouseholdReportFailure:
 
     baseline: HouseholdReportSideFailure | None
     reform: HouseholdReportSideFailure | None
+
+
+@dataclass(frozen=True)
+class HouseholdReportOutcome:
+    """What a household report's run read gives beside the report's definition.
+
+    ``result`` holds the calculated households once the run has succeeded,
+    ``failure`` each side's failure once it has failed, and
+    ``calculated_variables`` the variables each side's run calculates,
+    whatever its status. All three are None for a report with no run.
+    """
+
+    result: HouseholdReportResult | None
+    failure: HouseholdReportFailure | None
+    calculated_variables: CalculatedVariables | None

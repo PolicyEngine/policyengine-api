@@ -31,7 +31,6 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import (
         BudgetWindowRun,
         CliffImpact,
-        Report,
         ReportRun,
         Simulation,
     )
@@ -46,25 +45,14 @@ if TYPE_CHECKING:
         ReportRunCliffRows,
     )
     from policyengine_api.services.v2.stored_reports.household_results.types import (
-        HouseholdReportFailure,
-        HouseholdReportResult,
+        HouseholdReportOutcome,
     )
     from policyengine_api.services.v2.stored_reports.types import (
         CliffCalculationStatusName,
-        ReportKind,
         ReportRunsKind,
         ReportStatusName,
         StoredReportRows,
     )
-
-
-def report_kind(report: Report) -> ReportKind:
-    """Return what the report compares, from the columns its kind sets."""
-    if report.household_id is not None:
-        return "household"
-    if report.budget_window_size is not None:
-        return "budget_window"
-    return "economy"
 
 
 def report_run_read(run: ReportRun) -> ReportRunRead:
@@ -224,12 +212,16 @@ def household_report_read(
     rows: StoredReportRows,
     *,
     current_versions: PackageVersions,
-    result: HouseholdReportResult | None,
-    failure: HouseholdReportFailure | None,
+    outcome: HouseholdReportOutcome,
 ) -> HouseholdReportRead:
     """Return a household report with the run read's outcome, if it has one."""
     summary = household_report_summary_read(rows, current_versions=current_versions)
-    return HouseholdReportRead(**vars(summary), result=result, failure=failure)
+    return HouseholdReportRead(
+        **vars(summary),
+        result=outcome.result,
+        failure=outcome.failure,
+        calculated_variables=outcome.calculated_variables,
+    )
 
 
 def budget_window_run_read(

@@ -133,6 +133,48 @@ def test_client_credentials_tokens_are_client_principals() -> None:
     assert by_grant.kind is PrincipalKind.CLIENT
 
 
+def test_a_client_credentials_token_grants_its_scopes_and_permissions() -> None:
+    principal = _authenticate(
+        _token(
+            sub="abc123@clients",
+            scope="read:reports team_reports:write",
+            permissions=["simulations:run"],
+        )
+    )
+
+    assert principal.permissions == {
+        "read:reports",
+        "team_reports:write",
+        "simulations:run",
+    }
+
+
+def test_a_user_token_grants_only_its_permissions_claim() -> None:
+    """A user token's scope proves nothing.
+
+    Unless RBAC is on for the API, Auth0 copies whatever API scopes a user's
+    application requested into the token's scope claim.
+    """
+    principal = _authenticate(
+        _token(scope="team_reports:write", permissions=["simulations:run"])
+    )
+
+    assert principal.kind is PrincipalKind.USER
+    assert principal.permissions == {"simulations:run"}
+
+
+def test_permission_claims_of_another_shape_grant_nothing() -> None:
+    principal = _authenticate(
+        _token(
+            sub="abc123@clients",
+            scope=["team_reports:write"],
+            permissions=["simulations:run", 7],
+        )
+    )
+
+    assert principal.permissions == {"simulations:run"}
+
+
 def test_email_is_kept_only_when_verified() -> None:
     verified = _authenticate(_token(email="ada@example.com", email_verified=True))
     unverified = _authenticate(_token(email="ada@example.com", email_verified=False))

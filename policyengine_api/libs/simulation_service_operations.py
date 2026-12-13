@@ -37,7 +37,9 @@ also document only 201 for a created report or re-run, while API v1 reads a
 
 ``tests/unit/libs/test_simulation_generated_client.py`` checks that each
 request is the one API v1 builds by hand and the one the generated operation
-builds; run those tests when moving the pin.
+builds, and ``tests/unit/libs/test_simulation_reports_without_runs.py`` does
+the same for ``POST /reports/without-run``; run those tests when moving the
+pin.
 
 To call another of the simulation service's routes, add a function here that
 builds the request with that route's generated operation and request model,
@@ -58,8 +60,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from policyengine_api_simulation_client.api.default.create_household_run_calculations import (  # noqa: E501  # a module path can't be split across lines
+    _get_kwargs as household_run_calculations_request_arguments,
+)
 from policyengine_api_simulation_client.api.default.create_report import (
     _get_kwargs as report_request_arguments,
+)
+from policyengine_api_simulation_client.api.default.create_report_without_run import (
+    _get_kwargs as report_without_run_request_arguments,
 )
 from policyengine_api_simulation_client.api.default.create_simulation import (
     _get_kwargs as simulation_request_arguments,
@@ -76,6 +84,8 @@ from policyengine_api_simulation_client.models import (
     EconomySimulationRequest,
     HouseholdCalculationRequest,
     HouseholdReportRequest,
+    HouseholdRunCalculationRequest,
+    InlineHouseholdCalculationRequest,
     ReportRerunRequest,
 )
 
@@ -86,8 +96,8 @@ if TYPE_CHECKING:
 
     import httpx
 
-# The generated model of each kind of report sent to POST /reports, by the
-# body's report_type.
+# The generated model of each kind of report sent to POST /reports and
+# POST /reports/without-run, by the body's report_type.
 REPORT_REQUEST_MODELS: dict[
     str,
     type[EconomyReportRequest | BudgetWindowReportRequest | HouseholdReportRequest],
@@ -148,9 +158,17 @@ def post_household_calculation(
 ) -> SimulationAnswer:
     """Send one household calculation (``POST /household-calculations``).
 
-    Raise what ``send_request_with_body`` raises.
+    A body naming a ``household`` given in the request, which the simulation
+    service also reads to tell the two apart, is built with the generated
+    ``InlineHouseholdCalculationRequest``, and one naming a stored household
+    with ``HouseholdCalculationRequest``. Raise what
+    ``send_request_with_body`` raises.
     """
-    request = HouseholdCalculationRequest.from_dict(body)
+    request = (
+        InlineHouseholdCalculationRequest.from_dict(body)
+        if "household" in body
+        else HouseholdCalculationRequest.from_dict(body)
+    )
     return send_request_with_body(
         http_client, household_calculation_request_arguments(body=request), body
     )
@@ -182,6 +200,21 @@ def post_report(http_client: httpx.Client, body: dict[str, Any]) -> SimulationAn
     )
 
 
+def post_report_without_run(
+    http_client: httpx.Client, body: dict[str, Any]
+) -> SimulationAnswer:
+    """Find or create a report, starting no run (``POST /reports/without-run``).
+
+    The body is the one ``post_report`` sends for the same report, and its
+    ``report_type`` selects its generated model. Raise what
+    ``send_request_with_body`` raises.
+    """
+    request = REPORT_REQUEST_MODELS[body["report_type"]].from_dict(body)
+    return send_request_with_body(
+        http_client, report_without_run_request_arguments(body=request), body
+    )
+
+
 def post_report_rerun(
     http_client: httpx.Client, report_id: UUID, body: dict[str, Any]
 ) -> SimulationAnswer:
@@ -192,4 +225,26 @@ def post_report_rerun(
     request = ReportRerunRequest.from_dict(body)
     return send_request_with_body(
         http_client, report_rerun_request_arguments(report_id, body=request), body
+    )
+
+
+def post_household_run_calculations(
+    http_client: httpx.Client,
+    report_id: UUID,
+    report_run_id: UUID,
+    body: dict[str, Any],
+) -> SimulationAnswer:
+    """Ask for extra calculations of a household report's run.
+
+    The route is ``POST
+    /reports/{report_id}/runs/{report_run_id}/household-calculations``. Raise
+    what ``send_request_with_body`` raises.
+    """
+    request = HouseholdRunCalculationRequest.from_dict(body)
+    return send_request_with_body(
+        http_client,
+        household_run_calculations_request_arguments(
+            report_id, report_run_id, body=request
+        ),
+        body,
     )

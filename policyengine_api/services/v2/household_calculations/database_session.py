@@ -15,8 +15,8 @@ if TYPE_CHECKING:
 class HouseholdCalculationDatabaseSession:
     """Open the read sessions the household calculation service uses.
 
-    The Public API only reads household jobs; the simulation service writes
-    them.
+    API v1 only reads household jobs, which the simulation service writes,
+    and the running catalog version's variables a calculation lists.
     """
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:

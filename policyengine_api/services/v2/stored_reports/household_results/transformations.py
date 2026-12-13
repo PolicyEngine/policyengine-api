@@ -1,4 +1,4 @@
-"""Read a failed household report run's failure documents."""
+"""Read a household report run's failure documents and calculated variables."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from policyengine_api.services.v2.household_calculations.types import (
     StoredExecutionFailure,
 )
 from policyengine_api.services.v2.stored_reports.household_results.types import (
+    CalculatedVariables,
     HouseholdReportFailure,
     HouseholdReportSideFailure,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from uuid import UUID
 
     from policyengine_api.data.v2.models import ReportRun
@@ -55,4 +57,24 @@ def household_report_failure(
     return HouseholdReportFailure(
         baseline=_side_failure(rows, report_run.baseline_simulation_run_id),
         reform=_side_failure(rows, report_run.reform_simulation_run_id),
+    )
+
+
+def calculated_variables(
+    report_run: ReportRun, listed: Mapping[UUID, Sequence[str]]
+) -> CalculatedVariables:
+    """Return the variables each side's simulation run calculates.
+
+    ``listed`` holds each simulation run's ``household_run_variables`` list;
+    a side whose run is absent from it calculates every variable (None).
+    """
+    reform_run_id = report_run.reform_simulation_run_id
+
+    def side(simulation_run_id: UUID | None) -> tuple[str, ...] | None:
+        names = None if simulation_run_id is None else listed.get(simulation_run_id)
+        return None if names is None else tuple(names)
+
+    return CalculatedVariables(
+        baseline=side(report_run.baseline_simulation_run_id),
+        reform=side(reform_run_id),
     )

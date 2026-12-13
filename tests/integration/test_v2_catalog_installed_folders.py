@@ -62,9 +62,8 @@ SELECTED_FOLDERS = {
             "reads from Core's 0000-01-01"
         ),
         "gov.aca.ineligible_immigration_statuses": "a list of enum names",
-        "gov.irs.credits.premium_tax_credit.phase_out": (
-            "bracket scales (rate[0].amount, rate[1].threshold, ...) whose "
-            "upper brackets hold null values"
+        "gov.irs.credits.education.american_opportunity_credit.amount": (
+            "a bracket scale (amount[0].rate, amount[1].threshold, ...)"
         ),
         "gov.states.ne.dhhs.child_care_subsidy.fpg_fraction": (
             "values in force for a single day, the only ones in the installed models"
@@ -74,7 +73,9 @@ SELECTED_FOLDERS = {
         "gov.hmrc.income_tax.rates.uk": (
             "the UK income tax bracket scale: a rate and a threshold per bracket"
         ),
-        "gov.dwp.state_pension.triple_lock": "UK booleans and a null value",
+        "gov.dwp.state_pension.triple_lock": (
+            "UK booleans and a null value, the only null in the selected folders"
+        ),
     },
 }
 EARLIEST = datetime(1, 1, 1, tzinfo=UTC)

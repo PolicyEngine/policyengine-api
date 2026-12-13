@@ -68,6 +68,17 @@ class V2MissingParametersErrorResponse(V2ErrorResponse):
     missing_parameters: list[str]
 
 
+class V2UnknownVariablesErrorResponse(V2ErrorResponse):
+    """A refused calculation listing variables the catalog lacks.
+
+    ``unknown_variables`` names each variable the calculation lists that the
+    running catalog version does not have, sorted.
+    """
+
+    code: Literal["unknown_variables"] = "unknown_variables"
+    unknown_variables: list[str]
+
+
 def v2_error_response(
     status_code: int,
     message: str,
@@ -105,6 +116,16 @@ def v2_missing_parameters_response(
     """Serialize a 422 refusing a policy or dynamic the catalog lacks parameters of."""
     error = V2MissingParametersErrorResponse(
         message=message, missing_parameters=list(missing_parameters)
+    )
+    return JSONResponse(status_code=422, content=error.model_dump(mode="json"))
+
+
+def v2_unknown_variables_response(
+    message: str, unknown_variables: Sequence[str]
+) -> JSONResponse:
+    """Serialize a 422 refusing a calculation that lists variables the catalog lacks."""
+    error = V2UnknownVariablesErrorResponse(
+        message=message, unknown_variables=list(unknown_variables)
     )
     return JSONResponse(status_code=422, content=error.model_dump(mode="json"))
 

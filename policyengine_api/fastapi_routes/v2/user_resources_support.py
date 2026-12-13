@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.v2.errors_support import (
     BEARER_CHALLENGE,
+    V2ErrorMapping,
     V2ErrorResponse,
     V2RequestTooLargeError,
     v2_coded_error_response,
@@ -31,6 +32,10 @@ from policyengine_api.services.v2.identity.validators import (
 )
 from policyengine_api.services.v2.legacy_refs.validators import (
     LegacyReferenceNotFoundError,
+)
+from policyengine_api.services.v2.published_reports.validators import (
+    PublishedImageTooLargeError,
+    UnsupportedPublishedImageError,
 )
 from policyengine_api.services.v2.user_accounts.validators import (
     AccountDeletionUnavailableError,
@@ -229,6 +234,10 @@ USER_RESOURCE_FAILURES: tuple[UserResourceFailure, ...] = (
     UserResourceFailure((InvitationUnavailableError,), 410, coded=True),
     UserResourceFailure((InvitationEmailUnavailableError,), 503, coded=True),
     UserResourceFailure((AssociationReferenceConflictError,), 400),
+    # A published report's card image that is too large, or not a PNG, JPEG or
+    # WebP image of the type its upload declares.
+    UserResourceFailure((PublishedImageTooLargeError,), 413),
+    UserResourceFailure((UnsupportedPublishedImageError,), 415),
     UserResourceFailure(
         (
             LegacyReferenceNotFoundError,
@@ -275,6 +284,16 @@ USER_RESOURCE_FAILURES: tuple[UserResourceFailure, ...] = (
         "V2 user persistence is unavailable",
         logged_event="v2_user_persistence_unavailable",
     ),
+)
+
+
+# The user routes' answers to a database failure, for a user route that maps
+# its failures with V2ErrorMapping (``run_v2_operation``) rather than
+# ``user_resource_operation``. IntegrityError comes before the
+# SQLAlchemyError it specializes.
+USER_PERSISTENCE_ERROR_MAPPINGS = (
+    V2ErrorMapping((IntegrityError,), 409, "The record conflicts with stored state"),
+    V2ErrorMapping((SQLAlchemyError,), 503, "V2 user persistence is unavailable"),
 )
 
 

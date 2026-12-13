@@ -183,6 +183,25 @@ class FakeReportService:
         )
         return self.report
 
+    def get_budget_window_year(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        year: int,
+        run_id: UUID | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> ReportRead:
+        self.requesters.append(requester)
+        self._answer(
+            "get_budget_window_year",
+            country_id=country_id,
+            report_id=report_id,
+            year=year,
+            run_id=run_id,
+        )
+        return self.report
+
     def list_reports(
         self,
         *,

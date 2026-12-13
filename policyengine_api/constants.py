@@ -196,8 +196,15 @@ RUNTIME_CACHE_SCHEMA_VERSIONS = {
     # keys do not change when only the simulation API's code changes, so this
     # version was raised to stop serving those results. The budget-window
     # cache key uses the same version.
-    "economy_impact": 4,
-    "report_output": 3,
+    # 5: UK economy results cached under 4 can hold a budget headline that
+    # leaves out employer National Insurance, from the simulation API
+    # (PolicyEngine/policyengine-sim-api#1170), which counts it since
+    # PolicyEngine/policyengine-sim-api#1171.
+    "economy_impact": 5,
+    # 4: UK report outputs saved under 3 can hold the same headline. Saved
+    # outputs are not read back from the economy cache, so they need a version
+    # of their own to be calculated again.
+    "report_output": 4,
 }
 # Runtime cache versions are stored in legacy VARCHAR(10) columns, and keep at
 # least this many digest characters after their scope prefix and schema version.

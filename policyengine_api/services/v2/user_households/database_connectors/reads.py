@@ -37,15 +37,20 @@ def read_owned_user_household_row(
     user_id: UUID,
     country_id: str,
     association_id: UUID,
+    lock: bool = False,
 ) -> UserHouseholdAssociation | None:
-    """Return the user's association with this id in this country, or None."""
-    return session.exec(
-        select(UserHouseholdAssociation).where(
-            UserHouseholdAssociation.id == association_id,
-            UserHouseholdAssociation.country_id == country_id,
-            UserHouseholdAssociation.user_id == user_id,
-        )
-    ).one_or_none()
+    """Return the user's association with this id in this country, or None.
+
+    With ``lock``, the row is locked (FOR UPDATE) until the transaction ends.
+    """
+    statement = select(UserHouseholdAssociation).where(
+        UserHouseholdAssociation.id == association_id,
+        UserHouseholdAssociation.country_id == country_id,
+        UserHouseholdAssociation.user_id == user_id,
+    )
+    if lock:
+        statement = statement.with_for_update()
+    return session.exec(statement).one_or_none()
 
 
 def read_user_household_rows(

@@ -71,12 +71,18 @@ class RecordingSimulationService:
 
 
 def stored_rows(**report_columns: object) -> StoredReportRows:
+    report_type = (
+        "economy"
+        if report_columns.get("budget_window_size") is None
+        else "budget_window"
+    )
     report = Report(
         id=REPORT_ID,
         country="us",
         tax_benefit_model_id=uuid4(),
         year=2026,
         inputs={},
+        type=report_type,
         **report_columns,
     )
     return StoredReportRows(

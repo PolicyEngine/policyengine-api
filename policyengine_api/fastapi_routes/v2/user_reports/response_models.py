@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Generic, Literal, TypeVar
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field
 
 from policyengine_api.query_parameters import CountryId
 
@@ -36,32 +36,19 @@ class StoredSnapshotItem(BaseModel):
     model_config = ConfigDict(extra="ignore", from_attributes=True)
 
 
-class ReportProvisionIntervalItem(StoredSnapshotItem):
-    """A provision's value for the dates from ``start_date`` to ``end_date``."""
+class ReportGrowthSettingsItem(StoredSnapshotItem):
+    """How one indexed change in the report's reform grows, under app v3's names.
 
-    # The contract makes this key optional rather than nullable.
-    parameter: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    start_date: str
-    end_date: str
-    value: JsonValue
-
-
-class ReportProvisionItem(StoredSnapshotItem):
-    """One parameter the report's reform changes, with its baseline and reform values.
-
-    ``intervals`` gives the reform's dated values when they vary over time. The
-    ``growth`` keys, present only when set, say how a value set from one year on
-    moves in later years and how grown values round.
+    ``path`` is the parameter path. ``growth`` is ``current_law`` or an
+    index's parameter path, which moves the value set from one year on in
+    later years. ``growth_start`` is the first year it moves, ``growth_base``
+    the year the index is measured from, and ``growth_round_to`` and
+    ``growth_round`` how grown values round; each is present only when set.
     """
 
     path: str
-    breadcrumb: str
-    unit: str | None = None
-    baseline_value: JsonValue
-    value: JsonValue
-    intervals: list[ReportProvisionIntervalItem] | None = None
-    # Optional rather than nullable: absent unless the provision grows.
-    growth: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    growth: str
+    # Optional rather than nullable: present only when set.
     growth_start: int | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -134,11 +121,29 @@ class UserReportItem(StrictUserReportAPIModel):
     ``baseline_user_policy_id`` the saved reform it was compared with instead of
     current law; each is null when not set or once that reform is deleted.
     ``budget_window_years`` is null for a report without a budget window.
+    ``current_run_id`` is the run of the detailed-save report the saved
+    report's page shows, as ``GET /v2/reports/{id}?run_id=`` takes it: one of
+    its report runs, or a budget window's budget-window run; null when it has
+    none yet, which a saved report naming only a v1 report output never has.
+    ``provisions`` holds the growth settings of each indexed change in the
+    report's reform, which app v3 reads to reopen the change as indexed; a
+    policy keeps only the yearly values that growth gives. It is temporary:
+    the settings will move into policies. ``user_id`` is null only for a team
+    report, which only the team-report routes answer.
+    ``owner_chooses_run`` is true when the saved report's runs change only
+    when its owner chooses: app v3 doesn't re-run it by itself, and its owner
+    chooses the run its link shows. It is set when the saved report is
+    created, or for one saved before API v1 recorded it, when that began,
+    and never changes: true for an author's or admin's, a team report, or a
+    copy of a saved report where it is true.
+    ``copied_from_user_report_id`` is the user-report association it was
+    copied from; null for one that isn't a copy, whose source was deleted, or
+    that was saved before API v1 recorded sources.
     """
 
     id: UUID
     country_id: CountryId
-    user_id: UUID
+    user_id: UUID | None
     report_id: UUID | None
     legacy_report_id: int | None
     name: str | None
@@ -146,10 +151,13 @@ class UserReportItem(StrictUserReportAPIModel):
     user_policy_id: UUID | None
     baseline_user_policy_id: UUID | None
     source_note: str | None
-    provisions: list[ReportProvisionItem] | None
+    provisions: list[ReportGrowthSettingsItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
+    owner_chooses_run: bool
+    copied_from_user_report_id: UUID | None
     created_at: datetime
     updated_at: datetime
 
@@ -165,11 +173,36 @@ class SharedBaselineReformItem(StrictUserReportAPIModel):
     name: str | None
 
 
+class SharedReportHouseholdItem(StrictUserReportAPIModel):
+    """A household linked to the user-report association, without the owner's IDs.
+
+    ``id`` is the link's. ``name`` is the user-household association's name
+    and ``year`` the year the household is calculated in: the economy
+    report's year, or one year of the budget window. ``report_id`` is the
+    household report calculated for the link, which ``GET
+    /v2/reports/{report_id}`` reads, ``household_id`` the household that
+    report calculates, and ``current_run_id`` the run of it the page shows.
+    """
+
+    id: UUID
+    name: str | None
+    year: int
+    report_id: UUID
+    household_id: UUID
+    current_run_id: UUID
+
+
 class SharedUserReportItem(StrictUserReportAPIModel):
     """A saved report as anyone holding its link reads it.
 
     ``report_id`` is the detailed-save report it shows, and
     ``legacy_report_id`` the v1 report output; one of them is set.
+    ``current_run_id`` is the run of the detailed-save report its page shows,
+    and ``provisions`` the growth settings of its reform's indexed changes, as
+    on the owner's read. ``households`` are the user-household associations
+    linked to the user-report association, in the order they were added;
+    empty when there are none. ``owner_chooses_run`` is as on the owner's
+    read; the saved report it may be a copy of is left out.
     """
 
     id: UUID
@@ -178,13 +211,16 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     legacy_report_id: int | None
     name: str | None
     source_note: str | None
-    provisions: list[ReportProvisionItem] | None
+    provisions: list[ReportGrowthSettingsItem] | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None
     last_run_at: datetime | None
+    current_run_id: UUID | None
+    owner_chooses_run: bool
     created_at: datetime
     updated_at: datetime
+    households: list[SharedReportHouseholdItem]
 
     @classmethod
     def from_read(cls, item: SharedUserReportRead) -> SharedUserReportItem:

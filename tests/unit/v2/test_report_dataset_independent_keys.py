@@ -122,6 +122,7 @@ def store_household_report(
     session.flush()
     report = Report(
         country=catalog.country,
+        type="household",
         tax_benefit_model_id=catalog.model_id,
         baseline_simulation_id=simulations[0].id,
         reform_simulation_id=simulations[1].id,

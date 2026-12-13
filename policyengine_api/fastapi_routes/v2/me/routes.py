@@ -192,7 +192,10 @@ def build_v2_me_router(dependencies: NativeRouteDependencies) -> APIRouter:
         summary="Export the current user and every saved record",
         description=(
             "Covers every country, not only country_id. user is null, and every "
-            "list empty, for an unauthenticated user with no saved records."
+            "list empty, for an unauthenticated user with no saved records. "
+            "user_report_households lists the household links of the user's "
+            "user-report associations, in the order they were added, each with "
+            "the fields GET /v2/user-reports/{user_report_id}/households lists."
         ),
     )
     def export_me(

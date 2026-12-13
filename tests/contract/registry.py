@@ -106,6 +106,68 @@ def _association_requests(
     )
 
 
+USER_REPORT_HOUSEHOLD_ITEM_FIELDS = (
+    "status",
+    "message",
+    *(
+        f"result.item.{name}"
+        for name in (
+            "id",
+            "user_report_id",
+            "user_household_id",
+            "year",
+            "report_id",
+            "household_id",
+            "current_run_id",
+            "created_at",
+            "updated_at",
+        )
+    ),
+)
+
+
+def _user_report_household_requests(
+    headers: tuple[str, ...],
+) -> tuple[ContractRequest, ...]:
+    """Return the requests for a user-report association's household links."""
+    collection_path = "/v2/user-reports/{user_report_id}/households?country_id=us"
+    detail_path = "/v2/user-reports/{user_report_id}/households/{link_id}?country_id=us"
+    return (
+        ContractRequest(
+            method="GET",
+            path=collection_path,
+            expected_status=200,
+            stable_response_fields=("status", "message", "result.items"),
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="POST",
+            path=collection_path,
+            expected_status=201,
+            stable_response_fields=USER_REPORT_HOUSEHOLD_ITEM_FIELDS,
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="PATCH",
+            path=detail_path,
+            expected_status=200,
+            stable_response_fields=USER_REPORT_HOUSEHOLD_ITEM_FIELDS,
+            route_group="report",
+            headers=headers,
+        ),
+        ContractRequest(
+            method="DELETE",
+            path=detail_path,
+            expected_status=204,
+            stable_response_fields=(),
+            route_group="report",
+            headers=headers,
+        ),
+    )
+
+
 def _user_association_requests(
     resource: str,
     *,
@@ -459,6 +521,9 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "validation",
                     "budget_window_years",
                     "last_run_at",
+                    "current_run_id",
+                    "owner_chooses_run",
+                    "copied_from_user_report_id",
                 ),
                 patch_fields=(
                     "report_id",
@@ -472,6 +537,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "validation",
                     "budget_window_years",
                     "last_run_at",
+                    "current_run_id",
                 ),
             ),
             # A saved report's ID is its shareable link: anyone can read it,
@@ -494,10 +560,20 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.item.budget_window_years",
                     "result.item.baseline_reform",
                     "result.item.last_run_at",
+                    "result.item.current_run_id",
+                    "result.item.owner_chooses_run",
                     "result.item.created_at",
                     "result.item.updated_at",
+                    "result.item.households",
                 ),
                 route_group="report",
+            ),
+            # The user-household associations linked to a society-wide
+            # user-report association, each calculated in a household report.
+            *(
+                request
+                for headers in ACCOUNT_CREDENTIAL_HEADERS
+                for request in _user_report_household_requests(headers)
             ),
         ),
     ),
@@ -557,6 +633,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                         "result.households",
                         "result.simulations",
                         "result.reports",
+                        "result.user_report_households",
                     ),
                     route_group="user_profile",
                     headers=headers,
@@ -750,6 +827,42 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.kind",
                     "result.items",
                     "result.current_versions",
+                ),
+                route_group="report",
+            ),
+            ContractRequest(
+                method="POST",
+                path=(
+                    "/v2/reports/{report_id}/runs/{run_id}/household-calculations"
+                    "?country_id=us"
+                ),
+                expected_status=201,
+                stable_response_fields=(
+                    "status",
+                    "message",
+                    "result.baseline.id",
+                    "result.baseline.status",
+                    "result.baseline.variables",
+                    "result.baseline.axes",
+                    "result.reform",
+                ),
+                route_group="report",
+            ),
+            ContractRequest(
+                method="GET",
+                path="/v2/household-run-calculations/{calculation_id}?country_id=us",
+                expected_status=200,
+                stable_response_fields=(
+                    "status",
+                    "message",
+                    "result.item.id",
+                    "result.item.status",
+                    "result.item.variables",
+                    "result.item.axes",
+                    "result.item.result",
+                    "result.item.error_message",
+                    "result.item.created_at",
+                    "result.item.completed_at",
                 ),
                 route_group="report",
             ),

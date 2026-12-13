@@ -50,13 +50,13 @@ READ_RETRY_ERRORS: tuple[type[httpx.TransportError], ...] = (httpx.TransportErro
 TRANSIENT_LIMIT_SECONDS = float(
     os.environ.get("STAGING_HOUSEHOLD_TRANSIENT_LIMIT_SECONDS", "90")
 )
-# How long the check waits for the Public API's own /calculate or
-# /calculate-full answer: longer than the candidate's Cloud Run request timeout
-# (CLOUD_RUN_TIMEOUT in .github/scripts/cloud_run_env.sh, 300 s), so the check
-# gets the candidate's own answer, a 504 included. /calculate-full calculates
-# every variable the household leaves out and can take most of that: 224 s on
-# staging, and up to 300 s in production.
-V1_CALCULATION_TIMEOUT_SECONDS = 320.0
+# How long the check waits for API v1's own /calculate or /calculate-full
+# answer: longer than the staging candidate's Cloud Run request timeout
+# (CLOUD_RUN_TIMEOUT, 900 s, set by push.yml's deploy-cloud-run-staging job),
+# so the check gets the candidate's own answer, a 504 included.
+# /calculate-full calculates every variable the household leaves out, which
+# took 224 s on staging.
+V1_CALCULATION_TIMEOUT_SECONDS = 920.0
 FINISHED_STATUSES = {"succeeded", "failed"}
 YEAR = "2026"
 REFORM_START = f"{YEAR}-01-01"

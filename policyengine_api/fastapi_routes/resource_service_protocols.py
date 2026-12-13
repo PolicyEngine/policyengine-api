@@ -8,6 +8,7 @@ from policyengine_api.fastapi_routes.saved_item_service_protocols import (
     V2UserDynamicResourceService,
     V2UserHouseholdResourceService,
     V2UserPolicyResourceService,
+    V2UserReportHouseholdResourceService,
     V2UserReportResourceService,
     V2UserSimulationResourceService,
 )
@@ -24,9 +25,14 @@ if TYPE_CHECKING:
         NativeDynamicCreationInput,
     )
     from policyengine_api.services.v2.household_calculations.types import (
-        HouseholdCalculationInput,
+        HouseholdCalculationAxis,
         HouseholdCalculationRead,
+        HouseholdCalculationSubmission,
         HouseholdCalculationSubmitted,
+    )
+    from policyengine_api.services.v2.household_run_calculations.types import (
+        HouseholdRunCalculationRead,
+        HouseholdRunCalculationsRead,
     )
     from policyengine_api.services.v2.households.types import (
         HouseholdRead,
@@ -43,11 +49,24 @@ if TYPE_CHECKING:
         NativePolicyCreation,
         NativePolicyCreationInput,
     )
+    from policyengine_api.services.v2.published_reports.types import (
+        PublicationCreateInput,
+        PublicationRead,
+        PublicationUpdateInput,
+        PublicationVersionInput,
+        PublishedImageFile,
+        PublishedImageRead,
+        PublishedImageSummary,
+        PublishedImageUpload,
+        PublishedReportPage,
+        PublishedReportRead,
+    )
     from policyengine_api.services.v2.simulation_service.types import (
         EconomySimulationCreationInput,
         ReportCreationInput,
     )
     from policyengine_api.services.v2.stored_reports.types import (
+        ReportRead,
         StoredReportRead,
         StoredReportRunsRead,
         StoredReportSummaryRead,
@@ -87,6 +106,7 @@ __all__ = [
     "V2UserHouseholdResourceService",
     "V2UserInvitationResourceService",
     "V2UserPolicyResourceService",
+    "V2UserReportHouseholdResourceService",
     "V2UserReportResourceService",
     "V2UserSimulationResourceService",
     "V2UserTypeResourceService",
@@ -179,18 +199,22 @@ class V2HouseholdCalculationResourceService(Protocol):
     """Route-independent household calculation operations for one request."""
 
     def submit_calculation(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationSubmitted:
-        """Send a stored household's calculation to the simulation service.
+        """Send a household's calculation, stored or given, to the simulation service.
 
         Raise ``HouseholdCalculationCountryError`` for a country without
         household calculations, ``HouseholdNotFoundError``,
         ``PolicyNotFoundError`` or ``DynamicNotFoundError`` for a record not
         stored in that country, ``HouseholdCalculationYearError`` for a
-        household without a default year, ``PolicyParametersMissingError``
-        (``DynamicParametersMissingError`` for a dynamic) for one setting
-        parameters the running catalog version lacks, and the simulation
-        service errors when it refuses the calculation.
+        household without a default year, ``HouseholdCalculationInputError``
+        for a household given in the request that breaks a rule of that
+        form, ``PolicyParametersMissingError``
+        (``DynamicParametersMissingError`` for a dynamic,
+        ``InlinePolicyParametersMissingError`` for parameter values given in
+        the request) for one setting parameters the running catalog version
+        lacks, and the simulation service errors when it refuses the
+        calculation.
         """
         ...
 
@@ -198,6 +222,40 @@ class V2HouseholdCalculationResourceService(Protocol):
         """Return the calculation household_jobs records.
 
         Raise ``HouseholdCalculationNotFoundError`` when there is no such job.
+        """
+        ...
+
+
+class V2HouseholdRunCalculationResourceService(Protocol):
+    """Route-independent operations on extra calculations of household report runs."""
+
+    def get_calculation(
+        self, *, country_id: str, calculation_id: UUID
+    ) -> HouseholdRunCalculationRead:
+        """Return the country's extra calculation of a household report's run.
+
+        Raise ``HouseholdRunCalculationNotFoundError`` when no calculation of
+        that ID is of one of the country's runs,
+        ``HouseholdRunCalculationResultUnreadableError`` when a succeeded
+        one's result cannot be read, and
+        ``HouseholdRunCalculationStorageError`` when the database cannot be
+        read.
+        """
+        ...
+
+    def create_calculations(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        run_id: UUID,
+        variables: Sequence[str],
+        axes: list[list[HouseholdCalculationAxis]] | None,
+    ) -> HouseholdRunCalculationsRead:
+        """Request each side's extra calculation of the country's household report run.
+
+        Return both, read back by ID. Raise the errors
+        ``V2HouseholdRunCalculationService.create_calculations`` lists.
         """
         ...
 
@@ -226,6 +284,26 @@ class V2StoredReportResourceService(Protocol):
         ``EconomyResultUnreadableError``, ``HouseholdResultUnreadableError`` or
         ``BudgetWindowResultUnreadableError`` when a succeeded run's result
         cannot be read.
+        """
+        ...
+
+    def get_budget_window_year(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        year: int,
+        run_id: UUID | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> ReportRead:
+        """Return one year of the country's budget window, as an economy report.
+
+        That is the year's report run of the window run ``get_report`` reads
+        (``run_id``, else the requester's newest recorded window run, else the
+        default one), with its full economy result once it has succeeded.
+        Raise ``NotABudgetWindowError`` when the report is not a budget window,
+        ``BudgetWindowYearNotFoundError`` when ``year`` is outside its window,
+        and otherwise what ``get_report`` raises.
         """
         ...
 
@@ -287,13 +365,14 @@ class V2StoredReportResourceService(Protocol):
         """
         ...
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report, then each option the body gives
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         """Run the country's report again; return it with the run the request ended on.
@@ -302,6 +381,11 @@ class V2StoredReportResourceService(Protocol):
         With ``include_cliffs``, it also starts the cliff calculations an
         economy report run's simulation runs lack; ``CliffsNotAvailableError``
         is raised, before anything is asked, for any other kind.
+        ``variables`` lists the variables a household report's new runs
+        calculate, None every variable; ``VariablesNotAvailableError`` is
+        raised, before anything is asked, for a list on any other kind, and
+        ``HouseholdCalculationVariablesUnknownError`` for names the running
+        catalog version lacks.
         With a ``requester``, the request is recorded for its user once the
         simulation service has answered, and
         ``StandardUserRequiresSignInError`` is raised, before anything is
@@ -330,6 +414,96 @@ class V2StoredReportResourceService(Protocol):
         window's are its budget-window runs, each with its years. Raise
         ``StoredReportNotFoundError`` when the country has no such report.
         """
+        ...
+
+
+class V2PublishedReportResourceService(Protocol):
+    """Route-independent publishing of saved reports, and their public read."""
+
+    def publish_report(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        publication_input: PublicationCreateInput,
+    ) -> PublicationRead:
+        """Publish the principal's saved report, showing the run the input names."""
+        ...
+
+    def get_publication(
+        self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
+    ) -> PublicationRead:
+        """Return the principal's published report with every version."""
+        ...
+
+    def update_publication(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        publication_input: PublicationUpdateInput,
+    ) -> PublicationRead:
+        """Set the fields the edit sends on the principal's published report."""
+        ...
+
+    def add_publication_version(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        version_input: PublicationVersionInput,
+    ) -> PublicationRead:
+        """Move the principal's published report to another run, as a version."""
+        ...
+
+    def withdraw_publication(
+        self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
+    ) -> None:
+        """Delete the principal's published report with its versions."""
+        ...
+
+    def get_published_report(
+        self, *, country_id: str, user_report_id: UUID, version_id: UUID | None
+    ) -> PublishedReportRead:
+        """Return a published report as anyone reads it, with no credential."""
+        ...
+
+    def put_publication_image(
+        self,
+        *,
+        principal: AccountPrincipal,
+        country_id: str,
+        user_report_id: UUID,
+        image: PublishedImageUpload,
+    ) -> PublishedImageRead:
+        """Store the card image of the principal's published report, replacing any."""
+        ...
+
+    def remove_publication_image(
+        self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
+    ) -> None:
+        """Delete the card image of the principal's published report."""
+        ...
+
+    def list_published_reports(
+        self, *, country_id: str, offset: int, limit: int
+    ) -> PublishedReportPage:
+        """Return a page of the country's published reports as listing cards."""
+        ...
+
+    def get_published_report_image_summary(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageSummary:
+        """Return a published report's card image type and SHA-256, for anyone."""
+        ...
+
+    def get_published_report_image(
+        self, *, country_id: str, user_report_id: UUID
+    ) -> PublishedImageFile:
+        """Return a published report's card image as anyone reads it."""
         ...
 
 

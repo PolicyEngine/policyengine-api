@@ -306,6 +306,7 @@ def store_household_report(
     add_row(
         session,
         Report,
+        type="household",
         id=report_id,
         country=catalog.country,
         tax_benefit_model_id=catalog.model_id,

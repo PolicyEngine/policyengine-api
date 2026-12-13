@@ -47,7 +47,9 @@ PROOF_FIXTURES = PROJECT_ROOT / "rules/fixtures/api.v2.runtime-privileges-declar
 STAGE12_PACKAGES = frozenset({"comparison_runs"})
 TEST_ENVIRONMENT = "staging"
 # The rows the simulation service creates, and the run tables among them. A
-# simulation run's cliff calculation is started and finished like a run.
+# simulation run's cliff calculation, and a household run's extra
+# calculation, are started and finished like a run; the variables a household
+# run calculated are recorded once, with the run.
 SIMULATION_SERVICE_CREATES = frozenset(
     {
         "simulations",
@@ -57,10 +59,18 @@ SIMULATION_SERVICE_CREATES = frozenset(
         "budget_window_runs",
         "household_jobs",
         "cliff_impacts",
+        "household_run_variables",
+        "household_run_calculations",
     }
 )
 RUN_STATUS_TABLES = frozenset(
-    {"simulation_runs", "report_runs", "household_jobs", "cliff_impacts"}
+    {
+        "simulation_runs",
+        "report_runs",
+        "household_jobs",
+        "cliff_impacts",
+        "household_run_calculations",
+    }
 )
 # The run columns the Modal workers update: a run's state and its results.
 WORKER_RUN_STATE_COLUMNS = frozenset(
@@ -83,6 +93,7 @@ WORKER_RESULT_COLUMNS = {
     ),
     "household_jobs": frozenset({"result"}),
     "cliff_impacts": frozenset({"cliff_gap", "cliff_share"}),
+    "household_run_calculations": frozenset({"result"}),
 }
 # The run columns the simulation service updates: it records a Modal call's ID
 # when Modal accepts the call, and fails the run when Modal refuses it.
@@ -133,6 +144,8 @@ RUN_DEFINITION_COLUMNS = {
         {
             "country",
             "household_id",
+            "household_situation",
+            "policy_parameter_values",
             "year",
             "policy_id",
             "dynamic_id",
@@ -152,6 +165,21 @@ RUN_DEFINITION_COLUMNS = {
     ),
     # A cliff calculation always calculates the run it was inserted for.
     "cliff_impacts": frozenset({"simulation_run_id"}),
+    # A household run's variables, and an extra calculation's run and request.
+    "household_run_variables": frozenset(
+        {"simulation_run_id", "simulation_id", "simulation_type", "variables"}
+    ),
+    "household_run_calculations": frozenset(
+        {
+            "simulation_run_id",
+            "simulation_id",
+            "simulation_type",
+            "variables",
+            "axes",
+            "key_version",
+            "calculation_key",
+        }
+    ),
 }
 # The policy, dynamic, household and catalog rows a run needs.
 RUN_INPUT_TABLES = frozenset(
@@ -328,7 +356,21 @@ def test_modal_workers_write_only_run_status_and_results() -> None:
         worker_columns = WORKER_RUN_STATE_COLUMNS | WORKER_RESULT_COLUMNS[table]
         expected[table] = READ | {update_columns(*worker_columns)}
     expected["budget_window_runs"] = READ | {update_columns(*WORKER_WINDOW_RUN_COLUMNS)}
+    # A simulation service deploy that changes versions deletes finished jobs
+    # of households sent in the request, as the Modal worker role.
+    expected["household_jobs"] |= {TablePrivilege.DELETE}
     assert declared == expected
+
+
+def test_only_the_modal_workers_delete_household_jobs() -> None:
+    """Only the role a deploy's deletion of sent households' jobs runs as may delete.
+
+    PostgreSQL grants DELETE on the whole table, so the simulation service's
+    statement, not the database, keeps it to jobs with no household ID.
+    """
+    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+        deletes_jobs = TablePrivilege.DELETE in privileges_by_table["household_jobs"]
+        assert deletes_jobs is (role == MODAL_WORKER_ROLE), role
 
 
 def test_column_privileges_name_their_tables_columns_alone() -> None:
@@ -599,3 +641,88 @@ def test_api_v1_saves_users_dynamics_as_it_saves_their_policies() -> None:
     for role, tables in declared.items():
         if role != RUNTIME_ROLE:
             assert tables["user_dynamics"] == NO_ACCESS, role
+
+
+def test_api_v1_publishes_saved_reports_and_never_rewrites_a_version() -> None:
+    """API v1 writes published reports and the runs each has shown.
+
+    It changes and deletes a published report, and deletes its versions
+    when it is withdrawn, but never changes a version. No other role reads
+    them.
+    """
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["published_reports"] == READ_WRITE
+    assert declared[RUNTIME_ROLE]["published_report_versions"] == (READ_INSERT_DELETE)
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["published_reports"] == NO_ACCESS, role
+            assert tables["published_report_versions"] == NO_ACCESS, role
+
+
+def test_api_v1_stores_published_reports_card_images() -> None:
+    """API v1 adds, replaces and removes a published report's card image.
+
+    The image is deleted with its page through its foreign key, and also by
+    API v1 when the author removes it. No other role reads it.
+    """
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["published_report_images"] == READ_WRITE
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["published_report_images"] == NO_ACCESS, role
+
+
+def test_household_runs_variables_are_recorded_once_by_the_simulation_service() -> None:
+    """The service inserts a household run's variables with the run.
+
+    The Modal worker and API v1 read them, nobody changes or deletes them, and
+    the catalog writer and the Stage 12 role can't read them.
+    """
+    assert "household_run_variables" in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[SIMULATION_SERVICE_ROLE]["household_run_variables"] == READ_INSERT
+    assert declared[MODAL_WORKER_ROLE]["household_run_variables"] == READ
+    assert declared[RUNTIME_ROLE]["household_run_variables"] == READ
+    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
+        assert declared[role]["household_run_variables"] == NO_ACCESS, role
+
+
+def test_household_run_calculations_are_granted_as_cliff_calculations_are() -> None:
+    """The service inserts an extra calculation and records its call.
+
+    The Modal worker claims it and writes its result or the failure, and never
+    inserts one; API v1 reads it. The catalog writer and the Stage 12 role
+    can do neither.
+    """
+    assert "household_run_calculations" in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[SIMULATION_SERVICE_ROLE][
+        "household_run_calculations"
+    ] == READ_INSERT | {update_columns(*SERVICE_RUN_STATE_COLUMNS)}
+    assert declared[MODAL_WORKER_ROLE]["household_run_calculations"] == READ | {
+        update_columns(*WORKER_RUN_STATE_COLUMNS, "result")
+    }
+    assert declared[RUNTIME_ROLE]["household_run_calculations"] == READ
+    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
+        assert declared[role]["household_run_calculations"] == NO_ACCESS, role
+
+
+def test_api_v1_alone_links_user_households_to_user_reports() -> None:
+    """API v1 links user-household associations to a user-report association.
+
+    It reads, inserts, updates and deletes the link rows; no other role has
+    any access to them. D2 · 3a's links between user-report associations are
+    gone.
+    """
+    assert "user_report_user_households" in TABLE_ACCESS
+    assert "user_report_household_reports" not in TABLE_ACCESS
+    declared = declared_privileges(TEST_ENVIRONMENT)
+
+    assert declared[RUNTIME_ROLE]["user_report_user_households"] == READ_WRITE
+    for role, tables in declared.items():
+        if role != RUNTIME_ROLE:
+            assert tables["user_report_user_households"] == NO_ACCESS, role

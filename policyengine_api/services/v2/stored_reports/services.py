@@ -23,10 +23,13 @@ budget-window report's run is a budget-window run, read with its years;
 once that run has succeeded, its result is the budget-window format,
 rebuilt from each year's budget rows. Reading a
 window's definition and runs never reads those rows, so only a read of a
-succeeded window can find them unreadable. A household report's result is
+succeeded window can find them unreadable. One year of a window is read as
+an economy report: that year's report run of the window run read, with its
+full economy result once it has succeeded. A household report's result is
 instead each of its simulation runs' calculated household
 (``simulation_runs.household_result``), read once its report run has
-succeeded, and each side's failure once it has failed. Lists name at most 25
+succeeded, and each side's failure once it has failed, with the variables
+each side's run calculates (``household_results.services``). Lists name at most 25
 reports and read them as a read without a run does, with any window's
 years, without results: two queries, and with a user three or four more for
 their labels and their newest recorded runs. A search finds the country's
@@ -80,9 +83,6 @@ from policyengine_api.services.v2.stored_reports.database_connectors import (
     reads_budget_window_results as window_result_reads,
 )
 from policyengine_api.services.v2.stored_reports.database_connectors import (
-    reads_household_results as household_result_reads,
-)
-from policyengine_api.services.v2.stored_reports.database_connectors import (
     reads_results as result_reads,
 )
 from policyengine_api.services.v2.stored_reports.database_connectors.reads import (
@@ -99,11 +99,8 @@ from policyengine_api.services.v2.stored_reports.database_connectors.reads_runs 
 from policyengine_api.services.v2.stored_reports.economy_results import (
     transformations as result_transformations,
 )
-from policyengine_api.services.v2.stored_reports.household_results import (
-    transformations as household_result_transformations,
-)
-from policyengine_api.services.v2.stored_reports.household_results.validators import (
-    require_household_report_result,
+from policyengine_api.services.v2.stored_reports.household_results.services import (
+    household_report_outcome,
 )
 from policyengine_api.services.v2.stored_reports.requester_views.services import (
     requesters_view,
@@ -116,7 +113,6 @@ from policyengine_api.services.v2.stored_reports.transformations import (
     household_report_summary_read,
     listed_reports,
     report_cliffs,
-    report_kind,
     report_policy_ids,
     report_read,
     report_runs_read,
@@ -129,10 +125,13 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
     RerunReportUnreadableError,
     require_admin_to_force,
+    require_budget_window_year,
     require_cliffs_available,
     require_reform_run,
     require_report,
     require_report_run,
+    require_variables_available,
+    require_window_year_run,
 )
 
 if TYPE_CHECKING:
@@ -202,7 +201,7 @@ def _with_run(
     when the report has no such run.
     """
     report_id = stored.report.id
-    if report_kind(stored.report) == "budget_window":
+    if stored.report.type == "budget_window":
         window_run = require_report_run(
             read_budget_window_run(session, report_id=report_id, run_id=run_id),
             report_id=report_id,
@@ -220,6 +219,31 @@ def _with_run(
         run_id=run_id,
     )
     return replace(stored, run=run)
+
+
+def _as_seen_with_run(
+    session: Session,
+    stored: StoredReportRows,
+    *,
+    run_id: UUID | None,
+    requester: AccountPrincipal | None,
+    recorded_user_id: UUID | None = None,
+) -> StoredReportRows:
+    """Return the report as the requester sees it, with the run a read answers.
+
+    That run is ``run_id`` (see ``_with_run``); without it, the requester's
+    newest recorded run, else the report's default run.
+    """
+    (stored,) = requesters_view(
+        session,
+        [stored],
+        requester=requester,
+        recorded_user_id=recorded_user_id,
+        with_requested_runs=run_id is None,
+    )
+    if run_id is None:
+        return stored
+    return _with_run(session, stored, run_id)
 
 
 @dataclass(frozen=True)
@@ -249,11 +273,11 @@ def _record_request(recording: _RunRecording, request: ReportRunRequest) -> UUID
 def _summary_read(
     stored: StoredReportRows, *, current_versions: PackageVersions
 ) -> StoredReportSummaryRead:
-    """Return the report's definition and the run read, as its kind reads them."""
-    kind = report_kind(stored.report)
-    if kind == "household":
+    """Return the report's definition and the run read, as its type reads them."""
+    report_type = stored.report.type
+    if report_type == "household":
         return household_report_summary_read(stored, current_versions=current_versions)
-    if kind == "budget_window":
+    if report_type == "budget_window":
         return budget_window_summary_read(stored, current_versions=current_versions)
     return report_summary_read(stored, current_versions=current_versions)
 
@@ -362,22 +386,55 @@ class V2StoredReportService:
         in place, the browser's principal names a signed-in user.
         """
         with _storage_failures(), self._database_session.read() as session:
-            stored = _stored_report(session, country_id=country_id, report_id=report_id)
-            (stored,) = requesters_view(
+            stored = _as_seen_with_run(
                 session,
-                [stored],
+                _stored_report(session, country_id=country_id, report_id=report_id),
+                run_id=run_id,
                 requester=requester,
                 recorded_user_id=recorded_user_id,
-                with_requested_runs=run_id is None,
             )
-            if run_id is not None:
-                stored = _with_run(session, stored, run_id)
-            kind = report_kind(stored.report)
-            if kind == "budget_window":
+            report_type = stored.report.type
+            if report_type == "budget_window":
                 return self._budget_window(session, stored)
-            if kind == "household":
+            if report_type == "household":
                 return self._household_report(session, stored)
             return self._economy_report(session, stored)
+
+    def get_budget_window_year(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        year: int,
+        run_id: UUID | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> ReportRead:
+        """Return one year of the country's budget window, read as an economy report.
+
+        The window run is ``run_id``, else the one ``get_report`` reads
+        without a run; that run's report run for ``year`` is read as an
+        economy report's run, with its cliffs and, once it has succeeded, its
+        full economy result. The definition is the window's, with ``year`` as
+        its year; a window with no run answers ``not_run``. Raise
+        StoredReportNotFoundError when the country has no such report,
+        NotABudgetWindowError when it is not a budget window,
+        BudgetWindowYearNotFoundError when ``year`` is outside its window,
+        ReportRunNotFoundError when it has no budget-window run ``run_id``,
+        BudgetWindowResultUnreadableError when the window run read has no
+        report run for ``year``, and otherwise what ``get_report`` raises for
+        an economy report.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            stored = _stored_report(session, country_id=country_id, report_id=report_id)
+            require_budget_window_year(stored.report, year=year)
+            stored = _as_seen_with_run(
+                session, stored, run_id=run_id, requester=requester
+            )
+            year_run = require_window_year_run(
+                stored.budget_window_run, stored.budget_window_years, year=year
+            )
+            read = self._economy_report(session, replace(stored, run=year_run))
+        return replace(read, year=year)
 
     def _economy_report(self, session: Session, stored: StoredReportRows) -> ReportRead:
         """Return an economy report with its run's cliffs, and its result if succeeded.
@@ -439,29 +496,14 @@ class V2StoredReportService:
     ) -> HouseholdReportRead:
         """Return a household report with the outcome of the run read.
 
-        Its calculated households are read once that run has succeeded, and
-        each side's failure once it has failed.
+        The variables each side's run calculates are read whatever its
+        status, its calculated households once it has succeeded, and each
+        side's failure once it has failed (``household_report_outcome``).
         """
-        run = stored.run
-        result = failure = None
-        if run is not None and run.status in {
-            ReportRunStatus.SUCCEEDED,
-            ReportRunStatus.FAILED,
-        }:
-            rows = household_result_reads.read_household_result_rows(
-                session, report_run=run
-            )
-            if run.status is ReportRunStatus.SUCCEEDED:
-                result = require_household_report_result(run, rows)
-            else:
-                failure = household_result_transformations.household_report_failure(
-                    run, rows
-                )
         return household_report_read(
             stored,
             current_versions=self._current_versions(stored.report.country),
-            result=result,
-            failure=failure,
+            outcome=household_report_outcome(session, stored.run),
         )
 
     def list_reports(
@@ -596,13 +638,14 @@ class V2StoredReportService:
                 country_id=report_input.country_id,
             ) from error
 
-    def rerun_report(
+    def rerun_report(  # noqa: PLR0913  # the report, then each option the body gives
         self,
         *,
         country_id: str,
         report_id: UUID,
         force: bool,
         include_cliffs: bool = False,
+        variables: Sequence[str] | None = None,
         requester: AccountPrincipal | None = None,
     ) -> StoredReportRead:
         """Run the country's report again; return it with the run the request ended on.
@@ -615,7 +658,8 @@ class V2StoredReportService:
         window's new run then recalculates each year). A household report's
         sides are always calculated again. Only an admin user may force a
         re-run; ``include_cliffs`` asks for an economy report run's cliffs
-        too. With a ``requester``, it is
+        too, and ``variables`` lists the variables a household report's new
+        runs calculate (None: every variable). With a ``requester``, it is
         checked before the simulation service is asked, and the request is
         recorded for its user (trigger ``manual``, forced or not) once the
         service has answered: that run, or each year's report run of a budget
@@ -623,6 +667,7 @@ class V2StoredReportService:
         report, ForcedRerunRequiresSignInError for a forced re-run naming no
         user, ForcedRerunRequiresAdminError for one by a user below admin and
         CliffsNotAvailableError for a household report's or window's cliffs,
+        VariablesNotAvailableError for another report's list of variables,
         each before the simulation service is asked, ReportStorageError when
         it cannot be read, the recorder's check's
         errors, the submission's checks' and the simulation service's errors
@@ -636,22 +681,24 @@ class V2StoredReportService:
         requested_at = utc_now()
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
-        kind = report_kind(stored.report)
+        report_type = stored.report.type
         recording = self._run_recording(requester)
         if force:
             require_admin_to_force(None if recording is None else recording.requester)
-        require_cliffs_available(kind, include_cliffs=include_cliffs)
+        require_cliffs_available(report_type, include_cliffs=include_cliffs)
+        require_variables_available(report_type, variables)
         started = submissions.rerun_report(
             ReportRerunInput(
                 country_id=country_id,
                 report_id=report_id,
-                kind=kind,
+                kind=report_type,
                 force=force,
                 policy_ids=report_policy_ids(stored),
                 include_cliffs=include_cliffs,
+                variables=None if variables is None else tuple(variables),
             )
         )
-        if kind != "budget_window":
+        if report_type != "budget_window":
             request = ReportRunRequest(
                 country_id=country_id,
                 report_id=report_id,
@@ -702,9 +749,9 @@ class V2StoredReportService:
         with _storage_failures(), self._database_session.read() as session:
             stored = _stored_report(session, country_id=country_id, report_id=report_id)
             current_versions = self._current_versions(country_id)
-            # A kind added to ReportKind later fails mypy (a missing return)
+            # A type added to ReportType later fails mypy (a missing return)
             # until it has a case here.
-            match report_kind(stored.report):
+            match stored.report.type:
                 case "budget_window":
                     window_runs = read_budget_window_runs(session, report_id=report_id)
                     return budget_window_runs_read(

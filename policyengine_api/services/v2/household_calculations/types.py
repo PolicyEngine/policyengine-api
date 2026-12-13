@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationInfo,
+    field_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from policyengine_api.query_parameters import CountryId
 from policyengine_api.spm import SPMSelection
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
 
     from policyengine_api.services.v2.countries.types import CountryRead
@@ -28,11 +38,64 @@ if TYPE_CHECKING:
 MAXIMUM_AXIS_POINTS = 10_000
 MAXIMUM_AXIS_GROUPS = 8
 MAXIMUM_PARALLEL_AXES = 32
+# The most variables one calculation may list, as the simulation service's
+# household requests limit them.
+MAXIMUM_LISTED_VARIABLES = 10_000
+
+# A listed variable's name, as long as the simulation service's household
+# contract takes variable names.
+ListedVariableName = Annotated[str, Field(min_length=1, max_length=255)]
+
+
+def require_usable_variable_names(variables: list[str]) -> list[str]:
+    """Refuse a list naming a variable with a NUL character, or one twice.
+
+    PostgreSQL text can't hold a NUL character, so no catalog variable has
+    such a name, and the catalog query would fail on it. The simulation
+    service refuses a list naming one variable twice.
+    """
+    if any("\x00" in name for name in variables):
+        msg = "variables can't name a variable with a NUL character"
+        raise ValueError(msg)
+    repeated = sorted(name for name, count in Counter(variables).items() if count > 1)
+    if repeated:
+        msg = f"variables names {', '.join(repeated)} more than once"
+        raise ValueError(msg)
+    return variables
+
+
+# The variables a household report's run, or an extra calculation of one,
+# calculates: 1 to MAXIMUM_LISTED_VARIABLES distinct names, as
+# /v2/household-calculations takes them except that the list can't be
+# empty. household_run_variables and household_run_calculations store each
+# list and refuse an empty one; a run with no list calculates every
+# variable.
+NonEmptyVariableNames = Annotated[
+    list[ListedVariableName],
+    Field(min_length=1, max_length=MAXIMUM_LISTED_VARIABLES),
+    AfterValidator(require_usable_variable_names),
+]
 
 # A household job's status, as household_jobs stores it: the simulation
 # service inserts the job pending, its household function sets it running,
 # then succeeded or failed.
 HouseholdJobStatusName = Literal["pending", "running", "succeeded", "failed"]
+
+# The year a household given in the request is calculated for: the years a
+# stored household's default_year may take, which the simulation service
+# accepts too.
+InlineCalculationYear = Annotated[
+    int,
+    Field(
+        ge=1900,
+        le=2200,
+        description=(
+            "The calculation's year: the year of every plain value in "
+            "household, of axes without a period, and of the variables "
+            "add_missing_variables adds"
+        ),
+    ),
+]
 
 
 class StrictCalculationModel(BaseModel):
@@ -45,8 +108,8 @@ class HouseholdCalculationAxis(StrictCalculationModel):
     """One input varied across points.
 
     The variable ``name`` takes ``count`` evenly spaced values from ``min`` to
-    ``max`` in ``period`` (the household's ``default_year`` when omitted), for
-    the entity member at position ``index`` (the first when omitted).
+    ``max`` in ``period`` (the calculation's year when omitted), for the
+    entity member at position ``index`` (the first when omitted).
     """
 
     name: Annotated[str, Field(min_length=1, max_length=255)]
@@ -63,33 +126,67 @@ AxisGroup = Annotated[
 ]
 
 
+def require_axis_point_limits(
+    axes: list[list[HouseholdCalculationAxis]],
+) -> list[list[HouseholdCalculationAxis]]:
+    """Refuse groups of uneven point counts and grids of too many points.
+
+    The axes of one group vary together, so they share one point count, and
+    the groups form a grid of at most MAXIMUM_AXIS_POINTS points.
+    """
+    for group in axes:
+        if len({axis.count for axis in group}) != 1:
+            msg = "the axes of one group must share one point count"
+            raise ValueError(msg)
+    if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
+        msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+        raise ValueError(msg)
+    return axes
+
+
+# Up to MAXIMUM_AXIS_GROUPS groups of axes, as /v2/household-calculations and
+# an extra calculation of a household report's run take them.
+AxisGroups = Annotated[
+    list[AxisGroup],
+    Field(max_length=MAXIMUM_AXIS_GROUPS),
+    AfterValidator(require_axis_point_limits),
+]
+
+
 def _omit_spm_default(schema: dict[str, Any]) -> None:
     # Omitting spm sends no SPM settings; an explicit null is not a selection.
     schema.pop("default", None)
 
 
-class HouseholdCalculationInput(StrictCalculationModel):
-    """A stored household to calculate under a stored policy, or current law.
+class HouseholdCalculationInputOptions(StrictCalculationModel):
+    """The options a calculation of either household form takes.
 
-    ``dynamic_id`` names a stored dynamic, whose model assumptions apply
-    too; none means no assumptions beyond the model's defaults. The
-    calculation's year is the household's default year, the year its
-    values name. ``axes`` vary inputs across points: the axes of one group
-    vary together, so they share one point count, and the groups form a grid
-    of at most 10,000 points. ``add_missing_variables`` adds every yearly,
-    monthly and eternal variable the household lacks, as ``/calculate-full``
-    does. ``spm`` selects the SPM forecast scenario and geography for this
+    ``axes`` vary inputs across points: the axes of one group vary together,
+    so they share one point count, and the groups form a grid of at most
+    10,000 points. ``add_missing_variables`` adds every yearly, monthly and
+    eternal variable the household lacks, as ``/calculate-full`` does.
+    ``variables`` instead names the variables to calculate: the simulation
+    service adds each, empty, wherever the household gives it no value for
+    the calculation's year, keeps every value the household gives, and
+    calculates the values left empty, as without the list. It holds at most
+    10,000 distinct names of 1 to 255 characters with no NUL character, each
+    checked against the running catalog version before the calculation is
+    sent unless that version has no published catalog for the country, and
+    is not given with ``add_missing_variables`` true. Null or an omitted
+    field lists no variables; an empty list adds none.
+    ``spm`` selects the SPM forecast scenario and geography for this
     calculation; omit it, rather than sending null, to send no settings.
     """
 
-    country_id: CountryId
-    household_id: UUID
-    policy_id: UUID | None = None
-    dynamic_id: UUID | None = None
     axes: Annotated[list[AxisGroup], Field(max_length=MAXIMUM_AXIS_GROUPS)] | None = (
         None
     )
     add_missing_variables: bool = False
+    # After add_missing_variables, whose value its check reads.
+    variables: (
+        Annotated[list[ListedVariableName], Field(max_length=MAXIMUM_LISTED_VARIABLES)]
+        | None
+    ) = None
     spm: SPMSelection | SkipJsonSchema[None] = Field(
         default=None, json_schema_extra=_omit_spm_default
     )
@@ -102,14 +199,29 @@ class HouseholdCalculationInput(StrictCalculationModel):
         """Refuse groups of uneven point counts and grids of too many points."""
         if axes is None:
             return None
-        for group in axes:
-            if len({axis.count for axis in group}) != 1:
-                msg = "the axes of one group must share one point count"
-                raise ValueError(msg)
-        if math.prod(group[0].count for group in axes) > MAXIMUM_AXIS_POINTS:
-            msg = f"the axis groups may vary at most {MAXIMUM_AXIS_POINTS} points"
+        return require_axis_point_limits(axes)
+
+    @field_validator("variables")
+    @classmethod
+    def refuse_repeated_or_redundant_variables(
+        cls, variables: list[str] | None, info: ValidationInfo
+    ) -> list[str] | None:
+        """Refuse a list given with ``add_missing_variables`` true, or naming one twice.
+
+        ``add_missing_variables`` calculates every variable, which a list
+        would contradict, as the simulation service refuses it. A name
+        holding a NUL character is refused too, as
+        ``require_usable_variable_names`` says.
+        """
+        if variables is None:
+            return None
+        if info.data.get("add_missing_variables"):
+            msg = (
+                "variables can't be given with add_missing_variables true, "
+                "which calculates every variable"
+            )
             raise ValueError(msg)
-        return axes
+        return require_usable_variable_names(variables)
 
     @field_validator("spm", mode="before")
     @classmethod
@@ -119,6 +231,49 @@ class HouseholdCalculationInput(StrictCalculationModel):
             msg = "spm must be an object when supplied"
             raise ValueError(msg)
         return value
+
+
+class HouseholdCalculationInput(HouseholdCalculationInputOptions):
+    """A stored household to calculate under a stored policy, or current law.
+
+    ``dynamic_id`` names a stored dynamic, whose model assumptions apply
+    too; none means no assumptions beyond the model's defaults. The
+    calculation's year is the household's default year, the year its
+    values name. The options are ``HouseholdCalculationInputOptions``.
+    """
+
+    country_id: CountryId
+    household_id: UUID
+    policy_id: UUID | None = None
+    dynamic_id: UUID | None = None
+
+
+class InlineHouseholdCalculationInput(HouseholdCalculationInputOptions):
+    """A household given in the request, to calculate under the values given with it.
+
+    ``household`` is the situation ``/calculate`` takes, without axes: its
+    people and groups by plural, each record keyed by the caller's name,
+    with the groups' ``members`` and one plain value per variable, or values
+    by month of ``year`` keyed ``YYYY-MM``. ``year`` is the calculation's
+    year: each plain value is that year's, and it is the period of axes
+    without one and of the variables ``add_missing_variables`` adds.
+    ``policy`` gives each parameter's values by period, as ``/calculate``'s
+    policy does; without it the household is calculated under current law.
+    The options are ``HouseholdCalculationInputOptions``, as for a stored
+    household. Neither the household nor the policy is stored.
+    """
+
+    country_id: CountryId
+    year: InlineCalculationYear
+    household: dict[str, JsonValue]
+    policy: dict[str, dict[str, JsonValue]] | None = None
+
+
+# What a submission calculates: a stored household, or one given in the
+# request.
+HouseholdCalculationSubmission = (
+    HouseholdCalculationInput | InlineHouseholdCalculationInput
+)
 
 
 @dataclass(frozen=True)
@@ -133,14 +288,17 @@ class HouseholdCalculationAccepted:
 class HouseholdCalculationSubmitted:
     """A calculation the simulation service accepted, and what it calculates.
 
-    ``year`` is the household's default year, which the simulation service
-    calculates. ``dynamic_id`` is the dynamic it applies, None for none.
+    ``year`` is the year the simulation service calculates: a stored
+    household's default year, or the year given with a household in the
+    request. ``household_id`` and ``policy_id`` are None for a household
+    and policy given in the request, which are not stored. ``dynamic_id``
+    is the dynamic it applies, None for none.
     """
 
     calculation_id: UUID
     status: HouseholdJobStatusName
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -150,8 +308,9 @@ class HouseholdCalculationSubmitted:
 class HouseholdCalculationOutput:
     """A succeeded calculation's household and its notes.
 
-    ``household`` is the stored household in the situation shape, its people
-    and groups named by their record IDs, with each requested value filled
+    ``household`` is the household, stored or sent in the request, in the
+    situation shape, its people and groups named by their record IDs or the
+    names the caller gave them, with each requested value filled
     in, in the order the household function wrote it. ``warnings`` lists the
     inputs the country model ignored. ``spm_config`` is the SPM selection the
     calculation applied and ``spm_provenance`` its receipt, both None for a
@@ -186,15 +345,18 @@ class HouseholdCalculationFailure:
 class HouseholdCalculationRead:
     """A household calculation as household_jobs records it.
 
-    ``dynamic_id`` is the dynamic it applies, None for none, or once the
-    dynamic was deleted. ``catalog_version_id`` and the package versions
-    are those the simulation service ran it with. ``result`` is set once it
-    succeeded and ``error`` once it failed.
+    ``household_id`` is None for a calculation of a household sent in the
+    request, which the job holds instead. ``policy_id`` is None for current
+    law, for parameter values sent with such a household, and once the policy
+    was deleted. ``dynamic_id`` is the dynamic it applies, None for none, or
+    once the dynamic was deleted. ``catalog_version_id`` and the package
+    versions are those the simulation service ran it with. ``result`` is set
+    once it succeeded and ``error`` once it failed.
     """
 
     calculation_id: UUID
     country_id: str
-    household_id: UUID
+    household_id: UUID | None
     policy_id: UUID | None
     dynamic_id: UUID | None
     year: int
@@ -303,12 +465,24 @@ class HouseholdSource(Protocol):
 
 
 class PolicySource(Protocol):
-    """Stored policies (``V2PolicyService``)."""
+    """Stored policies, and the running catalog's parameters (``V2PolicyService``)."""
 
     def get_policy(self, *, country_id: str, policy_id: UUID) -> CheckedPolicyRead:
         """Return one policy of this country, checked against the running catalog.
 
         Raise PolicyNotFoundError when the country has no such policy.
+        """
+        ...
+
+    def parameters_missing_from_running_catalog(
+        self, *, country_id: str, parameter_names: Collection[str]
+    ) -> tuple[str, ...] | None:
+        """Return the named parameters the running catalog version lacks, sorted.
+
+        A name is present when either of the version's parameter tables has
+        it: its policy parameters, or its dynamic parameters (the model's
+        assumptions). Return None when the running .py version has no
+        published catalog for the country, so nothing can be checked.
         """
         ...
 
@@ -333,13 +507,15 @@ class HouseholdCalculationSources:
 class HouseholdCalculationSubmitter(Protocol):
     """The simulation service's ``POST /household-calculations``.
 
-    The simulation service reads the household, the policy's and the
-    dynamic's parameter values and the catalog version from API v1's tables
-    itself, inserts the job and starts its Modal call.
+    For a stored household, the simulation service reads the household, the
+    policy's and the dynamic's parameter values from API v1's tables
+    itself; a household given in the request comes with its parameter
+    values. It reads the catalog version, inserts the job and starts its
+    Modal call.
     """
 
     def submit(
-        self, calculation: HouseholdCalculationInput
+        self, calculation: HouseholdCalculationSubmission
     ) -> HouseholdCalculationAccepted:
         """Submit the calculation and return the job the service created.
 

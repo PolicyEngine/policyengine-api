@@ -230,7 +230,8 @@ class EconomicImpactResult(BaseModel):
     retry_after_seconds: int | None = None
     delete_after_seconds: int | None = None
     unreadable_policies: UnreadablePolicies | None = None
-    # Stage fields relayed from the Simulation Entrypoint while computing.
+    # Stage fields and expected and elapsed times relayed from the Simulation
+    # Entrypoint while computing.
     # Kept out of to_dict(); the route adds them only when present.
     run_progress: SimulationRunProgress | None = None
 

@@ -21,7 +21,13 @@ if TYPE_CHECKING:
     )
 
 
-MAXIMUM_POLICY_PARAMETER_VALUES = 1_000
+# The most dated values a policy or dynamic may hold. The largest US or UK v1
+# policy, 99494, holds 2,638 (issue #4364). A request of 5,000 numeric values,
+# each with both dates, takes about 755 KB, under the policy and dynamic
+# routes' 1 MiB request limit, so a policy of that many numeric values that
+# translation accepts can also be created through the routes. Longer values,
+# such as strings or lists, can reach the request limit first.
+MAXIMUM_POLICY_PARAMETER_VALUES = 5_000
 MAXIMUM_JSON_NESTING = 100
 
 

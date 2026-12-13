@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool
 from policyengine_api.fastapi_routes.v2.errors_support import (
     V2ErrorResponse,
     V2MissingParametersErrorResponse,
+    V2UnknownVariablesErrorResponse,
 )
 from policyengine_api.fastapi_routes.v2.reports.response_models import (
     MACHINE_REQUESTER,
@@ -24,6 +25,9 @@ from policyengine_api.fastapi_routes.v2.reports.response_models import (
 )
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
     error_response,
+)
+from policyengine_api.services.v2.household_calculations.types import (
+    NonEmptyVariableNames,
 )
 from policyengine_api.services.v2.simulation_service.types import (
     StrictSubmissionModel,
@@ -51,11 +55,16 @@ class ReportRerunRequest(StrictSubmissionModel):
     economy report has cliffs: a household report or budget window asking
     for them is refused with 422. A simulation service that doesn't
     calculate cliffs per simulation run refuses ``include_cliffs: true`` with
-    422 and starts no run.
+    422 and starts no run. ``variables`` lists the variables a household
+    report's new runs calculate, as a new household report lists them: 1 to
+    10,000 distinct names of 1 to 255 characters, each a variable of the
+    running catalog version. Null, or omitted, calculates every variable.
+    Any other report listing variables is refused with 422.
     """
 
     force: StrictBool = False
     include_cliffs: StrictBool = False
+    variables: NonEmptyVariableNames | None = None
 
 
 class ReportRunListResult(StrictReportAPIModel):
@@ -182,15 +191,21 @@ RERUN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "(rerun_not_supported)."
         ),
     },
-    413: error_response("The request body exceeds 16 KiB."),
+    413: error_response("The request body exceeds 1 MiB."),
     422: {
-        "model": V2MissingParametersErrorResponse | V2ErrorResponse,
+        "model": V2MissingParametersErrorResponse
+        | V2UnknownVariablesErrorResponse
+        | V2ErrorResponse,
         "description": (
-            "The request does not match the schema; a household report or "
+            "The request does not match the schema (such as an empty list of "
+            "variables, or one naming a variable twice); a household report or "
             "budget window asks for cliffs (include_cliffs), which only an "
-            "economy report has; a simulation service that doesn't calculate "
-            "cliffs per simulation run refuses include_cliffs: true; the country "
-            "has no economy "
+            "economy report has; an economy report or budget window lists "
+            "variables, which only a household report takes; a household "
+            "report lists variables the running catalog version does not have "
+            "(code unknown_variables, which names them); a simulation service "
+            "that doesn't calculate cliffs per simulation run refuses "
+            "include_cliffs: true; the country has no economy "
             "reports, or no household calculations for a household report; a "
             "policy of the report's simulations sets "
             "parameters the running catalog version does not have (code "

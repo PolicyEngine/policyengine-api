@@ -24,6 +24,7 @@ from policyengine_api.data.v2.models.associations import (  # noqa: E402
     UserPolicy,
     UserReportAssociation,
     UserReportRunAssociation,
+    UserReportUserHousehold,
     UserSimulationAssociation,
 )
 from policyengine_api.data.v2.models.comparison_runs import (  # noqa: E402
@@ -70,6 +71,11 @@ from policyengine_api.data.v2.models.policy_mappings import (  # noqa: E402
     LegacyUserMapping,
     LegacyUserPolicyMapping,
 )
+from policyengine_api.data.v2.models.published_reports import (  # noqa: E402  # tables declared after the naming convention above
+    PublishedReport,
+    PublishedReportImage,
+    PublishedReportVersion,
+)
 from policyengine_api.data.v2.models.reports import (  # noqa: E402
     BudgetWindowRun,
     Report,
@@ -99,6 +105,8 @@ from policyengine_api.data.v2.models.run_results import (  # noqa: E402  # table
     WithheldAreaCode,
 )
 from policyengine_api.data.v2.models.simulations import (  # noqa: E402
+    HouseholdRunCalculation,
+    HouseholdRunVariables,
     Simulation,
     SimulationRun,
     SimulationStatus,
@@ -152,6 +160,8 @@ __all__ = [
     "Household",
     "HouseholdJob",
     "HouseholdJobStatus",
+    "HouseholdRunCalculation",
+    "HouseholdRunVariables",
     "Inequality",
     "IntraDecileImpact",
     "LaborSupplyDecileResponse",
@@ -170,6 +180,9 @@ __all__ = [
     "Policy",
     "Poverty",
     "ProgramStatistics",
+    "PublishedReport",
+    "PublishedReportImage",
+    "PublishedReportVersion",
     "Region",
     "RegionType",
     "Report",
@@ -197,6 +210,7 @@ __all__ = [
     "UserPolicy",
     "UserReportAssociation",
     "UserReportRunAssociation",
+    "UserReportUserHousehold",
     "UserSimulationAssociation",
     "UserType",
     "UserTypeChange",

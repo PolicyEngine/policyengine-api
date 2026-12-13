@@ -167,9 +167,9 @@ def simulation_service_http_client(
 def submit_again(submission: str, second: str) -> str:
     """Ask the caller to submit the ``submission`` again, which may create a second.
 
-    No route finds what a submission created by what it was submitted with,
-    so the caller cannot check whether the first request created a
-    ``second``.
+    The routes whose clients use it don't find what a submission created by
+    what it was submitted with, so the caller cannot check whether the first
+    request created a ``second``.
     """
     return (
         f"Submit the {submission} again; if the first request went through, "
