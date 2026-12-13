@@ -423,52 +423,47 @@ _SELF_ASSERTED_SCHEMES = frozenset({"UnauthenticatedUser"})
 _HTTP_METHODS = frozenset(
     {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 )
-_SCHEMA_REFERENCE = "#/components/schemas/"
-_RESPONSE_REFERENCE = "#/components/responses/"
+_COMPONENT_REFERENCE = "#/components/"
+
+# Creating a household and reading one by its UUID are the only operations a
+# caller without an account may use to get stored household content back. Any
+# other, a list above all, needs a reviewed change to this set.
+_OPEN_HOUSEHOLD_OPERATIONS = frozenset(
+    {("POST", "/v2/households"), ("GET", "/v2/households/{household_id}")}
+)
 
 
-def _holds_many_households(node: dict, schemas: dict[str, dict]) -> bool:
-    """Find a HouseholdItem reference inside a documented collection element."""
-    pending = [(node, False)]
-    visited: set[tuple[str, bool]] = set()
+def _referenced_schemas(node: object, components: dict) -> set[str]:
+    """Name every component schema that a node reaches.
+
+    The walk follows each ``$ref`` into ``components`` and descends into every
+    value, so it covers every response status (``default`` included), media
+    type and JSON Schema keyword without listing them. A reference it can't
+    resolve raises ``KeyError``.
+    """
+    names: set[str] = set()
+    followed: set[str] = set()
+    pending = [node]
     while pending:
-        current, in_collection = pending.pop()
+        current = pending.pop()
+        if isinstance(current, list):
+            pending.extend(current)
+            continue
         if not isinstance(current, dict):
             continue
-
-        reference = current.get("$ref", "")
-        if reference.startswith(_SCHEMA_REFERENCE):
-            name = reference.removeprefix(_SCHEMA_REFERENCE)
-            if in_collection and name == "HouseholdItem":
-                return True
-            state = (name, in_collection)
-            if state not in visited:
-                visited.add(state)
-                pending.append((schemas[name], in_collection))
-
-        pending.extend(
-            (current.get(key), True) for key in ("items", "additionalProperties")
-        )
-        pending.extend((item, True) for item in current.get("prefixItems", []))
-        pending.extend(
-            (item, True) for item in current.get("patternProperties", {}).values()
-        )
-        pending.extend(
-            (item, in_collection) for item in current.get("properties", {}).values()
-        )
-        for key in ("anyOf", "oneOf", "allOf"):
-            pending.extend((item, in_collection) for item in current.get(key, []))
-    return False
-
-
-def _response_schemas(response: dict, components: dict):
-    """Yield schemas from a documented response's media types."""
-    reference = response.get("$ref", "")
-    if reference.startswith(_RESPONSE_REFERENCE):
-        response = components["responses"][reference.removeprefix(_RESPONSE_REFERENCE)]
-    for media in response.get("content", {}).values():
-        if "schema" in media:
-            yield media["schema"]
+        reference = current.get("$ref")
+        if (
+            isinstance(reference, str)
+            and reference.startswith(_COMPONENT_REFERENCE)
+            and reference not in followed
+        ):
+            followed.add(reference)
+            kind, _, name = reference.removeprefix(_COMPONENT_REFERENCE).partition("/")
+            if kind == "schemas":
+                names.add(name)
+            pending.append(components[kind][name])
+        pending.extend(current.values())
+    return names
 
 
 def _reachable_without_account(
@@ -481,29 +476,22 @@ def _reachable_without_account(
     )
 
 
-def _open_household_collections(schema: dict[str, object]) -> set[tuple[str, str]]:
-    """Find collections of HouseholdItem in successful responses in the v2 schema.
+def _open_household_operations(schema: dict[str, object]) -> set[tuple[str, str]]:
+    """Find operations open without an account whose responses hold a household.
 
-    The OpenAPI security requirements identify which operations accept a
-    caller without an account.
-
-    A route that returned only the caller's own households in full would also
-    match; it would need an explicit, reviewed exception here.
+    The OpenAPI security requirements say which operations accept a caller
+    without an account. Every response counts, and so does a single household:
+    ``_OPEN_HOUSEHOLD_OPERATIONS`` says which of them may stay.
     """
     components = schema.get("components", {})
-    schemas = components.get("schemas", {})
     return {
         (method.upper(), path)
         for path, operations in schema["paths"].items()
         for method, operation in operations.items()
         if method in _HTTP_METHODS
         and _reachable_without_account(operation, schema)
-        and any(
-            _holds_many_households(response_schema, schemas)
-            for status, response in operation.get("responses", {}).items()
-            if str(status).startswith("2")
-            for response_schema in _response_schemas(response, components)
-        )
+        and "HouseholdItem"
+        in _referenced_schemas(operation.get("responses", {}), components)
     }
 
 
@@ -515,59 +503,125 @@ class _SingleHouseholdWithItemsField(BaseModel):
     items: HouseholdItem
 
 
-def test_open_household_collection_check_catches_each_list_and_credential_shape() -> (
-    None
-):
+class _NoHousehold(BaseModel):
+    items: list[str]
+
+
+_HOUSEHOLD_REFERENCE = {"$ref": "#/components/schemas/HouseholdItem"}
+
+
+def _json_response(schema: dict[str, object]) -> dict[str, object]:
+    return {"200": {"content": {"application/json": {"schema": schema}}}}
+
+
+def test_open_household_check_catches_each_response_and_credential_shape() -> None:
     app = FastAPI()
     signed_out = [{"UnauthenticatedUser": []}]
-    shapes = {
-        "/list": (list[HouseholdItem], None),
-        "/optional-items": (list[HouseholdItem | None], None),
-        "/map": (dict[str, HouseholdItem], None),
-        "/wrapped": (list[_WrappedHousehold], None),
-        "/signed-out-header": (list[HouseholdItem], signed_out),
-        "/token-or-header": (
-            list[HouseholdItem],
-            [{"UserAccessToken": []}, *signed_out],
-        ),
-        "/optional-token": (list[HouseholdItem], [{}, {"UserAccessToken": []}]),
-        "/token-only": (list[HouseholdItem], [{"UserAccessToken": []}]),
-        "/one-household": (HouseholdDetailResponse, None),
-        "/single-item": (_SingleHouseholdWithItemsField, None),
-        "/response-reference": (list[HouseholdItem], None),
+    token = {"UserAccessToken": []}
+    flagged = {
+        "/list": {"response_model": list[HouseholdItem]},
+        "/optional-items": {"response_model": list[HouseholdItem | None]},
+        "/map": {"response_model": dict[str, HouseholdItem]},
+        "/wrapped": {"response_model": list[_WrappedHousehold]},
+        "/one-household": {"response_model": HouseholdDetailResponse},
+        "/single-item": {"response_model": _SingleHouseholdWithItemsField},
+        "/default": {"responses": {"default": {"model": list[HouseholdItem]}}},
+        "/other-media-type": {
+            "responses": {
+                200: {
+                    "content": {
+                        "application/x-ndjson": {"schema": _HOUSEHOLD_REFERENCE}
+                    }
+                }
+            }
+        },
+        "/contains": {
+            "openapi_extra": {
+                "responses": _json_response(
+                    {"type": "array", "contains": _HOUSEHOLD_REFERENCE}
+                )
+            }
+        },
+        "/unevaluated-items": {
+            "openapi_extra": {
+                "responses": _json_response(
+                    {"type": "array", "unevaluatedItems": _HOUSEHOLD_REFERENCE}
+                )
+            }
+        },
+        "/unevaluated-properties": {
+            "openapi_extra": {
+                "responses": _json_response(
+                    {"type": "object", "unevaluatedProperties": _HOUSEHOLD_REFERENCE}
+                )
+            }
+        },
+        "/response-reference": {"response_model": list[HouseholdItem]},
+        "/signed-out-header": {
+            "response_model": list[HouseholdItem],
+            "openapi_extra": {"security": signed_out},
+        },
+        "/token-or-header": {
+            "response_model": list[HouseholdItem],
+            "openapi_extra": {"security": [token, *signed_out]},
+        },
+        "/optional-token": {
+            "response_model": list[HouseholdItem],
+            "openapi_extra": {"security": [{}, token]},
+        },
     }
-    for path, (response_model, security) in shapes.items():
-        app.add_api_route(
-            path,
-            lambda: None,
-            methods=["GET"],
-            response_model=response_model,
-            openapi_extra=None if security is None else {"security": security},
-        )
+    not_flagged = {
+        "/token-only": {
+            "response_model": list[HouseholdItem],
+            "openapi_extra": {"security": [token]},
+        },
+        "/token-and-header": {
+            "response_model": list[HouseholdItem],
+            "openapi_extra": {"security": [token | signed_out[0]]},
+        },
+        "/no-household": {"response_model": _NoHousehold},
+    }
+    for path, route in {**flagged, **not_flagged}.items():
+        app.add_api_route(path, lambda: None, methods=["GET"], **route)
 
     schema = app.openapi()
     responses = schema["paths"]["/response-reference"]["get"]["responses"]
     schema["components"]["responses"] = {"Households": responses["200"]}
     responses["200"] = {"$ref": "#/components/responses/Households"}
 
-    assert _open_household_collections(schema) == {
-        ("GET", "/list"),
-        ("GET", "/optional-items"),
-        ("GET", "/map"),
-        ("GET", "/wrapped"),
-        ("GET", "/signed-out-header"),
-        ("GET", "/token-or-header"),
-        ("GET", "/optional-token"),
-        ("GET", "/response-reference"),
+    assert _open_household_operations(schema) == {("GET", path) for path in flagged}
+
+
+def test_open_household_check_reads_document_wide_security() -> None:
+    app = FastAPI()
+    for path, security in {
+        "/inherits-token": None,
+        "/opts-out": [],
+        "/opts-into-header": [{"UnauthenticatedUser": []}],
+    }.items():
+        app.add_api_route(
+            path,
+            lambda: None,
+            methods=["GET"],
+            response_model=list[HouseholdItem],
+            openapi_extra=None if security is None else {"security": security},
+        )
+
+    schema = app.openapi()
+    schema["security"] = [{"UserAccessToken": []}]
+
+    assert _open_household_operations(schema) == {
+        ("GET", "/opts-out"),
+        ("GET", "/opts-into-header"),
     }
 
 
-def test_no_open_v2_operation_returns_many_households() -> None:
+def test_only_create_and_read_by_id_return_households_without_an_account() -> None:
     service = FakeHouseholdService()
     client, _flask_calls = _client(service)
     schema = client.get("/v2/openapi.json").json()
 
-    assert _open_household_collections(schema) == set()
+    assert _open_household_operations(schema) == _OPEN_HOUSEHOLD_OPERATIONS
     assert set(schema["paths"]["/v2/households"]) == {"post"}
 
 
