@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -55,65 +55,73 @@ from tests.unit.v2.household_calculation_support import calculation_input
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from uuid import UUID
 
     from policyengine_api.libs.simulation_service_answers import SimulationAnswer
 
+REPOSITORY = Path(__file__).resolve().parents[3]
 SIMULATION_URL = "https://simulation.example.test"
+# The functions through which every function checked here sends its request.
+SENDING_HELPERS = {"send_operation_request", "send_request_with_body"}
 POLICYENGINE_VERSION = "9.8.7"
 COUNTRY_PACKAGE_VERSIONS = {"us": "1.2.3", "uk": "4.5.6"}
 
 
 @dataclass(frozen=True)
 class Operation:
-    """One request API v1 sends, its country, and the body its caller builds."""
+    """One request API v1 sends for ``country``, and the body its caller builds.
+
+    ``record_ids`` are those in the path of a route whose body names no
+    country; its function is passed the country before them.
+    """
 
     function: Callable[..., SimulationAnswer]
-    country: str
-    body: dict[str, Any]
-    path_arguments: tuple[Any, ...] = ()
+    caller_body: dict[str, Any]
+    country: str = "us"
+    record_ids: tuple[UUID, ...] = ()
+
+    @property
+    def body(self) -> dict[str, Any]:
+        """The caller's body, naming this operation's country if it names one."""
+        if self.record_ids:
+            return self.caller_body
+        return {**self.caller_body, "country": self.country}
+
+    @property
+    def arguments(self) -> tuple[Any, ...]:
+        """What the function is passed after the HTTP client."""
+        if self.record_ids:
+            return (self.country, *self.record_ids, self.body)
+        return (self.body,)
 
 
-RERUN = rerun_input()
 EXTRA_CALCULATIONS = calculations_input()
 OPERATIONS = {
     "a stored household's calculation": Operation(
-        post_household_calculation,
-        "us",
-        household_calculation_request(calculation_input()),
+        post_household_calculation, household_calculation_request(calculation_input())
     ),
     "a given household's calculation": Operation(
         post_household_calculation,
-        "us",
         household_calculation_request(inline_calculation_input()),
     ),
-    "a simulation": Operation(
-        post_simulation, "uk", simulation_request(simulation_input())
-    ),
-    "an economy report": Operation(post_report, "us", report_request(report_input())),
-    "a budget window": Operation(
-        post_report, "us", budget_window_request(window_input())
-    ),
+    "a simulation": Operation(post_simulation, simulation_request(simulation_input())),
+    "an economy report": Operation(post_report, report_request(report_input())),
+    "a budget window": Operation(post_report, budget_window_request(window_input())),
     "a household report": Operation(
-        post_report, "uk", household_report_request(household_report_input())
+        post_report, household_report_request(household_report_input())
     ),
     "a report without a run": Operation(
-        post_report_without_run, "us", report_request(report_input())
+        post_report_without_run, report_request(report_input())
     ),
     "a re-run": Operation(
         post_report_rerun,
-        RERUN.country_id,
-        report_rerun_request(RERUN),
-        (RERUN.country_id, RERUN.report_id),
+        report_rerun_request(rerun_input()),
+        record_ids=(rerun_input().report_id,),
     ),
     "a household run's extra calculations": Operation(
         post_household_run_calculations,
-        EXTRA_CALCULATIONS.country_id,
         household_run_calculations_request(EXTRA_CALCULATIONS),
-        (
-            EXTRA_CALCULATIONS.country_id,
-            EXTRA_CALCULATIONS.report_id,
-            EXTRA_CALCULATIONS.report_run_id,
-        ),
+        record_ids=(EXTRA_CALCULATIONS.report_id, EXTRA_CALCULATIONS.report_run_id),
     ),
 }
 
@@ -147,7 +155,7 @@ def sent_body(operation: Operation) -> dict[str, Any]:
     """Return the JSON body the operation's function sends."""
     transport = RecordingTransport()
     http_client = httpx.Client(base_url=SIMULATION_URL, transport=transport)
-    operation.function(http_client, *operation.path_arguments, operation.body)
+    operation.function(http_client, *operation.arguments)
     (body,) = transport.bodies
     return body
 
@@ -161,13 +169,29 @@ def versioned_body(operation: Operation) -> dict[str, Any]:
     }
 
 
+def test_only_the_operations_module_uses_the_generated_client() -> None:
+    """Another module calling the client could leave the versions out."""
+    importing_modules = {
+        path.relative_to(REPOSITORY).as_posix()
+        for folder in ("policyengine_api", "scripts")
+        for path in (REPOSITORY / folder).rglob("*.py")
+        if "policyengine_api_simulation_client" in path.read_text()
+    }
+
+    assert importing_modules == {
+        "policyengine_api/libs/simulation_service_operations.py"
+    }
+
+
 def test_every_function_that_sends_a_request_is_checked_here() -> None:
     sending_functions = {
         name
-        for name, _function in inspect.getmembers(
+        for name, function in inspect.getmembers(
             simulation_service_operations, inspect.isfunction
         )
-        if name.startswith("post_")
+        if function.__module__ == simulation_service_operations.__name__
+        and name not in SENDING_HELPERS
+        and "http_client" in inspect.signature(function).parameters
     }
 
     assert sending_functions == {
@@ -175,9 +199,10 @@ def test_every_function_that_sends_a_request_is_checked_here() -> None:
     }
 
 
+@pytest.mark.parametrize("country", ["us", "uk"])
 @pytest.mark.parametrize("case", list(OPERATIONS))
-def test_a_request_names_the_installed_versions(case: str) -> None:
-    operation = OPERATIONS[case]
+def test_a_request_names_the_installed_versions(case: str, country: str) -> None:
+    operation = replace(OPERATIONS[case], country=country)
 
     assert sent_body(operation) == versioned_body(operation)
 
@@ -216,7 +241,7 @@ def test_rule_proof_requests_name_the_installed_version() -> None:
         )
         module = importlib.util.module_from_spec(specification)
         specification.loader.exec_module(module)
-        return Operation(module.post_report, "us", report_request(report_input()))
+        return Operation(module.post_report, report_request(report_input()))
 
     bad = report_sent_by("bad_operations")
     good = report_sent_by("good_operations")

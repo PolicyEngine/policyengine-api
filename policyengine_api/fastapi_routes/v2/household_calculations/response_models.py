@@ -237,8 +237,10 @@ SUBMISSION_REFUSAL_RESPONSES: dict[int | str, dict[str, Any]] = {
         "description": (
             "No job of the submission will run: the simulation service cannot "
             "be reached, or the Public API has no URL or credentials for it; it "
-            "refuses a household, policy or catalog version the Public API has "
-            "already checked (400); its authentication, routing, body-size or "
+            "refuses a household or policy the Public API has already checked, or "
+            "has no worker, household function or catalog version for the "
+            "PolicyEngine.py version API v1 is deployed with (400); its "
+            "authentication, routing, body-size or "
             "rate limits refuse the request; it answers its own 503, naming its "
             "code, because it is not configured, cannot read its manifest or "
             "database, or Modal refused the call; or it refuses in a shape the "

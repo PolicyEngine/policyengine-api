@@ -208,13 +208,20 @@ def test_a_household_report_the_service_refuses_is_reported_with_its_reason() ->
 
 
 @pytest.mark.parametrize(
-    "code", ["unknown_household", "no_household_function", "unknown_policy"]
+    "code",
+    [
+        "unknown_household",
+        "no_household_function",
+        "unknown_policy",
+        "unknown_policyengine_version",
+        "country_package_version_mismatch",
+    ],
 )
-def test_a_household_400_the_public_api_checked_first_is_unavailable(
+def test_a_household_400_that_is_not_the_callers_error_is_unavailable(
     code: str,
 ) -> None:
-    # The Public API checks the household and policies before sending, and
-    # the default worker's household function is the service's own state.
+    # The Public API checks the household and policies before sending. The
+    # service's workers, and their household functions, are its own state.
     service = RecordingService(
         status_code=400, body={"code": code, "detail": "No such row."}
     )

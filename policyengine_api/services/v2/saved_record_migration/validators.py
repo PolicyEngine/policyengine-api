@@ -53,7 +53,7 @@ class SavedRecordMigrationRefusal(Exception):  # noqa: N818  # a refusal, not a 
 
 
 class ReportSubmissionRefusedError(Exception):
-    """The simulation service refused a report definition (its 400 or 422).
+    """The simulation service refused a report definition (a 400 or 422 about it).
 
     ``code`` is the service's error code, such as ``unknown_region``.
     """

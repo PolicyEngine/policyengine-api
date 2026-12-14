@@ -15,8 +15,8 @@ class EconomyReportCreateRequest(EconomyReportCreationInput):
     """An economy report to create; ``country_id`` must match the query's.
 
     Each simulation's empty object is current law. No field names a
-    PolicyEngine.py version: the simulation service runs its default
-    worker's.
+    PolicyEngine.py version: the report runs on the one API v1 is deployed
+    with.
     """
 
 

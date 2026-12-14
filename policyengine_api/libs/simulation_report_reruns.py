@@ -35,8 +35,8 @@ asks about a report it does not have. The simulation service answers:
   ``CALLER_ROW_REFUSAL_CODES`` when that catalog version lacks the region,
   dataset or a dynamic the report names: SimulationServiceInvalidRequestError,
   with the code and reasons. Any other 400 is the service's own state, such
-  as a catalog version missing while a release deploys, or no worker for the
-  version API v1 names (``unknown_policyengine_version``):
+  as no worker for the version API v1 names
+  (``unknown_policyengine_version``), or that version's catalog missing:
   SimulationServiceUnavailableError, with the code and reason;
 - 503 with its code when it cannot answer now, before writing anything, and
   ``modal_call_refused`` naming the report and its new run (``run_id``) when

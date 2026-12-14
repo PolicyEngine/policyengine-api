@@ -33,10 +33,9 @@ service answers:
   its household or policies cannot be calculated, and 400 with a code in
   ``CALLER_ROW_REFUSAL_CODES``: SimulationServiceInvalidRequestError, with
   the code and reasons. Any other 400 is the service's own state, such as
-  its household function or catalog version missing while a release
-  deploys, or no worker for the version API v1 names
-  (``unknown_policyengine_version``): SimulationServiceUnavailableError,
-  with the code and reason;
+  no worker for the version API v1 names (``unknown_policyengine_version``),
+  or that worker's household function or catalog version missing:
+  SimulationServiceUnavailableError, with the code and reason;
 - 503 with its code when it is not configured or cannot read its manifest
   or database, before writing anything, and 401, 403, 404, 405, 413 or 429,
   which come before any write too: SimulationServiceUnavailableError. A 404

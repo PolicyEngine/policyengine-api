@@ -19,12 +19,14 @@ definition again creates nothing more. Every answer but a found or created
 report and a refusal therefore raises ReportSubmissionUnavailableError, which
 leaves the saved report on its API v1 reference for the command's next run to
 send again: the service unreachable, unavailable or failing, a proxy's answer
-in its place, an answer lost after the request was sent, or a created answer
-that can't be read. Such an error names the status, and the service's code
-when that is a fixed identifier, never the service's reason, which may be an
-exception's text. A 400 or 422 raises ReportSubmissionRefusedError with that
-code, or the status without one, and the service's reason. A definition the
-creation inputs refuse is refused before anything is sent.
+in its place, an answer lost after the request was sent, a created answer
+that can't be read, or a 400 refusing the versions API v1 names
+(``VERSION_REFUSAL_CODES``), which is about no report. Such an error names
+the status, and the service's code when that is a fixed identifier, never the
+service's reason, which may be an exception's text. Any other 400, or a 422,
+raises ReportSubmissionRefusedError with that code, or the status without
+one, and the service's reason. A definition the creation inputs refuse is
+refused before anything is sent.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from pydantic import ValidationError
 from policyengine_api.libs.simulation_service_answers import (
     CREATED_STATUSES,
     REFUSAL_STATUSES,
+    VERSION_REFUSAL_CODES,
     AnswerModel,
     Refusal,
     SimulationAnswer,
@@ -202,7 +205,7 @@ def _found_or_created_report_id(answer: SimulationAnswer) -> UUID:
             )
             raise ReportSubmissionUnavailableError(msg) from error
     code = fixed_identifier_code(parsed_body(answer))
-    if answer.status_code in REFUSAL_STATUSES:
+    if answer.status_code in REFUSAL_STATUSES and code not in VERSION_REFUSAL_CODES:
         raise ReportSubmissionRefusedError(
             code or str(answer.status_code), _refusal_text(answer)
         )

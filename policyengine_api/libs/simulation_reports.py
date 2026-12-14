@@ -43,10 +43,11 @@ answers:
   checks the country and policies first):
   SimulationServiceInvalidRequestError, with the code and reasons;
 - 400 with any other code, or none: a state of the service rather than the
-  caller's error, such as ``unknown_catalog_version`` while a release
-  deploys or ``unknown_policyengine_version`` when it has no worker for the
-  version API v1 names, or a row the Public API already checked. The service is
-  unavailable (SimulationServiceUnavailableError), with its code and reason;
+  caller's error, such as ``unknown_policyengine_version`` when it has no
+  worker for the version API v1 names, or ``unknown_catalog_version`` when
+  that version's catalog is missing, or a row the Public API already checked.
+  The service is unavailable (SimulationServiceUnavailableError), with its
+  code and reason;
 - 503 with its code when it cannot read its manifest or database, before
   creating anything: SimulationServiceUnavailableError, with the status and
   code. When Modal refuses the run's call, the service has created the

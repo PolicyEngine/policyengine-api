@@ -374,6 +374,17 @@ def test_a_refusal_whose_reason_cannot_be_read_says_so() -> None:
             "503 manifest_unavailable",
         ),
         (503, b"Service Unavailable", "503"),
+        # It has no worker for API v1's versions, whatever the report.
+        (
+            400,
+            {"detail": "No worker.", "code": "unknown_policyengine_version"},
+            "400 unknown_policyengine_version",
+        ),
+        (
+            400,
+            {"detail": "Other.", "code": "country_package_version_mismatch"},
+            "400 country_package_version_mismatch",
+        ),
         (
             500,
             {"detail": "KeyError: 'x'", "code": "internal_error"},
