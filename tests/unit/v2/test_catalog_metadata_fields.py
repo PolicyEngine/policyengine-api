@@ -106,6 +106,23 @@ def test_catalog_format_2_publishes_entities_and_basic_inputs() -> None:
         assert model_version.basic_inputs == ("employment_income",)
 
 
+def test_a_trailing_non_person_entity_is_published_in_order() -> None:
+    # policyengine-uk's firm entity: a root population that PolicyEngine.py
+    # publishes after the others, as a non-person entity.
+    models = source_models()
+    models["uk"].entities.append(
+        SimpleNamespace(key="firm", plural="firms", is_person=False)
+    )
+
+    model_version = _extract(models).country("uk").model_version
+
+    assert model_version.entities == (
+        EntityRecord(key="person", plural="people", is_person=True),
+        EntityRecord(key="household", plural="households", is_person=False),
+        EntityRecord(key="firm", plural="firms", is_person=False),
+    )
+
+
 def test_variables_carry_flags_module_unit_period_and_unset_parts() -> None:
     variable = normalized_catalog().country("us").variables[0]
 
@@ -211,6 +228,14 @@ def _remove_person_entity(models: dict[str, SimpleNamespace]) -> None:
     models["us"].entities = models["us"].entities[1:]
 
 
+def _add_second_person_entity(models: dict[str, SimpleNamespace]) -> None:
+    # What a PolicyEngine.py without the key-based is_person fix publishes for
+    # policyengine-uk's firm entity, which policyengine-core flags is_person.
+    models["us"].entities.append(
+        SimpleNamespace(key="firm", plural="firms", is_person=True)
+    )
+
+
 def _repeat_entity_key(models: dict[str, SimpleNamespace]) -> None:
     models["us"].entities.append(
         SimpleNamespace(key="household", plural="homes", is_person=False)
@@ -313,6 +338,10 @@ def _make_household_flag_text(models: dict[str, SimpleNamespace]) -> None:
         (_make_entity_flag_text, "^us entity person is_person must be a boolean$"),
         (
             _remove_person_entity,
+            "^us public model must have exactly one person entity$",
+        ),
+        (
+            _add_second_person_entity,
             "^us public model must have exactly one person entity$",
         ),
         (_repeat_entity_key, "^us entity key 'household' is repeated$"),
