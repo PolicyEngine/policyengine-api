@@ -10,12 +10,15 @@ from policyengine_api.runtime_cache.core import (
     CacheNamespace,
     RecoverableJSONCache,
 )
+from policyengine_api.runtime_cache.result_verification import (
+    HouseholdResultVerificationCache,
+)
 from policyengine_api.spm import (
     resolved_spm_configuration,
     validate_spm_calculation_provenance,
 )
 
-HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 4
+HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 5
 HOUSEHOLD_CALCULATION_TTL_SECONDS = 86_400
 
 
@@ -35,6 +38,8 @@ class HouseholdCalculationIdentity:
     policy_hash: str
     country_package_version: str
     policyengine_version: str
+    policyengine_core_version: str
+    report_cache_version: str
     spm: dict[str, Any] | None = None
 
 
@@ -52,6 +57,7 @@ class HouseholdCalculationCache:
 
     def __init__(self, client: CacheBackend, namespace: CacheNamespace) -> None:
         """Store results in ``client`` under ``namespace`` for about a day."""
+        self.verification = HouseholdResultVerificationCache(client, namespace)
         self._cache = RecoverableJSONCache(
             client,
             namespace,

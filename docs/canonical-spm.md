@@ -259,9 +259,11 @@ the full calculation envelope inside `output`, including its
 `spm_provenance`. A JSON-encoded output string is also accepted. This endpoint
 validates the one compact SPM receipt strictly before storage. Completed output
 that includes the former sibling `spm_config`, an old receipt or a rich receipt
-is rejected rather than translated. Null update fields are ignored. The legacy `api_version` input
-is ignored; writes record the installed country model version. Top-level `spm`,
-even null, returns HTTP 400 `SPM_SETTINGS_UNSUPPORTED` on POST and PATCH.
+is rejected rather than translated. Null update fields, and output that decodes
+to null, are ignored, and `id` must be an integer. The legacy `api_version` input
+is ignored. When the server verifies an output, the saved version comes from the
+producing calculation. Top-level `spm`, even null, returns HTTP 400
+`SPM_SETTINGS_UNSUPPORTED` on POST and PATCH.
 
 POST, PATCH and `GET /us/simulation/{id}` return the simulation record inside
 `result`. Non-string JSON `output` and `simulation_spec_json` are returned as
@@ -276,10 +278,34 @@ response shapes, has been removed; this section describes them.
 
 HTTP response cache identity includes the normalized selection and model/bundle
 versions, and validates certification before reading the cache. The stored
-calculated-household cache uses schema version 4, includes the selection in
-identity, and stores provenance atomically with the result and its
-warnings. Missing, old, rich or mismatched canonical receipts are cache misses
-and are recalculated rather than translated.
+calculated-household cache uses schema version 5. Its key includes the
+producing runtime and the SPM selection. It stores provenance atomically with
+the result and its warnings. Older cache entries miss and are recalculated.
+Missing, old, rich or mismatched canonical receipts also trigger recalculation.
+
+`PATCH /us/report` accepts an integer report ID or a decimal string and
+requires non-null output on completion, including after JSON decoding. An
+outdated ID writes to the current report. A successful response keeps the
+requested ID.
+
+The server records a digest of the output and the producing revision's versions
+when it calculates a saved household. A complete household simulation can
+become final when its output matches that evidence and its runtime is current
+or newer. The server compares the country model version first, then the
+calculation core and bundle versions. A household report can become final when
+its output matches every linked simulation's verified result and all results
+were produced for the report's cache version. Concurrent requests that create
+the same current report reuse one row. Reading a report leaves an active
+server-started rerun available to complete. A simulation with stale SPM output
+remains correctable.
+
+Once a result is final, an ordinary PATCH cannot correct it. A repeat leaves
+the result and its runs unchanged. A change to a final result returns HTTP 409.
+Historical results without evidence, economy reports, and outputs the server
+cannot verify remain correctable. A proposed US economy completion with invalid
+SPM provenance returns HTTP 400 before the conflict check. A valid US economy
+completion can replace a historical completed output that fails current
+provenance validation.
 
 ## Errors
 

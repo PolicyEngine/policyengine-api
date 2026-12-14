@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
-from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import (
     Household,
@@ -24,6 +23,10 @@ from policyengine_api.runtime_cache.household_calculations import (
     CachedHouseholdCalculation,
     HouseholdCalculationCache,
     HouseholdCalculationIdentity,
+)
+from policyengine_api.runtime_cache.result_verification import (
+    CalculationRuntime,
+    HouseholdResultKey,
 )
 from policyengine_api.services.policy_service import PolicyNotFoundError
 from policyengine_api.spm import (
@@ -215,17 +218,19 @@ class HouseholdCalculationService:
         country_id: str,
         household: Household,
         policy: Policy,
-        api_version: str,
         spm: dict | None = None,
     ) -> HouseholdCalculationIdentity:
+        runtime = CalculationRuntime.installed(country_id)
         return HouseholdCalculationIdentity(
             country_id=country_id,
             household_id=household.id,
             policy_id=policy.id,
             household_hash=household.household_hash,
             policy_hash=policy.policy_hash,
-            country_package_version=api_version,
-            policyengine_version=POLICYENGINE_VERSION,
+            country_package_version=runtime.model_version,
+            policyengine_version=runtime.bundle_version,
+            policyengine_core_version=runtime.core_version,
+            report_cache_version=runtime.report_cache_version,
             spm=spm,
         )
 
@@ -266,6 +271,29 @@ class HouseholdCalculationService:
             ),
         )
 
+    def _record_result_verification(
+        self,
+        identity: HouseholdCalculationIdentity,
+        household: dict,
+        spm_provenance: dict | None,
+    ) -> None:
+        # Match the result that the existing v1 browser sends to PATCH.
+        output = {"result": household, "policyengine_bundle": None}
+        if spm_provenance is not None:
+            output["spm_provenance"] = spm_provenance
+        self._cache.verification.record(
+            HouseholdResultKey(
+                identity.country_id, str(identity.household_id), identity.policy_id
+            ),
+            output,
+            CalculationRuntime(
+                identity.country_package_version,
+                identity.policyengine_core_version,
+                identity.policyengine_version,
+                identity.report_cache_version,
+            ),
+        )
+
     def calculate_stored_household(
         self,
         country_id: str,
@@ -281,7 +309,6 @@ class HouseholdCalculationService:
         ``on_accepted`` runs once the inputs have loaded, before the cache lookup and
         calculation.
         """
-        api_version = COUNTRY_PACKAGE_VERSIONS[country_id]
         with observability_runtime.span(
             HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_LOAD_INPUTS)
         ):
@@ -308,7 +335,6 @@ class HouseholdCalculationService:
             country_id,
             household,
             policy,
-            api_version,
             spm,
         )
         with observability_runtime.span(
@@ -316,6 +342,11 @@ class HouseholdCalculationService:
         ):
             cached = self._cache.get(cache_identity)
         if cached is not None:
+            # This cache key includes the producing runtime, so a hit can renew
+            # the evidence without attributing an old result to this revision.
+            self._record_result_verification(
+                cache_identity, cached.household, cached.spm_provenance
+            )
             return HouseholdCalculationResult(
                 household=cached.household,
                 warnings=cached.warnings,
@@ -400,6 +431,9 @@ class HouseholdCalculationService:
             cache_identity,
             calculation,
             response_warnings,
+        )
+        self._record_result_verification(
+            cache_identity, calculation.household, calculation.spm_provenance
         )
         return HouseholdCalculationResult(
             household=calculation.household,

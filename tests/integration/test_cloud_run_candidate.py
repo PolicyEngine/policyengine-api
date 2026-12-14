@@ -38,6 +38,18 @@ def test_cloud_run_candidate_serves_no_legacy_documentation_routes(api_client):
         assert response.status_code == 404, (path, response.text)
 
 
+def test_cloud_run_candidate_serves_no_legacy_user_routes(api_client):
+    # A registered profile route returns 400 without an identifier. The
+    # policy probes use a method mismatch and a synthetic owner.
+    for path in (
+        "/us/user-profile",
+        "/us/user-policy",
+        "/us/user-policy/candidate-probe-0",
+    ):
+        response = api_client.get(path)
+        assert response.status_code == 404, (path, response.status_code)
+
+
 def test_cloud_run_candidate_stage6_read_route_contracts(api_client):
     uk_metadata_response = api_client.get(
         "/uk/metadata",

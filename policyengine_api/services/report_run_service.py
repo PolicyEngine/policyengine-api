@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun
@@ -78,9 +78,11 @@ class ReportRunService:
             raise ValueError(msg)
         sequence = (
             session.scalar(
-                select(func.max(ReportOutputRun.run_sequence)).where(
-                    ReportOutputRun.report_output_id == report_output_id
-                )
+                select(ReportOutputRun.run_sequence)
+                .where(ReportOutputRun.report_output_id == report_output_id)
+                .order_by(ReportOutputRun.run_sequence.desc())
+                .limit(1)
+                .with_for_update()
             )
             or 0
         ) + 1
@@ -141,7 +143,11 @@ class ReportRunService:
         )
 
     def select_display_run(
-        self, session: Session, report_output: ReportOutput
+        self,
+        session: Session,
+        report_output: ReportOutput,
+        *,
+        for_update: bool = False,
     ) -> ReportOutputRun | None:
         """Return the run whose result the report output should display, or None.
 
@@ -149,13 +155,16 @@ class ReportRunService:
         then the latest successful run, then any run matching the report's result, and
         finally the newest run.
         """
-        runs = list(
-            session.scalars(
-                select(ReportOutputRun)
-                .where(ReportOutputRun.report_output_id == report_output.id)
-                .order_by(ReportOutputRun.run_sequence.desc())
-            )
+        statement = (
+            select(ReportOutputRun)
+            .where(ReportOutputRun.report_output_id == report_output.id)
+            .order_by(ReportOutputRun.run_sequence.desc())
         )
+        if for_update:
+            statement = statement.with_for_update().execution_options(
+                populate_existing=True
+            )
+        runs = list(session.scalars(statement))
         if report_output.active_run_id is not None:
             active = next(
                 (run for run in runs if run.id == report_output.active_run_id), None
