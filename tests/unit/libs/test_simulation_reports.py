@@ -31,6 +31,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SubmittedSimulation,
 )
 from policyengine_api.spm import SPMSelection
+from tests.fixtures.simulation_service_requests import installed_versions
 from tests.unit.v2.simulation_service_messages import (
     answer_lost_message,
     possibly_created_message,
@@ -195,6 +196,7 @@ def test_a_report_is_posted_and_the_created_report_returned() -> None:
         "baseline": {"policy_id": None, "dynamic_id": None},
         "reform": {"policy_id": str(POLICY_ID), "dynamic_id": None},
         "include_cliffs": False,
+        **installed_versions("us"),
     }
 
 
@@ -239,6 +241,7 @@ def test_a_simulation_is_posted_and_the_created_simulation_returned() -> None:
         "region_code": "country/wales",
         "policy_id": str(POLICY_ID),
         "dynamic_id": None,
+        **installed_versions("uk"),
     }
 
 

@@ -4,7 +4,8 @@
 service's OpenAPI document. For each route API v1 calls, these tests check
 that the request API v1 sends is the one the route's generated operation
 builds from its generated request model, and that it is still the request
-API v1 built by hand: the same method, URL, content type and JSON body.
+API v1 built by hand, naming API v1's installed versions: the same method,
+URL, content type and JSON body.
 
 They also check that API v1 still reads the answers that the generated
 operations' own parsers raise on: a body that is not JSON, or not the shape
@@ -75,6 +76,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SubmittedSimulation,
 )
 from tests.fixtures.household_calculation_documents import JOB_ID
+from tests.fixtures.simulation_service_requests import installed_versions
 from tests.unit.libs.test_simulation_budget_window_reports import (
     BUDGET_WINDOW_RUN_ID,
     WINDOW_CREATED,
@@ -303,7 +305,10 @@ def test_a_household_calculation_is_sent_by_the_generated_operation(
     case: str,
 ) -> None:
     calculation = calculation_input(**HOUSEHOLD_CALCULATION_CHANGES[case])
-    hand_built_body = household_calculation_request(calculation)
+    hand_built_body = {
+        **household_calculation_request(calculation),
+        **installed_versions(calculation.country_id),
+    }
     expected = generated_request(
         submit_household_calculation._get_kwargs(
             body=HouseholdCalculationRequest.from_dict(hand_built_body)
@@ -454,7 +459,10 @@ def test_an_inline_household_calculation_is_sent_by_the_generated_operation(
     case: str,
 ) -> None:
     calculation = inline_calculation_input(**INLINE_CALCULATION_CHANGES[case])
-    hand_built_body = household_calculation_request(calculation)
+    hand_built_body = {
+        **household_calculation_request(calculation),
+        **installed_versions(calculation.country_id),
+    }
     expected = generated_request(
         submit_household_calculation._get_kwargs(
             body=InlineHouseholdCalculationRequest.from_dict(hand_built_body)
@@ -489,7 +497,10 @@ SIMULATION_CHANGES = {
 @pytest.mark.parametrize("case", list(SIMULATION_CHANGES))
 def test_a_simulation_is_sent_by_the_generated_operation(case: str) -> None:
     simulation = simulation_input(**SIMULATION_CHANGES[case])
-    hand_built_body = simulation_request(simulation)
+    hand_built_body = {
+        **simulation_request(simulation),
+        **installed_versions(simulation.country_id),
+    }
     expected = generated_request(
         create_simulation._get_kwargs(
             body=EconomySimulationRequest.from_dict(hand_built_body)
@@ -647,7 +658,8 @@ REPORT_CASES = {
 @pytest.mark.parametrize("case", list(REPORT_CASES))
 def test_a_report_is_sent_by_the_generated_operation(case: str) -> None:
     report = REPORT_CASES[case]
-    hand_built_body = report.hand_built_body()
+    report_body = report.hand_built_body()
+    hand_built_body = {**report_body, **installed_versions(report_body["country"])}
     expected = generated_request(
         create_report._get_kwargs(
             body=report.generated_model.from_dict(hand_built_body)
@@ -781,7 +793,10 @@ STARTED_RUN = StartedReportRun(
 @pytest.mark.parametrize("case", list(RERUN_CHANGES))
 def test_a_rerun_is_sent_by_the_generated_operation(case: str) -> None:
     rerun = rerun_input(**RERUN_CHANGES[case])
-    hand_built_body = report_rerun_request(rerun)
+    hand_built_body = {
+        **report_rerun_request(rerun),
+        **installed_versions(rerun.country_id),
+    }
     expected = generated_request(
         rerun_report._get_kwargs(
             rerun.report_id, body=ReportRerunRequest.from_dict(hand_built_body)
@@ -867,7 +882,8 @@ def test_a_rerun_started_with_202_is_read() -> None:
 
 
 def send_rerun(http_client: httpx.Client, body: dict[str, Any]) -> object:
-    return post_report_rerun(http_client, rerun_input().report_id, body)
+    rerun = rerun_input()
+    return post_report_rerun(http_client, rerun.country_id, rerun.report_id, body)
 
 
 @pytest.mark.parametrize(
@@ -995,7 +1011,10 @@ def test_extra_calculations_are_sent_by_the_generated_operation(case: str) -> No
     )
 
     request = calculations_input(**HOUSEHOLD_RUN_CALCULATION_CHANGES[case])
-    hand_built_body = household_run_calculations_request(request)
+    hand_built_body = {
+        **household_run_calculations_request(request),
+        **installed_versions(request.country_id),
+    }
     expected = generated_request(
         create_household_run_calculations._get_kwargs(
             request.report_id,
@@ -1048,6 +1067,7 @@ def test_an_extra_calculation_body_the_generated_model_would_change_is_not_sent(
     with pytest.raises(ValueError, match="field_the_model_lacks"):
         post_household_run_calculations(
             http_client,
+            request.country_id,
             request.report_id,
             request.report_run_id,
             {

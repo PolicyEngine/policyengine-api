@@ -8,6 +8,6 @@ from policyengine_api.services.v2.simulation_service.types import (
 class SimulationCreateRequest(EconomySimulationCreationInput):
     """An economy simulation to create; ``country_id`` must match the query's.
 
-    No field names a PolicyEngine.py version: the simulation service runs its
-    default worker's.
+    No field names a PolicyEngine.py version: the simulation runs on the one
+    this API is deployed with.
     """

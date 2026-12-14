@@ -8,11 +8,11 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 
 | Tier | enforced | ratcheted | advisory | doc-only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| mechanical | 72 | 7 | 1 | 8 | 88 |
+| mechanical | 73 | 7 | 1 | 8 | 89 |
 | metric | 2 | 0 | 0 | 0 | 2 |
 | judgment | 0 | 0 | 0 | 1 | 1 |
 
-**Blocking:** 81 of 91 rules.
+**Blocking:** 82 of 92 rules.
 
 ## Gaps
 
@@ -119,6 +119,7 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 | Rule | Statement | Tier | Status | Blocking | Enforced by | CI | Proof |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `api.routes.shared-query-parameters` | Routes that accept query parameters define them through the shared typed query models, never with a second manual parser. | mechanical | doc-only | no | nothing | — | — |
+| `api.simulation-service.requests-name-the-installed-version` | Every API v2 request to the simulation service names the .py version API v1 is deployed with and the country package version it installs, so API v1 and API v2 run on the same .py version and a deployment of the simulation service alone changes neither. | mechanical | enforced | yes | pytest `tests/unit/libs/test_simulation_requests_name_versions.py` | `pr.yml:test` | yes |
 | `api.v2.connectors-mutations-no-reads` | v2 mutation connectors (creates, updates, deletes) never issue select or get reads. | mechanical | enforced | yes | pytest `tests/unit/v2/test_data_crud_boundaries.py` | `pr.yml:test` | **unproven** |
 | `api.v2.connectors-never-commit` | v2 connectors receive a session from the service and never open (with a session factory or a database_session container), commit, roll back or close it, or import the v1 ORM, the v2 database or a database_session module. | mechanical | enforced | yes | quality guard `v2-layers` | `pr.yml:quality-guards` | yes |
 | `api.v2.connectors-no-cross-calls` | v2 connector modules never import one another, so they cannot call one another to sequence a workflow; the service does the sequencing. | mechanical | ratcheted | yes | import-linter `pyproject.toml` | `pr.yml:quality-guards` | yes |
@@ -141,9 +142,11 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 flowchart LR
   r_api_routes_shared_query_parameters("api.routes.shared-query-parameters (doc-only)")
   gap_unenforced>"not enforced"]
+  r_api_simulation_service_requests_name_the_installed_version("api.simulation-service.requests-name-the-installed-version (enforced)")
+  e_pytest_tests_unit_libs_test_simulation_requests_name_versions_py["pytest tests/unit/libs/test_simulation_requests_name_versions.py"]
+  j_CI_pr_yml_test["CI pr.yml:test"]
   r_api_v2_connectors_mutations_no_reads("api.v2.connectors-mutations-no-reads (enforced)")
   e_pytest_tests_unit_v2_test_data_crud_boundaries_py["pytest tests/unit/v2/test_data_crud_boundaries.py"]
-  j_CI_pr_yml_test["CI pr.yml:test"]
   r_api_v2_connectors_never_commit("api.v2.connectors-never-commit (enforced)")
   e_quality_guard_v2_layers["quality guard v2-layers"]
   j_CI_pr_yml_quality_guards["CI pr.yml:quality-guards"]
@@ -164,6 +167,8 @@ flowchart LR
   r_api_v2_user_services_no_sql("api.v2.user-services-no-sql (enforced)")
   r_api_v2_validators_transformations_no_db("api.v2.validators-transformations-no-db (enforced)")
   r_api_routes_shared_query_parameters -.-> gap_unenforced
+  r_api_simulation_service_requests_name_the_installed_version --> e_pytest_tests_unit_libs_test_simulation_requests_name_versions_py
+  e_pytest_tests_unit_libs_test_simulation_requests_name_versions_py --> j_CI_pr_yml_test
   r_api_v2_connectors_mutations_no_reads --> e_pytest_tests_unit_v2_test_data_crud_boundaries_py
   e_pytest_tests_unit_v2_test_data_crud_boundaries_py --> j_CI_pr_yml_test
   r_api_v2_connectors_never_commit --> e_quality_guard_v2_layers

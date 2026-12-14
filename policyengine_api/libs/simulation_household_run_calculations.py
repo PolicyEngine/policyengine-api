@@ -22,9 +22,10 @@ service answers:
   be read, or that names another report or run, is
   SimulationServiceAnswerUnreadableError;
 - 409 with ``code`` and ``detail`` when the run failed
-  (``report_run_failed``) or calculated on other versions than the default
-  worker's (``report_run_not_current``), so the report must be run again
-  first, or the stored report lacks a row its runs calculate on
+  (``report_run_failed``) or calculated on other versions than the
+  request names, which are API v1's installed ones
+  (``report_run_not_current``), so the report must be run again first, or
+  the stored report lacks a row its runs calculate on
   (``rerun_not_supported``): SimulationServiceConflictError, with the code
   and reason. It answers 409 before writing anything, so one that cannot be
   read is SimulationServiceUnavailableError;
@@ -33,7 +34,9 @@ service answers:
   ``CALLER_ROW_REFUSAL_CODES``: SimulationServiceInvalidRequestError, with
   the code and reasons. Any other 400 is the service's own state, such as
   its household function or catalog version missing while a release
-  deploys: SimulationServiceUnavailableError, with the code and reason;
+  deploys, or no worker for the version API v1 names
+  (``unknown_policyengine_version``): SimulationServiceUnavailableError,
+  with the code and reason;
 - 503 with its code when it is not configured or cannot read its manifest
   or database, before writing anything, and 401, 403, 404, 405, 413 or 429,
   which come before any write too: SimulationServiceUnavailableError. A 404
@@ -271,7 +274,7 @@ def start_household_run_calculations(
     http_client: httpx.Client,
     request: HouseholdRunCalculationsInput,
     *,
-    send: Callable[[httpx.Client, UUID, UUID, dict[str, Any]], SimulationAnswer],
+    send: Callable[[httpx.Client, str, UUID, UUID, dict[str, Any]], SimulationAnswer],
 ) -> CreatedHouseholdRunCalculations:
     """Have the simulation service find or start each side's calculation.
 
@@ -282,7 +285,11 @@ def start_household_run_calculations(
     """
     answer = send_to_simulation_service(
         lambda client, body: send(
-            client, request.report_id, request.report_run_id, body
+            client,
+            request.country_id,
+            request.report_id,
+            request.report_run_id,
+            body,
         ),
         http_client,
         household_run_calculations_request(request),

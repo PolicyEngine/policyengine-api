@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 class ReportRerunRequest(StrictSubmissionModel):
-    """Run a stored report again on the simulation service's current versions.
+    """Run a stored report again on the versions this API is deployed with.
 
     Without ``force`` (``{}``), each side reuses a run of its own simulation
     that succeeded on those versions; with it, both simulations are

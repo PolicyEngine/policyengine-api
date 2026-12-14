@@ -37,6 +37,7 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
 from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceUnavailableError,
 )
+from tests.fixtures.simulation_service_requests import installed_versions
 
 SIMULATION_URL = "https://simulation.example.test"
 ENVIRONMENT_VARIABLES = (
@@ -162,6 +163,7 @@ def test_an_economy_report_is_found_or_created_by_its_definition_without_a_run()
         "baseline": {"policy_id": None, "dynamic_id": None},
         "reform": {"policy_id": str(POLICY_ID), "dynamic_id": str(DYNAMIC_ID)},
         "include_cliffs": False,
+        **installed_versions("us"),
     }
 
 
@@ -178,6 +180,7 @@ def test_a_budget_window_sends_its_size_and_no_cliff_impacts() -> None:
         "baseline": {"policy_id": None, "dynamic_id": None},
         "reform": {"policy_id": str(POLICY_ID), "dynamic_id": str(DYNAMIC_ID)},
         "budget_window_size": 10,
+        **installed_versions("us"),
     }
 
 
@@ -192,6 +195,7 @@ def test_a_household_report_of_the_baseline_alone_names_its_household() -> None:
         "household_id": str(HOUSEHOLD_ID),
         "baseline": {"policy_id": None},
         "reform": None,
+        **installed_versions("uk"),
     }
 
 

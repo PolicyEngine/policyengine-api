@@ -23,6 +23,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceUnavailableError,
     SubmittedReport,
 )
+from tests.fixtures.simulation_service_requests import installed_versions
 from tests.unit.libs.test_simulation_reports import (
     DYNAMIC_ID,
     ENVIRONMENT_VARIABLES,
@@ -78,6 +79,7 @@ def test_a_household_report_is_posted_and_the_created_report_returned() -> None:
         "household_id": str(HOUSEHOLD_ID),
         "baseline": {"policy_id": None},
         "reform": {"policy_id": str(POLICY_ID)},
+        **installed_versions("uk"),
     }
 
 

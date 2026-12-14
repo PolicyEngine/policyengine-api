@@ -299,3 +299,23 @@ Database connectors may consume service-layer input types when inserting or
 updating rows. They must not import route modules. Validators and
 transformations may consume types and already-loaded database model instances,
 but must not depend on SQLAlchemy or SQLModel query/session APIs.
+
+## Requests to the simulation service
+
+`api.simulation-service.requests-name-the-installed-version`: API v1 and
+API v2 requests both run on the PolicyEngine.py version API v1 is deployed
+with. Deploying a newer version to the simulation service changes nothing for
+either; requests move to it when API v1 is upgraded.
+
+- API v1's own jobs name the installed versions in
+  `policyengine_api/libs/simulation_entrypoint.py`.
+- API v2's requests all go through the `post_` functions in
+  `policyengine_api/libs/simulation_service_operations.py`, which add
+  `policyengine_version` and `country_package_version`. The modules that build
+  the request bodies name no version.
+- The simulation service runs the named version's worker, and refuses a
+  version it has no worker for (400 `unknown_policyengine_version`) rather than
+  running another. API v1 answers that with 503.
+
+A new function that sends a request adds the versions too, and a case in
+`tests/unit/libs/test_simulation_requests_name_versions.py`.

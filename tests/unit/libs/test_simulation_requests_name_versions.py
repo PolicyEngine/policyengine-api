@@ -8,9 +8,11 @@ version, which can be ahead of API v1's.
 
 from __future__ import annotations
 
+import importlib.util
 import inspect
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -141,6 +143,24 @@ class RecordingTransport(httpx.MockTransport):
         return httpx.Response(201, json={})
 
 
+def sent_body(operation: Operation) -> dict[str, Any]:
+    """Return the JSON body the operation's function sends."""
+    transport = RecordingTransport()
+    http_client = httpx.Client(base_url=SIMULATION_URL, transport=transport)
+    operation.function(http_client, *operation.path_arguments, operation.body)
+    (body,) = transport.bodies
+    return body
+
+
+def versioned_body(operation: Operation) -> dict[str, Any]:
+    """Return the caller's body naming the installed versions."""
+    return {
+        **operation.body,
+        "policyengine_version": POLICYENGINE_VERSION,
+        "country_package_version": COUNTRY_PACKAGE_VERSIONS[operation.country],
+    }
+
+
 def test_every_function_that_sends_a_request_is_checked_here() -> None:
     sending_functions = {
         name
@@ -158,18 +178,8 @@ def test_every_function_that_sends_a_request_is_checked_here() -> None:
 @pytest.mark.parametrize("case", list(OPERATIONS))
 def test_a_request_names_the_installed_versions(case: str) -> None:
     operation = OPERATIONS[case]
-    transport = RecordingTransport()
-    http_client = httpx.Client(base_url=SIMULATION_URL, transport=transport)
 
-    operation.function(http_client, *operation.path_arguments, operation.body)
-
-    assert transport.bodies == [
-        {
-            **operation.body,
-            "policyengine_version": POLICYENGINE_VERSION,
-            "country_package_version": COUNTRY_PACKAGE_VERSIONS[operation.country],
-        }
-    ]
+    assert sent_body(operation) == versioned_body(operation)
 
 
 @pytest.mark.parametrize("country", ["us", "uk"])
@@ -191,3 +201,25 @@ def test_a_rerun_and_extra_calculations_name_their_own_countrys_package(
     assert [body["country_package_version"] for body in transport.bodies] == [
         COUNTRY_PACKAGE_VERSIONS[country]
     ] * 2
+
+
+def test_rule_proof_requests_name_the_installed_version() -> None:
+    """The check rejects a request naming no version and accepts one that does."""
+    fixtures = (
+        Path(__file__).parents[3]
+        / "rules/fixtures/api.simulation-service.requests-name-the-installed-version"
+    )
+
+    def report_sent_by(module_name: str) -> Operation:
+        specification = importlib.util.spec_from_file_location(
+            module_name, fixtures / f"{module_name}.py"
+        )
+        module = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(module)
+        return Operation(module.post_report, "us", report_request(report_input()))
+
+    bad = report_sent_by("bad_operations")
+    good = report_sent_by("good_operations")
+
+    assert sent_body(bad) != versioned_body(bad)
+    assert sent_body(good) == versioned_body(good)

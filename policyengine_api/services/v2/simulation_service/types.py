@@ -11,8 +11,10 @@ calculates more of a household report's run, are reached through
 tests replace it with a stand-in. Reading what it created needs no call: the
 Public API reads the tables.
 
-The simulation service runs every calculation on its default worker's
-PolicyEngine.py version, so no request names a version.
+Every calculation runs on the PolicyEngine.py version API v1 is deployed
+with. The inputs here name no version:
+``policyengine_api.libs.simulation_service_operations`` adds the installed
+versions to each request it sends.
 
 The ``SimulationService*Error`` types are the simulation service's failures
 for every v2 route that calls it: household calculations
@@ -148,10 +150,10 @@ class SimulationServiceInvalidRequestError(ValueError):
 
     Such as a stored household or policy value its household contract cannot
     take, an option it refuses, or a region, dataset or dynamic the catalog
-    version its default worker runs does not have. The message gives the
-    service's reasons, which describe the caller's own request, and, for a
-    report or simulation, the code the service gave, but not the service's
-    status. The route answers 422.
+    version of API v1's installed PolicyEngine.py version does not have. The
+    message gives the service's reasons, which describe the caller's own
+    request, and, for a report or simulation, the code the service gave, but
+    not the service's status. The route answers 422.
     """
 
 
@@ -162,8 +164,8 @@ class SimulationServiceConflictError(RuntimeError):
     one the service does not run again, such as a kind of report it cannot
     re-run yet or one whose simulation, region or dataset is gone. For extra
     calculations of a household report's run, the run failed or calculated
-    on other versions than the service's default worker's, and the report
-    must be run again first. The service wrote nothing. The message gives
+    on other versions than API v1 is deployed with, and the report must be
+    run again first. The service wrote nothing. The message gives
     the service's code and reason; the route answers 409, naming ``run_id``
     when the service named a run.
     """
@@ -450,8 +452,8 @@ ReportRerunKind = Literal["economy", "household", "budget_window"]
 class ReportRerunInput:
     """A stored report of the country to calculate again as a new run.
 
-    The simulation service runs it on its default worker's versions. Without
-    ``force``, each side reuses a run of its own simulation that succeeded on
+    The simulation service runs it on the versions API v1 is deployed with.
+    Without ``force``, each side reuses a run of its own simulation that succeeded on
     those versions; with it, both simulations are calculated again. A
     household report's sides are always calculated again. ``kind`` is the
     report's, which picks the country check: a household
@@ -539,7 +541,7 @@ class SimulationServiceClient(Protocol):
     SimulationServiceUnavailableError, since the service answers 409 only
     before writing anything. ``create_household_run_calculations`` raises
     the errors ``rerun_report`` raises, a conflict when the run failed or
-    calculated on other versions than the default worker's.
+    calculated on other versions than API v1 is deployed with.
 
     ``SimulationSubmissionService``, which checks a submission before sending
     it through a client, also raises EconomyCalculationsUnsupportedError,
@@ -581,7 +583,7 @@ class SimulationServiceClient(Protocol):
         ...
 
     def rerun_report(self, rerun: ReportRerunInput) -> StartedReportRun:
-        """Start the stored report's run on the current versions; return that run.
+        """Start the stored report's run on API v1's versions; return that run.
 
         The run is a new one, or one already pending, running or succeeded on
         those versions that the request joined.
