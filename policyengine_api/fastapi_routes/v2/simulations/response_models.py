@@ -170,7 +170,7 @@ CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "region, dynamic or region dataset (such as no worker for the "
             "PolicyEngine.py version API v1 is deployed with), and the message gives "
             "its code and reason; it "
-            "answered 400 or 422 in a shape the Public API cannot read; or it answered "
+            "answered 400 or 422 in a shape API v1 cannot read; or it answered "
             "401, 403, 404, 405, 413 or 429, which are sent before its route runs. Or "
             "the v2 database, or the catalog the policy is checked against, cannot "
             "be read. Or the service created the simulation, "

@@ -243,7 +243,7 @@ RERUN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "the report names (such as no worker for the PolicyEngine.py version API "
             "v1 is deployed with), and the message gives its code and reason; it "
             "answered 400, "
-            "409 or 422 in a shape the Public API cannot read; or it answered 401, "
+            "409 or 422 in a shape API v1 cannot read; or it answered 401, "
             "403, 404, 405, 413 or 429, which it sends before writing anything. Or "
             "the v2 database, or the catalog the policies are checked against, "
             f"cannot be read. {NOT_RECORDED}"
