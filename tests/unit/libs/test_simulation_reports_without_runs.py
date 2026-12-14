@@ -374,17 +374,6 @@ def test_a_refusal_whose_reason_cannot_be_read_says_so() -> None:
             "503 manifest_unavailable",
         ),
         (503, b"Service Unavailable", "503"),
-        # It has no worker for API v1's versions, whatever the report.
-        (
-            400,
-            {"detail": "No worker.", "code": "unknown_policyengine_version"},
-            "400 unknown_policyengine_version",
-        ),
-        (
-            400,
-            {"detail": "Other.", "code": "country_package_version_mismatch"},
-            "400 country_package_version_mismatch",
-        ),
         (
             500,
             {"detail": "KeyError: 'x'", "code": "internal_error"},
@@ -406,6 +395,31 @@ def test_any_other_answer_can_be_sent_again_and_names_no_reason(
     assert str(unavailable.value) == (
         f"it answered {status_text}; running the command again finds or creates "
         "the report by its definition"
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "unknown_policyengine_version",
+        "country_package_version_mismatch",
+        "unknown_catalog_version",
+        "no_economy_worker",
+        "no_household_function",
+        "dataset_not_in_bundle",
+    ],
+)
+def test_a_refusal_of_api_v1s_version_is_not_the_reports(code: str) -> None:
+    """The service refuses the versions API v1 names, whatever the report."""
+    service = ScriptedService(400, {"detail": "It has no 9.8.7.", "code": code})
+
+    with pytest.raises(ReportSubmissionUnavailableError) as unavailable:
+        service.submit(ECONOMY_REPORT)
+
+    assert str(unavailable.value) == (
+        "it can't calculate on the version API v1 is deployed with "
+        f"(400 {code}: It has no 9.8.7.); running the command again once it can "
+        "finds or creates the report by its definition"
     )
 
 

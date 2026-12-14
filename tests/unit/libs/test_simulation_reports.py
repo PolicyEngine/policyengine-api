@@ -392,7 +392,7 @@ def test_a_400_naming_none_of_the_callers_rows_is_unavailable(
     submit, record: str, route_status, body: dict[str, str], stated_code: str
 ) -> None:
     # A 400 the caller cannot act on is a state of the simulation service,
-    # such as a catalog version missing while a release deploys.
+    # such as no catalog for the version API v1 is deployed with.
     service = RecordingService(status_code=400, body=body)
 
     with pytest.raises(SimulationServiceUnavailableError) as unavailable:

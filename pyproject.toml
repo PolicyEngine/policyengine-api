@@ -65,8 +65,9 @@ dependencies = [
     # create_household_run_calculations (from 0.20261207.481); moving it is
     # its own change, tested by
     # tests/unit/libs/test_simulation_generated_client.py,
-    # tests/unit/libs/test_simulation_household_run_calculations.py and
-    # tests/unit/libs/test_simulation_reports_without_runs.py.
+    # tests/unit/libs/test_simulation_household_run_calculations.py,
+    # tests/unit/libs/test_simulation_reports_without_runs.py and
+    # tests/unit/libs/test_simulation_requests_name_versions.py.
     "policyengine-api-simulation-client==0.20261207.481",
     "pydantic",
     "pymysql",

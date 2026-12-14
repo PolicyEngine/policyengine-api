@@ -413,7 +413,7 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "policy and dynamic, and that the running catalog version has every "
             "parameter they set, then has the simulation service create the "
             "report, its two "
-            "simulations and their runs on the PolicyEngine.py version this API "
+            "simulations and their runs on the PolicyEngine.py version API v1 "
             "is deployed with, and start the run. With data_source local_area_dataset, "
             "an economy report calculates on the dataset the catalog version "
             "gives local areas, and its result also has each constituency's and "

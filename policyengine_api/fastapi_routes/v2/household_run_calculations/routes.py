@@ -223,7 +223,7 @@ def build_v2_household_run_calculation_router(
             "then has the simulation service find, for each side, the "
             "calculation of the same variables and axes that hasn't failed, or "
             "create and start one. A pending, running or succeeded run may be "
-            "calculated; one on other versions than this API is deployed with "
+            "calculated; one on other versions than API v1 is deployed with "
             "answers 409. Answers 201 with each side's "
             "calculation, found or created (reform null for a report of the "
             "baseline alone); read each with GET "

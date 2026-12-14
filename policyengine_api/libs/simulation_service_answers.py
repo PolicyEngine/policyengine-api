@@ -86,12 +86,20 @@ REFUSAL_STATUSES = frozenset({HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_E
 CALLER_ROW_REFUSAL_CODES = frozenset(
     {"unknown_region", "unknown_dataset", "unknown_dynamic"}
 )
-# The codes of a 400 that refuses the versions API v1 names on every request:
-# the service has no worker for its PolicyEngine.py version, or that version's
-# worker installs another version of the country package. Neither is about
-# what was submitted.
+# The codes of a 400 about the PolicyEngine.py version API v1 names on every
+# request, not about what was submitted: the service has no worker for it, its
+# worker installs another version of the country package, it has no catalog for
+# the country, or its worker can't calculate the country's economy, its
+# households or the region's dataset.
 VERSION_REFUSAL_CODES = frozenset(
-    {"unknown_policyengine_version", "country_package_version_mismatch"}
+    {
+        "unknown_policyengine_version",
+        "country_package_version_mismatch",
+        "unknown_catalog_version",
+        "no_economy_worker",
+        "no_household_function",
+        "dataset_not_in_bundle",
+    }
 )
 # Statuses the gateway, Cloud Run or the service's framework answers before
 # the service's report and simulation routes run, so the service has created

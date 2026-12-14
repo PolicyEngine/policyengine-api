@@ -61,8 +61,13 @@ if TYPE_CHECKING:
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 SIMULATION_URL = "https://simulation.example.test"
-# The functions through which every function checked here sends its request.
-SENDING_HELPERS = {"send_operation_request", "send_request_with_body"}
+# The operations module's other functions: the one that adds the versions, and
+# the two through which every function checked here sends its request.
+HELPERS = {
+    "with_installed_versions",
+    "send_operation_request",
+    "send_request_with_body",
+}
 POLICYENGINE_VERSION = "9.8.7"
 COUNTRY_PACKAGE_VERSIONS = {"us": "1.2.3", "uk": "4.5.6"}
 
@@ -190,8 +195,7 @@ def test_every_function_that_sends_a_request_is_checked_here() -> None:
             simulation_service_operations, inspect.isfunction
         )
         if function.__module__ == simulation_service_operations.__name__
-        and name not in SENDING_HELPERS
-        and "http_client" in inspect.signature(function).parameters
+        and name not in HELPERS
     }
 
     assert sending_functions == {

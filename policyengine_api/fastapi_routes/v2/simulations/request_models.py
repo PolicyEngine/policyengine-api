@@ -9,5 +9,5 @@ class SimulationCreateRequest(EconomySimulationCreationInput):
     """An economy simulation to create; ``country_id`` must match the query's.
 
     No field names a PolicyEngine.py version: the simulation runs on the one
-    this API is deployed with.
+    API v1 is deployed with.
     """
