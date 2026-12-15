@@ -1,3 +1,10 @@
+## [5.76.2] - 2026-12-15
+
+### Changed
+
+- Name the installed .py and country package versions on every API v2 request to the simulation service, so API v2 reports, simulations and household calculations run on the same .py version as API v1's own, and a newer one deployed to the simulation service is used only once API v1 is upgraded.
+
+
 ## [5.76.1] - 2026-12-14
 
 ### Changed
