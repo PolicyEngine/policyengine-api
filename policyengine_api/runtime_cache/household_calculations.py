@@ -15,7 +15,9 @@ from policyengine_api.spm import (
     validate_spm_calculation_provenance,
 )
 
-HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 4
+# Schema 5 started when enum results became their member names instead of
+# null for policyengine-uk: keys of earlier schemas can hold those nulls.
+HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 5
 HOUSEHOLD_CALCULATION_TTL_SECONDS = 86_400
 
 

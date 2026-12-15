@@ -82,16 +82,18 @@ def _serialize_axis_result(
     entity_index: int,
     count_entities: int,
 ) -> list[object]:
-    if variable.value_type == Enum:
-        result = result.decode_to_str()
+    """Return one entity's values of an axis result, one per axis point.
 
+    ``result`` was read with ``decode_enums=True``, so an enum variable's values
+    are already its member names, and are written as text.
+    """
     entity_values: list[object] = (
         result.reshape((-1, count_entities)).T[entity_index].tolist()
     )
 
     if variable.value_type is float:
         return [_serialize_float(value) for value in entity_values]
-    if variable.value_type is str:
+    if variable.value_type in (str, Enum):
         return [str(value) for value in entity_values]
     return entity_values
 
@@ -466,7 +468,9 @@ class PolicyEngineCountry:
             population = simulation.get_population(entity_plural)
             try:
                 variable = system.get_variable(variable_name)
-                result = simulation.calculate(variable_name, period)
+                # Core returns an enum result as its member names, as
+                # policyengine-uk already does for every read outside a formula.
+                result = simulation.calculate(variable_name, period, decode_enums=True)
 
                 if has_axes:
                     count_entities = len(household[entity_plural])
@@ -485,11 +489,9 @@ class PolicyEngineCountry:
                     )
                 else:
                     entity_index = population.get_index(entity_id)
-                    if variable.value_type == Enum:
-                        entity_result = result.decode()[entity_index].name
-                    elif variable.value_type is float:
+                    if variable.value_type is float:
                         entity_result = _serialize_float(result[entity_index])
-                    elif variable.value_type is str:
+                    elif variable.value_type in (str, Enum):
                         entity_result = str(result[entity_index])
                     else:
                         entity_result = result.tolist()[entity_index]
