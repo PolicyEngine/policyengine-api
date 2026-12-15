@@ -13,6 +13,9 @@ MIDNIGHT = time_of_day(0, 0)
 # Each run also reads the seven days before the window, for comparison rates,
 # first-seen times and regressions.
 LOOKBACK = timedelta(days=7)
+# A dashboard may have only a few visitors a day, so its refused calls are
+# counted over a week: the window and the six days before it.
+WEEK = timedelta(days=7)
 
 
 class ReportingWindow(NamedTuple):
@@ -30,6 +33,11 @@ class ReportingWindow(NamedTuple):
     def lookback_start(self) -> datetime:
         """Return midnight Eastern seven days before the window starts."""
         return self.start - LOOKBACK
+
+    @property
+    def week_start(self) -> datetime:
+        """Return midnight Eastern seven days before the window ends."""
+        return self.end - WEEK
 
     @property
     def lookback_hours(self) -> float:

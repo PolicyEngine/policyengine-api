@@ -326,6 +326,66 @@ def test_an_allowed_server_credential_is_served_and_its_client_recorded(
 
 
 @ROUTE_PATHS
+@pytest.mark.usefixtures("install_signing_keys")
+def test_the_dashboard_a_server_names_is_recorded(path: str) -> None:
+    application = _application()
+
+    response = application.client.get(
+        path,
+        headers=_bearer(server_token())
+        | {"PolicyEngine-Dashboard": "south-carolina-2026-tax-changes"},
+    )
+
+    assert response.status_code == 200
+    assert _recorded_caller(application.runtime) == {
+        "caller.kind": "server",
+        "caller.client_id": ALLOWED_CLIENT_ID,
+        "caller.dashboard": "south-carolina-2026-tax-changes",
+    }
+
+
+@pytest.mark.parametrize(
+    "dashboard_name",
+    [
+        "",
+        "South-Carolina",
+        "/us/keep-your-pay-act",
+        "https://www.policyengine.org/us/keep-your-pay-act?income=50000",
+        "keep your pay act",
+        "a" * 64,
+    ],
+)
+@pytest.mark.usefixtures("install_signing_keys")
+def test_a_value_that_is_not_a_dashboard_name_is_served_but_not_recorded(
+    dashboard_name: str,
+) -> None:
+    application = _application()
+
+    response = application.client.get(
+        NATIVE_PATH,
+        headers=_bearer(server_token()) | {"PolicyEngine-Dashboard": dashboard_name},
+    )
+
+    assert response.status_code == 200
+    assert "caller.dashboard" not in _recorded_caller(application.runtime)
+
+
+@pytest.mark.parametrize("caller_kind", ["none", "user"])
+@pytest.mark.usefixtures("install_signing_keys")
+def test_only_a_server_can_name_a_dashboard(caller_kind: str) -> None:
+    application = _application()
+    credential = _bearer(user_token()) if caller_kind == "user" else {}
+
+    response = application.client.get(
+        NATIVE_PATH,
+        headers=credential | {"PolicyEngine-Dashboard": "keep-your-pay-act"},
+    )
+
+    assert response.status_code == 200
+    assert _recorded_caller(application.runtime) == {"caller.kind": caller_kind}
+
+
+@ROUTE_PATHS
 @pytest.mark.parametrize(
     "build_authorization",
     list(REFUSED_AUTHORIZATION_HEADERS.values()),
@@ -632,7 +692,11 @@ def test_recorded_attributes_survive_the_runtimes_attribute_rules(
     the configured runtime's own rules.
     """
     application = _application()
-    application.client.get(FLASK_PATH, headers=_bearer(server_token()))
+    application.client.get(
+        FLASK_PATH,
+        headers=_bearer(server_token())
+        | {"PolicyEngine-Dashboard": "keep-your-pay-act"},
+    )
     application.client.get(FLASK_PATH, headers={"Authorization": "Bearer made-up"})
     application.client.get(
         FLASK_PATH, headers=_bearer(server_token(UNLISTED_CLIENT_ID))
@@ -648,6 +712,7 @@ def test_recorded_attributes_survive_the_runtimes_attribute_rules(
     ] + [_recorded_caller(application.runtime)]
     config = get_runtime().config
     assert len(recorded) == 4
+    assert recorded[-1]["caller.dashboard"] == "keep-your-pay-act"
     for attributes in recorded:
         normalized, omitted = normalize_attributes(
             attributes, config, allowed_keys=config.local_attribute_keys

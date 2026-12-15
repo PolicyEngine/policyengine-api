@@ -60,7 +60,12 @@ and adds to the request's runtime record, for Flask and native routes alike:
 
 - `caller.kind`: `none` (no credential), `server` (an allowed Auth0
   client-credentials token) or `user` (a signed-in user's valid token);
-- `caller.client_id`: the server's Auth0 client ID, only for `server`.
+- `caller.client_id`: the server's Auth0 client ID, only for `server`;
+- `caller.dashboard`: the dashboard whose page a server's request is for, such
+  as `keep-your-pay-act`, only for `server`. The website sends it in
+  `PolicyEngine-Dashboard`, from its own list of dashboards. API v1 records it
+  only when it is lowercase letters, digits and single hyphens, at most 63
+  characters. It is telemetry: never route, authorize or rate-limit by it.
 
 A user's subject or email address is never recorded. While enforcement is
 off, a request without a credential records nothing of its own. A refused
