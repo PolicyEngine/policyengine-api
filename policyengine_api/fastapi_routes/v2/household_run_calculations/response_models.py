@@ -132,9 +132,9 @@ HOUSEHOLD_RUN_CALCULATIONS_CREATE_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2ErrorResponse,
         "description": (
             "The run failed, or the simulation service will not calculate it "
-            "now: the run calculated on other versions than its default "
-            "worker's (report_run_not_current), or the stored report lacks a "
-            "row its runs calculate on (rerun_not_supported). Run the report "
+            "now: the run calculated on other versions than API v1 is "
+            "deployed with (report_run_not_current), or the stored report lacks "
+            "a row its runs calculate on (rerun_not_supported). Run the report "
             "again, then request the calculations of its new run. Nothing was "
             "started."
         ),

@@ -14,7 +14,7 @@ service as ``/v2/dynamics`` (none means no assumptions beyond the model's
 defaults): ``require_runnable_dynamics``, which household calculations call
 too. Only then is the simulation service asked. The submission's region is
 checked by the simulation service, which reads it, and the region's dataset,
-in the catalog version its default worker runs.
+in the catalog version of API v1's installed PolicyEngine.py version.
 
 A household report is checked the same way, except that its country's row
 must allow household calculations instead (a household-only country passes),
@@ -38,8 +38,8 @@ Asking for extra calculations of a household report's run (``POST
 that the country's row allows household calculations, then that every
 variable listed is a variable of the running catalog version, as a household
 report's are checked. The run's policies and dynamics are not checked
-again: the simulation service calculates only a run on its default worker's
-versions, and refuses one whose stored household or policies it cannot
+again: the simulation service calculates only a run on the versions API v1 is
+deployed with, and refuses one whose stored household or policies it cannot
 calculate.
 """
 

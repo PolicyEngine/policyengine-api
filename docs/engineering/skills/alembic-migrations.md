@@ -1873,9 +1873,10 @@ household, policy or user-household association (the user's decision of
 
 `request_data` keeps only the calculation's options. The simulation service's
 whole-table `INSERT` and the other roles' whole-table `SELECT` cover the new
-columns. A sent household's job is kept until a simulation service deploy
-changes the versions it ran on: that deploy then deletes the finished ones,
-as `policyengine_v2_modal_worker`, the way the deploy's precompute
+columns. A sent household's job is kept while the version it ran on is the
+simulation service's default or the version before it: a deploy deletes the
+finished ones of every other version, as `policyengine_v2_modal_worker`, the
+way the deploy's precompute
 recalculates baselines only for new versions (the user's decision for
 D3 · 2, 2026-11-30). So `privileges.py` lets that role delete
 `household_jobs` rows. PostgreSQL grants `DELETE` on the whole table, so the

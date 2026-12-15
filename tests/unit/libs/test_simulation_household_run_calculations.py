@@ -27,6 +27,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceInvalidRequestError,
     SimulationServiceUnavailableError,
 )
+from tests.fixtures.simulation_service_requests import installed_versions
 
 SIMULATION_URL = "https://simulation.example.test"
 ENVIRONMENT_VARIABLES = (
@@ -139,7 +140,10 @@ def test_the_variables_are_posted_to_the_runs_calculations_route() -> None:
     (request,) = service.requests
     assert request.method == "POST"
     assert str(request.url) == f"{SIMULATION_URL}{CALCULATIONS_PATH}"
-    assert json.loads(request.content) == {"variables": list(VARIABLES)}
+    assert json.loads(request.content) == {
+        "variables": list(VARIABLES),
+        **installed_versions("us"),
+    }
 
 
 def test_axes_are_sent_with_only_the_fields_the_caller_gave() -> None:
@@ -171,6 +175,7 @@ def test_axes_are_sent_with_only_the_fields_the_caller_gave() -> None:
                 }
             ],
         ],
+        **installed_versions("us"),
     }
 
 

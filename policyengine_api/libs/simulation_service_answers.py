@@ -76,14 +76,30 @@ REFUSAL_STATUSES = frozenset({HTTPStatus.BAD_REQUEST, HTTPStatus.UNPROCESSABLE_E
 # The codes of the simulation service's report and simulation routes' 400
 # that name a row the caller chose, or a stored report names, and the Public
 # API does not check: the region, the region's dataset (or a stored report's
-# dataset), or a dynamic the catalog version its default worker runs does not
-# have. Each is the caller's error and answers 422. Any other 400 is a state
-# of the service, such as a catalog version missing while a release deploys,
-# or a row the Public API already checked, and answers 503. Of these, the
+# dataset), or a dynamic the catalog version of API v1's installed
+# PolicyEngine.py version does not have. Each is the caller's error and
+# answers 422. Any other 400 is a state of the service, such as no worker for
+# the version API v1 names (``VERSION_REFUSAL_CODES``), or a row the Public API
+# already checked, and answers 503. Of these, the
 # household calculation route answers only ``unknown_dynamic``, for a dynamic
 # the country does not store.
 CALLER_ROW_REFUSAL_CODES = frozenset(
     {"unknown_region", "unknown_dataset", "unknown_dynamic"}
+)
+# The codes of a 400 about the PolicyEngine.py version API v1 names on every
+# request, not about what was submitted: the service has no worker for it, its
+# worker installs another version of the country package, it has no catalog for
+# the country, or its worker can't calculate the country's economy, its
+# households or the region's dataset.
+VERSION_REFUSAL_CODES = frozenset(
+    {
+        "unknown_policyengine_version",
+        "country_package_version_mismatch",
+        "unknown_catalog_version",
+        "no_economy_worker",
+        "no_household_function",
+        "dataset_not_in_bundle",
+    }
 )
 # Statuses the gateway, Cloud Run or the service's framework answers before
 # the service's report and simulation routes run, so the service has created

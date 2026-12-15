@@ -8,9 +8,10 @@ with ``"include_cliffs": true`` when the re-run asks for cliffs. The
 request goes through the generated client's ``rerun_report`` operation
 (``post_report_rerun`` in
 ``policyengine_api.libs.simulation_service_operations``). The
-service creates the stored report's new run on its default worker's
-versions and starts it, keeping every earlier run. Without ``force``, each
-side reuses a run of its own simulation that succeeded on those versions.
+service creates the stored report's new run on the versions API v1 is
+deployed with, which that function adds to the request, and starts it,
+keeping every earlier run. Without ``force``, each side reuses a run of its
+own simulation that succeeded on those versions.
 With ``include_cliffs``, it also starts a cliff calculation for each side's
 simulation run that has none; a service that doesn't calculate cliffs per
 simulation run refuses the field with 422, passed on as any 422 is.
@@ -30,11 +31,12 @@ asks about a report it does not have. The simulation service answers:
   409 before writing anything, so one that cannot be read is
   SimulationServiceUnavailableError;
 - 422 with its reasons when the stored policies or dynamics cannot be
-  calculated on the current catalog version, and 400 with a code in
+  calculated on the named version's catalog, and 400 with a code in
   ``CALLER_ROW_REFUSAL_CODES`` when that catalog version lacks the region,
   dataset or a dynamic the report names: SimulationServiceInvalidRequestError,
   with the code and reasons. Any other 400 is the service's own state, such
-  as a catalog version missing while a release deploys:
+  as no worker for the version API v1 names
+  (``unknown_policyengine_version``), or that version's catalog missing:
   SimulationServiceUnavailableError, with the code and reason;
 - 503 with its code when it cannot answer now, before writing anything, and
   ``modal_call_refused`` naming the report and its new run (``run_id``) when
@@ -290,7 +292,7 @@ def start_report_rerun(
     http_client: httpx.Client,
     rerun: ReportRerunInput,
     *,
-    send: Callable[[httpx.Client, UUID, dict[str, Any]], SimulationAnswer],
+    send: Callable[[httpx.Client, str, UUID, dict[str, Any]], SimulationAnswer],
 ) -> StartedReportRun:
     """Have the simulation service start the report's run; return the run it names.
 
@@ -300,7 +302,7 @@ def start_report_rerun(
     cannot be fetched, is SimulationServiceUnavailableError.
     """
     answer = send_to_simulation_service(
-        lambda client, body: send(client, rerun.report_id, body),
+        lambda client, body: send(client, rerun.country_id, rerun.report_id, body),
         http_client,
         report_rerun_request(rerun),
         submit_again_sentence=READ_BEFORE_RUNNING_AGAIN,

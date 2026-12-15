@@ -5,8 +5,9 @@ service's OpenAPI document. ``pyproject.toml`` pins it to a release whose
 request models hold every field API v1 sends. Each ``post_`` function here
 sends one route's request:
 
-1. it builds the route's generated request model from the body API v1
-   builds (``from_dict``);
+1. it adds API v1's installed versions to the body its caller builds
+   (``with_installed_versions``), and builds the route's generated request
+   model from that (``from_dict``);
 2. the route's generated operation builds the request from that model: its
    method, path, JSON body and content type;
 3. it checks that the JSON body is exactly the body API v1 built
@@ -22,6 +23,14 @@ sends one route's request:
 5. it returns the answer's status and body unread. The calling module reads
    them.
 
+API v1 and API v2 requests both run on the .py version API v1 is deployed
+with. So every request names that version and the version of the country
+package it installs, the two versions ``SimulationEntrypointClient`` sends on
+API v1's own jobs. The simulation service runs that version's worker, or
+refuses the request when it has none. A request naming no version would run
+on the service's newest one, which a deployment of the service alone can move
+ahead of API v1's.
+
 Each generated operation builds its request with ``_get_kwargs``, and these
 functions call it rather than the operation's ``sync_detailed``. The
 generated package treats ``_get_kwargs`` as private, so a regenerated client
@@ -35,16 +44,19 @@ answers in the service's place, are different errors. The generated parsers
 also document only 201 for a created report or re-run, while API v1 reads a
 202 as created too.
 
+``tests/unit/libs/test_simulation_requests_name_versions.py`` checks that
+every ``post_`` function names the installed versions.
 ``tests/unit/libs/test_simulation_generated_client.py`` checks that each
 request is the one API v1 builds by hand and the one the generated operation
 builds, and ``tests/unit/libs/test_simulation_reports_without_runs.py`` does
 the same for ``POST /reports/without-run``; run those tests when moving the
 pin.
 
-To call another of the simulation service's routes, add a function here that
-builds the request with that route's generated operation and request model,
-checks a JSON body with ``send_request_with_body`` and sends a request
-without one with ``send_operation_request``. The detailed-save API's POST
+To call another of the simulation service's routes, add a ``post_`` function
+here that names the installed versions, builds the request with that route's
+generated operation and request model, checks a JSON body with
+``send_request_with_body`` and sends a request without one with
+``send_operation_request``. The detailed-save API's POST
 routes call their functions through ``send_to_simulation_service``
 (``policyengine_api.libs.simulation_service_answers``), which sorts transport
 errors by whether the service may have created a record.
@@ -89,6 +101,7 @@ from policyengine_api_simulation_client.models import (
     ReportRerunRequest,
 )
 
+from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
 from policyengine_api.libs.simulation_service_answers import SimulationAnswer
 
 if TYPE_CHECKING:
@@ -110,6 +123,19 @@ REPORT_REQUEST_MODELS: dict[
 
 # A field one body has and the other doesn't.
 _ABSENT = object()
+
+
+def with_installed_versions(body: dict[str, Any], country_id: str) -> dict[str, Any]:
+    """Return ``body`` naming the versions API v1 is deployed with.
+
+    They are its .py version and the version of ``country_id``'s package that
+    release installs.
+    """
+    return {
+        **body,
+        "policyengine_version": POLICYENGINE_VERSION,
+        "country_package_version": COUNTRY_PACKAGE_VERSIONS[country_id],
+    }
 
 
 def send_operation_request(
@@ -164,6 +190,7 @@ def post_household_calculation(
     with ``HouseholdCalculationRequest``. Raise what
     ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, body["country"])
     request = (
         InlineHouseholdCalculationRequest.from_dict(body)
         if "household" in body
@@ -181,6 +208,7 @@ def post_simulation(
 
     Raise what ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, body["country"])
     request = EconomySimulationRequest.from_dict(body)
     return send_request_with_body(
         http_client, simulation_request_arguments(body=request), body
@@ -194,6 +222,7 @@ def post_report(http_client: httpx.Client, body: dict[str, Any]) -> SimulationAn
     reads to tell them apart, selects its generated model. Raise what
     ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, body["country"])
     request = REPORT_REQUEST_MODELS[body["report_type"]].from_dict(body)
     return send_request_with_body(
         http_client, report_request_arguments(body=request), body
@@ -209,6 +238,7 @@ def post_report_without_run(
     ``report_type`` selects its generated model. Raise what
     ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, body["country"])
     request = REPORT_REQUEST_MODELS[body["report_type"]].from_dict(body)
     return send_request_with_body(
         http_client, report_without_run_request_arguments(body=request), body
@@ -216,12 +246,17 @@ def post_report_without_run(
 
 
 def post_report_rerun(
-    http_client: httpx.Client, report_id: UUID, body: dict[str, Any]
+    http_client: httpx.Client,
+    country_id: str,
+    report_id: UUID,
+    body: dict[str, Any],
 ) -> SimulationAnswer:
     """Send one re-run of a stored report (``POST /reports/{report_id}/runs``).
 
-    Raise what ``send_request_with_body`` raises.
+    The body names no country, so ``country_id`` is the report's. Raise what
+    ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, country_id)
     request = ReportRerunRequest.from_dict(body)
     return send_request_with_body(
         http_client, report_rerun_request_arguments(report_id, body=request), body
@@ -230,6 +265,7 @@ def post_report_rerun(
 
 def post_household_run_calculations(
     http_client: httpx.Client,
+    country_id: str,
     report_id: UUID,
     report_run_id: UUID,
     body: dict[str, Any],
@@ -237,9 +273,11 @@ def post_household_run_calculations(
     """Ask for extra calculations of a household report's run.
 
     The route is ``POST
-    /reports/{report_id}/runs/{report_run_id}/household-calculations``. Raise
-    what ``send_request_with_body`` raises.
+    /reports/{report_id}/runs/{report_run_id}/household-calculations``. The
+    body names no country, so ``country_id`` is the report's. Raise what
+    ``send_request_with_body`` raises.
     """
+    body = with_installed_versions(body, country_id)
     request = HouseholdRunCalculationRequest.from_dict(body)
     return send_request_with_body(
         http_client,

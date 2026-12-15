@@ -25,9 +25,12 @@ year and ``budget_window_size`` in place of the year, and no
 its dynamic only when it names one (the reform null for a report of the
 baseline alone), but no year: the simulation service calculates the
 household's default year, adding every variable the household lacks. None
-names a PolicyEngine.py version: the simulation service runs its default
-worker's. None names a label or a description, which belong to users'
-saved reports. The simulation service answers:
+names a label or a description, which belong to users' saved reports. Each
+is sent naming the PolicyEngine.py version API v1 is deployed with and the
+country package version it installs, which
+``policyengine_api.libs.simulation_service_operations`` adds, and the
+simulation service runs it on that version's worker. The simulation service
+answers:
 
 - 201 or 202 with the created record's ID and its first run's ID: for a
   budget window, its budget-window run's ID (``budget_window_run_id``). One
@@ -40,9 +43,11 @@ saved reports. The simulation service answers:
   checks the country and policies first):
   SimulationServiceInvalidRequestError, with the code and reasons;
 - 400 with any other code, or none: a state of the service rather than the
-  caller's error, such as ``unknown_catalog_version`` while a release
-  deploys, or a row the Public API already checked. The service is
-  unavailable (SimulationServiceUnavailableError), with its code and reason;
+  caller's error, such as ``unknown_policyengine_version`` when it has no
+  worker for the version API v1 names, or ``unknown_catalog_version`` when
+  that version's catalog is missing, or a row the Public API already checked.
+  The service is unavailable (SimulationServiceUnavailableError), with its
+  code and reason;
 - 503 with its code when it cannot read its manifest or database, before
   creating anything: SimulationServiceUnavailableError, with the status and
   code. When Modal refuses the run's call, the service has created the
@@ -456,10 +461,10 @@ class SimulationServiceReportClient:
             [httpx.Client, dict[str, Any]], SimulationAnswer
         ] = post_report,
         send_report_rerun: Callable[
-            [httpx.Client, UUID, dict[str, Any]], SimulationAnswer
+            [httpx.Client, str, UUID, dict[str, Any]], SimulationAnswer
         ] = post_report_rerun,
         send_household_run_calculations: Callable[
-            [httpx.Client, UUID, UUID, dict[str, Any]], SimulationAnswer
+            [httpx.Client, str, UUID, UUID, dict[str, Any]], SimulationAnswer
         ] = post_household_run_calculations,
     ) -> None:
         """Send each kind of request through its ``send_`` function.
