@@ -29,7 +29,7 @@ from policyengine_api.request_caller import is_public_request
 from policyengine_api.request_context import REQUEST_ID_HEADER
 from policyengine_api.services.v2.countries.types import CountryRead
 from tests.unit.credential_token_support import (
-    SERVER_CLIENT_IDS_ENV,
+    SERVER_ISSUER_ENV,
     bearer,
     configure_credentials,
     server_token,
@@ -365,11 +365,13 @@ def test_only_a_cors_preflight_is_public_among_options_requests(
     assert is_public_request(request) is public
 
 
-def test_enforcement_with_an_empty_allow_list_fails_closed(
+def test_enforcement_without_a_server_issuer_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    configure_credentials(monkeypatch, allowed_client_ids=())
-    monkeypatch.delenv(SERVER_CLIENT_IDS_ENV)
+    # Without the server issuer no token is a server's, so enforcement would
+    # refuse every request.
+    configure_credentials(monkeypatch)
+    monkeypatch.delenv(SERVER_ISSUER_ENV)
     monkeypatch.setenv(ENFORCEMENT_ENV, "1")
     application = _application()
 

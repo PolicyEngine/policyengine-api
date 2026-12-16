@@ -1,10 +1,11 @@
-"""The Public API checks a server credential whenever a request carries one.
+"""API v1 checks a server credential whenever a request carries one.
 
 Every request goes through the ASGI application that production serves, to a
 Flask route and to a native FastAPI route, with real RS256 tokens. A server
-credential is an Auth0 client-credentials token whose client ID is in
-``PUBLIC_API_SERVER_CLIENT_IDS``. Enforcement is not switched on here, so a
-request without a credential is still served.
+credential is an Auth0 client-credentials token from API v1's own tenant
+whose permissions hold ``internal_api:access``, whatever its client ID.
+Enforcement is not switched on here, so a request without a credential is
+still served.
 """
 
 from __future__ import annotations
@@ -38,14 +39,14 @@ from tests.unit.credential_token_support import (
     AUDIENCE,
     EXPIRED,
     ISSUER,
+    OTHER_CLIENT_ID,
     OTHER_SIGNING_KEY,
     SECOND_ALLOWED_CLIENT_ID,
-    SERVER_CLIENT_IDS_ENV,
+    SERVER_ACCESS_PERMISSION,
     SERVER_ISSUER,
     SERVER_ISSUER_ENV,
     SERVER_SIGNING_KEY,
     SIGNING_KEY,
-    UNLISTED_CLIENT_ID,
     USER_SUBJECT,
     StaticJWKClient,
     bearer,
@@ -66,6 +67,22 @@ ROUTE_PATHS = pytest.mark.parametrize(
 )
 
 REFUSAL_BODY = b'{"status":"error","message":"Authentication is required"}'
+# Server tokens whose permissions don't hold the server access permission:
+# the claims each passes to server_token, where None drops the claim.
+TOKEN_CLAIMS_WITHOUT_THE_PERMISSION: dict[str, dict[str, object]] = {
+    "no-scope": {"scope": None},
+    "other-scopes": {"scope": "team_reports:write read:reports"},
+    "longer-scope-starting-with-it": {"scope": f"{SERVER_ACCESS_PERMISSION}:all"},
+    "other-permissions-claim": {"scope": None, "permissions": ["read:reports"]},
+}
+# Server tokens that hold it, in each claim API v1 reads permissions from.
+TOKEN_CLAIMS_WITH_THE_PERMISSION: dict[str, dict[str, object]] = {
+    "scope": {"scope": SERVER_ACCESS_PERMISSION},
+    "one-of-several-scopes": {
+        "scope": f"team_reports:write {SERVER_ACCESS_PERMISSION} read:reports"
+    },
+    "permissions-claim": {"scope": None, "permissions": [SERVER_ACCESS_PERMISSION]},
+}
 UNAVAILABLE_BODY = {"status": "error", "message": "Authentication is unavailable"}
 CREDENTIAL_LOGGER_NAMES = (
     "policyengine_api.libs.server_credentials",
@@ -94,10 +111,12 @@ REFUSED_AUTHORIZATION_HEADERS: dict[str, Callable[[], str]] = {
     "server-token-with-another-signing-key": lambda: bearer(
         server_token(signing_key=OTHER_SIGNING_KEY)
     ),
-    "unlisted-client": lambda: bearer(server_token(UNLISTED_CLIENT_ID)),
-    # Server credentials come only from the Public API's own tenant, and that
-    # tenant issues only server credentials.
-    "listed-client-from-the-users-issuer": lambda: bearer(
+    "server-token-without-the-access-permission": lambda: bearer(
+        server_token(scope=None)
+    ),
+    # Server credentials come only from API v1's own tenant, and that tenant
+    # issues only server credentials.
+    "server-client-from-the-users-issuer": lambda: bearer(
         server_token(iss=ISSUER, signing_key=SIGNING_KEY)
     ),
     "user-token-from-the-server-issuer": lambda: bearer(
@@ -161,7 +180,7 @@ class RecordingHandler(logging.Handler):
 
 @pytest.fixture
 def install_signing_keys(monkeypatch: pytest.MonkeyPatch):
-    """Configure the Public API's Auth0 settings, allow list and token decoder."""
+    """Configure API v1's Auth0 settings and token decoder."""
     configure_credentials(monkeypatch)
 
     def install(jwks_client: StaticJWKClient) -> None:
@@ -308,7 +327,9 @@ def test_an_empty_authorization_header_counts_as_no_credential(path: str) -> Non
 
 
 @ROUTE_PATHS
-@pytest.mark.parametrize("client_id", [ALLOWED_CLIENT_ID, SECOND_ALLOWED_CLIENT_ID])
+@pytest.mark.parametrize(
+    "client_id", [ALLOWED_CLIENT_ID, SECOND_ALLOWED_CLIENT_ID, OTHER_CLIENT_ID]
+)
 @pytest.mark.usefixtures("install_signing_keys")
 def test_an_allowed_server_credential_is_served_and_its_client_recorded(
     path: str, client_id: str
@@ -346,19 +367,63 @@ def test_a_credential_that_fails_validation_is_refused_before_the_route(
     assert _route_calls(application) == 0
 
 
+@pytest.mark.parametrize(
+    "token_claims",
+    list(TOKEN_CLAIMS_WITH_THE_PERMISSION.values()),
+    ids=list(TOKEN_CLAIMS_WITH_THE_PERMISSION),
+)
 @pytest.mark.usefixtures("install_signing_keys")
-def test_every_allowed_client_is_refused_while_the_allow_list_is_empty(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_server_token_with_the_permission_is_served_in_either_claim(
+    token_claims: dict[str, object],
 ) -> None:
-    monkeypatch.delenv(SERVER_CLIENT_IDS_ENV)
     application = _application()
 
-    response = application.client.post(
-        "/us/calculate", headers=_bearer(server_token()), json={}
+    response = application.client.get(
+        NATIVE_PATH, headers=_bearer(server_token(OTHER_CLIENT_ID, **token_claims))
+    )
+
+    assert response.status_code == 200
+    assert _route_calls(application) == 1
+    assert _recorded_caller(application.runtime) == {
+        "caller.kind": "server",
+        "caller.client_id": OTHER_CLIENT_ID,
+    }
+
+
+# GET /health is public only to a request without a credential: a credential
+# is checked first, on every route.
+@pytest.mark.parametrize("path", [FLASK_PATH, NATIVE_PATH, "/health"])
+@pytest.mark.parametrize("client_id", [ALLOWED_CLIENT_ID, OTHER_CLIENT_ID])
+@pytest.mark.parametrize(
+    "token_claims",
+    list(TOKEN_CLAIMS_WITHOUT_THE_PERMISSION.values()),
+    ids=list(TOKEN_CLAIMS_WITHOUT_THE_PERMISSION),
+)
+@pytest.mark.usefixtures("install_signing_keys")
+def test_a_server_token_without_the_permission_is_refused_whatever_its_client(
+    path: str, client_id: str, token_claims: dict[str, object]
+) -> None:
+    application = _application()
+
+    response = application.client.get(
+        path, headers=_bearer(server_token(client_id, **token_claims))
     )
 
     _assert_refused(response)
-    assert application.flask_calls == []
+    assert _route_calls(application) == 0
+    assert _credential_events(application.runtime) == [
+        (
+            "public_api_credential_refused",
+            "INFO",
+            {
+                "refusal_reason": "client_not_allowed",
+                "caller.client_id": client_id,
+                "http.request.method": "GET",
+                "url.path": path,
+                "request.id": response.headers[REQUEST_ID_HEADER],
+            },
+        )
+    ]
 
 
 @pytest.mark.usefixtures("install_signing_keys")
@@ -426,8 +491,8 @@ def test_every_refusal_is_recorded_at_info_with_its_reason_and_request_id() -> N
     made_up = application.client.get(
         FLASK_PATH, headers={"Authorization": "Bearer made-up"}
     )
-    unlisted = application.client.get(
-        NATIVE_PATH, headers=_bearer(server_token(UNLISTED_CLIENT_ID))
+    without_permission = application.client.get(
+        NATIVE_PATH, headers=_bearer(server_token(scope="team_reports:write"))
     )
 
     assert _credential_events(application.runtime) == [
@@ -446,10 +511,10 @@ def test_every_refusal_is_recorded_at_info_with_its_reason_and_request_id() -> N
             "INFO",
             {
                 "refusal_reason": "client_not_allowed",
-                "caller.client_id": UNLISTED_CLIENT_ID,
+                "caller.client_id": ALLOWED_CLIENT_ID,
                 "http.request.method": "GET",
                 "url.path": NATIVE_PATH,
-                "request.id": unlisted.headers[REQUEST_ID_HEADER],
+                "request.id": without_permission.headers[REQUEST_ID_HEADER],
             },
         ),
     ]
@@ -572,7 +637,6 @@ def test_a_signing_key_fetch_error_pyjwt_does_not_wrap_is_unavailable(
 def test_a_bearer_token_is_unavailable_without_auth_settings(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv(SERVER_CLIENT_IDS_ENV)
     monkeypatch.delenv(SERVER_ISSUER_ENV)
     for name in user_auth.PUBLIC_API_AUTH_ENV_VARS:
         monkeypatch.delenv(name)
@@ -597,32 +661,6 @@ def test_a_bearer_token_is_unavailable_without_auth_settings(
     ]
 
 
-@pytest.mark.usefixtures("install_signing_keys")
-@pytest.mark.parametrize("allow_list", ["client-a,", "client-a client-b", ",client-a"])
-def test_a_malformed_allow_list_makes_a_bearer_token_unavailable(
-    allow_list: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv(SERVER_CLIENT_IDS_ENV, allow_list)
-    application = _application()
-
-    refused = application.client.get(FLASK_PATH, headers=_bearer(server_token()))
-    served = application.client.get(FLASK_PATH)
-
-    assert refused.status_code == 503
-    assert refused.json() == UNAVAILABLE_BODY
-    assert served.status_code == 200
-    assert [
-        (name, severity, attributes["error_type"])
-        for name, severity, attributes in _credential_events(application.runtime)
-    ] == [
-        (
-            "public_api_credential_check_unavailable",
-            "WARNING",
-            "UserAuthConfigurationError",
-        )
-    ]
-
-
 def test_recorded_attributes_survive_the_runtimes_attribute_rules(
     install_signing_keys,
 ) -> None:
@@ -634,9 +672,7 @@ def test_recorded_attributes_survive_the_runtimes_attribute_rules(
     application = _application()
     application.client.get(FLASK_PATH, headers=_bearer(server_token()))
     application.client.get(FLASK_PATH, headers={"Authorization": "Bearer made-up"})
-    application.client.get(
-        FLASK_PATH, headers=_bearer(server_token(UNLISTED_CLIENT_ID))
-    )
+    application.client.get(FLASK_PATH, headers=_bearer(server_token(scope=None)))
     install_signing_keys(
         StaticJWKClient(error=jwt.PyJWKClientConnectionError("unreachable"))
     )
@@ -674,7 +710,7 @@ def test_recorded_attributes_survive_the_runtimes_attribute_rules(
             {"refusal_reason": "non_client_from_server_issuer"},
         ),
     ],
-    ids=["listed-client-from-the-users-issuer", "user-token-from-the-server-issuer"],
+    ids=["server-client-from-the-users-issuer", "user-token-from-the-server-issuer"],
 )
 def test_a_token_from_the_wrong_tenant_is_refused_with_its_reason(
     build_authorization: Callable[[], str], expected_attributes: dict[str, str]
@@ -700,7 +736,6 @@ def test_without_a_server_issuer_no_token_is_a_server_credential(
     path: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv(SERVER_ISSUER_ENV)
-    monkeypatch.delenv(SERVER_CLIENT_IDS_ENV)
     application = _application()
 
     refused = application.client.get(path, headers=_bearer(server_token()))

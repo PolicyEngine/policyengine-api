@@ -1,13 +1,16 @@
 """Tests for .github/scripts/request_ci_server_token.sh.
 
 The script requests the CI server credential, an Auth0 client-credentials
-token, from the tested environment's own tenant. A fake ``curl`` first on
-``PATH`` records its arguments and the request body it reads from standard
-input, and answers as Auth0's ``/oauth/token`` would; ``jq`` is the real one.
+token, from the tested environment's own tenant, and checks that the token's
+``scope`` holds the permission API v1 needs from every server. A fake ``curl``
+first on ``PATH`` records its arguments and the request body it reads from
+standard input, and answers as Auth0's ``/oauth/token`` would; ``jq`` is the
+real one.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -22,10 +25,54 @@ STAGING_TENANT = "policyengine-api-staging.example.test"
 STAGING_AUDIENCE = "https://staging-api.example.test/"
 CI_CLIENT_ID = "CiServerClient000000000000000001"
 CLIENT_SECRET = "ci-client-secret-value-0001"
-ACCESS_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJjaSJ9.c2lnbmF0dXJl"
-TOKEN_RESPONSE = json.dumps(
-    {"access_token": ACCESS_TOKEN, "token_type": "Bearer", "expires_in": 86400}
-)
+# The permission API v1 needs in every server's token.
+SERVER_ACCESS_PERMISSION = "internal_api:access"
+
+
+def _base64url(text: str) -> str:
+    """Return ``text`` in base64url without padding, as a JWT holds each part."""
+    return base64.urlsafe_b64encode(text.encode()).rstrip(b"=").decode()
+
+
+def _token_with_claims(claims: dict[str, object]) -> str:
+    """Return a token shaped like Auth0's, holding ``claims``.
+
+    The script reads the claims and never checks the signature.
+    """
+    return ".".join(
+        [
+            _base64url(json.dumps({"alg": "RS256", "typ": "JWT"})),
+            _base64url(json.dumps(claims)),
+            _base64url("signature"),
+        ]
+    )
+
+
+def _ci_token(**claims: object) -> str:
+    """Return the CI client's token; ``scope`` defaults to the permission.
+
+    A claim passed as None is left out.
+    """
+    all_claims = {
+        "iss": f"https://{STAGING_TENANT}/",
+        "sub": f"{CI_CLIENT_ID}@clients",
+        "gty": "client-credentials",
+        "scope": SERVER_ACCESS_PERMISSION,
+        **claims,
+    }
+    return _token_with_claims(
+        {name: value for name, value in all_claims.items() if value is not None}
+    )
+
+
+def _token_response(access_token: str) -> str:
+    return json.dumps(
+        {"access_token": access_token, "token_type": "Bearer", "expires_in": 86400}
+    )
+
+
+ACCESS_TOKEN = _ci_token()
+TOKEN_RESPONSE = _token_response(ACCESS_TOKEN)
 REQUIRED_NAMES = (
     "CI_SERVER_AUTH0_DOMAIN",
     "CI_SERVER_AUTH0_CLIENT_ID",
@@ -33,7 +80,6 @@ REQUIRED_NAMES = (
     "CI_SERVER_AUTH0_AUDIENCE",
     "PUBLIC_API_SERVER_AUTH_ISSUER",
     "PUBLIC_API_AUTH_AUDIENCE",
-    "PUBLIC_API_SERVER_CLIENT_IDS",
     "GITHUB_OUTPUT",
 )
 
@@ -49,7 +95,7 @@ class ScriptRun:
 
 
 def _staging_environment(step_output: Path) -> dict[str, str]:
-    """Return a staging job's settings, with the CI client on the allow list."""
+    """Return a staging job's settings."""
     return {
         "CI_SERVER_AUTH0_DOMAIN": STAGING_TENANT,
         "CI_SERVER_AUTH0_CLIENT_ID": CI_CLIENT_ID,
@@ -57,9 +103,6 @@ def _staging_environment(step_output: Path) -> dict[str, str]:
         "CI_SERVER_AUTH0_AUDIENCE": STAGING_AUDIENCE,
         "PUBLIC_API_SERVER_AUTH_ISSUER": f"https://{STAGING_TENANT}/",
         "PUBLIC_API_AUTH_AUDIENCE": STAGING_AUDIENCE,
-        "PUBLIC_API_SERVER_CLIENT_IDS": (
-            f"WebsitePreviewClient000000000001,{CI_CLIENT_ID}"
-        ),
         "GITHUB_OUTPUT": str(step_output),
     }
 
@@ -229,21 +272,67 @@ def test_refuses_an_audience_the_tested_deployment_does_not_accept(
 
 
 @pytest.mark.parametrize(
-    "allowed_client_ids",
+    ("scope", "filler"),
     [
-        "WebsitePreviewClient000000000001",
-        # Only whole entries match, not part of one.
-        f"{CI_CLIENT_ID}X,X{CI_CLIENT_ID}",
+        (SERVER_ACCESS_PERMISSION, "???>>>"),
+        (f"team_reports:write {SERVER_ACCESS_PERMISSION}", "a???>>>"),
+        (f"{SERVER_ACCESS_PERMISSION} team_reports:write", "???>>>"),
     ],
+    ids=["only-scope", "last-of-two-scopes", "first-of-two-scopes"],
 )
-def test_refuses_a_client_the_tested_deployment_does_not_allow(
-    tmp_path: Path, allowed_client_ids: str
+def test_accepts_a_token_whose_scope_holds_the_server_access_permission(
+    tmp_path: Path, scope: str, filler: str
 ) -> None:
-    run = _run(tmp_path, overrides={"PUBLIC_API_SERVER_CLIENT_IDS": allowed_client_ids})
+    # Each filler makes the claims' base64url text hold "-" and "_", which
+    # base64 writes as "+" and "/", and need padding of its own length.
+    access_token = _ci_token(scope=scope, note=filler)
+    encoded_claims = access_token.split(".")[1]
+    assert "-" in encoded_claims
+    assert "_" in encoded_claims
+    assert len(encoded_claims) % 4 != 0
 
-    _assert_refused_before_any_request(
-        run, "CI_SERVER_AUTH0_CLIENT_ID", "PUBLIC_API_SERVER_CLIENT_IDS"
-    )
+    run = _run(tmp_path, response=_token_response(access_token))
+
+    assert run.result.returncode == 0, run.result.stderr
+    assert run.step_output == f"token={access_token}\n"
+
+
+# Each token is a valid JWT whose scope lacks the permission, or one whose
+# claims can't be read.
+TOKENS_WITHOUT_THE_PERMISSION = {
+    "no-scope": _ci_token(scope=None),
+    "other-scopes": _ci_token(scope="team_reports:write read:reports"),
+    "longer-scope-starting-with-it": _ci_token(scope=f"{SERVER_ACCESS_PERMISSION}:all"),
+    "scope-as-a-list": _ci_token(scope=[SERVER_ACCESS_PERMISSION]),
+    "permission-only-in-another-claim": _ci_token(
+        scope="read:reports", permissions=[SERVER_ACCESS_PERMISSION]
+    ),
+    "claims-not-json": ".".join(
+        [_base64url("{}"), _base64url("not json"), _base64url("signature")]
+    ),
+    "one-part": _base64url(json.dumps({"scope": SERVER_ACCESS_PERMISSION})),
+}
+
+
+@pytest.mark.parametrize(
+    "access_token",
+    list(TOKENS_WITHOUT_THE_PERMISSION.values()),
+    ids=list(TOKENS_WITHOUT_THE_PERMISSION),
+)
+def test_refuses_a_token_without_the_server_access_permission(
+    tmp_path: Path, access_token: str
+) -> None:
+    run = _run(tmp_path, response=_token_response(access_token))
+
+    assert run.result.returncode != 0
+    assert SERVER_ACCESS_PERMISSION in run.result.stderr
+    assert len(run.curl_calls) == 1
+    assert run.step_output == ""
+    # The only printed copy of the token is the mask command, printed first.
+    printed = run.result.stdout + run.result.stderr
+    assert run.result.stdout.splitlines()[0] == f"::add-mask::{access_token}"
+    assert printed.count(access_token) == 1
+    assert CLIENT_SECRET not in printed
 
 
 @pytest.mark.parametrize(

@@ -32,7 +32,6 @@ from tests.unit.credential_token_support import (
     ISSUER,
     OTHER_SIGNING_KEY,
     SIGNING_KEY,
-    UNLISTED_CLIENT_ID,
     USER_SUBJECT,
     bearer,
     configure_credentials,
@@ -55,7 +54,7 @@ def _credentials(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _server_authorization() -> dict[str, str]:
-    """Return a listed server's own credential from the Public API's tenant."""
+    """Return a server's own credential from API v1's tenant, with its permission."""
     return {"Authorization": bearer(server_token())}
 
 
@@ -303,18 +302,19 @@ def test_a_blank_forwarded_header_alone_must_authenticate_a_user() -> None:
     assert service.calls == []
 
 
-def test_a_forwarded_unlisted_machine_token_is_forbidden() -> None:
-    # A forwarded token isn't checked against the allow list: a client token
-    # from the users' tenant is a machine principal whether listed or not.
+def test_a_forwarded_machine_token_is_forbidden_even_with_the_access_permission() -> (
+    None
+):
+    # A forwarded token isn't checked for the server access permission: a
+    # client token from the users' tenant is a machine principal whatever its
+    # permissions, and this one holds that permission.
     client, service = _policy_client()
 
     response = client.get(
         USER_POLICIES_PATH,
         headers={
             **_server_authorization(),
-            FORWARDED_USER_HEADER: bearer(
-                _users_tenant_client_token(UNLISTED_CLIENT_ID)
-            ),
+            FORWARDED_USER_HEADER: bearer(_users_tenant_client_token()),
         },
     )
 

@@ -4,6 +4,8 @@ A team report is a user-report association with no user. Only a server whose
 Auth0 client-credentials token, from API v1's own tenant, carries the
 team-report permission may create, read, change or delete one, through
 ``/v2/team-reports``; every other caller is refused before the service runs.
+Like every server's, that token also needs the server access permission, or
+API v1 refuses it before routing.
 The routes call the same ``V2UserReportService`` functions as
 ``/v2/user-reports``. Requests go through the ASGI application production
 serves, with real RS256 tokens.
@@ -25,6 +27,7 @@ from policyengine_api.services.v2.user_reports.types import UserReportRead
 from tests.unit.credential_token_support import (
     ALLOWED_CLIENT_ID,
     SECOND_ALLOWED_CLIENT_ID,
+    SERVER_ACCESS_PERMISSION,
     bearer,
     configure_credentials,
     server_token,
@@ -42,6 +45,8 @@ if TYPE_CHECKING:
 TEAM_REPORTS = "/v2/team-reports"
 COUNTRY = "?country_id=us"
 TEAM_REPORT_PERMISSION = "team_reports:write"
+# A team server's scope: every server's permission, and the team reports'.
+TEAM_REPORT_SCOPE = f"{SERVER_ACCESS_PERMISSION} {TEAM_REPORT_PERMISSION}"
 ASSOCIATION_ID = UUID("1b0f6a52-7f7e-4a3c-9d2e-5c4b3a291807")
 REPORT_ID = UUID("2c1e7b63-8a8f-4b4d-8e3f-6d5c4b3a2918")
 CREATED_AT = datetime(2026, 12, 9, tzinfo=UTC)
@@ -102,8 +107,9 @@ def authorization(token: str) -> dict[str, str]:
 @pytest.mark.parametrize(
     "permission_claims",
     [
-        {"scope": TEAM_REPORT_PERMISSION},
-        {"scope": f"read:reports {TEAM_REPORT_PERMISSION}"},
+        {"scope": TEAM_REPORT_SCOPE},
+        {"scope": f"read:reports {TEAM_REPORT_SCOPE}"},
+        # server_token's own scope holds the server access permission.
         {"permissions": ["read:reports", TEAM_REPORT_PERMISSION]},
     ],
     ids=["scope", "one-of-several-scopes", "permissions-claim"],
@@ -133,9 +139,7 @@ def test_each_request_names_the_server_client_that_sent_it(
 ) -> None:
     statuses = send_every_request(
         service,
-        authorization(
-            server_token(SECOND_ALLOWED_CLIENT_ID, scope=TEAM_REPORT_PERMISSION)
-        ),
+        authorization(server_token(SECOND_ALLOWED_CLIENT_ID, scope=TEAM_REPORT_SCOPE)),
     )
 
     assert statuses == [201, 200, 200, 204]
@@ -154,7 +158,7 @@ def test_the_create_answers_the_team_report_with_no_user(
     response = client.post(
         f"{TEAM_REPORTS}{COUNTRY}",
         json=CREATE_BODY,
-        headers=authorization(server_token(scope=TEAM_REPORT_PERMISSION)),
+        headers=authorization(server_token(scope=TEAM_REPORT_SCOPE)),
     )
 
     assert response.status_code == 201, response.text
@@ -174,10 +178,14 @@ def test_the_create_answers_the_team_report_with_no_user(
     ("caller_headers", "expected_status"),
     [
         (dict, 401),
+        # The team-report permission alone: API v1 refuses the server first.
+        (lambda: authorization(server_token(scope=TEAM_REPORT_PERMISSION)), 401),
         (lambda: authorization(server_token()), 403),
         (
             lambda: authorization(
-                server_token(scope="read:reports write:user_reports")
+                server_token(
+                    scope=f"{SERVER_ACCESS_PERMISSION} read:reports write:user_reports"
+                )
             ),
             403,
         ),
@@ -192,6 +200,7 @@ def test_the_create_answers_the_team_report_with_no_user(
     ],
     ids=[
         "no-credential",
+        "server-with-the-team-permission-alone",
         "server-without-scope",
         "server-with-other-scopes",
         "server-with-other-permissions",
@@ -216,7 +225,7 @@ def test_a_server_forwarding_a_user_still_writes_a_team_report(
 ) -> None:
     """The team routes read no forwarded user, so the report still has none."""
     headers = {
-        **authorization(server_token(scope=TEAM_REPORT_PERMISSION)),
+        **authorization(server_token(scope=TEAM_REPORT_SCOPE)),
         "PolicyEngine-User-Authorization": bearer(user_token()),
     }
 
@@ -237,7 +246,7 @@ def test_a_body_over_256_kibibytes_is_refused(service: RecordingService) -> None
         f"{TEAM_REPORTS}{COUNTRY}",
         content=b"{" + b" " * (256 * 1024) + b"}",
         headers={
-            **authorization(server_token(scope=TEAM_REPORT_PERMISSION)),
+            **authorization(server_token(scope=TEAM_REPORT_SCOPE)),
             "Content-Type": "application/json",
         },
     )

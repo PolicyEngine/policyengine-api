@@ -34,7 +34,7 @@ UNAUTHENTICATED_HEADER = "PolicyEngine-Unauthenticated-User"
 
 
 def _users_tenant_client_token() -> str:
-    """Return a listed client's token from the users' tenant, signed now."""
+    """Return a server client's token from the users' tenant, signed now."""
     return server_token(iss=ISSUER, signing_key=SIGNING_KEY)
 
 
@@ -55,10 +55,8 @@ def configured_auth(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_REQUIRED_ENV, "1")
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_ISSUER_ENV, ISSUER.rstrip("/"))
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_AUDIENCE_ENV, AUDIENCE)
-    # The machine-client tests use an allowed server client from the Public
-    # API's own tenant, so its token passes the check before every route.
+    # Server tokens come from API v1's own tenant, apart from the users'.
     monkeypatch.setenv("PUBLIC_API_SERVER_AUTH_ISSUER", SERVER_ISSUER)
-    monkeypatch.setenv("PUBLIC_API_SERVER_CLIENT_IDS", "abc123")
 
     def install(claims: Mapping[str, Any] | Exception) -> FakeDecoder:
         decoder = FakeDecoder(claims)
