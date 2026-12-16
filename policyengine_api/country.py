@@ -686,7 +686,7 @@ def get_requested_computations(
 
 
 def _dict_items(value: object) -> Iterable[tuple[str, Any]]:
-    """Return a dictionary's items, or nothing for ``axes`` and lists of members."""
+    """Return a dictionary's items, or nothing for any other value."""
     return value.items() if isinstance(value, dict) else ()
 
 
