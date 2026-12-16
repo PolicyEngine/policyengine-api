@@ -312,8 +312,10 @@ def _calculation_cache_key(*_args: object, **_kwargs: object) -> str:
     return hash_object(
         {
             # Schema 4 started when only successes were cached: keys of earlier
-            # schemas can hold error responses.
-            "schema": 4,
+            # schemas can hold error responses. Schema 5 started when enum
+            # results became their member names instead of null for
+            # policyengine-uk: keys of earlier schemas can hold those nulls.
+            "schema": 5,
             "path": request.full_path,
             "payload": request.get_json(),
             "spm": g.spm,
