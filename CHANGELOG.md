@@ -1,3 +1,10 @@
+## [5.76.3] - 2026-12-16
+
+### Fixed
+
+- Household calculations return policyengine-uk enum results, such as `region` and `tenure_type`, as their member names instead of null, with and without axes. API v1 now asks policyengine-core for names on every read (`decode_enums=True`). A number outside an enum's codes comes back as `"unknown"`, as core names it: with axes, where every value is recalculated, including given ones; and for a calculated value that copies such a code, such as `benunit_tenure_type` from a given `tenure_type`. Without axes, a value the request gave is returned as given.
+
+
 ## [5.76.2] - 2026-12-15
 
 ### Changed
