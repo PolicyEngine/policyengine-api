@@ -201,7 +201,7 @@ def test_the_create_answers_the_team_report_with_no_user(
     ids=[
         "no-credential",
         "server-with-the-team-permission-alone",
-        "server-without-scope",
+        "server-with-only-the-access-permission",
         "server-with-other-scopes",
         "server-with-other-permissions",
         "user-token-with-scope",

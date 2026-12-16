@@ -361,8 +361,9 @@ empty account (see "Settings" in
 API v1 has no setting that names its servers. A server is let in when its
 token holds the permission `internal_api:access`, which is defined on API v1's
 API in both server tenants. Auth0 puts in a client-credentials token every
-permission the client's grant for that API holds, in the token's `scope`, so
-access is given and taken away in Auth0 alone, one environment at a time:
+permission the client's grant for that API holds, in the token's `scope`,
+unless the token request names fewer, so access is given and taken away in
+Auth0 alone, one environment at a time:
 
 1. In the environment's server tenant (`policyengine-api` for production,
    `policyengine-api-staging` for staging), create a machine-to-machine
@@ -372,8 +373,10 @@ access is given and taken away in Auth0 alone, one environment at a time:
    creates its grant, and give the grant `internal_api:access`. Give it
    `team_reports:write` too only if the server creates team reports.
 3. Have the server request tokens with the client-credentials grant, its
-   client ID and secret, and that audience. A new token holds the
-   permission; check its `scope` before the server's first request.
+   client ID and secret, and that audience. Send no `scope` parameter, or
+   name `internal_api:access` in it: a request that names other scopes gets
+   only those. A new token holds the permission; check its `scope` before
+   the server's first request.
 
 To take a server's access away, remove `internal_api:access` from its grant,
 or delete the grant. A token already issued keeps working until it expires,

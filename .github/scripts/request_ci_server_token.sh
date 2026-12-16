@@ -124,7 +124,7 @@ if ! jq --raw-input --exit-status --arg permission "${server_access_permission}"
     | strings
     | [splits("[[:space:]]+")]
     | any(. == $permission)' <<< "${access_token}" > /dev/null 2>&1; then
-  fail "the access token from ${token_url} has no ${server_access_permission} in its scope, so the tested deployment would refuse it with 401; add that permission to the CI client's grant for ${CI_SERVER_AUTH0_AUDIENCE} in ${tenant_host}"
+  fail "the access token from ${token_url} has no ${server_access_permission} in its scope, or its claims can't be read, so the tested deployment would refuse it with 401; check that the CI client's grant for ${CI_SERVER_AUTH0_AUDIENCE} in ${tenant_host} holds that permission"
 fi
 
 printf 'token=%s\n' "${access_token}" >> "${GITHUB_OUTPUT}"
