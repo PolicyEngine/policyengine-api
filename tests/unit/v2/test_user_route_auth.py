@@ -203,11 +203,11 @@ def test_forwarded_machine_client_principals_are_forbidden(
     assert not services["policy"].calls
 
 
-def test_unlisted_machine_clients_are_refused_before_the_user_route(
+def test_machine_clients_of_the_users_tenant_are_refused_before_the_user_route(
     configured_auth,
 ) -> None:
     configured_auth(
-        {"iss": ISSUER, "sub": "unlisted@clients", "gty": "client-credentials"}
+        {"iss": ISSUER, "sub": "machine@clients", "gty": "client-credentials"}
     )
     services, factories = _services()
     client, _flask_calls = user_route_client(require_user=None, **factories)

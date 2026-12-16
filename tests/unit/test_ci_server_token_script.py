@@ -275,7 +275,7 @@ def test_refuses_an_audience_the_tested_deployment_does_not_accept(
     ("scope", "filler"),
     [
         (SERVER_ACCESS_PERMISSION, "???>>>"),
-        (f"team_reports:write {SERVER_ACCESS_PERMISSION}", "a???>>>"),
+        (f"team_reports:write {SERVER_ACCESS_PERMISSION}", "abc???>>>"),
         (f"{SERVER_ACCESS_PERMISSION} team_reports:write", "???>>>"),
     ],
     ids=["only-scope", "last-of-two-scopes", "first-of-two-scopes"],
