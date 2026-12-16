@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
@@ -12,7 +13,6 @@ from operator import attrgetter
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import dpath
 from policyengine_core.model_api import Enum, Reform, Variable
 from policyengine_core.parameters import (
     Parameter,
@@ -674,24 +674,20 @@ def get_requested_computations(
     ``include_provided_values``, whatever its value. ``variable_names`` keeps only
     cells for those variables.
     """
-    requested_computations = dpath.util.search(
-        household,
-        "*/*/*/*",
-        afilter=lambda value: include_provided_values or value is None,
-        yielded=True,
-    )
-    requested_computation_data = []
+    return [
+        (entity_plural, entity_id, variable_name, period)
+        for entity_plural, entities in _dict_items(household)
+        for entity_id, variables in _dict_items(entities)
+        for variable_name, values in _dict_items(variables)
+        if variable_names is None or variable_name in variable_names
+        for period, value in _dict_items(values)
+        if include_provided_values or value is None
+    ]
 
-    for computation in requested_computations:
-        path = computation[0]
-        entity_plural, entity_id, variable_name, period = path.split("/")
-        if variable_names is not None and variable_name not in variable_names:
-            continue
-        requested_computation_data.append(
-            (entity_plural, entity_id, variable_name, period)
-        )
 
-    return requested_computation_data
+def _dict_items(value: object) -> Iterable[tuple[str, Any]]:
+    """Return a dictionary's items, or nothing for ``axes`` and lists of members."""
+    return value.items() if isinstance(value, dict) else ()
 
 
 # One loaded model for each country in the one country list.

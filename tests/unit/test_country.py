@@ -217,6 +217,13 @@ class TestAxisResults:
             ("people", "you", "employment_income", "2025")
         ]
 
+    def test__person_name_can_contain_a_slash(self):
+        household = {"people": {"Ann/Bo": {"income_tax": {"2025": None}}}}
+
+        assert get_requested_computations(household) == [
+            ("people", "Ann/Bo", "income_tax", "2025")
+        ]
+
     def test__axis_calculation_error_returns_null_array_and_warning(self, monkeypatch):
         class BrokenSimulation:
             __slots__ = ()
