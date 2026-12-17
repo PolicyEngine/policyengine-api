@@ -6,10 +6,14 @@ reverses that writer. ``economy_result_rows_golden.json`` holds what the
 writer itself stored at a named commit
 (``scripts/generate_economy_result_golden.py``), so a rebuild that matches it
 reverses the real writer, and a change in the writer fails once the file is
-generated again. The cliff columns the writer stored on its report run,
-which revision 4e30076d4b9f drops, are left out: a result's cliff impact
-comes from its two simulation runs' cliff calculations, so the golden rows
-rebuild their results without one, whatever those columns held.
+generated again. ``economy_result_rows_golden_uk_household_names.json`` holds
+what an earlier commit of the writer stored for a UK report, whose tax and
+benefit rows are ``household_tax`` and ``household_benefits`` as in every UK
+report stored before PolicyEngine/policyengine-sim-api#1171; the script
+doesn't generate it again. The cliff columns that earlier writer stored on
+its report run, which revision 4e30076d4b9f drops, are left out: a result's
+cliff impact comes from its two simulation runs' cliff calculations, so the
+golden rows rebuild their results without one, whatever those columns held.
 """
 
 from __future__ import annotations
@@ -56,11 +60,22 @@ from tests.fixtures.economy_results import (
     us_economy_result,
 )
 
-GOLDEN = json.loads(
-    (
-        Path(__file__).parents[2] / "fixtures" / "economy_result_rows_golden.json"
-    ).read_text()
+FIXTURES = Path(__file__).parents[2] / "fixtures"
+GOLDEN = json.loads((FIXTURES / "economy_result_rows_golden.json").read_text())
+GOLDEN_UK_HOUSEHOLD_NAMES = json.loads(
+    (FIXTURES / "economy_result_rows_golden_uk_household_names.json").read_text()
 )
+# Every golden case, with the file it comes from and a test ID that tells the
+# two files' UK cases apart.
+GOLDEN_CASES = [
+    *(pytest.param(GOLDEN, case, id=case["name"]) for case in GOLDEN["cases"]),
+    *(
+        pytest.param(
+            GOLDEN_UK_HOUSEHOLD_NAMES, case, id=f"{case['name']}-household-names"
+        )
+        for case in GOLDEN_UK_HOUSEHOLD_NAMES["cases"]
+    ),
+]
 
 TABLE_MODELS = {
     "budget_summary": BudgetSummary,
@@ -77,7 +92,8 @@ TABLE_MODELS = {
     "withheld_area_codes": WithheldAreaCode,
     "cliff_impacts": CliffImpact,
 }
-# The cliff columns report runs held when the golden rows were recorded.
+# The cliff columns report runs held when the UK household-names rows were
+# recorded.
 REPORT_RUN_CLIFF_COLUMNS = (
     "baseline_cliff_gap",
     "baseline_cliff_share",
@@ -162,14 +178,14 @@ def as_json(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
-def golden_rows(case: dict[str, Any]) -> EconomyResultRows:
+def golden_rows(golden_file: dict[str, Any], case: dict[str, Any]) -> EconomyResultRows:
     """Load one golden case's stored rows as the database connectors read them.
 
-    Run IDs come back as UUIDs and each row gets a new ID, as the writer
-    draws them. The report run's cliff columns are left out, and neither
-    side has a cliff calculation.
+    The case's run IDs are its file's. Run IDs come back as UUIDs and each
+    row gets a new ID, as the writer draws them. The report run's cliff
+    columns are left out, and neither side has a cliff calculation.
     """
-    run_ids = {key: UUID(value) for key, value in GOLDEN["run_ids"].items()}
+    run_ids = {key: UUID(value) for key, value in golden_file["run_ids"].items()}
 
     def loaded(table: str, row: dict[str, Any]) -> Any:
         return TABLE_MODELS[table](
@@ -200,13 +216,11 @@ def golden_rows(case: dict[str, Any]) -> EconomyResultRows:
     )
 
 
-@pytest.mark.parametrize(
-    "case", GOLDEN["cases"], ids=[case["name"] for case in GOLDEN["cases"]]
-)
+@pytest.mark.parametrize(("golden_file", "case"), GOLDEN_CASES)
 def test_rows_the_simulation_services_own_writer_stored_rebuild_its_result(
-    case: dict[str, Any],
+    golden_file: dict[str, Any], case: dict[str, Any]
 ) -> None:
-    rebuilt = result_transformations.economy_result(golden_rows(case))
+    rebuilt = result_transformations.economy_result(golden_rows(golden_file, case))
 
     assert rebuilt.model_dump(mode="json", by_alias=True) == {
         **case["output"],
