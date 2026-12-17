@@ -212,7 +212,6 @@ jobs:
       - name: Run environment variable tests
         run: uv run --frozen --extra dev pytest tests/env_variables/test_environment_variables.py
         env:
-          POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: ${{ secrets.POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN }}
           # Compatibility name required by PolicyEngine Core. The GitHub
           # credential name describes its provider, data, and read-only scope.
           HUGGING_FACE_TOKEN: ${{ secrets.PE_UK_PRIVATE_HF_READ_TOKEN }}
@@ -274,7 +273,6 @@ jobs:
           RELEASE_TEST_SHARD_COUNT: "6"
           RELEASE_TEST_SHARD_REPORT_DIRECTORY: ${{ runner.temp }}/release-test-shard
           POLICYENGINE_DB_PASSWORD: ${{ secrets.POLICYENGINE_DB_PASSWORD }}
-          POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: ${{ secrets.POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           HUGGING_FACE_TOKEN: ${{ secrets.PE_UK_PRIVATE_HF_READ_TOKEN }}
       - name: Upload the tests this shard collected and ran

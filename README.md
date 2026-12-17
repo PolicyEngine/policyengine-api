@@ -57,7 +57,6 @@ prefix it the same way, for example `uv run --frozen --extra dev pytest tests/un
 
 - `POLICYENGINE_DB_PASSWORD`
 - `POLICYENGINE_DB_INSTANCE_CONNECTION_NAME`
-- `POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN`
 - `OPENAI_API_KEY`
 - `HUGGING_FACE_TOKEN` (the local PolicyEngine Core compatibility variable;
   managed deployments source it from the purpose-specific GitHub secret
