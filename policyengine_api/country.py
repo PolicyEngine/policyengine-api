@@ -407,21 +407,19 @@ class PolicyEngineCountry:
     def build_entities(self) -> dict:
         """Describe every entity by key, with its roles (empty when it has none).
 
-        Only the system's person entity is described with ``is_person`` true.
-        policyengine-core also flags a root population with no members (such
-        as the UK ``firm`` entity) as ``is_person``, and takes the first such
-        entity as the person entity. Keys are compared because a cloned system
-        copies its person entity.
+        ``is_person`` and ``is_root`` are policyengine-core's own flags. A root
+        entity, such as a population of firms, has no members and is neither
+        the person entity nor a group. policyengine-core before root entities
+        has no ``is_root`` flag, so its entities are described with ``false``.
         """
-        entities = self.tax_benefit_system.entities
-        person_key = next((entity.key for entity in entities if entity.is_person), None)
         data = {}
-        for entity in entities:
+        for entity in self.tax_benefit_system.entities:
             entity_data = {
                 "plural": entity.plural,
                 "label": entity.label,
                 "doc": entity.doc,
-                "is_person": entity.key == person_key,
+                "is_person": entity.is_person,
+                "is_root": getattr(entity, "is_root", False),
                 "key": entity.key,
             }
             if hasattr(entity, "roles"):

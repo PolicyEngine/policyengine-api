@@ -106,12 +106,13 @@ def test_catalog_format_2_publishes_entities_and_basic_inputs() -> None:
         assert model_version.basic_inputs == ("employment_income",)
 
 
-def test_a_trailing_non_person_entity_is_published_in_order() -> None:
-    # policyengine-uk's firm entity: a root population that PolicyEngine.py
-    # publishes after the others, as a non-person entity.
+def test_a_trailing_root_entity_is_published_in_order() -> None:
+    # policyengine-uk's firm entity: a root entity, which PolicyEngine.py
+    # publishes after the others with is_root. Catalog format 2 records no
+    # is_root yet, only that the firm is not a person.
     models = source_models()
     models["uk"].entities.append(
-        SimpleNamespace(key="firm", plural="firms", is_person=False)
+        SimpleNamespace(key="firm", plural="firms", is_person=False, is_root=True)
     )
 
     model_version = _extract(models).country("uk").model_version
@@ -229,8 +230,8 @@ def _remove_person_entity(models: dict[str, SimpleNamespace]) -> None:
 
 
 def _add_second_person_entity(models: dict[str, SimpleNamespace]) -> None:
-    # What a PolicyEngine.py without the key-based is_person fix publishes for
-    # policyengine-uk's firm entity, which policyengine-core flags is_person.
+    # A firm declared as a plain policyengine-core Entity, which core marks
+    # is_person, rather than as a root entity.
     models["us"].entities.append(
         SimpleNamespace(key="firm", plural="firms", is_person=True)
     )

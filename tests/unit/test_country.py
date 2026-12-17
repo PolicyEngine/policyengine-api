@@ -61,31 +61,60 @@ class TestCountryJsonSafety:
 
 
 class TestCountryEntities:
-    def test__build_entities_describes_only_the_person_entity_as_a_person(self):
-        # policyengine-core flags a root population with no members, such as
-        # the UK firm entity, as is_person. Only the first one is the person.
-        def core_entity(key, plural, *, is_person):
-            return SimpleNamespace(
-                key=key, plural=plural, label=key, doc="", is_person=is_person
-            )
-
+    @staticmethod
+    def _country(*entities):
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
-        country.tax_benefit_system = SimpleNamespace(
-            entities=[
-                core_entity("person", "people", is_person=True),
-                core_entity("household", "households", is_person=False),
-                core_entity("firm", "firms", is_person=True),
-            ]
+        country.tax_benefit_system = SimpleNamespace(entities=list(entities))
+        return country
+
+    @staticmethod
+    def _core_entity(key, plural, *, is_person, is_root=None):
+        # is_root=None leaves the flag out, as policyengine-core before root
+        # entities does.
+        entity = SimpleNamespace(
+            key=key, plural=plural, label=key, doc="", is_person=is_person
+        )
+        if is_root is not None:
+            entity.is_root = is_root
+        return entity
+
+    def test__build_entities_describes_core_person_and_root_flags(self):
+        # A root entity (policyengine-core's is_root), such as the UK firm
+        # entity, is described with core's flags: a root, not a person.
+        country = self._country(
+            self._core_entity("person", "people", is_person=True, is_root=False),
+            self._core_entity(
+                "household", "households", is_person=False, is_root=False
+            ),
+            self._core_entity("firm", "firms", is_person=False, is_root=True),
         )
 
         entities = country.build_entities()
 
-        assert {key: entity["is_person"] for key, entity in entities.items()} == {
-            "person": True,
-            "household": False,
-            "firm": False,
+        assert {
+            key: (entity["is_person"], entity["is_root"])
+            for key, entity in entities.items()
+        } == {
+            "person": (True, False),
+            "household": (False, False),
+            "firm": (False, True),
         }
         assert entities["firm"]["roles"] == {}
+
+    def test__build_entities_describes_entities_without_a_root_flag_as_not_roots(
+        self,
+    ):
+        country = self._country(
+            self._core_entity("person", "people", is_person=True),
+            self._core_entity("household", "households", is_person=False),
+        )
+
+        entities = country.build_entities()
+
+        assert {key: entity["is_root"] for key, entity in entities.items()} == {
+            "person": False,
+            "household": False,
+        }
 
 
 class TestHouseholdCalculation:
