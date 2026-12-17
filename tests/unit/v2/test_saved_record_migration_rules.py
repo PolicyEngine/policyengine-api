@@ -16,9 +16,12 @@ import pytest
 from policyengine_api.data.v2.catalog.region_references import (
     load_region_references,
 )
-from policyengine_api.data.v2.models import UserReportAssociation
+from policyengine_api.data.v2.models import BudgetSummary, UserReportAssociation
 from policyengine_api.services.v2.policies.transformations import split_legacy_policy
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
+from policyengine_api.services.v2.saved_record_migration import (
+    services as migration_services,
+)
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     api_v2_report_definition,
     budget_window_size,
@@ -32,6 +35,7 @@ from policyengine_api.services.v2.saved_record_migration.transformations import 
 from policyengine_api.services.v2.saved_record_migration.types import (
     ApiV2ReportKind,
     FailureReason,
+    MigratedReportRun,
     MigrationOptions,
     MigrationRun,
     PendingSavedRecord,
@@ -65,6 +69,8 @@ FOURTH_ROW = UUID("00000000-0000-0000-0000-00000000d404")
 POLICY_ID = UUID("00000000-0000-0000-0000-00000000d405")
 DYNAMIC_ID = UUID("00000000-0000-0000-0000-00000000d406")
 HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-00000000d407")
+REPORT_ID = UUID("00000000-0000-0000-0000-00000000d408")
+REPORT_RUN_ID = UUID("00000000-0000-0000-0000-00000000d409")
 
 
 def _report(
@@ -713,3 +719,53 @@ def test_a_pending_saved_report_may_have_no_user() -> None:
         description="Scored when the bill was introduced",
         budget_window_years=10,
     )
+
+
+def test_a_us_run_stored_under_the_new_tax_row_gives_its_budgetary_impact(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A US run's budgetary impact comes from its tax row under either name.
+
+    A US report run's tax row is household_tax_and_federal_employer_payroll_tax
+    once the simulation service writes it so, and household_tax before. The
+    run's budget summary rows are read with no database.
+    """
+    figures = (
+        ("household_tax_and_federal_employer_payroll_tax", "change", 1_500.0),
+        ("household_benefits", "change", -500.0),
+        ("household_state_income_tax", "change", 250.0),
+        ("household_net_income", "baseline_total", 1.0e13),
+        ("household_weight", "baseline_total", 1.3e8),
+    )
+    budget_rows = tuple(
+        BudgetSummary(
+            report_run_id=REPORT_RUN_ID,
+            baseline_simulation_run_id=FIRST_ROW,
+            reform_simulation_run_id=SECOND_ROW,
+            variable_name=variable_name,
+            entity="household",
+            **{column: value},
+        )
+        for variable_name, column, value in figures
+    )
+
+    def read_the_runs_budget_rows(
+        session: object, report_run_id: UUID
+    ) -> tuple[BudgetSummary, ...]:
+        assert report_run_id == REPORT_RUN_ID
+        return budget_rows
+
+    monkeypatch.setattr(
+        migration_services, "read_budget_summary_rows", read_the_runs_budget_rows
+    )
+    run = MigratedReportRun(
+        country_id="us",
+        legacy_report_id=900,
+        report_id=REPORT_ID,
+        report_run_id=REPORT_RUN_ID,
+        country_package_version="1.0.0",
+    )
+
+    assert migration_services.V2SavedRecordMigrationService._run_budgetary_impact(
+        object(), run
+    ) == (2_000.0, None)

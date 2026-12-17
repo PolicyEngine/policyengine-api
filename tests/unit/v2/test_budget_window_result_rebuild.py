@@ -138,6 +138,26 @@ def test_each_years_budget_figures_and_their_totals_are_the_window_result() -> N
     }
 
 
+def test_a_us_window_year_reads_its_tax_from_the_row_counting_employer_payroll_tax():
+    rows = window_rows(
+        year_rows(2026, year_output("us", tax=1500.0, state_tax=250.0, benefits=0.0)),
+        year_rows(2027, year_output("us", tax=1700.0, state_tax=300.0, benefits=0.0)),
+    )
+
+    for year in rows.years:
+        stored_names = {row.variable_name for row in year.budget_summary}
+        assert "household_tax_and_federal_employer_payroll_tax" in stored_names
+        assert "household_tax" not in stored_names
+    result = window_transformations.budget_window_result(rows).model_dump(
+        mode="json", by_alias=True
+    )
+    assert [year["taxRevenueImpact"] for year in result["annualImpacts"]] == [
+        1500.0,
+        1700.0,
+    ]
+    assert result["totals"]["taxRevenueImpact"] == 3200.0
+
+
 def test_each_year_answers_its_own_spm_receipts_with_package_names_as_keys() -> None:
     output = year_output("us", tax=1.0, state_tax=0.0, benefits=0.0)
 
