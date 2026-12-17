@@ -9,7 +9,10 @@ This reverses the simulation service's writer
   state income tax row reports 0. A UK report's tax and benefit rows are
   ``gov_tax`` and ``gov_spending``, or ``household_tax`` and
   ``household_benefits`` in one stored before the simulation service
-  renamed them (``BUDGET_TOTAL_VARIABLES``).
+  renamed them. A US report's tax row is
+  ``household_tax_and_federal_employer_payroll_tax``, or ``household_tax`` in
+  one stored before the simulation service renamed it
+  (``BUDGET_TOTAL_VARIABLES``).
 - ``detailed_budget`` from ``program_statistics``, one program per row.
 - ``decile`` and ``wealth_decile`` from ``decile_impacts``: income deciles
   name no ranking variable, wealth deciles ``household_wealth_decile``. The
@@ -119,14 +122,27 @@ INTRA_DECILE_COLUMNS = {
 STATE_INCOME_TAX_VARIABLE = "household_state_income_tax"
 # The budget summary rows each country's tax and benefit figures come from, as
 # (tax, benefits), the current naming first. The simulation service names each
-# row after the variable its figure totals. Since
-# PolicyEngine/policyengine-sim-api#1171 a UK report's are the model's
-# government accounts, gov_tax and gov_spending, which count employer National
-# Insurance; UK reports stored before it hold household_tax and
-# household_benefits, as every other country's do.
+# row after the variable its figure totals, except a US report's tax row, whose
+# figure totals four variables.
+# - Since PolicyEngine/policyengine-sim-api#1171 a UK report's are the model's
+#   government accounts, gov_tax and gov_spending, which count employer
+#   National Insurance; UK reports stored before it hold household_tax and
+#   household_benefits.
+# - Since the simulation service's automated pull request moving it to the .py
+#   release that counts federal employer payroll tax in US budget figures
+#   (branch auto/update-policyengine-<version>), a US report's tax row is
+#   household_tax_and_federal_employer_payroll_tax: household_tax plus
+#   employer_social_security_tax, employer_medicare_tax and
+#   employer_federal_unemployment_tax. Its entity is household, as every budget
+#   row's is. US reports stored before it hold household_tax.
+# Every other country's reports hold household_tax and household_benefits.
 HOUSEHOLD_BUDGET_TOTAL_VARIABLES = ("household_tax", "household_benefits")
 BUDGET_TOTAL_VARIABLES: dict[str, tuple[tuple[str, str], ...]] = {
     "uk": (("gov_tax", "gov_spending"), HOUSEHOLD_BUDGET_TOTAL_VARIABLES),
+    "us": (
+        ("household_tax_and_federal_employer_payroll_tax", "household_benefits"),
+        HOUSEHOLD_BUDGET_TOTAL_VARIABLES,
+    ),
 }
 # The Census FIPS code of each state and the District of Columbia, which a
 # district row stores in place of the state's abbreviation.

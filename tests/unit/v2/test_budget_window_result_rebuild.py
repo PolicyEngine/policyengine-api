@@ -225,13 +225,16 @@ def one_year() -> BudgetWindowYearRows:
     return year_rows(2026, year_output("us", tax=1.0, state_tax=0.0, benefits=0.0))
 
 
-def without_household_tax(year: BudgetWindowYearRows) -> BudgetWindowYearRows:
+def without_its_us_tax_row(year: BudgetWindowYearRows) -> BudgetWindowYearRows:
+    """Return a US year's rows without its tax row."""
     return BudgetWindowYearRows(
         year=year.year,
         status=year.status,
         spm_provenance=year.spm_provenance,
         budget_summary=tuple(
-            row for row in year.budget_summary if row.variable_name != "household_tax"
+            row
+            for row in year.budget_summary
+            if row.variable_name != "household_tax_and_federal_employer_payroll_tax"
         ),
     )
 
@@ -282,8 +285,9 @@ def without_household_tax(year: BudgetWindowYearRows) -> BudgetWindowYearRows:
             id="no-year",
         ),
         pytest.param(
-            window_rows(without_household_tax(one_year())),
-            "2026: the budget summary has no household_tax row",
+            window_rows(without_its_us_tax_row(one_year())),
+            "2026: the budget summary has no "
+            "household_tax_and_federal_employer_payroll_tax row",
             id="year-without-a-budget-figure",
         ),
     ],

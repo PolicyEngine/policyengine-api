@@ -507,8 +507,8 @@ def _without(rows: EconomyResultRows, table: str, keep: Any) -> EconomyResultRow
     [
         (
             "budget_summary",
-            lambda row: row.variable_name != "household_tax",
-            "household_tax",
+            lambda row: row.variable_name != US_TAX_ROW,
+            f"the budget summary has no {US_TAX_ROW} row",
         ),
         (
             "budget_summary",
