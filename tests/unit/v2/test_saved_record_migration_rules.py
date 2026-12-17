@@ -724,11 +724,11 @@ def test_a_pending_saved_report_may_have_no_user() -> None:
 def test_a_us_run_stored_under_the_new_tax_row_gives_its_budgetary_impact(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A US run's budgetary impact comes from its tax row under either name.
+    """A US run's budgetary impact comes from its tax row's new name.
 
     A US report run's tax row is household_tax_and_federal_employer_payroll_tax
-    once the simulation service writes it so, and household_tax before. The
-    run's budget summary rows are read with no database.
+    once the simulation service writes it so. The run's budget summary rows
+    are read with no database.
     """
     figures = (
         ("household_tax_and_federal_employer_payroll_tax", "change", 1_500.0),

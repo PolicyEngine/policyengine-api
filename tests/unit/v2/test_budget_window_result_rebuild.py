@@ -158,6 +158,25 @@ def test_a_us_window_year_reads_its_tax_from_the_row_counting_employer_payroll_t
     assert result["totals"]["taxRevenueImpact"] == 3200.0
 
 
+def test_a_us_window_stored_before_the_rename_reads_household_tax() -> None:
+    rows = window_rows(
+        *(
+            stored_under_household_tax(
+                year_rows(year, year_output("us", tax=tax, state_tax=0.0, benefits=0.0))
+            )
+            for year, tax in ((2026, 1500.0), (2027, 1700.0))
+        )
+    )
+
+    result = window_transformations.budget_window_result(rows).model_dump(
+        mode="json", by_alias=True
+    )
+    assert [year["taxRevenueImpact"] for year in result["annualImpacts"]] == [
+        1500.0,
+        1700.0,
+    ]
+
+
 def test_each_year_answers_its_own_spm_receipts_with_package_names_as_keys() -> None:
     output = year_output("us", tax=1.0, state_tax=0.0, benefits=0.0)
 
@@ -223,6 +242,21 @@ def test_years_are_answered_in_year_order_whatever_order_they_are_read_in() -> N
 
 def one_year() -> BudgetWindowYearRows:
     return year_rows(2026, year_output("us", tax=1.0, state_tax=0.0, benefits=0.0))
+
+
+def stored_under_household_tax(year: BudgetWindowYearRows) -> BudgetWindowYearRows:
+    """Return a US year's rows with its tax row named as before the rename."""
+    return BudgetWindowYearRows(
+        year=year.year,
+        status=year.status,
+        spm_provenance=year.spm_provenance,
+        budget_summary=tuple(
+            row.model_copy(update={"variable_name": "household_tax"})
+            if row.variable_name == "household_tax_and_federal_employer_payroll_tax"
+            else row
+            for row in year.budget_summary
+        ),
+    )
 
 
 def without_its_us_tax_row(year: BudgetWindowYearRows) -> BudgetWindowYearRows:

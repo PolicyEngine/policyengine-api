@@ -121,21 +121,21 @@ INTRA_DECILE_COLUMNS = {
 }
 STATE_INCOME_TAX_VARIABLE = "household_state_income_tax"
 # The budget summary rows each country's tax and benefit figures come from, as
-# (tax, benefits), the current naming first. The simulation service names each
-# row after the variable its figure totals, except a US report's tax row, whose
-# figure totals four variables.
-# - Since PolicyEngine/policyengine-sim-api#1171 a UK report's are the model's
-#   government accounts, gov_tax and gov_spending, which count employer
+# (tax, benefits), the current naming first.
+# - Since PolicyEngine/policyengine-sim-api#1171 a UK report's are gov_tax and
+#   gov_spending, the model's government accounts, which count employer
 #   National Insurance; UK reports stored before it hold household_tax and
 #   household_benefits.
 # - Since the simulation service's automated pull request moving it to the .py
 #   release that counts federal employer payroll tax in US budget figures
 #   (branch auto/update-policyengine-<version>), a US report's tax row is
-#   household_tax_and_federal_employer_payroll_tax: household_tax plus
+#   household_tax_and_federal_employer_payroll_tax. That is a row name, not a
+#   variable: no single variable holds its figure, which totals household_tax,
 #   employer_social_security_tax, employer_medicare_tax and
 #   employer_federal_unemployment_tax. Its entity is household, as every budget
 #   row's is. US reports stored before it hold household_tax.
-# Every other country's reports hold household_tax and household_benefits.
+# Every other country's reports hold household_tax and household_benefits, each
+# named after the variable its figure totals.
 HOUSEHOLD_BUDGET_TOTAL_VARIABLES = ("household_tax", "household_benefits")
 BUDGET_TOTAL_VARIABLES: dict[str, tuple[tuple[str, str], ...]] = {
     "uk": (("gov_tax", "gov_spending"), HOUSEHOLD_BUDGET_TOTAL_VARIABLES),
