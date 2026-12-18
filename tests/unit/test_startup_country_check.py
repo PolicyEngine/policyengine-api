@@ -9,7 +9,12 @@ import sys
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy.exc import InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.exc import (
+    InterfaceError,
+    InternalError,
+    OperationalError,
+    ProgrammingError,
+)
 
 from policyengine_api import startup_country_check
 from policyengine_api.data.v2.settings import V2ConfigurationError
@@ -165,11 +170,11 @@ def test_unusable_v2_configuration_is_logged_and_left_to_readiness(
 
 @pytest.mark.parametrize(
     "error_type",
-    [OperationalError, InterfaceError],
-    ids=["operational", "interface"],
+    [OperationalError, InterfaceError, InternalError],
+    ids=["operational", "interface", "internal, as the pooler refuses a statement"],
 )
 def test_an_unreachable_database_is_logged_and_startup_continues(
-    error_type: type[OperationalError | InterfaceError],
+    error_type: type[OperationalError | InterfaceError | InternalError],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     verifier = FakeCountryListVerifier(

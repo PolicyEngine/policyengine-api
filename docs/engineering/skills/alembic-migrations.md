@@ -281,6 +281,7 @@ integration fixtures built on it (`tests/integration/conftest.py`):
 | `v1_cloud_sql_sessions(monkeypatch, url)` | API v1's own Session factory, its Cloud SQL engine built as in production but connected to the local MySQL server at `url`. |
 | `sqlite_v2_file_sessions(path)` | Session factories of a SQLite file copy of the v2 schema, one connection per Session, every transaction starting with `BEGIN IMMEDIATE`, for concurrency tests. |
 | `single_connection_v2_sessions(url)` | The owner's Session factories on a pool of exactly one connection, so every Session gets the same pooled connection back. |
+| `sessions_without_listeners(sessions)` | v2 Session factories on the engine of `sessions`, without the listeners that the runtime's Session factories have, such as the one that limits a statement's time. |
 | `act_as(session, role)`, `act_as_owner(session)` | Act as `role` (`SET LOCAL ROLE`), or as the user the session logged in as, the database's owner (`SET LOCAL ROLE NONE`), until the transaction ends. |
 | `schema_inspector(source)` | SQLAlchemy's `Inspector` of the database a Session or Session factory uses. |
 | `recorded_statements(source)` | A context manager yielding the list of SQL statements sent through a Session or Session factory inside it. |
