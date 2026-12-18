@@ -607,7 +607,7 @@ def test_the_revision_s_round_trip_leaves_a_catalog_publication_accepts(
         command.upgrade(config, "head")
         database_sessions.grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
 
     _publish(writer_sessions)

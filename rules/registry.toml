@@ -1267,7 +1267,6 @@ nodes = [
   "tests/unit/v2/test_privilege_manifest.py::test_column_privileges_name_their_tables_columns_alone",
   "tests/unit/v2/test_privilege_manifest.py::test_v2_schema_has_no_sequences_the_manifest_would_need_to_cover",
   "tests/unit/v2/test_privilege_manifest.py::test_runtime_connectors_need_only_declared_runtime_privileges",
-  "tests/unit/v2/test_privilege_manifest.py::test_stage12_connectors_need_only_declared_stage12_privileges",
 ]
 [[rule.ci]]
 workflow = ".github/workflows/pr.yml"

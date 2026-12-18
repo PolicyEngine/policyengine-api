@@ -23,7 +23,7 @@ jobs:
           - projects/policyengine-simulation-gateway
           - libs/policyengine-simulation-contract
           - libs/policyengine-simulation-observability
-          - libs/policyengine-stage12-persistence
+          - libs/policyengine-simulation-persistence
 
     steps:
     - uses: actions/checkout@v6

@@ -136,7 +136,7 @@ def sessions(
         command.upgrade(alembic_v2_config(), "head")
         grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
 
 

@@ -33,10 +33,8 @@ from policyengine_api.data.v2.privileges import (
     SIMULATION_SERVICE_ROLE,
     TABLE_ACCESS,
     ColumnPrivilege,
-    InvalidDeploymentEnvironmentError,
     TablePrivilege,
     declared_privileges,
-    stage12_role,
     update_columns,
 )
 from tests.unit.v2.v2_schema_reading import stored_v2_schema
@@ -44,8 +42,6 @@ from tests.unit.v2.v2_schema_reading import stored_v2_schema
 PROJECT_ROOT = Path(__file__).parents[3]
 SERVICES_ROOT = PROJECT_ROOT / "policyengine_api" / "services" / "v2"
 PROOF_FIXTURES = PROJECT_ROOT / "rules/fixtures/api.v2.runtime-privileges-declared"
-STAGE12_PACKAGES = frozenset({"comparison_runs"})
-TEST_ENVIRONMENT = "staging"
 # The rows the simulation service creates, and the run tables among them. A
 # simulation run's cliff calculation, and a household run's extra
 # calculation, are started and finished like a run; the variables a household
@@ -227,12 +223,11 @@ def _table_by_model() -> dict[str, str]:
     }
 
 
-def _connector_modules(*, stage12: bool) -> list[str]:
+def _connector_modules() -> list[str]:
     paths = sorted(
         path.relative_to(SERVICES_ROOT).as_posix()
         for path in SERVICES_ROOT.glob("*/database_connectors/*.py")
         if path.name != "__init__.py"
-        and (path.parts[-3] in STAGE12_PACKAGES) is stage12
     )
     assert paths, "no connector modules found"
     return paths
@@ -242,7 +237,7 @@ def _missing(relative_path: str, role: str) -> list[str]:
     requirements = required_privileges(
         SERVICES_ROOT / relative_path, _table_by_model(), connector=relative_path
     )
-    declared = declared_privileges(TEST_ENVIRONMENT)[role]
+    declared = declared_privileges()[role]
     return [
         f"{missing.connector}: {missing.privilege} on {missing.table_name} "
         f"({missing.reason})"
@@ -260,7 +255,7 @@ def _column_keys_by_table() -> dict[str, set[str]]:
 
 def test_every_v2_table_has_an_entry_for_every_managed_role() -> None:
     assert set(TABLE_ACCESS) == V2_TABLE_NAMES | {"alembic_version"}
-    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+    for role, privileges_by_table in declared_privileges().items():
         assert set(privileges_by_table) == set(TABLE_ACCESS), role
 
 
@@ -285,33 +280,17 @@ def test_v2_schema_has_no_sequences_the_manifest_would_need_to_cover() -> None:
     )
 
 
-@pytest.mark.parametrize("relative_path", _connector_modules(stage12=False))
+@pytest.mark.parametrize("relative_path", _connector_modules())
 def test_runtime_connectors_need_only_declared_runtime_privileges(
     relative_path: str,
 ) -> None:
     assert _missing(relative_path, RUNTIME_ROLE) == []
 
 
-@pytest.mark.parametrize("relative_path", _connector_modules(stage12=True))
-def test_stage12_connectors_need_only_declared_stage12_privileges(
-    relative_path: str,
-) -> None:
-    assert _missing(relative_path, stage12_role(TEST_ENVIRONMENT)) == []
-
-
-def test_stage12_role_name_follows_the_deployment_environment() -> None:
-    assert stage12_role("staging") == "policyengine_stage12_staging"
-    assert stage12_role("production") == "policyengine_stage12_production"
-    for invalid in ("", "Production", "prod-1", "x" * 40, "staging; DROP"):
-        with pytest.raises(InvalidDeploymentEnvironmentError):
-            stage12_role(invalid)
-
-
-def test_declared_privileges_name_the_five_managed_roles() -> None:
-    assert set(declared_privileges("production")) == {
+def test_declared_privileges_name_the_four_managed_roles() -> None:
+    assert set(declared_privileges()) == {
         RUNTIME_ROLE,
         CATALOG_WRITER_ROLE,
-        "policyengine_stage12_production",
         "policyengine_v2_simulation_service",
         "policyengine_v2_modal_worker",
     }
@@ -324,7 +303,7 @@ def test_the_simulation_roles_no_longer_await_provisioning() -> None:
     production since 2026-11-09, so a deploy that can't find either one fails,
     as for every other declared role.
     """
-    declared_roles = set(declared_privileges(TEST_ENVIRONMENT))
+    declared_roles = set(declared_privileges())
 
     assert declared_roles >= ROLES_AWAITING_PROVISIONING
     assert SIMULATION_SERVICE_ROLE not in ROLES_AWAITING_PROVISIONING
@@ -332,7 +311,7 @@ def test_the_simulation_roles_no_longer_await_provisioning() -> None:
 
 
 def test_simulation_service_creates_simulation_rows_and_reads_run_inputs() -> None:
-    declared = declared_privileges(TEST_ENVIRONMENT)[SIMULATION_SERVICE_ROLE]
+    declared = declared_privileges()[SIMULATION_SERVICE_ROLE]
 
     expected = dict.fromkeys(TABLE_ACCESS, NO_ACCESS)
     expected |= dict.fromkeys(SIMULATION_SERVICE_CREATES, READ_INSERT)
@@ -346,7 +325,7 @@ def test_simulation_service_creates_simulation_rows_and_reads_run_inputs() -> No
 
 
 def test_modal_workers_write_only_run_status_and_results() -> None:
-    declared = declared_privileges(TEST_ENVIRONMENT)[MODAL_WORKER_ROLE]
+    declared = declared_privileges()[MODAL_WORKER_ROLE]
 
     expected = dict.fromkeys(TABLE_ACCESS, NO_ACCESS)
     expected |= dict.fromkeys(SIMULATION_SERVICE_CREATES, READ)
@@ -368,7 +347,7 @@ def test_only_the_modal_workers_delete_household_jobs() -> None:
     PostgreSQL grants DELETE on the whole table, so the simulation service's
     statement, not the database, keeps it to jobs with no household ID.
     """
-    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+    for role, privileges_by_table in declared_privileges().items():
         deletes_jobs = TablePrivilege.DELETE in privileges_by_table["household_jobs"]
         assert deletes_jobs is (role == MODAL_WORKER_ROLE), role
 
@@ -376,7 +355,7 @@ def test_only_the_modal_workers_delete_household_jobs() -> None:
 def test_column_privileges_name_their_tables_columns_alone() -> None:
     """A whole-table privilege would override the same privilege's column list."""
     column_keys_by_table = _column_keys_by_table()
-    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+    for role, privileges_by_table in declared_privileges().items():
         for table, privileges in privileges_by_table.items():
             column_privileges = [
                 privilege
@@ -395,7 +374,7 @@ def test_column_privileges_name_their_tables_columns_alone() -> None:
 
 
 def test_no_role_can_change_what_a_run_is() -> None:
-    for role, privileges_by_table in declared_privileges(TEST_ENVIRONMENT).items():
+    for role, privileges_by_table in declared_privileges().items():
         for table, definition_columns in RUN_DEFINITION_COLUMNS.items():
             privileges = privileges_by_table[table]
             assert TablePrivilege.UPDATE not in privileges, (role, table)
@@ -408,7 +387,7 @@ def test_no_role_can_change_what_a_run_is() -> None:
 
 
 def test_public_api_reads_simulations_runs_and_results_without_writing_them() -> None:
-    declared = declared_privileges(TEST_ENVIRONMENT)[RUNTIME_ROLE]
+    declared = declared_privileges()[RUNTIME_ROLE]
 
     for table in SIMULATION_SERVICE_CREATES | RESULT_TABLES:
         assert declared[table] == READ, table
@@ -421,7 +400,7 @@ def test_no_new_role_writes_the_public_api_tables() -> None:
     for role in (SIMULATION_SERVICE_ROLE, MODAL_WORKER_ROLE):
         writes = {
             table
-            for table, privileges in declared_privileges(TEST_ENVIRONMENT)[role].items()
+            for table, privileges in declared_privileges()[role].items()
             if privileges & WRITE_PRIVILEGES
             or any(isinstance(privilege, ColumnPrivilege) for privilege in privileges)
         }
@@ -455,7 +434,7 @@ def test_the_catalog_writer_may_analyze_the_tables_publication_refreshes() -> No
     The migration role owns every table, so the catalog writer needs MAINTAIN
     (PostgreSQL 17); without it, ANALYZE skips the table with only a warning.
     """
-    writer_tables = declared_privileges(TEST_ENVIRONMENT)[CATALOG_WRITER_ROLE]
+    writer_tables = declared_privileges()[CATALOG_WRITER_ROLE]
 
     assert {
         table
@@ -476,7 +455,7 @@ def test_the_catalog_writer_deletes_only_the_rows_catalog_pruning_removes() -> N
     DELETE on those four tables only and UPDATE on the model versions. It never
     deletes parameters, model versions or anything a policy or dynamic owns.
     """
-    catalog_writer = declared_privileges(TEST_ENVIRONMENT)[CATALOG_WRITER_ROLE]
+    catalog_writer = declared_privileges()[CATALOG_WRITER_ROLE]
 
     assert {
         table
@@ -514,7 +493,7 @@ def test_the_catalog_writer_deletes_only_the_rows_catalog_pruning_removes() -> N
 
 
 def test_the_public_api_records_user_type_changes_but_never_rewrites_them() -> None:
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     # It updates only when the user dismissed the change's notice.
     assert declared[RUNTIME_ROLE]["user_type_changes"] == READ_INSERT | {
@@ -528,7 +507,7 @@ def test_the_public_api_records_user_type_changes_but_never_rewrites_them() -> N
 def test_the_public_api_revokes_and_accepts_invitations_but_never_deletes_them() -> (
     None
 ):
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["user_invitations"] == READ_INSERT_UPDATE
     for role, tables in declared.items():
@@ -542,7 +521,7 @@ def test_the_public_api_records_each_users_report_run_requests() -> None:
     It reads, adds and deletes them, but never changes one: a later request
     for the same run is the same record. No other role reads them.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["user_report_run_associations"] == (
         READ_INSERT_DELETE
@@ -559,9 +538,9 @@ def test_cliff_calculations_are_started_by_the_service_and_finished_by_workers()
 
     The Modal worker claims it, writes the cliff gap and share or the failure,
     and never inserts one; API v1 reads the results. The catalog
-    writer and the Stage 12 role can do neither.
+    writer can do neither.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[SIMULATION_SERVICE_ROLE]["cliff_impacts"] == READ_INSERT | {
         update_columns(*SERVICE_RUN_STATE_COLUMNS)
@@ -570,8 +549,7 @@ def test_cliff_calculations_are_started_by_the_service_and_finished_by_workers()
         update_columns(*WORKER_RUN_STATE_COLUMNS, "cliff_gap", "cliff_share")
     }
     assert declared[RUNTIME_ROLE]["cliff_impacts"] == READ
-    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
-        assert declared[role]["cliff_impacts"] == NO_ACCESS, role
+    assert declared[CATALOG_WRITER_ROLE]["cliff_impacts"] == NO_ACCESS
 
 
 def test_api_v1_creates_and_reads_dynamics_but_never_changes_them() -> None:
@@ -581,7 +559,7 @@ def test_api_v1_creates_and_reads_dynamics_but_never_changes_them() -> None:
     them and never updates or deletes one. The simulation service and its
     Modal workers read them for a run; no other role has access.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["dynamics"] == READ_INSERT
     assert declared[RUNTIME_ROLE]["dynamics"] == declared[RUNTIME_ROLE]["policies"]
@@ -597,20 +575,15 @@ def test_dynamic_parameters_are_granted_as_policy_parameters_are() -> None:
     current-law values from the values table; nothing updates either. API v1
     reads both and inserts a
     dynamic's values, which a run of the simulation service and its Modal
-    workers reads. Comparison runs never read them.
+    workers reads.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     for policy_table, dynamic_table in (
         ("parameters", "dynamic_parameters"),
         ("parameter_values", "dynamic_parameter_values"),
     ):
-        for role in (
-            RUNTIME_ROLE,
-            SIMULATION_SERVICE_ROLE,
-            MODAL_WORKER_ROLE,
-            stage12_role(TEST_ENVIRONMENT),
-        ):
+        for role in (RUNTIME_ROLE, SIMULATION_SERVICE_ROLE, MODAL_WORKER_ROLE):
             assert declared[role][dynamic_table] == declared[role][policy_table], (
                 role,
                 dynamic_table,
@@ -631,7 +604,7 @@ def test_api_v1_saves_users_dynamics_as_it_saves_their_policies() -> None:
     every privilege it holds on ``user_policies``. The simulation service, its
     Modal workers and the catalog writer never read them.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["user_dynamics"] == READ_WRITE
     assert (
@@ -650,7 +623,7 @@ def test_api_v1_publishes_saved_reports_and_never_rewrites_a_version() -> None:
     when it is withdrawn, but never changes a version. No other role reads
     them.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["published_reports"] == READ_WRITE
     assert declared[RUNTIME_ROLE]["published_report_versions"] == (READ_INSERT_DELETE)
@@ -666,7 +639,7 @@ def test_api_v1_stores_published_reports_card_images() -> None:
     The image is deleted with its page through its foreign key, and also by
     API v1 when the author removes it. No other role reads it.
     """
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["published_report_images"] == READ_WRITE
     for role, tables in declared.items():
@@ -678,27 +651,25 @@ def test_household_runs_variables_are_recorded_once_by_the_simulation_service() 
     """The service inserts a household run's variables with the run.
 
     The Modal worker and API v1 read them, nobody changes or deletes them, and
-    the catalog writer and the Stage 12 role can't read them.
+    the catalog writer can't read them.
     """
     assert "household_run_variables" in TABLE_ACCESS
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[SIMULATION_SERVICE_ROLE]["household_run_variables"] == READ_INSERT
     assert declared[MODAL_WORKER_ROLE]["household_run_variables"] == READ
     assert declared[RUNTIME_ROLE]["household_run_variables"] == READ
-    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
-        assert declared[role]["household_run_variables"] == NO_ACCESS, role
+    assert declared[CATALOG_WRITER_ROLE]["household_run_variables"] == NO_ACCESS
 
 
 def test_household_run_calculations_are_granted_as_cliff_calculations_are() -> None:
     """The service inserts an extra calculation and records its call.
 
     The Modal worker claims it and writes its result or the failure, and never
-    inserts one; API v1 reads it. The catalog writer and the Stage 12 role
-    can do neither.
+    inserts one; API v1 reads it. The catalog writer can do neither.
     """
     assert "household_run_calculations" in TABLE_ACCESS
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[SIMULATION_SERVICE_ROLE][
         "household_run_calculations"
@@ -707,8 +678,7 @@ def test_household_run_calculations_are_granted_as_cliff_calculations_are() -> N
         update_columns(*WORKER_RUN_STATE_COLUMNS, "result")
     }
     assert declared[RUNTIME_ROLE]["household_run_calculations"] == READ
-    for role in (CATALOG_WRITER_ROLE, stage12_role(TEST_ENVIRONMENT)):
-        assert declared[role]["household_run_calculations"] == NO_ACCESS, role
+    assert declared[CATALOG_WRITER_ROLE]["household_run_calculations"] == NO_ACCESS
 
 
 def test_api_v1_alone_links_user_households_to_user_reports() -> None:
@@ -720,7 +690,7 @@ def test_api_v1_alone_links_user_households_to_user_reports() -> None:
     """
     assert "user_report_user_households" in TABLE_ACCESS
     assert "user_report_household_reports" not in TABLE_ACCESS
-    declared = declared_privileges(TEST_ENVIRONMENT)
+    declared = declared_privileges()
 
     assert declared[RUNTIME_ROLE]["user_report_user_households"] == READ_WRITE
     for role, tables in declared.items():

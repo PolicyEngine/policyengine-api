@@ -53,7 +53,7 @@ def test_the_previous_revision_has_no_published_report_tables(
         command.upgrade(alembic_v2_config(), "head")
         regranted = grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
     assert regranted.can_apply, (regranted.missing_roles, regranted.missing_tables)
     with v2_owner_sessions() as session:

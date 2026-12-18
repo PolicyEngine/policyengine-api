@@ -36,8 +36,6 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "labor_supply_decile_responses",
         "labor_supply_responses",
         "simulation_runs",
-        "stage12_evaluation_reports",
-        "stage12_evaluation_simulations",
         "user_dynamics",
         "user_identities",
         "user_invitations",
@@ -130,16 +128,22 @@ USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 # The revision recording who chooses a user report's runs, on the
 # user-household links revision: a
 # user-report association records whether its runs change only when its owner
-# chooses, and the user-report association a copy was made from.
+# chooses, and the user-report association a copy was made from. It is the
+# parent of the comparison tables' drop.
 USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
+# The comparison tables' drop, on the revision recording who chooses a user
+# report's runs: the tables and types that only the comparison of API v1's
+# results with API v2's used are gone.
+COMPARISON_TABLES_DROP_REVISION = "ffdaf741878e"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_RUN_CHOICE_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == COMPARISON_TABLES_DROP_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        COMPARISON_TABLES_DROP_REVISION,
         USER_REPORT_RUN_CHOICE_REVISION,
         USER_REPORT_USER_HOUSEHOLDS_REVISION,
         TEAM_REPORTS_REVISION,
@@ -1269,3 +1273,58 @@ def test_report_column_drops_revision_drops_only_the_named_columns() -> None:
         assert "op.execute(" not in body
         assert "op.bulk_insert(" not in body
         assert "op.drop_table(" not in body
+
+
+def test_comparison_tables_drop_revision_is_generated_and_reversible() -> None:
+    """The revision after the user report run choice drops the comparison's tables.
+
+    It is generated and writes no data. It drops the simulation rows' table
+    before the report rows' table, which the simulation rows reference, then the
+    four types that only those tables used. Its downgrade creates both tables
+    again, empty, and changes no other table.
+    """
+    (path,) = (REPO / "migrations/v2/versions").glob(
+        f"{COMPARISON_TABLES_DROP_REVISION}_*.py"
+    )
+    revision = path.read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert re.search(
+        r"""down_revision: Union\[str, None\] = """
+        rf"""["']{USER_REPORT_RUN_CHOICE_REVISION}["']""",
+        revision,
+    )
+    assert re.findall(r"""op\.drop_table\(\s*["'](\w+)["']""", upgrade) == [
+        "stage12_evaluation_simulations",
+        "stage12_evaluation_reports",
+    ]
+    last_table_drop = upgrade.rindex("op.drop_table(")
+    type_drops = re.findall(
+        r"""sa\.Enum\(name=["']([^"']+)["']\)\.drop\(op\.get_bind\(\)\)""",
+        upgrade[last_table_drop:],
+    )
+    assert sorted(type_drops) == [
+        "v2_stage12_aggregation_status",
+        "v2_stage12_evaluation_status",
+        "v2_stage12_result_comparison_status",
+        "v2_stage12_simulation_role",
+    ]
+    assert upgrade.count(".drop(op.get_bind())") == len(type_drops)
+    assert re.findall(r"""op\.create_table\(\s*["'](\w+)["']""", downgrade) == [
+        "stage12_evaluation_reports",
+        "stage12_evaluation_simulations",
+    ]
+    assert "op.drop_table(" not in downgrade
+    for body in (upgrade, downgrade):
+        assert "op.execute(" not in body
+        assert "op.bulk_insert(" not in body
+        assert "op.add_column(" not in body
+        assert "op.drop_column(" not in body
+        assert "op.alter_column(" not in body

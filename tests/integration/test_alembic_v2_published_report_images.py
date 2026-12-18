@@ -43,7 +43,7 @@ def test_the_previous_revision_has_no_published_report_images(
         command.upgrade(alembic_v2_config(), "head")
         grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
     with v2_owner_sessions() as session:
         inspector = schema_inspector(session)

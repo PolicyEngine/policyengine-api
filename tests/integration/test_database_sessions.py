@@ -236,10 +236,8 @@ def test_query_plan_explains_a_statement_with_a_json_parameter(
 def test_declared_privileges_are_granted_again_without_error(
     disposable_v2_database_url: str, managed_v2_roles: ManagedV2Roles
 ) -> None:
-    environment = managed_v2_roles.deployment_environment
-
     plan = grant_declared_v2_privileges(
-        disposable_v2_database_url, declared_privileges(environment)
+        disposable_v2_database_url, declared_privileges()
     )
 
     assert plan.can_apply
