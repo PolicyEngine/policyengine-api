@@ -78,7 +78,7 @@ appears, so the manifest can be extended to cover it.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
@@ -230,7 +230,6 @@ _WINDOW_FAILURE_COLUMNS: Final = (
 
 def _run_table(
     *result_columns: str,
-    catalog_writer: frozenset[DeclaredPrivilege] = NO_ACCESS,
     worker_deletes: bool = False,
 ) -> TableAccess:
     """Access to a run table whose Modal worker writes the named result columns.
@@ -242,7 +241,6 @@ def _run_table(
     )
     return _access(
         runtime=READ,
-        catalog_writer=catalog_writer,
         simulation_service=READ_INSERT | {update_columns(*_CALL_START_COLUMNS)},
         modal_worker=READ
         | worker_deletion
@@ -267,8 +265,7 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # creates them, as it does policies, through /v2/dynamics and the v1-to-v2
     # policy copy; a dynamic never changes once stored.
     "dynamics": _access(runtime=READ_INSERT, **_RUN_INPUT_READS),
-    # Simulations, reports, their runs and household jobs. The catalog writer
-    # checks that publication leaves the rows of three of them untouched.
+    # Simulations, reports, their runs and household jobs.
     "budget_window_runs": _access(
         runtime=READ,
         simulation_service=READ_INSERT | {update_columns(*_WINDOW_FAILURE_COLUMNS)},
@@ -279,14 +276,10 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # grants DELETE on the whole table, so the deletion's statement, not the
     # database, keeps it to jobs with no household ID.
     "household_jobs": _run_table("result", worker_deletes=True),
-    "report_runs": _run_table(
-        "spm_provenance",
-        "data_version",
-        catalog_writer=READ,
-    ),
-    "reports": replace(_SIMULATION_DEFINITION, catalog_writer=READ),
+    "report_runs": _run_table("spm_provenance", "data_version"),
+    "reports": _SIMULATION_DEFINITION,
     "simulation_runs": _run_table("output_uri", "output_sha256", "household_result"),
-    "simulations": replace(_SIMULATION_DEFINITION, catalog_writer=READ),
+    "simulations": _SIMULATION_DEFINITION,
     # A simulation run's cliff calculations, started and finished as a run is:
     # the simulation service inserts one and records or fails its Modal call,
     # and the Modal worker claims it and writes its cliff gap and share. Neither
@@ -313,9 +306,10 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     "program_statistics": _RESULT,
     # The UK areas disclosure control withheld from a local-area run's results.
     "withheld_area_codes": _RESULT,
+    # Versions of datasets, which no code reads or writes.
+    "dataset_versions": _access(),
     # Metadata catalog: the catalog writer publishes it, the Public API reads it.
     # The writer also analyzes nine of them after every publication (_ANALYZE).
-    "dataset_versions": _access(catalog_writer=READ),
     "datasets": _access(
         runtime=READ, catalog_writer=READ_INSERT_UPDATE | _ANALYZE, **_RUN_INPUT_READS
     ),
