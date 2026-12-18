@@ -96,7 +96,10 @@ _REASON_PHRASES: tuple[tuple[ConnectionFailureReason, tuple[str, ...]], ...] = (
         ConnectionFailureReason.HOST_NOT_FOUND,
         (r"failed to resolve host", r"could not translate host name"),
     ),
-    (ConnectionFailureReason.TIMED_OUT, (r"timeout expired", r"timed out")),
+    (
+        ConnectionFailureReason.TIMED_OUT,
+        (r"timeout expired", r"timed out", r"unable to check out connection"),
+    ),
     (ConnectionFailureReason.REFUSED_BY_HOST, (r"connection refused",)),
     (
         ConnectionFailureReason.TLS_FAILED,

@@ -251,7 +251,7 @@ address, and each has its own limit on clients. These are the limits read on
 | Mode | Port | A client holds a database connection | Clients allowed |
 |---|---|---|---|
 | Session | 5432 | Until it disconnects | 15 for each database role |
-| Transaction | 6543 | While a transaction runs | 200 |
+| Transaction | 6543 | While a transaction runs | 200, perhaps for all roles together: the setting doesn't say |
 
 - **API v1 uses transaction mode.** The runtime secret names port 5432, and
   `policyengine_api.data.v2.settings.transaction_mode_url` replaces the port
@@ -280,8 +280,9 @@ address, and each has its own limit on clients. These are the limits read on
 - **Only 15 transactions of one role run at once** in transaction mode. The
   pooler makes the others wait, for up to 60 seconds by its default; this
   project's value wasn't read. API v1's limit of five seconds doesn't cover
-  that wait, because it starts only once a transaction runs. Keep transactions
-  short.
+  that wait, because it starts only once a transaction runs. The pooler then
+  refuses the first statement, not the connection, and the request gets
+  SQLAlchemy's `InternalError`. Keep transactions short.
 - **Nothing may stay on a connection between transactions,** because the next
   one can run on another database connection. Use `SET LOCAL` and
   `pg_advisory_xact_lock`, not `SET` and `pg_advisory_lock`. psycopg's prepared

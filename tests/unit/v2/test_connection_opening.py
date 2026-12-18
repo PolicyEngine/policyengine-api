@@ -323,6 +323,11 @@ def test_a_failing_event_runtime_changes_no_answer(
         ("connection timeout expired", "timed_out"),
         (f"{SERVER}timeout expired", "timed_out"),
         (f"{SERVER}Operation timed out", "timed_out"),
+        (
+            "(ECHECKOUTTIMEOUT) unable to check out connection from the pool after "
+            "60000ms in Transaction mode",
+            "timed_out",
+        ),
         (f"{SERVER}Connection refused", "refused_by_host"),
         (f"{SERVER}SSL error: certificate verify failed", "tls_failed"),
         (
