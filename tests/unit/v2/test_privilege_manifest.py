@@ -517,7 +517,7 @@ def test_the_catalog_writer_has_no_access_to_saved_calculations() -> None:
     """People save simulations and reports while a release publishes the catalog.
 
     Publication neither reads nor writes them, nor dataset versions, so the
-    database refuses any statement on them by the release's role.
+    release's role is declared no access to them.
     """
     catalog_writer = declared_privileges(TEST_ENVIRONMENT)[CATALOG_WRITER_ROLE]
 
