@@ -405,7 +405,13 @@ class PolicyEngineCountry:
         return parameter_data
 
     def build_entities(self) -> dict:
-        """Describe every entity by key, with its roles (empty when it has none)."""
+        """Describe every entity by key, with its roles (empty when it has none).
+
+        ``is_person`` and ``is_root`` are policyengine-core's own flags. A root
+        entity, such as a population of firms, has no members and is neither
+        the person entity nor a group. policyengine-core before root entities
+        has no ``is_root`` flag, so its entities are described with ``false``.
+        """
         data = {}
         for entity in self.tax_benefit_system.entities:
             entity_data = {
@@ -413,6 +419,7 @@ class PolicyEngineCountry:
                 "label": entity.label,
                 "doc": entity.doc,
                 "is_person": entity.is_person,
+                "is_root": getattr(entity, "is_root", False),
                 "key": entity.key,
             }
             if hasattr(entity, "roles"):
