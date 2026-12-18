@@ -513,6 +513,18 @@ def test_the_catalog_writer_deletes_only_the_rows_catalog_pruning_removes() -> N
     )
 
 
+def test_the_catalog_writer_has_no_access_to_saved_calculations() -> None:
+    """People save simulations and reports while a release publishes the catalog.
+
+    Publication neither reads nor writes them, nor dataset versions, so the
+    database refuses any statement on them by the release's role.
+    """
+    catalog_writer = declared_privileges(TEST_ENVIRONMENT)[CATALOG_WRITER_ROLE]
+
+    for table in ("simulations", "reports", "report_runs", "dataset_versions"):
+        assert catalog_writer[table] == NO_ACCESS, table
+
+
 def test_the_public_api_records_user_type_changes_but_never_rewrites_them() -> None:
     declared = declared_privileges(TEST_ENVIRONMENT)
 
