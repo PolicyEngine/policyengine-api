@@ -1,1 +1,0 @@
-A new version of API v1 can connect to API v2's database while the live version is connected, so its release no longer stops with refused connections. API v1 now uses the connection pooler's transaction mode, tries a refused connection again for up to five seconds, records why a connection failed, and cancels any statement that runs longer than five seconds.
