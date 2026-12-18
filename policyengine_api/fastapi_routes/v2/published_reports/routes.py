@@ -1,13 +1,13 @@
 """Native FastAPI routes that publish saved reports, and read them publicly.
 
 An author or admin publishes one of their saved reports as a public,
-read-only page, which shows one succeeded run of its report, with a
+read-only page, which shows one succeeded run of its report, with a slug,
 summary, authors, tags and content of its own. The owner's routes take the
 user-report routes' credentials: publishing, editing and moving the page to
 a newer run need author or above (403 below it), and reading the owner's
 page and withdrawing it need only ownership, so an author who was demoted
 can still withdraw what they published. Anyone reads a published report by
-its saved report's ID, with no credential.
+its saved report's ID, with no credential; the listing finds it by its slug.
 """
 
 # No postponed annotations: FastAPI resolves each route's dependency
@@ -80,9 +80,10 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
 )
 
-# A page's content may hold 100 Markdown blocks of 20,000 characters each:
-# up to 8 MB in UTF-8, or 12 MB as JSON that escapes every character outside
-# ASCII (6 bytes each, outside supplementary planes), within this limit.
+# A page's content may hold 100 output cards, each with 20,000 characters of
+# side text and a caption of 500: up to 8.2 MB in UTF-8, or 12.3 MB as JSON
+# that escapes every character outside ASCII (6 bytes each, outside
+# supplementary planes), within this limit.
 MAXIMUM_PUBLICATION_REQUEST_BYTES = 16 * 1024 * 1024
 enforce_publication_request_size = request_size_limit(
     MAXIMUM_PUBLICATION_REQUEST_BYTES, label="16 MiB"
@@ -133,7 +134,8 @@ PUBLISH_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2ErrorResponse,
         "description": (
             "The saved report is published already, names only a v1 report "
-            "output or has no name; or the run has not succeeded."
+            "output or has no name; the run has not succeeded; or another "
+            "published report has the slug, or had it before."
         ),
     },
     413: _BODY_TOO_LARGE,
@@ -146,6 +148,10 @@ EDIT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
             "The saved report does not exist, belongs to another user, or is "
             "not published."
         ),
+    },
+    409: {
+        "model": V2ErrorResponse,
+        "description": "Another published report has the slug, or had it before.",
     },
     413: _BODY_TOO_LARGE,
 }
@@ -170,7 +176,7 @@ PUBLISHED_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2ErrorResponse,
         "description": (
             "No published report has this ID in this country, or it has no "
-            "version with version_id that readers may open."
+            "version with the run run_id that readers may open."
         ),
     },
     422: {
@@ -263,13 +269,20 @@ def build_v2_user_report_publication_router(
             "the detailed-save report it names: a report run of an economy or "
             "household report, or a budget window's budget-window run, which "
             "must have succeeded (409 otherwise; 404 for a run that isn't one "
-            "of the report's). The page's summary (1 to 300 characters), "
+            "of the report's). slug is the last part of the page's address: 1 "
+            "to 100 characters, lower-case letters and digits in words joined "
+            "by single hyphens, which no other published report of either "
+            "country has or had (409). The page's summary (1 to 300 characters), "
             "author_ids (1 to 10 IDs from the website's authors.json) and tags "
             "(up to 20 of the website's topic and location tags) show on its "
             "card; content is an ordered list of at most 100 blocks, Markdown "
             "(at most 20,000 characters each, rendered without raw HTML) or "
             "an output card by v3's key, each card at most once; a card left "
-            "out is removed. With show_past_versions, readers may open the "
+            "out is removed. A card's width is full, the page's text width, "
+            "unless half is sent, which needs side_text, the Markdown beside "
+            "it (at most 20,000 characters; refused for a full-width card), "
+            "and any card may have a caption, one line of Markdown (at most "
+            "500 characters). With show_past_versions, readers may open the "
             "page's earlier versions. A saved report is published once (409); "
             "one that names only a v1 report output, or has no name, the "
             "page's title, can't be (409). A published saved report can't be "
@@ -324,7 +337,10 @@ def build_v2_user_report_publication_router(
         description=(
             "Authors and admins only (403 below author). Sets the fields "
             "sent, checked as on publishing; none may be null, and the others "
-            "stay. The content is the whole page's, for every version."
+            "stay. The content is the whole page's, for every version. With "
+            "another slug, the page's earlier one still finds it, no other "
+            "page may take it, and the page may take it back; 409 when "
+            "another published report has the slug sent, or had it before."
         ),
     )
     def update_publication(
@@ -352,7 +368,7 @@ def build_v2_user_report_publication_router(
             "Any owner, whatever their type, so an author who was demoted can "
             "still withdraw it. Deletes the published report with its "
             "versions and card image; its public read answers 404 from then "
-            "on. The saved report stays."
+            "on, and its slugs are free again. The saved report stays."
         ),
     )
     def withdraw_publication(
@@ -417,16 +433,17 @@ def build_v2_published_report_router(
         summary="Read a published report",
         description=(
             "Needs no credential and never provisions a user. Returns the "
-            "published report by its saved report's ID: its title (the saved "
-            "report's name), summary, author IDs, tags and content; the saved "
+            "published report by its saved report's ID: its slug, title (the "
+            "saved report's name), summary, author IDs, tags and content; the saved "
             "report's source note, validation, budget window and the name of "
             "the reform it was compared with; the version read "
             "and the versions a reader may open (every version while "
             "show_past_versions, else only the newest), each with its run's "
             "versions and when the page moved to it; and the report with that "
             "version's run, as GET /v2/reports/{id}?run_id= answers it, "
-            "labelled with the title. Without version_id, the newest version "
-            "is read; version_id names one a reader may open (404 otherwise). "
+            "labelled with the title. Without run_id, the newest version is "
+            "read; run_id names the run of one a reader may open (404 "
+            "otherwise). "
             "The owner, the owner's notes and the owner's saved-reform IDs "
             "are left out."
         ),
@@ -439,7 +456,7 @@ def build_v2_published_report_router(
             published = service_factory().get_published_report(
                 country_id=query.country_id,
                 user_report_id=user_report_id,
-                version_id=query.version_id,
+                run_id=query.run_id,
             )
             return PublishedReportDetailResponse(
                 result=PublishedReportDetailResult(

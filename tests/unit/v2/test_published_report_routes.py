@@ -253,16 +253,15 @@ def test_the_author_changes_the_slug_and_a_cards_layout() -> None:
 def test_a_slug_another_page_has_answers_a_conflict(
     method: str, body: dict[str, Any]
 ) -> None:
+    refusal = f"Another published report has the slug {SLUG}"
     publications = RecordingService()
-    publications.error = validators.PublicationSlugTakenError(SLUG)
+    publications.error = validators.PublicationSlugTakenError(refusal)
     client, _publications, _user_types = _client(publications)
 
     response = client.request(method, f"{PUBLICATION_PATH}?country_id=us", json=body)
 
     assert response.status_code == 409
-    assert response.json()["message"] == (
-        f"Another published report has the slug {SLUG}"
-    )
+    assert response.json()["message"] == refusal
 
 
 def test_the_author_edits_the_page_and_moves_it_to_another_run() -> None:
@@ -437,13 +436,15 @@ def test_the_owner_routes_check_their_query(query: str) -> None:
 def test_a_page_of_the_largest_allowed_size_is_accepted(character: str) -> None:
     """The limits hold for Markdown of one-byte and three-byte characters."""
     client, publications, _user_types = _client()
-    card = output_block(
-        "poverty_impact",
-        width="half",
-        side_text=character * 20_000,
-        caption=character * 500,
-    )
-    content = [card] * 100
+    content = [
+        output_block(
+            f"card_{number}",
+            width="half",
+            side_text=character * 20_000,
+            caption=character * 500,
+        )
+        for number in range(100)
+    ]
 
     response = client.post(
         f"{PUBLICATION_PATH}?country_id=us",

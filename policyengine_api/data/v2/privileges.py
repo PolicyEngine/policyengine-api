@@ -389,14 +389,10 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # household report or run, and unlinks.
     "user_report_user_households": _access(runtime=READ_WRITE),
     "user_simulation_associations": _access(runtime=READ_WRITE),
-    # Saved reports their authors published, which API v1 writes, changes
-    # and deletes, and the runs each has shown: added as a page moves to a
-    # newer run, never changed, and deleted when the page is withdrawn.
+    # Saved reports their authors published, each in one row with its slugs,
+    # the runs it has shown and its card image, which API v1 writes, changes
+    # and deletes.
     "published_reports": _access(runtime=READ_WRITE),
-    "published_report_versions": _access(runtime=READ_INSERT_DELETE),
-    # Each published report's card image, which API v1 adds, replaces and
-    # removes as the author uploads it, and which goes with its page.
-    "published_report_images": _access(runtime=READ_WRITE),
     "users": _access(runtime=READ_WRITE),
     # Each change of a signed-in user's type, recorded by the admin routes,
     # invitations and the type script. Afterwards only the time the user

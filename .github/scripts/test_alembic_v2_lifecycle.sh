@@ -31,4 +31,5 @@ uv run --frozen --extra dev pytest -q \
   tests/integration/test_alembic_v2_household_run_tables.py \
   tests/integration/test_alembic_v2_team_reports.py \
   tests/integration/test_alembic_v2_user_report_user_households.py \
-  tests/integration/test_alembic_v2_user_report_run_choice.py
+  tests/integration/test_alembic_v2_user_report_run_choice.py \
+  tests/integration/test_alembic_v2_published_reports_one_table.py

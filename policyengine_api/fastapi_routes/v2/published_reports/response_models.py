@@ -46,10 +46,19 @@ class MarkdownBlockItem(StrictPublishedReportAPIModel):
 
 
 class OutputBlockItem(StrictPublishedReportAPIModel):
-    """One of the report's output cards, by v3's key for it."""
+    """One of the report's output cards, by v3's key for it, and its layout.
+
+    ``width`` is the width of the page's text, or half of it with the
+    Markdown ``side_text`` beside the card; ``side_text`` is null for a
+    full-width card. ``caption`` is a line of Markdown below the card, or
+    null.
+    """
 
     type: Literal["output"]
     output: str
+    width: Literal["full", "half"]
+    caption: str | None
+    side_text: str | None
 
 
 ContentBlockItem = Annotated[
@@ -60,13 +69,13 @@ ContentBlockItem = Annotated[
 class PublicationVersionItem(StrictPublishedReportAPIModel):
     """One run the published report has shown.
 
-    ``run_id`` is a report run's ID, or a budget window's budget-window
-    run's. ``country_package_version`` and ``policyengine_version`` are the
-    versions it ran on (a budget-window run's are its first year's, and none
-    without a year), and ``published_at`` is when the page moved to it.
+    ``run_id`` is a report run's ID, or a budget window's budget-window run's,
+    and names the version: a page shows each run at most once.
+    ``country_package_version`` and ``policyengine_version`` are the versions it
+    ran on (a budget-window run's are its first year's, and none without a
+    year), and ``published_at`` is when the page moved to it.
     """
 
-    id: UUID
     run_id: UUID
     country_package_version: str | None
     policyengine_version: str | None
@@ -103,14 +112,15 @@ class PublicationImageItem(PublishedImageItem):
 class PublicationItem(StrictPublishedReportAPIModel):
     """A published report as its owner reads it, with every version, newest first.
 
-    ``user_report_id`` is the saved report's ID, the published report's
-    public link. The newest version is the one the page shows.
-    ``published_at`` is when it was first published, and ``updated_at`` when
-    any of it last changed, its card image included. ``image`` names the
+    ``user_report_id`` is the saved report's ID, and ``slug`` the page's current
+    slug, the last part of its address. The newest version is the one the page
+    shows. ``published_at`` is when it was first published, and ``updated_at``
+    when any of it last changed, its card image included. ``image`` names the
     card image, or is null when the page has none.
     """
 
     user_report_id: UUID
+    slug: str
     country_id: CountryId
     summary: str
     author_ids: list[str]
@@ -140,16 +150,17 @@ class PublishedSavedReportItem(StrictPublishedReportAPIModel):
 class PublishedReportItem(StrictPublishedReportAPIModel):
     """A published report as anyone reads it, without its owner.
 
-    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
-    report's name. ``version`` is the version read, and ``report`` the report
-    with that version's run, as ``GET /v2/reports/{id}?run_id=`` answers it,
-    labelled with the title. ``versions`` lists the versions a reader may
-    open, newest first: every version while ``show_past_versions``, else
-    only the newest. ``image`` names the page's card image, or is null when
-    it has none.
+    ``id`` is the saved report's ID, ``slug`` the page's current slug, the last
+    part of its address, and ``title`` the saved report's name. ``version`` is
+    the version read, and ``report`` the report with that version's run, as
+    ``GET /v2/reports/{id}?run_id=`` answers it, labelled with the title.
+    ``versions`` lists the versions a reader may open, newest first: every
+    version while ``show_past_versions``, else only the newest. ``image`` names
+    the page's card image, or is null when it has none.
     """
 
     id: UUID
+    slug: str
     country_id: CountryId
     title: str | None
     summary: str
@@ -174,6 +185,7 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
         return cls.model_validate(
             {
                 "id": read.id,
+                "slug": read.slug,
                 "country_id": read.country_id,
                 "title": read.title,
                 "summary": read.summary,
@@ -204,14 +216,16 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
 class PublishedReportCardItem(StrictPublishedReportAPIModel):
     """A published report as the research page's listing shows it, as a card.
 
-    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
-    report's name. ``report_data_last_modified`` is when the page last moved
-    to a newer run; an edit of its text or card image doesn't change it.
-    ``image`` names the card image (``GET /v2/published-reports/{id}/image``),
-    or is null when the page has none.
+    ``id`` is the saved report's ID, ``slug`` the page's current slug, the last
+    part of its address, and ``title`` the saved report's name.
+    ``report_data_last_modified`` is when the page last moved to a newer run; an
+    edit of its text or card image doesn't change it. ``image`` names the card
+    image (``GET /v2/published-reports/{id}/image``), or is null when the page
+    has none.
     """
 
     id: UUID
+    slug: str
     country_id: CountryId
     title: str | None
     summary: str

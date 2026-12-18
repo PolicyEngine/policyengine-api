@@ -30,6 +30,9 @@ from policyengine_api.constants import LOCAL_AREA_BREAKDOWN_REGIONS
 from policyengine_api.data.v2.catalog.catalog_selection_validation import (
     validate_policyengine_version,
 )
+from policyengine_api.data.v2.models.published_reports import (
+    MAXIMUM_PUBLISHED_SLUG_LENGTH,
+)
 from policyengine_api.services.economic_impact_request import LocalAreaBreakdown
 from policyengine_api.services.v2.metadata.types import MetadataRegionType
 from policyengine_api.services.v2.user_types.types import (
@@ -86,6 +89,17 @@ Limit = Annotated[
     ),
 ]
 ResourceId = Annotated[UUID, Field(description="Exact resource UUID")]
+# Lower-case letters and digits in words joined by single hyphens, as the
+# website writes its posts' names and its authors' and tags' IDs.
+HYPHENATED_WORDS_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
+# The last part of a published report's address, such as
+# ``expanding-the-child-tax-credit``, which its author chooses.
+PublishedSlug = Annotated[
+    str,
+    StringConstraints(
+        pattern=HYPHENATED_WORDS_PATTERN, max_length=MAXIMUM_PUBLISHED_SLUG_LENGTH
+    ),
+]
 # A report's dataset-independent key, as the simulation service stores it: the
 # SHA-256 of its definition without the dataset, in lowercase hexadecimal.
 DatasetIndependentKey = Annotated[
@@ -516,22 +530,36 @@ class ReportDetailQuery(CountryQuery):
 
 
 class PublishedReportCollectionQuery(CountryQuery, PaginationQuery):
-    """Query contract for a page of a country's published reports, as cards."""
+    """Query contract for a page of a country's published reports, as cards.
+
+    With ``slug``, the page holds the country's one published report that has
+    or had it, or none.
+    """
+
+    slug: PublishedSlug | None = Field(
+        default=None,
+        description=(
+            "Lists only the published report that has, or had, this slug, the "
+            "last part of its address; none when there isn't one in the "
+            "country. The card's own slug is its current one."
+        ),
+    )
 
 
 class PublishedReportQuery(CountryQuery):
     """Query contract for reading a published report in a country.
 
-    ``version_id`` names the version to read: the newest, or an earlier one
-    while its author shows past versions. Without it, the newest is read.
+    ``run_id`` names the version to read by the run it shows: the newest, or
+    an earlier one while its author shows past versions. Without it, the
+    newest is read.
     """
 
-    version_id: ResourceId | None = Field(
+    run_id: ResourceId | None = Field(
         default=None,
         description=(
-            "The published report's version to read: its newest, or an "
-            "earlier one while its author shows past versions. Without it, "
-            "the newest."
+            "The run of the published report's version to read: its newest "
+            "version's, or an earlier one's while its author shows past "
+            "versions. Without it, the newest."
         ),
     )
 
