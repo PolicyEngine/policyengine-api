@@ -95,13 +95,19 @@ class PublishedReport(SQLModel, table=True):
             name="fk_published_reports_budget_window_run",
             ondelete="RESTRICT",
         ),
+        # Both written without <> or = between conditions, as
+        # HouseholdJob's one-source check is, and for its reason: reflected,
+        # those lose their first and last parenthesis and don't parse.
         sa.CheckConstraint(
-            "(report_run_id IS NULL) <> (budget_window_run_id IS NULL)",
+            "(report_run_id IS NOT NULL AND budget_window_run_id IS NULL) "
+            "OR (report_run_id IS NULL AND budget_window_run_id IS NOT NULL)",
             name="ck_published_reports_one_run",
         ),
         sa.CheckConstraint(
-            "(image_media_type IS NULL) = (image_sha256 IS NULL) "
-            "AND (image_sha256 IS NULL) = (image_data IS NULL)",
+            "(image_media_type IS NOT NULL AND image_sha256 IS NOT NULL "
+            "AND image_data IS NOT NULL) "
+            "OR (image_media_type IS NULL AND image_sha256 IS NULL "
+            "AND image_data IS NULL)",
             name="ck_published_reports_image_whole",
         ),
         sa.CheckConstraint(

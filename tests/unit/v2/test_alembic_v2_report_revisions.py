@@ -473,7 +473,9 @@ def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
     ``published_report_versions`` and ``published_report_images`` are
     dropped. Its one hand-written step, Anthony's approved migration decision
     (E9 · 1), comes first in each direction: it stops, changing nothing, while
-    ``published_reports`` holds a row, because the revision moves none.
+    ``published_reports`` holds a row, because the revision moves none. Its one
+    correction restores the outer parentheses of the versions' check, which
+    Alembic leaves out and PostgreSQL requires.
     """
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
     children = [
@@ -534,6 +536,11 @@ def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
     for check in checks:
         assert upgrade.count(check) == 1, check
         assert downgrade.count(check) == 1, check
+    assert (
+        "sa.CheckConstraint('(report_run_id IS NULL) <> "
+        "(budget_window_run_id IS NULL)', "
+        "name=op.f('ck_published_report_versions_one_run'))" in downgrade
+    )
     assert "op.create_table(" not in upgrade
     assert "op.drop_table(" not in downgrade
     assert "op.drop_column(" not in upgrade

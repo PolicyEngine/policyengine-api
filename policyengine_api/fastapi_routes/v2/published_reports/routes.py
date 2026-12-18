@@ -277,7 +277,7 @@ def build_v2_user_report_publication_router(
             "(up to 20 of the website's topic and location tags) show on its "
             "card; content is an ordered list of at most 100 blocks, Markdown "
             "(at most 20,000 characters each, rendered without raw HTML) or "
-            "an output card by v3's key, each card at most once; a card left "
+            "an output card by app v3's key, each card at most once; a card left "
             "out is removed. A card's width is full, the page's text width, "
             "unless half is sent, which needs side_text, the Markdown beside "
             "it (at most 20,000 characters; refused for a full-width card), "

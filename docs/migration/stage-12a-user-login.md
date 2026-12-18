@@ -686,8 +686,8 @@ takes `country_id`.
   of the page's text and the default, or `half`; `side_text`, the Markdown
   beside a half-width card (at most 20,000 characters, not only blanks), is
   required with `half` and refused with `full`; and `caption`, one line of
-  Markdown below the card, is at most 500 characters. Every read gives all
-  three; a block stored without them reads as `full` with two nulls. A
+  Markdown below the card, is at most 500 characters and not only blanks.
+  Every read gives all three; a block stored without them reads as `full` with two nulls. A
   Markdown block takes none of them.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can

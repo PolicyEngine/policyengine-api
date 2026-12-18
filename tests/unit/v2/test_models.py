@@ -1180,11 +1180,14 @@ def test_a_published_page_is_kept_in_one_table() -> None:
     }
     assert stored.checks == {
         "ck_published_reports_one_run": (
-            "(report_run_id IS NULL) <> (budget_window_run_id IS NULL)"
+            "(report_run_id IS NOT NULL AND budget_window_run_id IS NULL) "
+            "OR (report_run_id IS NULL AND budget_window_run_id IS NOT NULL)"
         ),
         "ck_published_reports_image_whole": (
-            "(image_media_type IS NULL) = (image_sha256 IS NULL) "
-            "AND (image_sha256 IS NULL) = (image_data IS NULL)"
+            "(image_media_type IS NOT NULL AND image_sha256 IS NOT NULL "
+            "AND image_data IS NOT NULL) "
+            "OR (image_media_type IS NULL AND image_sha256 IS NULL "
+            "AND image_data IS NULL)"
         ),
         "ck_published_reports_image_media_type": (
             "image_media_type IN ('image/png', 'image/jpeg', 'image/webp')"

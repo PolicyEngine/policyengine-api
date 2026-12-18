@@ -8,7 +8,7 @@ Its author chooses its slug, the last part of its address. Authors are IDs
 from the website's ``authors.json`` and tags the website's topic and
 location tags. A slug, an author and a tag are each lower-case words joined
 by hyphens, checked for form only. The content is an ordered list of
-Markdown blocks and output-card blocks; a card is named by a key v3
+Markdown blocks and output-card blocks; a card is named by a key app v3
 defines, has the width, caption and side text its author gave it, and is
 removed when it is left out.
 """
@@ -61,7 +61,7 @@ WebsiteId = Annotated[
     str,
     StringConstraints(pattern=HYPHENATED_WORDS_PATTERN, max_length=MAXIMUM_NAME_LENGTH),
 ]
-# An output card's key as v3 names it, such as ``budgetary_impact``.
+# An output card's key as app v3 names it, such as ``budgetary_impact``.
 OutputKey = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=MAXIMUM_NAME_LENGTH),
@@ -121,7 +121,7 @@ class MarkdownBlock(StrictPublicationModel):
 
 
 class OutputBlock(StrictPublicationModel):
-    """One of the report's output cards, named by v3's key for it, and its layout.
+    """One of the report's output cards, named by app v3's key, and its layout.
 
     ``width`` is ``full``, the width of the page's text, or ``half``, with
     the Markdown ``side_text`` beside the card: a half-width card always has
@@ -138,6 +138,7 @@ class OutputBlock(StrictPublicationModel):
             StringConstraints(min_length=1, max_length=MAXIMUM_CAPTION_LENGTH),
             AfterValidator(_without_nul),
             AfterValidator(_on_one_line),
+            AfterValidator(_not_blank),
         ]
         | None
     ) = None

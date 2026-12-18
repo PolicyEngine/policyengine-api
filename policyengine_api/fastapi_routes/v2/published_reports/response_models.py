@@ -46,7 +46,7 @@ class MarkdownBlockItem(StrictPublishedReportAPIModel):
 
 
 class OutputBlockItem(StrictPublishedReportAPIModel):
-    """One of the report's output cards, by v3's key for it, and its layout.
+    """One of the report's output cards, by app v3's key, and its layout.
 
     ``width`` is the width of the page's text, or half of it with the
     Markdown ``side_text`` beside the card; ``side_text`` is null for a

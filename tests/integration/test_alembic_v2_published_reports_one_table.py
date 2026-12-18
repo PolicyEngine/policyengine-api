@@ -71,11 +71,19 @@ def sessions(
         yield v2_owner_sessions
     finally:
         command.upgrade(alembic_v2_config(), "head")
-        # The upgrade creates no table, but a downgrade dropped the grants.
+        # Put back every declared grant after a test's downgrade.
         grant_declared_v2_privileges(
             disposable_v2_database_url,
             declared_privileges(managed_v2_roles.deployment_environment),
         )
+
+
+def _build_parent_schema(sessions: sessionmaker[Session]) -> dict[str, dict[str, Any]]:
+    """Build the parent revision from the base, without this revision's downgrade."""
+    config = alembic_v2_config()
+    command.downgrade(config, "base")
+    command.upgrade(config, PREVIOUS_REVISION)
+    return schema_shape(sessions)
 
 
 def _page_count(sessions: sessionmaker[Session]) -> int:
@@ -132,8 +140,7 @@ def test_the_revision_keeps_published_reports_in_one_table_and_downgrades_exactl
     scripts = ScriptDirectory.from_config(alembic_v2_config())
     assert scripts.get_revision(ONE_TABLE_REVISION).down_revision == PREVIOUS_REVISION
     config = alembic_v2_config()
-    command.downgrade(config, PREVIOUS_REVISION)
-    parent = schema_shape(sessions)
+    parent = _build_parent_schema(sessions)
     command.upgrade(config, ONE_TABLE_REVISION)
     revision = schema_shape(sessions)
     command.downgrade(config, PREVIOUS_REVISION)
@@ -199,6 +206,33 @@ def test_the_revision_keeps_published_reports_in_one_table_and_downgrades_exactl
         "ck_published_reports_image_sha256",
         "ck_published_reports_image_size",
     }
+    # Read back whole: a later revision's downgrade is generated from these.
+    assert after["checks"]["ck_published_reports_one_run"] == (
+        "report_run_id IS NOT NULL AND budget_window_run_id IS NULL "
+        "OR report_run_id IS NULL AND budget_window_run_id IS NOT NULL"
+    )
+    assert after["checks"]["ck_published_reports_image_whole"] == (
+        "image_media_type IS NOT NULL AND image_sha256 IS NOT NULL "
+        "AND image_data IS NOT NULL OR image_media_type IS NULL "
+        "AND image_sha256 IS NULL AND image_data IS NULL"
+    )
+    # Created again from what PostgreSQL printed, the image type check allows
+    # the same three types and is printed in another form.
+    media_types = ("image/png", "image/jpeg", "image/webp")
+    printed_types = [f"'{media_type}'::character varying" for media_type in media_types]
+    created_first, created_again = (
+        schema["published_report_images"]["checks"].pop(
+            "ck_published_report_images_media_type"
+        )
+        for schema in (parent, downgraded)
+    )
+    assert created_first == (
+        f"media_type::text = ANY (ARRAY[{', '.join(printed_types)}]::text[])"
+    )
+    assert created_again == (
+        "media_type::text = ANY "
+        f"(ARRAY[{', '.join(f'{printed}::text' for printed in printed_types)}])"
+    )
     assert downgraded == parent
 
 

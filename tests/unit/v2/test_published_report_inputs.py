@@ -54,6 +54,7 @@ MALFORMED_LAYOUTS = [
     {"width": "full", "side_text": "Child poverty falls most."},
     {"side_text": "Child poverty falls most."},
     {"caption": ""},
+    {"caption": "   "},
     {"caption": "c" * 501},
     {"caption": "Source:\nPolicyEngine"},
     {"caption": "Source: PolicyEngine\n"},
