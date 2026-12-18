@@ -2599,7 +2599,18 @@ Deploying it:
   versions' foreign keys and adding the two new ones lock `report_runs` and
   `budget_window_runs` against every read and write until it commits. The
   tables it changes are empty, so that is short, but it waits for the
-  transactions then open on them.
+  transactions then open on them. A transaction that holds one of these
+  tables and then needs one the migration already holds can deadlock with
+  it: for example the simulation service writing a budget-window run and its
+  years' report runs in one transaction. PostgreSQL then aborts one of the
+  two; when it aborts the migration, the upgrade rolls back whole and the
+  deploy's migration step fails, and it can be run again. Deploy it when few
+  reports are running.
+- **Before a downgrade,** stop API v1 from publishing. The check counts the
+  committed rows and takes no lock, so a page whose publish commits just
+  after it would lose its slug, runs and image. An upgrade has no such gap:
+  adding the required columns fails while a row is stored. No workflow runs a
+  downgrade.
 
 `tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision file,
 its one hand-written step and its one correction.
@@ -2607,6 +2618,7 @@ its one hand-written step and its one correction.
 Alembic v2 check runs, compares the revision and its downgrade with the parent
 schema, and checks that each stops, changing nothing, while a page is stored.
 `tests/integration/test_v2_published_reports.py`, which the cross-database
-integration check runs, checks the keys, the checks and the refusals as
-API v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on
-`published_reports`.
+integration check runs, publishes, edits, finds and withdraws pages as API
+v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on
+`published_reports`, and checks the keys and checks, some of them as the
+database's owner.

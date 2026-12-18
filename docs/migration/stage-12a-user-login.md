@@ -679,7 +679,7 @@ takes `country_id`.
   form only. `content` is an ordered list of at most 100 blocks, Markdown
   (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
   rendered without raw HTML) or an output card
-  (`{"type": "output", "output": <key>}`, by v3's key, each at most once);
+  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once);
   a card left out is removed. One content serves every version. Request
   bodies are at most 16 MiB.
 - **A card's layout** (E9 · 1) is in its block: `width` is `full`, the width
@@ -687,8 +687,8 @@ takes `country_id`.
   beside a half-width card (at most 20,000 characters, not only blanks), is
   required with `half` and refused with `full`; and `caption`, one line of
   Markdown below the card, is at most 500 characters and not only blanks.
-  Every read gives all three; a block stored without them reads as `full` with two nulls. A
-  Markdown block takes none of them.
+  Every read gives all three; a block stored without them reads as `full`
+  with two nulls. A Markdown block takes none of them.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
   be read.

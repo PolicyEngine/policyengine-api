@@ -17,7 +17,7 @@ migration decision (E9 · 1, 2026-12-18), which the generated-only rule for
 revisions requires. It comes first in both directions and raises an error
 while published_reports holds a row, so the transaction changes nothing and
 no page's runs or image are lost. Adding the required columns would fail on a
-stored page anyway; this says why, and protects the downgrade too.
+stored page anyway; this says why, and stops a downgrade too.
 
 One correction to the generated operations, for reversibility: Alembic read
 ck_published_report_versions_one_run back without its outer parentheses,
