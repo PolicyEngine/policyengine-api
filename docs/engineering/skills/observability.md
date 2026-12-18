@@ -122,9 +122,10 @@ it:
   into API v2, and the check of the countries list at startup, log the failure
   and go on.
 
-Neither is recorded when a connection was opened and a statement then failed,
-or when every connection of the process's own pool stayed in use for five
-seconds.
+Neither is recorded when a statement of API v1's fails on an open connection, or
+when every connection of the process's own pool stayed in use for five seconds.
+SQLAlchemy's own statements before it hands out a connection, its liveness check
+and the initialization on a process's first one, count as opening it.
 
 Both carry `database.connection_failure`, the reason of the last failure;
 `database.connection_attempts`; and `failure_category`, the reason again, which

@@ -105,7 +105,7 @@ def runtime_settings(
 )
 def runtime_sessions(
     request: pytest.FixtureRequest, runtime_settings: V2DatabaseSettings
-) -> Iterator[sessionmaker[Session]]:
+) -> sessionmaker[Session]:
     """Return each of the runtime's Session factories in turn."""
     build: Callable[[V2DatabaseSettings], sessionmaker[Session]] = request.param
     return build(runtime_settings)
@@ -194,10 +194,12 @@ def test_the_limit_ends_with_its_transaction(
 ) -> None:
     """The pooler gives the database connection to another client afterwards.
 
-    The role may hold one connection, so both Sessions use the same one.
+    The role may hold one connection, so both Sessions use the same one. The
+    first commits, because a rollback would undo a setting of any length.
     """
     with runtime_sessions() as session:
         session.execute(select(func.current_user()))
+        session.commit()
 
     with sessions_without_listeners(runtime_sessions)() as session:
         limit_afterwards = session.execute(

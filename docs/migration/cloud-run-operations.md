@@ -272,10 +272,11 @@ address, and each has its own limit on clients. These are the limits read on
   | 16: both versions at the limit, just after traffic moves | 160 | 320 |
 
   `--max-instances` applies to each version, so the last row is possible until
-  the old version's instances stop. It can pass 200 only if nearly every
-  instance needs connections beyond those it keeps, and an instance answers at
-  most 6 requests at once. Check this table against the limit of 200 before
-  raising any of these numbers.
+  the old version's instances stop. Full pools in 5 of those 16 instances would
+  pass 200. That isn't expected, because an instance answers at most 6 requests
+  at once: with one connection for each request, it holds at most 11, which is
+  176 for 16 instances. Check these numbers against the limit of 200 before
+  raising any of them.
 - **Only 15 transactions of one role run at once** in transaction mode. The
   pooler makes the others wait, for up to 60 seconds by its default; this
   project's value wasn't read. API v1's limit of five seconds doesn't cover

@@ -329,6 +329,24 @@ def test_a_failing_event_runtime_changes_no_answer(
             f"{SERVER}server does not support SSL, but SSL was required",
             "tls_failed",
         ),
+        (f"{SERVER}SSL error: tlsv1 alert protocol version", "tls_failed"),
+        (
+            f"{SERVER}FATAL:  (ESSLREQUIRED) SSL connection is required",
+            "tls_failed",
+        ),
+        (
+            f'{SERVER}FATAL:  no pg_hba.conf entry for host "10.12.0.7", user '
+            '"reader", database "postgres", SSL encryption',
+            "credentials_refused",
+        ),
+        (
+            f'{SERVER}FATAL:  pg_hba.conf rejects connection for host "10.12.0.7", '
+            'user "reader", database "postgres", SSL encryption',
+            "credentials_refused",
+        ),
+        (f"{SERVER}SSL connection has been closed unexpectedly", "unrecognised"),
+        (f"{SERVER}SSL error: unexpected eof while reading", "unrecognised"),
+        (f"{SERVER}SSL SYSCALL error: Connection reset by peer", "unrecognised"),
         (f"{SERVER}FATAL:  something new happened", "unrecognised"),
         ("", "unrecognised"),
     ],

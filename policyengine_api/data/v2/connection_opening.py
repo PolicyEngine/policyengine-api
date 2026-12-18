@@ -18,6 +18,10 @@ Each has ``database.connection_failure`` (the reason), ``failure_category``
 ``database.connection_attempts``. Neither holds the driver's message, which can
 name hosts, addresses, roles and credentials. Recording an event never changes
 what ``open_with_retry`` returns or raises.
+
+SQLAlchemy sends statements of its own before it hands out a connection: the
+liveness check, and on a process's first connection its initialization. One
+that fails counts as a connection that could not be opened.
 """
 
 from __future__ import annotations
@@ -83,6 +87,7 @@ _REASON_PHRASES: tuple[tuple[ConnectionFailureReason, tuple[str, ...]], ...] = (
             r"tenant/user .* not found",
             r"user not found",
             r"no pg_hba\.conf entry",
+            r"pg_hba\.conf rejects connection",
             r"is not permitted to log in",
             r'(role|database) ".*" does not exist',
         ),
@@ -93,7 +98,17 @@ _REASON_PHRASES: tuple[tuple[ConnectionFailureReason, tuple[str, ...]], ...] = (
     ),
     (ConnectionFailureReason.TIMED_OUT, (r"timeout expired", r"timed out")),
     (ConnectionFailureReason.REFUSED_BY_HOST, (r"connection refused",)),
-    (ConnectionFailureReason.TLS_FAILED, (r"ssl", r"certificate")),
+    (
+        ConnectionFailureReason.TLS_FAILED,
+        (
+            r"certificate",
+            r"does not support ssl",
+            r"ssl connection is required",
+            # libpq names SSL whenever an encrypted connection ends, so a
+            # connection that the server closed isn't a failure of TLS.
+            r"ssl error: (?!unexpected eof)",
+        ),
+    ),
 )
 
 

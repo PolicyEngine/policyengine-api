@@ -78,8 +78,8 @@ class _RetryingQueuePool(QueuePool):
     """The runtime engine's pool, which tries again after a refused connection.
 
     Each try starts with the pool's idle connections, because another request
-    may have given one back since the last, and opens a connection only when
-    there is none.
+    may have given one back since the last. It opens a connection when there is
+    none, or when the idle one it gets was lost and has to be opened again.
     """
 
     @override
