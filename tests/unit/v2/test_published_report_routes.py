@@ -3,7 +3,8 @@
 The owner's routes take a user credential. Publishing, editing and moving a
 page to a newer run need author or above; reading the owner's page and
 withdrawing it need only ownership. Anyone reads a published report, with no
-credential, by its saved report's ID.
+credential, by its saved report's ID. Every read gives the page's slug, and
+each card's width, caption and side text.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from policyengine_api.fastapi_routes.v2.user_resources_support import (
     MAXIMUM_USER_WRITE_REQUEST_BYTES,
 )
 from policyengine_api.migration_flags import infer_route_group
+from policyengine_api.services.v2.published_reports import validators
 from policyengine_api.services.v2.published_reports.types import (
     MarkdownBlock,
     OutputBlock,
@@ -54,6 +56,7 @@ from policyengine_api.services.v2.user_types.validators import (
     UserTypeBelowMinimumError,
 )
 from tests.unit.v2.published_report_support import (
+    output_block,
     publication_body,
     without_run,
 )
@@ -71,27 +74,22 @@ from tests.unit.v2.user_route_support import (
 
 USER_REPORT_ID = UUID("00000000-0000-0000-0000-000000000063")
 RUN_ID = UUID("00000000-0000-0000-0000-000000000064")
-VERSION_ID = UUID("00000000-0000-0000-0000-000000000065")
+SLUG = "expanding-the-child-tax-credit"
 PUBLICATION_PATH = f"/v2/user-reports/{USER_REPORT_ID}/publication"
 PUBLIC_PATH = f"/v2/published-reports/{USER_REPORT_ID}"
 PUBLISHED_AT = datetime(2026, 11, 28, 9, tzinfo=UTC)
+HALF_WIDTH_CARD = output_block(
+    "poverty_impact",
+    width="half",
+    caption="Source: PolicyEngine, 2026.",
+    side_text="Child poverty falls most.",
+)
 CONTENT = [
     {"type": "markdown", "markdown": "## Why this reform"},
-    {"type": "output", "output": "budgetary_impact"},
+    output_block("budgetary_impact"),
+    HALF_WIDTH_CARD,
 ]
-CONTENT_BLOCKS = [
-    MarkdownBlock(type="markdown", markdown="## Why this reform"),
-    OutputBlock(type="output", output="budgetary_impact"),
-]
-VERSION = PublicationVersionRead(
-    id=VERSION_ID,
-    run_id=RUN_ID,
-    country_package_version="1.5.0",
-    policyengine_version="4.2.0",
-    published_at=PUBLISHED_AT,
-)
 EXPECTED_VERSION = {
-    "id": str(VERSION_ID),
     "run_id": str(RUN_ID),
     "country_package_version": "1.5.0",
     "policyengine_version": "4.2.0",
@@ -99,16 +97,34 @@ EXPECTED_VERSION = {
 }
 
 
+def _content_blocks() -> list[MarkdownBlock | OutputBlock]:
+    return [
+        MarkdownBlock(type="markdown", markdown="## Why this reform"),
+        OutputBlock(type="output", output="budgetary_impact"),
+        OutputBlock.model_validate(HALF_WIDTH_CARD),
+    ]
+
+
+def _version() -> PublicationVersionRead:
+    return PublicationVersionRead(
+        run_id=RUN_ID,
+        country_package_version="1.5.0",
+        policyengine_version="4.2.0",
+        published_at=PUBLISHED_AT,
+    )
+
+
 def _publication() -> PublicationRead:
     return PublicationRead(
         user_report_id=USER_REPORT_ID,
+        slug=SLUG,
         country_id="us",
         summary="What a larger child tax credit costs.",
         author_ids=["nikhil-woodruff"],
         tags=["us"],
-        content=CONTENT_BLOCKS,
+        content=_content_blocks(),
         show_past_versions=False,
-        versions=(VERSION,),
+        versions=(_version(),),
         published_at=PUBLISHED_AT,
         updated_at=PUBLISHED_AT + timedelta(hours=1),
         image=None,
@@ -119,6 +135,7 @@ IMAGE = PublishedImageSummary(media_type="image/png", sha256="a" * 64)
 EXPECTED_IMAGE = {"media_type": "image/png", "sha256": "a" * 64}
 EXPECTED_PUBLICATION = {
     "user_report_id": str(USER_REPORT_ID),
+    "slug": SLUG,
     "country_id": "us",
     "summary": "What a larger child tax credit costs.",
     "author_ids": ["nikhil-woodruff"],
@@ -135,12 +152,13 @@ EXPECTED_PUBLICATION = {
 def _published_report() -> PublishedReportRead:
     return PublishedReportRead(
         id=USER_REPORT_ID,
+        slug=SLUG,
         country_id="us",
         title="Expanded child tax credit",
         summary="What a larger child tax credit costs.",
         author_ids=["nikhil-woodruff"],
         tags=["us"],
-        content=CONTENT_BLOCKS,
+        content=_content_blocks(),
         show_past_versions=False,
         saved_report=PublishedSavedReportRead(
             source_note="From the chat",
@@ -148,8 +166,8 @@ def _published_report() -> PublishedReportRead:
             budget_window_years=None,
             baseline_reform=SharedBaselineReformRead(name="Plan A"),
         ),
-        version=VERSION,
-        versions=(VERSION,),
+        version=_version(),
+        versions=(_version(),),
         published_at=PUBLISHED_AT,
         updated_at=PUBLISHED_AT + timedelta(hours=1),
         report=report_read(
@@ -184,7 +202,12 @@ def test_an_author_publishes_a_saved_report() -> None:
     client, publications, user_types = _client()
 
     response = client.post(
-        f"{PUBLICATION_PATH}?country_id=us", json=publication_body(RUN_ID)
+        f"{PUBLICATION_PATH}?country_id=us",
+        json=publication_body(
+            RUN_ID,
+            slug=SLUG,
+            content=[{"type": "output", "output": "budgetary_impact"}],
+        ),
     )
 
     assert response.status_code == 201
@@ -200,7 +223,45 @@ def test_an_author_publishes_a_saved_report() -> None:
     assert arguments["country_id"] == "us"
     assert arguments["user_report_id"] == USER_REPORT_ID
     assert arguments["publication_input"].run_id == RUN_ID
+    assert arguments["publication_input"].slug == SLUG
     assert arguments["publication_input"].tags == ["us", "child-tax-credit"]
+    assert [block.model_dump() for block in arguments["publication_input"].content] == [
+        output_block("budgetary_impact")
+    ]
+
+
+def test_the_author_changes_the_slug_and_a_cards_layout() -> None:
+    client, publications, _user_types = _client()
+
+    response = client.patch(
+        f"{PUBLICATION_PATH}?country_id=us",
+        json={"slug": SLUG, "content": [HALF_WIDTH_CARD]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["result"]["item"] == EXPECTED_PUBLICATION
+    edit = publications.calls[0][1]["publication_input"]
+    assert edit.model_fields_set == {"slug", "content"}
+    assert edit.slug == SLUG
+    assert [block.model_dump() for block in edit.content] == [HALF_WIDTH_CARD]
+
+
+@pytest.mark.parametrize(
+    ("method", "body"),
+    [("POST", publication_body(RUN_ID, slug=SLUG)), ("PATCH", {"slug": SLUG})],
+)
+def test_a_slug_another_page_has_answers_a_conflict(
+    method: str, body: dict[str, Any]
+) -> None:
+    refusal = f"Another published report has the slug {SLUG}"
+    publications = RecordingService()
+    publications.error = validators.PublicationSlugTakenError(refusal)
+    client, _publications, _user_types = _client(publications)
+
+    response = client.request(method, f"{PUBLICATION_PATH}?country_id=us", json=body)
+
+    assert response.status_code == 409
+    assert response.json()["message"] == refusal
 
 
 def test_the_author_edits_the_page_and_moves_it_to_another_run() -> None:
@@ -333,6 +394,14 @@ def test_the_services_refusals_answer_their_status(
     [
         ("POST", PUBLICATION_PATH, publication_body(RUN_ID, author_ids=["Ada"])),
         ("POST", PUBLICATION_PATH, without_run(publication_body(RUN_ID))),
+        ("POST", PUBLICATION_PATH, publication_body(RUN_ID, slug="Child tax")),
+        ("PATCH", PUBLICATION_PATH, {"slug": None}),
+        ("PATCH", PUBLICATION_PATH, {"slug": "child--tax"}),
+        (
+            "PATCH",
+            PUBLICATION_PATH,
+            {"content": [{**HALF_WIDTH_CARD, "side_text": None}]},
+        ),
         ("PATCH", PUBLICATION_PATH, {"summary": None}),
         ("PATCH", PUBLICATION_PATH, {"run_id": str(RUN_ID)}),
         ("POST", f"{PUBLICATION_PATH}/versions", {"run_id": "615"}),
@@ -367,7 +436,15 @@ def test_the_owner_routes_check_their_query(query: str) -> None:
 def test_a_page_of_the_largest_allowed_size_is_accepted(character: str) -> None:
     """The limits hold for Markdown of one-byte and three-byte characters."""
     client, publications, _user_types = _client()
-    content = [{"type": "markdown", "markdown": character * 20_000}] * 100
+    content = [
+        output_block(
+            f"card_{number}",
+            width="half",
+            side_text=character * 20_000,
+            caption=character * 500,
+        )
+        for number in range(100)
+    ]
 
     response = client.post(
         f"{PUBLICATION_PATH}?country_id=us",
@@ -412,7 +489,7 @@ def test_a_publication_the_database_refuses_answers_a_conflict() -> None:
     """A write the database's keys refuse, behind the row locks, answers 409."""
     publications = RecordingService()
     publications.error = IntegrityError(
-        "INSERT INTO published_report_versions", {}, Exception("duplicate key")
+        "UPDATE published_reports", {}, Exception("duplicate key")
     )
     client, _publications, _user_types = _client(publications)
 
@@ -472,6 +549,7 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
         "result": {
             "item": {
                 "id": str(USER_REPORT_ID),
+                "slug": SLUG,
                 "country_id": "us",
                 "title": "Expanded child tax credit",
                 "summary": "What a larger child tax credit costs.",
@@ -497,20 +575,20 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
     assert publications.calls == [
         (
             "get_published_report",
-            {"country_id": "us", "user_report_id": USER_REPORT_ID, "version_id": None},
+            {"country_id": "us", "user_report_id": USER_REPORT_ID, "run_id": None},
         )
     ]
     assert user_types.calls == []
 
 
-def test_a_reader_names_the_version_to_read() -> None:
+def test_a_reader_names_the_run_to_read() -> None:
     publications = RecordingService(_published_report())
     client, _user_types = _public_client(publications)
 
-    response = client.get(f"{PUBLIC_PATH}?country_id=us&version_id={VERSION_ID}")
+    response = client.get(f"{PUBLIC_PATH}?country_id=us&run_id={RUN_ID}")
 
     assert response.status_code == 200
-    assert publications.calls[0][1]["version_id"] == VERSION_ID
+    assert publications.calls[0][1]["run_id"] == RUN_ID
 
 
 @pytest.mark.parametrize(
@@ -518,9 +596,9 @@ def test_a_reader_names_the_version_to_read() -> None:
     [
         PUBLIC_PATH,
         f"{PUBLIC_PATH}?country_id=xx",
-        f"{PUBLIC_PATH}?country_id=us&version_id=615",
-        f"{PUBLIC_PATH}?country_id=us&run_id={RUN_ID}",
-        f"{PUBLIC_PATH}?country_id=us&version_id={VERSION_ID}&version_id={RUN_ID}",
+        f"{PUBLIC_PATH}?country_id=us&run_id=615",
+        f"{PUBLIC_PATH}?country_id=us&version_id={RUN_ID}",
+        f"{PUBLIC_PATH}?country_id=us&run_id={RUN_ID}&run_id={USER_REPORT_ID}",
         "/v2/published-reports/615?country_id=us",
     ],
 )
@@ -578,7 +656,7 @@ def test_openapi_documents_the_public_read_with_no_credential() -> None:
     assert set(public["responses"]) == {"200", "404", "422", "500", "503"}
     assert [
         (parameter["name"], parameter["in"]) for parameter in public["parameters"]
-    ] == [("user_report_id", "path"), ("country_id", "query"), ("version_id", "query")]
+    ] == [("user_report_id", "path"), ("country_id", "query"), ("run_id", "query")]
     owner = paths["/v2/user-reports/{association_id}/publication"]
     assert set(owner) == {"post", "get", "patch", "delete"}
     assert set(paths["/v2/user-reports/{association_id}/publication/versions"]) == {
@@ -602,7 +680,11 @@ def test_openapi_lists_each_owner_routes_own_failures() -> None:
     assert "shown" not in publish_conflicts
     assert "shown" in move_conflicts
     assert "published already" not in move_conflicts
-    assert "409" not in publication["patch"]["responses"]
+    assert "slug" not in move_conflicts
+    edit_conflicts = publication["patch"]["responses"]["409"]["description"]
+    for conflicts in (publish_conflicts, edit_conflicts):
+        assert "another published report has the slug" in conflicts.lower()
+    assert "published already" not in edit_conflicts
     assert "run" not in publication["patch"]["responses"]["404"]["description"]
     assert "run" in versions["post"]["responses"]["404"]["description"]
     for operation in (publication["get"], publication["delete"]):
@@ -620,6 +702,7 @@ def test_openapi_shows_no_edit_field_as_nullable() -> None:
     fields = schemas["PublicationPatchRequest"]["properties"]
 
     assert set(fields) == {
+        "slug",
         "summary",
         "author_ids",
         "tags",

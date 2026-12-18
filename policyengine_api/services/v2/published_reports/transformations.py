@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from pydantic import TypeAdapter
 
@@ -27,22 +28,18 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedReportRead,
     PublishedRun,
     PublishedSavedReportRead,
+    ShownRun,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from uuid import UUID
 
-    from policyengine_api.data.v2.models import (
-        PublishedReport,
-        PublishedReportImage,
-        PublishedReportVersion,
-        ReportRun,
-    )
+    from policyengine_api.data.v2.models import PublishedReport, ReportRun
     from policyengine_api.data.v2.models.reports import ReportType
     from policyengine_api.services.v2.published_reports.types import (
         PublicationFields,
         PublicationUpdateInput,
+        PublishedImageRow,
         PublishedReportCardRow,
         ShownVersions,
     )
@@ -71,6 +68,7 @@ def _aware(moment: datetime) -> datetime:
 def publication_values(fields: PublicationFields) -> dict[str, Any]:
     """Return a published report's column values from an author's fields."""
     return {
+        "slug": fields.slug,
         "summary": fields.summary,
         "author_ids": list(fields.author_ids),
         "tags": list(fields.tags),
@@ -87,6 +85,22 @@ def publication_update_values(edit: PublicationUpdateInput) -> dict[str, Any]:
     return values
 
 
+def changed_slug_values(publication: PublishedReport, slug: str) -> dict[str, Any]:
+    """Return the column values that move a page to another slug.
+
+    The slug it has goes first in ``earlier_slugs``, and the new one leaves
+    that list when the page had it before. The list is a new one: SQLAlchemy
+    doesn't notice a change inside the stored one.
+    """
+    return {
+        "slug": slug,
+        "earlier_slugs": [
+            publication.slug,
+            *(earlier for earlier in publication.earlier_slugs if earlier != slug),
+        ],
+    }
+
+
 def published_run(report_type: ReportType, run_id: UUID) -> PublishedRun:
     """Return the run a version shows: a budget window's is a budget-window run."""
     if report_type == "budget_window":
@@ -94,36 +108,98 @@ def published_run(report_type: ReportType, run_id: UUID) -> PublishedRun:
     return PublishedRun(report_run_id=run_id)
 
 
-def publication_version_read(
-    version: PublishedReportVersion,
-    report_run: ReportRun | None,
-    window_first_years: Mapping[UUID, ReportRun],
-) -> PublicationVersionRead:
-    """Return a version with its run's versions.
+def run_values(run: PublishedRun, *, published_at: datetime) -> dict[str, Any]:
+    """Return the column values of the run a page shows from ``published_at`` on."""
+    return {
+        "report_run_id": run.report_run_id,
+        "budget_window_run_id": run.budget_window_run_id,
+        "run_published_at": published_at,
+    }
 
-    A report run's are its own; a budget-window run's are its first year's,
-    or none for a window run with no year.
-    """
-    run_id = version.report_run_id or version.budget_window_run_id
+
+def _current_run(publication: PublishedReport) -> ShownRun:
+    """Return the run a page shows now, which the database requires it to have."""
+    run_id = publication.report_run_id or publication.budget_window_run_id
     if run_id is None:
-        msg = f"Published report version {version.id} names no run"
+        msg = f"Published report {publication.user_report_id} names no run"
         raise ValueError(msg)
-    versions_run = (
-        report_run
-        if version.budget_window_run_id is None
-        else window_first_years.get(version.budget_window_run_id)
-    )
+    return ShownRun(run_id=run_id, published_at=_aware(publication.run_published_at))
+
+
+def moved_run_values(
+    publication: PublishedReport, run: PublishedRun, *, moved_at: datetime
+) -> dict[str, Any]:
+    """Return the column values that move a page to another run at ``moved_at``.
+
+    The run it shows goes first in ``earlier_runs``, with its time in UTC.
+    The list is a new one: SQLAlchemy doesn't notice a change inside the
+    stored one.
+    """
+    current = _current_run(publication)
+    return {
+        **run_values(run, published_at=moved_at),
+        "earlier_runs": [
+            {
+                "run_id": str(current.run_id),
+                "published_at": current.published_at.astimezone(UTC).isoformat(),
+            },
+            *publication.earlier_runs,
+        ],
+    }
+
+
+def shown_runs(publication: PublishedReport) -> list[ShownRun]:
+    """Return every run a page shows or has shown, newest first."""
+    return [
+        _current_run(publication),
+        *(
+            ShownRun(
+                run_id=UUID(earlier["run_id"]),
+                published_at=datetime.fromisoformat(earlier["published_at"]),
+            )
+            for earlier in publication.earlier_runs
+        ),
+    ]
+
+
+def publication_version_read(
+    shown: ShownRun, versions_run: ReportRun | None
+) -> PublicationVersionRead:
+    """Return a version with the package versions its run ran on.
+
+    ``versions_run`` is the report run that names them: the shown run itself,
+    or a budget-window run's first year, None for one with no year.
+    """
     return PublicationVersionRead(
-        id=version.id,
-        run_id=run_id,
+        run_id=shown.run_id,
         country_package_version=(
             None if versions_run is None else versions_run.country_package_version
         ),
         policyengine_version=(
             None if versions_run is None else versions_run.policyengine_version
         ),
-        published_at=_aware(version.created_at),
+        published_at=shown.published_at,
     )
+
+
+def publication_versions(
+    shown: Sequence[ShownRun], runs: Mapping[UUID, ReportRun | None]
+) -> list[PublicationVersionRead]:
+    """Return a page's versions, newest first.
+
+    ``runs`` holds the runs that still exist, by ID, each with the report run
+    that names its package versions. The database keeps the run a page shows
+    now, the first of ``shown``; an earlier one that is gone is left out.
+    """
+    current, *earlier_runs = shown
+    return [
+        publication_version_read(current, runs.get(current.run_id)),
+        *(
+            publication_version_read(earlier, runs[earlier.run_id])
+            for earlier in earlier_runs
+            if earlier.run_id in runs
+        ),
+    ]
 
 
 def publication_read(
@@ -131,11 +207,11 @@ def publication_read(
     *,
     country_id: str,
     versions: Sequence[PublicationVersionRead],
-    image: PublishedImageSummary | None,
 ) -> PublicationRead:
     """Return the published report as its owner reads it, naming its card image."""
     return PublicationRead(
         user_report_id=publication.user_report_id,
+        slug=publication.slug,
         country_id=country_id,
         summary=publication.summary,
         author_ids=list(publication.author_ids),
@@ -145,7 +221,9 @@ def publication_read(
         versions=tuple(versions),
         published_at=_aware(publication.created_at),
         updated_at=_aware(publication.updated_at),
-        image=image,
+        image=page_image_summary(
+            publication.image_media_type, publication.image_sha256
+        ),
     )
 
 
@@ -167,10 +245,17 @@ def published_image_summary(stored: PublishedImageSummaryRow) -> PublishedImageS
 
 
 def page_image_summary(
-    stored: PublishedImageSummaryRow | None,
+    media_type: str | None, sha256: str | None
 ) -> PublishedImageSummary | None:
-    """Return a page's card image as the reads name it, or None without one."""
-    return None if stored is None else published_image_summary(stored)
+    """Return a page's card image as the reads name it, or None without one.
+
+    The database holds a page to both columns or neither.
+    """
+    if media_type is None or sha256 is None:
+        return None
+    return published_image_summary(
+        PublishedImageSummaryRow(media_type=media_type, sha256=sha256)
+    )
 
 
 def published_image_read(
@@ -185,7 +270,7 @@ def published_image_read(
     )
 
 
-def published_image_file(image: PublishedReportImage) -> PublishedImageFile:
+def published_image_file(image: PublishedImageRow) -> PublishedImageFile:
     """Return a stored card image as anyone reads it."""
     return PublishedImageFile(
         media_type=_stored_media_type(image.media_type),
@@ -221,6 +306,7 @@ def published_report_read(
     """
     return PublishedReportRead(
         id=page.user_report_id,
+        slug=page.slug,
         country_id=page.country_id,
         title=title,
         summary=page.summary,
@@ -253,19 +339,14 @@ def published_report_page(
         items=tuple(
             PublishedReportCardRead(
                 id=row.user_report_id,
+                slug=row.slug,
                 country_id=country_id,
                 title=row.title,
                 summary=row.summary,
                 author_ids=row.author_ids,
                 tags=row.tags,
                 report_data_last_modified=_aware(row.report_data_last_modified),
-                image=page_image_summary(
-                    None
-                    if row.image_media_type is None or row.image_sha256 is None
-                    else PublishedImageSummaryRow(
-                        media_type=row.image_media_type, sha256=row.image_sha256
-                    )
-                ),
+                image=page_image_summary(row.image_media_type, row.image_sha256),
             )
             for row in rows[:limit]
         ),

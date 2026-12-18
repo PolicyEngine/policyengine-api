@@ -655,35 +655,22 @@ def test_api_v1_saves_users_dynamics_as_it_saves_their_policies() -> None:
             assert tables["user_dynamics"] == NO_ACCESS, role
 
 
-def test_api_v1_publishes_saved_reports_and_never_rewrites_a_version() -> None:
-    """API v1 writes published reports and the runs each has shown.
+def test_api_v1_writes_published_reports_in_their_one_table() -> None:
+    """API v1 reads, adds, changes and deletes published reports.
 
-    It changes and deletes a published report, and deletes its versions
-    when it is withdrawn, but never changes a version. No other role reads
-    them.
+    A page's runs, slugs and card image are columns of its one row, so no
+    other table is listed, and no other role reads it.
     """
+    assert {
+        "published_report_versions",
+        "published_report_images",
+    }.isdisjoint(TABLE_ACCESS)
     declared = declared_privileges(TEST_ENVIRONMENT)
 
     assert declared[RUNTIME_ROLE]["published_reports"] == READ_WRITE
-    assert declared[RUNTIME_ROLE]["published_report_versions"] == (READ_INSERT_DELETE)
     for role, tables in declared.items():
         if role != RUNTIME_ROLE:
             assert tables["published_reports"] == NO_ACCESS, role
-            assert tables["published_report_versions"] == NO_ACCESS, role
-
-
-def test_api_v1_stores_published_reports_card_images() -> None:
-    """API v1 adds, replaces and removes a published report's card image.
-
-    The image is deleted with its page through its foreign key, and also by
-    API v1 when the author removes it. No other role reads it.
-    """
-    declared = declared_privileges(TEST_ENVIRONMENT)
-
-    assert declared[RUNTIME_ROLE]["published_report_images"] == READ_WRITE
-    for role, tables in declared.items():
-        if role != RUNTIME_ROLE:
-            assert tables["published_report_images"] == NO_ACCESS, role
 
 
 def test_household_runs_variables_are_recorded_once_by_the_simulation_service() -> None:

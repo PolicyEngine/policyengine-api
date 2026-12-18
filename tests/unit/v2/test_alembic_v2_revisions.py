@@ -30,8 +30,6 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
-        "published_report_images",
-        "published_report_versions",
         "published_reports",
         "labor_supply_decile_responses",
         "labor_supply_responses",
@@ -130,16 +128,22 @@ USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 # The revision recording who chooses a user report's runs, on the
 # user-household links revision: a
 # user-report association records whether its runs change only when its owner
-# chooses, and the user-report association a copy was made from.
+# chooses, and the user-report association a copy was made from. It is the
+# parent of the one-table published reports revision.
 USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
+# The one-table published reports revision, on the revision recording who
+# chooses a user report's runs: a published report's slug, runs and card image
+# are columns of published_reports, and its two other tables are dropped.
+PUBLISHED_REPORTS_ONE_TABLE_REVISION = "a514e1cb44b1"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_RUN_CHOICE_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == PUBLISHED_REPORTS_ONE_TABLE_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        PUBLISHED_REPORTS_ONE_TABLE_REVISION,
         USER_REPORT_RUN_CHOICE_REVISION,
         USER_REPORT_USER_HOUSEHOLDS_REVISION,
         TEAM_REPORTS_REVISION,

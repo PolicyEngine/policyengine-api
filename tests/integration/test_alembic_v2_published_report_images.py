@@ -2,7 +2,8 @@
 
 Revision 50430a2da57f, on b2d498bf5fa3, adds ``published_report_images``: at
 most one card image per published report, deleted with the page. Its
-downgrade drops the table with its rows.
+downgrade drops the table with its rows. A later revision drops the table, so
+the test reads the schema at this revision, not at head.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ if TYPE_CHECKING:
 
 # The revision before the card images: the inline household jobs revision.
 PREVIOUS_REVISION = "b2d498bf5fa3"
+PUBLISHED_REPORT_IMAGES_REVISION = "50430a2da57f"
 IMAGES_TABLE = "published_report_images"
 
 
@@ -38,6 +40,17 @@ def test_the_previous_revision_has_no_published_report_images(
         command.downgrade(alembic_v2_config(), PREVIOUS_REVISION)
         with v2_owner_sessions() as session:
             downgraded_tables = set(schema_inspector(session).get_table_names())
+        command.upgrade(alembic_v2_config(), PUBLISHED_REPORT_IMAGES_REVISION)
+        with v2_owner_sessions() as session:
+            inspector = schema_inspector(session)
+            upgraded_tables = set(inspector.get_table_names())
+            foreign_keys = {
+                key["name"]: (key["referred_table"], key["options"].get("ondelete"))
+                for key in inspector.get_foreign_keys(IMAGES_TABLE)
+            }
+            checks = {
+                check["name"] for check in inspector.get_check_constraints(IMAGES_TABLE)
+            }
     finally:
         # The upgrade creates the table afresh, without the roles' grants.
         command.upgrade(alembic_v2_config(), "head")
@@ -45,16 +58,6 @@ def test_the_previous_revision_has_no_published_report_images(
             disposable_v2_database_url,
             declared_privileges(managed_v2_roles.deployment_environment),
         )
-    with v2_owner_sessions() as session:
-        inspector = schema_inspector(session)
-        upgraded_tables = set(inspector.get_table_names())
-        foreign_keys = {
-            key["name"]: (key["referred_table"], key["options"].get("ondelete"))
-            for key in inspector.get_foreign_keys(IMAGES_TABLE)
-        }
-        checks = {
-            check["name"] for check in inspector.get_check_constraints(IMAGES_TABLE)
-        }
 
     assert IMAGES_TABLE not in downgraded_tables
     assert {"published_reports", "published_report_versions"} <= downgraded_tables
