@@ -188,14 +188,12 @@ class Stage12AParentBase(DeclarativeBase):
 
 
 class Stage12ReportBeforeStage12A(Stage12AParentBase):
-    """A Stage 12 evaluation report's comparison status, before Stage 12A."""
+    """A Stage 12 evaluation report's comparison status, read as text."""
 
     __tablename__ = "stage12_evaluation_reports"
 
     evaluation_id: Mapped[UUID] = mapped_column(primary_key=True)
-    comparison_status: Mapped[str] = mapped_column(
-        _existing_enum("v2_stage12_result_comparison_status")
-    )
+    comparison_status: Mapped[str]
 
 
 class UserBeforeStage12A(Stage12AParentBase):

@@ -147,7 +147,6 @@ def _expected_after_the_revision(
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
     """Yield the owner's Session factories, leaving the database at the API v2 head.

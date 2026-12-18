@@ -54,8 +54,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
-
 # The revision before it: published reports' card images.
 PREVIOUS_REVISION = "50430a2da57f"
 CURRENT_RUN_REVISION = "7dcd2cd14330"
@@ -126,7 +124,6 @@ def _added(parent: dict[str, Any], revision: dict[str, Any]) -> dict[str, Any]:
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
     """Yield the database owner's Session factories; leave the schema at head."""

@@ -8,11 +8,11 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 
 | Tier | enforced | ratcheted | advisory | doc-only | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| mechanical | 73 | 7 | 1 | 8 | 89 |
+| mechanical | 71 | 7 | 1 | 8 | 87 |
 | metric | 2 | 0 | 0 | 0 | 2 |
 | judgment | 0 | 0 | 0 | 1 | 1 |
 
-**Blocking:** 82 of 92 rules.
+**Blocking:** 80 of 90 rules.
 
 ## Gaps
 
@@ -48,8 +48,6 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 - `api.routes.no-inline-json-errors`
 - `api.services.no-direct-queries`
 - `api.services.session-ownership`
-- `api.stage12.comparison-tables-isolated`
-- `api.stage12.retirement-owned`
 - `api.startup.fail-closed-configuration`
 - `api.startup.no-import-side-effects`
 - `api.startup.no-runtime-sqlite-modules`
@@ -62,7 +60,7 @@ Every rule that governs `policyengine-api` is listed here with how it is enforce
 ### Ratcheted (existing violations still tolerated)
 
 - `api.dependencies.declared-and-used`: 13 remaining in `rules/baselines/deptry.txt`
-- `api.quality.suppressions-explained`: 29 remaining in `rules/baselines/suppressions.txt`
+- `api.quality.suppressions-explained`: 28 remaining in `rules/baselines/suppressions.txt`
 - `api.quality.tests-assert`: 21 remaining in `rules/baselines/tests-without-checks.txt`
 - `api.v2.connectors-no-cross-calls`: 7 remaining in `rules/baselines/import-linter-api-v2-connectors-independent.txt`
 - `api.v2.pure-modules-no-database`: 1 remaining in `rules/baselines/import-linter-api-v2-pure-modules-no-database.txt`
@@ -276,8 +274,6 @@ flowchart LR
 | `api.catalog.selection-validation-no-database` | Importing catalog_selection_validation (catalog version validation, its error types and SelectedCatalog) loads no SQLAlchemy, SQLModel, v2 table model or v2 database module; the catalog query lives in catalog_selection_reads. | mechanical | enforced | yes | pytest `tests/unit/v2/test_catalog_selection_modules.py` | `pr.yml:test` | yes |
 | `api.metadata.read-modules-isolated` | v2 metadata read modules never import PolicyEngine packages or v1 metadata sources. | mechanical | enforced | yes | pytest `tests/unit/v2/test_metadata_service.py` | `pr.yml:test` | **unproven** |
 | `api.reports.v1-persistence-only` | The existing report route and service import only v1 persistence. | mechanical | enforced | yes | pytest `tests/unit/v2/test_report_v1_runtime_selection.py` | `pr.yml:test` | **unproven** |
-| `api.stage12.comparison-tables-isolated` | Serving routes and services never read the Stage 12 comparison tables, and production tables never depend on them. | mechanical | enforced | yes | pytest `tests/unit/v2/test_stage12_comparison_isolation.py` | `pr.yml:test` | **unproven** |
-| `api.stage12.retirement-owned` | Retiring the Stage 12 comparison schema stays owned by a named follow-up change in the Stage 12 worker contract. | mechanical | enforced | yes | pytest `tests/unit/v2/test_stage12_comparison_isolation.py` | `pr.yml:test` | **unproven** |
 | `api.v2.single-orm-layer` | v2 models never create a parallel SQLAlchemy ORM layer alongside SQLModel. | mechanical | enforced | yes | pytest `tests/unit/v2/test_model_persistence.py` | `pr.yml:test` | **unproven** |
 
 ```mermaid
@@ -291,9 +287,6 @@ flowchart LR
   e_pytest_tests_unit_v2_test_metadata_service_py["pytest tests/unit/v2/test_metadata_service.py"]
   r_api_reports_v1_persistence_only("api.reports.v1-persistence-only (enforced)")
   e_pytest_tests_unit_v2_test_report_v1_runtime_selection_py["pytest tests/unit/v2/test_report_v1_runtime_selection.py"]
-  r_api_stage12_comparison_tables_isolated("api.stage12.comparison-tables-isolated (enforced)")
-  e_pytest_tests_unit_v2_test_stage12_comparison_isolation_py["pytest tests/unit/v2/test_stage12_comparison_isolation.py"]
-  r_api_stage12_retirement_owned("api.stage12.retirement-owned (enforced)")
   r_api_v2_single_orm_layer("api.v2.single-orm-layer (enforced)")
   e_pytest_tests_unit_v2_test_model_persistence_py["pytest tests/unit/v2/test_model_persistence.py"]
   r_api_catalog_extractor_import_isolation --> e_pytest_tests_unit_v2_test_catalog_extraction_py
@@ -304,9 +297,6 @@ flowchart LR
   e_pytest_tests_unit_v2_test_metadata_service_py --> j_CI_pr_yml_test
   r_api_reports_v1_persistence_only --> e_pytest_tests_unit_v2_test_report_v1_runtime_selection_py
   e_pytest_tests_unit_v2_test_report_v1_runtime_selection_py --> j_CI_pr_yml_test
-  r_api_stage12_comparison_tables_isolated --> e_pytest_tests_unit_v2_test_stage12_comparison_isolation_py
-  e_pytest_tests_unit_v2_test_stage12_comparison_isolation_py --> j_CI_pr_yml_test
-  r_api_stage12_retirement_owned --> e_pytest_tests_unit_v2_test_stage12_comparison_isolation_py
   r_api_v2_single_orm_layer --> e_pytest_tests_unit_v2_test_model_persistence_py
   e_pytest_tests_unit_v2_test_model_persistence_py --> j_CI_pr_yml_test
 ```
@@ -323,7 +313,7 @@ flowchart LR
 | `api.migration.cross-database-integration` | Cross-database integration tests pass against real MySQL and Postgres. | mechanical | enforced | yes | CI job `v2-integration-check` | `pr.yml:v2-integration-check` | — |
 | `api.v2.deployed-privileges-match` | Every v2 deploy grants the managed roles each privilege policyengine_api/data/v2/privileges.py declares, on the whole table or on the columns it names, right after the schema upgrade, revokes a privilege a role holds on a whole table that is declared for only some of its columns, with the role's column grants of that privilege, and grants the declared columns again, reports every other privilege it doesn't declare without revoking it, and stops before the catalog is seeded if a declared privilege is still missing or a role still holds on a whole table a privilege declared for only some of its columns. A declared role listed in ROLES_AWAITING_PROVISIONING that doesn't exist yet is named in the job summary and skipped instead. | mechanical | enforced | yes | CI job `seed`, `catalog-runtime-integration` | `seed-v2-database.yml:seed`, `v2-integration-check.yml:catalog-runtime-integration` | yes |
 | `api.v2.runtime-privileges-declared` | Every v2 table has an entry for each managed database role in policyengine_api/data/v2/privileges.py; a privilege declared on only some of a table's columns names columns of that table and is never also declared on the whole table; and every privilege a v2 connector module needs (from its reads, creates, updates or deletes module name and its row locks) is declared for the role that runs it, on the whole table. | mechanical | enforced | yes | pytest `tests/unit/v2/test_privilege_manifest.py` | `pr.yml:test` | yes |
-| `api.v2.runtime-privileges-tested-as-runtime-role` | The cross-database integration tests run the v2 user services, the parameter tree read and the dynamic parameter reads as policyengine_v2_runtime, catalog publication as policyengine_v2_catalog_writer, the comparison-run services as policyengine_stage12_<environment>, and the simulation API's table writes as policyengine_v2_simulation_service and policyengine_v2_modal_worker, holding only their declared privileges, so a statement those privileges don't allow fails CI. | mechanical | enforced | yes | CI job `v2-integration-check`, `catalog-runtime-integration` | `pr.yml:v2-integration-check`, `v2-integration-check.yml:catalog-runtime-integration` | — |
+| `api.v2.runtime-privileges-tested-as-runtime-role` | The cross-database integration tests run the v2 user services, the parameter tree read and the dynamic parameter reads as policyengine_v2_runtime, catalog publication as policyengine_v2_catalog_writer, and the simulation API's table writes as policyengine_v2_simulation_service and policyengine_v2_modal_worker, holding only their declared privileges, so a statement those privileges don't allow fails CI. | mechanical | enforced | yes | CI job `v2-integration-check`, `catalog-runtime-integration` | `pr.yml:v2-integration-check`, `v2-integration-check.yml:catalog-runtime-integration` | — |
 
 ```mermaid
 flowchart LR

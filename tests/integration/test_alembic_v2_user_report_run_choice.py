@@ -36,8 +36,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
-
 # The revision before it: user-household associations linked to user-report
 # associations.
 PREVIOUS_REVISION = "272001a4bb0f"
@@ -59,7 +57,6 @@ def _revision_ids() -> set[str]:
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
     """Yield the database owner's Session factories; leave the schema at head."""

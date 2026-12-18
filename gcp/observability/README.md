@@ -125,7 +125,7 @@ new metric export errors containing `InvalidArgument`, `out-of-order`,
 `Duplicate TimeSeries`, `frequency`, or a missing `location`. Then run one API
 v1 society report and confirm that Cloud Monitoring receives new
 `policyengine.*` metric points from the API, simulation entry service, Modal
-gateway, coordinator, and both Stage 12 simulation workers.
+gateway, coordinator, and both API v2 simulation workers.
 
 Compare the deployed interval with the recorded pre-fix baseline: 46 collector
 metric export errors comprising 863 rejected points. Trace export had no
@@ -152,7 +152,7 @@ through `github_client`. Each run:
    Each query is limited to 5 GiB billed.
 2. Chooses one record per failed request and service: the exception record,
    else the error message, else the failed `request.completed` record. An
-   exception of class `Stage12FailureCause` ranks after any other exception
+   exception of class `RunFailureCause` ranks after any other exception
    and before messages: the simulation service records it as a redacted copy
    of a worker's or coordinator's original exception, carrying the original's
    traceback and often its timestamp, so the original's class decides the
