@@ -201,7 +201,7 @@ def test_deploy_cloud_run_candidate_dry_run_preserves_access_and_traffic():
         assert f"{env_name}={secret_ref}" in result.stdout
     for raw_secret_value in RAW_CLOUD_RUN_SECRET_VALUES:
         assert raw_secret_value not in result.stdout
-    # The GitHub microdata token was removed: nothing reads it at runtime.
+    # The GitHub microdata token was removed: the API's datasets don't need it.
     assert "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN" not in result.stdout
     assert "github-microdata-token" not in result.stdout
     assert "CLOUD_RUN_INTERNAL_PROBES" not in result.stdout

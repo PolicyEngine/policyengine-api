@@ -22,10 +22,11 @@ The selected-repository GitHub organization secret
 `PE_UK_PRIVATE_HF_READ_TOKEN` is copied to the Google Secret Manager resource
 `pe-uk-private-hf-read-token`. It is one member of the GitHub-owned runtime
 secret batch, alongside the environment-specific database password and the
-shared GitHub microdata and OpenAI credentials.
+shared OpenAI credential.
 
-Each staging and production deployment synchronizes the shared three-secret
-batch before deploying its Cloud Run candidate. Production additionally
+Each staging and production deployment synchronizes the shared two-secret
+batch (this credential and the OpenAI key) before deploying its Cloud Run
+candidate. Production additionally
 synchronizes the existing GitHub-owned database password to
 `policyengine-api-prod-db-password`. Staging deliberately leaves
 `policyengine-api-staging-db-password` untouched: its value differs from the
