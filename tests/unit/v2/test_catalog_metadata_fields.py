@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -181,6 +182,32 @@ def test_parameters_carry_their_economy_and_household_flags() -> None:
 
     assert parameter.name == "gov.example.rate"
     assert (parameter.economy, parameter.household) == (True, False)
+
+
+def test_a_parameter_keeps_its_period_and_a_release_without_the_field_gives_none() -> (
+    None
+):
+    models = source_models()
+    models["us"].parameters[0].period = "month"
+
+    catalog = _extract(models)
+
+    assert [
+        asdict(catalog.country(country_id).parameters[0]).get("period", "no field")
+        for country_id in ("us", "uk")
+    ] == ["month", None]
+
+
+@pytest.mark.parametrize("period", [12, True, ["month"]])
+def test_a_parameter_period_that_is_not_text_stops_extraction(period: object) -> None:
+    models = source_models()
+    models["us"].parameters[0].period = period
+
+    with pytest.raises(
+        CatalogExtractionError,
+        match=r"^parameter gov\.example\.rate period must be a string or null$",
+    ):
+        _extract(models)
 
 
 def test_bracket_schedules_are_stored_as_nodes_with_their_stored_label() -> None:

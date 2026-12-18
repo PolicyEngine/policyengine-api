@@ -131,15 +131,20 @@ USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 # user-household links revision: a
 # user-report association records whether its runs change only when its owner
 # chooses, and the user-report association a copy was made from.
+# It is the parent of the revision that adds the parameters' period.
 USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
+# The parameters' period revision, on the revision recording who chooses a
+# user report's runs: a policy parameter's period, as text.
+PARAMETER_PERIOD_REVISION = "e68f33aa9851"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == USER_REPORT_RUN_CHOICE_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_PERIOD_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        PARAMETER_PERIOD_REVISION,
         USER_REPORT_RUN_CHOICE_REVISION,
         USER_REPORT_USER_HOUSEHOLDS_REVISION,
         TEAM_REPORTS_REVISION,
@@ -1051,6 +1056,41 @@ def test_spm_availability_revision_adds_only_one_nullable_column() -> None:
         assert "op.bulk_insert(" not in body
         assert "op.create_table(" not in body
         assert "op.drop_table(" not in body
+
+
+def test_parameter_period_revision_adds_only_one_nullable_text_column() -> None:
+    """The revision adds ``parameters.period`` and drops it on downgrade.
+
+    It is generated, with no correction, and writes no data: publication fills
+    the column for each version it stores from then on.
+    """
+    paths = list(
+        (REPO / "migrations/v2/versions").glob(f"{PARAMETER_PERIOD_REVISION}_*.py")
+    )
+    assert len(paths) == 1
+    revision = paths[0].read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column("]
+    assert re.search(
+        r"""op\.add_column\(\s*["']parameters["'],\s*sa\.Column\(\s*["']period["'],\s*"""
+        r"sqlmodel\.sql\.sqltypes\.AutoString\(\),\s*nullable=True,?\s*"
+        r"\),?\s*\)",
+        upgrade,
+    )
+    assert re.findall(r"\bop\.\w+\(", downgrade) == ["op.drop_column("]
+    assert re.search(
+        r"""op\.drop_column\(\s*["']parameters["'],\s*["']period["'],?\s*\)""",
+        downgrade,
+    )
 
 
 def test_withheld_area_codes_revision_creates_only_the_table_and_its_type() -> None:

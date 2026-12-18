@@ -825,6 +825,29 @@ def test_openapi_declares_each_variables_unit_and_definition_period() -> None:
         assert {"type": "null"} in variable_properties[field]["anyOf"]
 
 
+def test_openapi_declares_a_parameters_period_and_a_folders_description() -> None:
+    """Every response includes both fields, null where the catalog holds none."""
+    results, _ids = resource_results()
+    schemas = (
+        metadata_route_client(lambda: ResourceReader(results))
+        .get("/v2/openapi.json")
+        .json()["components"]["schemas"]
+    )
+
+    for schema_name, field in (
+        ("MetadataParameterSummary", "period"),
+        ("MetadataCatalogParameter", "period"),
+        ("MetadataParameterChild", "description"),
+    ):
+        properties = schemas[schema_name]["properties"]
+        assert properties.get(field, {}).get("anyOf") == [
+            {"type": "string"},
+            {"type": "null"},
+        ], schema_name
+    for schema_name in ("MetadataParameterSummary", "MetadataCatalogParameter"):
+        assert "period" in schemas[schema_name]["required"], schema_name
+
+
 def test_openapi_requires_every_catalog_format_2_field_as_nullable() -> None:
     # Every response includes these fields (null for versions published before
     # catalog format 2), so a generated client must not type them as missing.

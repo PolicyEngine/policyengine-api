@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -46,6 +47,7 @@ from tests.fixtures import database_sessions
 from tests.fixtures.v2_catalog import (
     POLICYENGINE_VERSION,
     bundle,
+    catalog_with_dynamic_parameters,
     installed_version,
     normalized_catalog,
     region_references,
@@ -218,6 +220,92 @@ def test_postgres_parameter_tree_returns_direct_children_and_leaf_details(
     assert leaf["path"] == "gov.example.rate"
     assert leaf["type"] == "parameter"
     assert leaf["parameter"]["name"] == "gov.example.rate"
+
+
+@pytest.mark.parametrize("published_period", ["month", None])
+def test_postgres_every_answer_about_a_policy_parameter_gives_its_period(
+    published_sessions: sessionmaker[Session],
+    published_period: str | None,
+) -> None:
+    """A .py release without the field gives null, and so does a model assumption."""
+    _republish(
+        published_sessions,
+        catalog_with_dynamic_parameters(parameter_period=published_period),
+    )
+    client = _client(published_sessions)
+
+    def result(path: str) -> dict:
+        response = client.get(path)
+        assert response.status_code == 200, response.text
+        return response.json()["result"]
+
+    listed = result("/v2/parameters?country_id=us")["items"]
+    detail = result(f"/v2/parameters/{listed[0]['id']}?country_id=us")["item"]
+    children = result("/v2/parameters/children?country_id=us&parent_path=gov.example")
+    named = result("/v2/model-catalog/parameters?country_id=us&name=gov.example.rate")
+    model_assumptions = [
+        *result("/v2/dynamic-parameters?country_id=us")["items"],
+        *result("/v2/model-catalog/dynamic-parameters?country_id=us")["parameters"],
+    ]
+
+    policy_parameters = [
+        *listed,
+        detail,
+        children["items"][0]["parameter"],
+        *named["parameters"],
+    ]
+    assert [
+        (parameter["name"], parameter.get("period", "no field"))
+        for parameter in policy_parameters
+    ] == [("gov.example.rate", published_period)] * 4
+    assert [parameter.get("period", "no field") for parameter in model_assumptions] == [
+        None
+    ] * 4
+
+
+def test_postgres_parameter_folders_give_their_own_versions_description(
+    published_sessions: sessionmaker[Session],
+) -> None:
+    """``gov`` has no stored folder, so it has no description to give."""
+    other_version = normalized_catalog(policyengine_version="5.0.5")
+    publish_catalog(
+        published_sessions,
+        replace(
+            other_version,
+            countries=tuple(
+                replace(
+                    country,
+                    parameter_nodes=tuple(
+                        replace(node, description="Rewritten in 5.0.5")
+                        for node in country.parameter_nodes
+                    ),
+                )
+                for country in other_version.countries
+            ),
+        ),
+    )
+    client = _client(published_sessions)
+
+    def descriptions(parent_path: str, **query: str) -> list[tuple]:
+        response = client.get(
+            "/v2/parameters/children",
+            params={"country_id": "us", "parent_path": parent_path, **query},
+        )
+        assert response.status_code == 200, response.text
+        return [
+            (item["path"], item["type"], item.get("description", "no field"))
+            for item in response.json()["result"]["items"]
+        ]
+
+    example_folder = [("gov.example", "node", "Example policy parameters")]
+    assert descriptions("") == [("gov", "node", None)]
+    assert descriptions("gov") == example_folder
+    assert descriptions("gov", reform_changeable="true") == example_folder
+    assert descriptions("gov", policyengine_version="5.0.5") == [
+        ("gov.example", "node", "Rewritten in 5.0.5")
+    ]
+    # A parameter's description stays in its summary.
+    assert descriptions("gov.example") == [("gov.example.rate", "parameter", None)]
 
 
 def test_postgres_collection_ids_resolve_through_detail_routes(

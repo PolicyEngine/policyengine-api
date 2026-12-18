@@ -48,7 +48,7 @@ from policyengine_api.dynamic_parameters import (
     is_dynamic_parameter_path,
 )
 from tests.fixtures import database_sessions
-from tests.fixtures.integration.alembic_v2 import alembic_v2_config
+from tests.fixtures.integration.alembic_v2 import alembic_v2_config, table_columns
 from tests.fixtures.v2_catalog import (
     DYNAMIC_PARAMETER_RECORDS,
     catalog_with_dynamic_parameters,
@@ -224,6 +224,72 @@ def _search_files(
         )
         for row in rows
     }
+
+
+def _stored_periods(sessions: sessionmaker[Session]) -> dict[str, str | None]:
+    """Return each stored policy parameter's period, by model and parameter name."""
+    with sessions() as session:
+        rows = session.execute(
+            sa.select(col(TaxBenefitModel.name), Parameter)
+            .join(
+                TaxBenefitModelVersion,
+                col(TaxBenefitModelVersion.model_id) == col(TaxBenefitModel.id),
+            )
+            .join(
+                Parameter,
+                col(Parameter.tax_benefit_model_version_id)
+                == col(TaxBenefitModelVersion.id),
+            )
+        ).all()
+        return {
+            f"{row[0]} {row[1].name}": row[1].model_dump().get("period", "no column")
+            for row in rows
+        }
+
+
+def test_publication_stores_only_policy_parameters_periods(
+    publication_sessions: sessionmaker[Session],
+    writer_sessions: sessionmaker[Session],
+) -> None:
+    """Model assumptions state a period too, which is neither stored nor compared."""
+    catalog = catalog_with_dynamic_parameters(parameter_period="month")
+
+    publish_catalog(writer_sessions, catalog)
+    republished = publish_catalog(writer_sessions, catalog)
+
+    assert republished.as_dict()["outcome"] == "ok"
+    assert _stored_periods(publication_sessions) == {
+        "policyengine-uk gov.example.rate": "month",
+        "policyengine-us gov.example.rate": "month",
+    }
+    assert "period" not in table_columns(publication_sessions, "dynamic_parameters")
+
+
+@pytest.mark.parametrize(
+    ("stored_period", "installed_period"),
+    [("month", "year"), ("month", None), (None, "month")],
+)
+def test_republication_refuses_a_policy_parameters_changed_period(
+    publication_sessions: sessionmaker[Session],
+    writer_sessions: sessionmaker[Session],
+    stored_period: str | None,
+    installed_period: str | None,
+) -> None:
+    publish_catalog(
+        writer_sessions, catalog_with_dynamic_parameters(parameter_period=stored_period)
+    )
+
+    with pytest.raises(
+        CatalogPublicationError,
+        match=r"^the stored us catalog version 5\.0\.4 differs from the staged "
+        r"catalog in its parameters$",
+    ):
+        publish_catalog(
+            writer_sessions,
+            catalog_with_dynamic_parameters(parameter_period=installed_period),
+        )
+
+    assert set(_stored_periods(publication_sessions).values()) == {stored_period}
 
 
 def test_publication_stores_each_kind_of_parameter_in_its_own_table(
