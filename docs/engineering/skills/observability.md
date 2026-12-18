@@ -14,8 +14,8 @@ Use each identifier for its defined scope:
 | `submission_claim_id` | One attempt to acquire ownership of a simulation submission | API v1 economy service | Only as submission metadata |
 | `job_id` | One annual simulation job | Simulation API | Yes, as functional job state |
 | `batch_job_id` | One budget window simulation job | Simulation API | Yes, as functional batch state |
-| `evaluation_id` | One Stage 12 comparison report | Stage 12 report construction | Yes, as functional report state |
-| `simulation_execution_id` | One Stage 12 baseline or reform simulation | Stage 12 coordinator | Yes, as functional simulation state |
+| `evaluation_id` | One run of an API v2 report, or of a simulation calculated on its own: that run's ID | Simulation API | Yes, as the run's ID |
+| `simulation_execution_id` | One run of an API v2 simulation: that run's ID | Simulation API | Yes, as the run's ID |
 
 `observability_id` is a canonical UUID string used only to query diagnostic
 records. Do not use it for idempotency, cache ownership, authorization,
@@ -324,9 +324,8 @@ span receives it. HTTP completion handling must reapply a bound identifier
 before ending the server request span. Keep these calls behind local exception
 boundaries so a runtime failure cannot change the response.
 
-Stage 12 authoritative and comparison executions use the same
-`observability_id` as the report that dispatched them. Their `evaluation_id`
-and simulation execution identifiers remain separate functional identifiers.
+API v2's worker calls use the same `observability_id` as the report that
+started them.
 
 ## Failure behavior
 
