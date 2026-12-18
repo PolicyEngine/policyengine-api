@@ -74,12 +74,13 @@ answers first (see [Settings](#settings)):
   and "Authentication is required" (an invalid token never falls back to the
   header);
 - a machine-to-machine (`…@clients`) token from the users' tenant, or from
-  the Public API's own tenant (`PUBLIC_API_SERVER_AUTH_ISSUER`) but of a
-  client not in `PUBLIC_API_SERVER_CLIENT_IDS`: the same 401, as is any
-  token from the Public API's own tenant without a client subject;
-- a listed client's token from the Public API's own tenant: the request is
-  from a server, so the user routes read the user it forwards (below), and
-  answer 401 when it forwards none;
+  API v1's own tenant (`PUBLIC_API_SERVER_AUTH_ISSUER`) but without
+  `internal_api:access` in its permissions: the same 401, as is any token
+  from API v1's own tenant without a client subject;
+- a client's token from API v1's own tenant whose permissions hold
+  `internal_api:access`, whatever the client: the request is from a server,
+  so the user routes read the user it forwards (below), and answer 401 when
+  it forwards none;
 - authentication not configured, or signing keys unreachable: 503.
 
 The user routes' own `WWW-Authenticate: Bearer error="invalid_token"`
@@ -958,9 +959,8 @@ lists which tenant issues each token in each environment.
 | `PUBLIC_API_AUTH_REQUIRED` | GitHub variable (`staging`, `production`) | `1` requires issuer and audience; `0` allows them to be absent, so bearer requests answer 401 or 503 |
 | `PUBLIC_API_AUTH_ISSUER` | GitHub variable | Issuer URL of the users' Auth0 tenant, normalized to a trailing `/`: the custom domain `https://auth.policyengine.org/` in production, the tenant's own domain `https://policyengine-dev.uk.auth0.com/` in staging |
 | `PUBLIC_API_AUTH_AUDIENCE` | GitHub variable | The Public API resource-server identifier |
-| `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` | GitHub variable (optional) | `1` refuses every request without a server credential outside the public routes; unset, empty or `0` (what deploys write by default) serves them. `1` needs `PUBLIC_API_SERVER_CLIENT_IDS` |
-| `PUBLIC_API_SERVER_AUTH_ISSUER` | GitHub variable (optional) | Issuer of server tokens: the Public API's own Auth0 tenant (decision 1.1 · 5), for example `https://policyengine-api.uk.auth0.com/` in production and `https://policyengine-api-staging.uk.auth0.com/` in staging. Normalized to a trailing `/`; HTTPS; needs `PUBLIC_API_AUTH_AUDIENCE` and must differ from `PUBLIC_API_AUTH_ISSUER`. Set it to the new tenant's issuer exactly as its OpenID configuration publishes it: the check can't tell that another domain of the users' tenant, such as `policyengine.uk.auth0.com`, names the same tenant. Unset accepts no server token |
-| `PUBLIC_API_SERVER_CLIENT_IDS` | GitHub variable (optional) | Auth0 client IDs in that tenant, separated by commas, whose client-credentials tokens are server credentials (`policyengine_api.libs.server_credentials`); unset or empty allows none, and a list needs `PUBLIC_API_SERVER_AUTH_ISSUER` |
+| `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` | GitHub variable (optional) | `1` refuses every request without a server credential outside the public routes; unset, empty or `0` (what deploys write by default) serves them. `1` needs `PUBLIC_API_SERVER_AUTH_ISSUER` |
+| `PUBLIC_API_SERVER_AUTH_ISSUER` | GitHub variable (optional) | Issuer of server tokens: API v1's own Auth0 tenant (decision 1.1 · 5), for example `https://policyengine-api.uk.auth0.com/` in production and `https://policyengine-api-staging.uk.auth0.com/` in staging. Normalized to a trailing `/`; HTTPS; needs `PUBLIC_API_AUTH_AUDIENCE` and must differ from `PUBLIC_API_AUTH_ISSUER`. Set it to the new tenant's issuer exactly as its OpenID configuration publishes it: the check can't tell that another domain of the users' tenant, such as `policyengine.uk.auth0.com`, names the same tenant. Unset accepts no server token. A client-credentials token from it is a server credential when its permissions hold `internal_api:access`, whatever its client (`policyengine_api.libs.server_credentials`); no setting names the servers ([Giving a server access to API v1](cloud-run-operations.md#giving-a-server-access-to-api-v1)) |
 | `AUTH0_MANAGEMENT_DOMAIN` | GitHub variable (optional, `production` only) | Canonical tenant domain (the Management API is not served on custom domains) |
 | `AUTH0_MANAGEMENT_CLIENT_ID` | GitHub variable (optional, `production` only) | M2M client with `delete:users` |
 | `AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE` | GitHub secret (optional, `production` only) | Secret Manager version holding the M2M client secret |
@@ -996,7 +996,7 @@ is sent, each unsent one is a WARNING, and invitations stay open with
 
 `readiness.validate_policy_runtime_configuration` validates the
 `PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`,
-`PUBLIC_API_SERVER_CLIENT_IDS`, `AUTH0_MANAGEMENT_*`,
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED`, `AUTH0_MANAGEMENT_*`,
 `AUTH0_USER_PROFILES_*` and email settings. Inconsistent values fail
 readiness, which the deploy waits on. Request handling reads the
 `PUBLIC_API_AUTH_*` settings only for a bearer token, so nothing in them
@@ -1004,7 +1004,9 @@ blocks a signed-out request. `validate_cloud_run_deploy_env.sh` requires
 `PUBLIC_API_AUTH_REQUIRED` (`0` or `1`) and checks the issuer, audience, and
 all-or-none Management and user profile settings, and it rejects Management
 settings outside production, user profile settings without
-`PUBLIC_API_AUTH_ISSUER` and a malformed `PUBLIC_API_SERVER_CLIENT_IDS`.
+`PUBLIC_API_AUTH_ISSUER`, a server issuer that isn't HTTPS, lacks the
+audience or equals the users' issuer, and
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1` without the server issuer.
 It allows the user profile settings in staging and production, and the
 email settings there too, all three or none, with an HTTPS
 `POLICYENGINE_APP_URL`. `deploy_cloud_run_candidate.sh` writes them to the
@@ -1015,9 +1017,9 @@ unsets the `PUBLIC_API_AUTH_*` and `PUBLIC_API_SERVER_*` settings; the
 
 Every request's `Authorization` header is checked before route matching
 (`policyengine_api.request_caller`), so a bearer token sent to any route, not
-only a user route, is validated. A token that fails validation, an
-unlisted client's token and two `Authorization` headers get the Public API's
-plain 401 (`WWW-Authenticate: Bearer`,
+only a user route, is validated. A token that fails validation, a server
+token without `internal_api:access` and two `Authorization` headers get API
+v1's plain 401 (`WWW-Authenticate: Bearer`,
 `{"status":"error","message":"Authentication is required"}`) before the route
 runs; an expired user token is refused there too, so a user route no longer
 answers it with `error="invalid_token"`. A bearer token that cannot be checked
@@ -1037,10 +1039,9 @@ checked before routing:
   `WWW-Authenticate: Bearer error="invalid_token"` and "The bearer access
   token is invalid", where a direct one now gets the plain 401 above; two
   forwarded headers get that `invalid_token` 401 too;
-- a machine-to-machine token from the users' tenant gets 403 whether or not
-  its client is in `PUBLIC_API_SERVER_CLIENT_IDS`, where a direct one gets
-  401; a forwarded token from the Public API's own tenant is no user token,
-  so it gets the `invalid_token` 401.
+- a machine-to-machine token from the users' tenant gets 403 whatever
+  permissions it holds, where a direct one gets 401; a forwarded token from
+  API v1's own tenant is no user token, so it gets the `invalid_token` 401.
 `PolicyEngine-User-Authorization` is read only from a server; on any other
 request it is ignored. It is not in the OpenAPI schema, because only servers
 send it.
@@ -1053,11 +1054,11 @@ refused too; a server gets the normal 404 for an unknown path. Only
 with `Origin` and `Access-Control-Request-Method`) answer without a
 credential, matched exactly on the decoded path. They are exempted in the
 Public API's own code, because Cloud Run's startup probe calls `/health` on
-the container directly. A malformed value, or `1` with no allowed client,
-fails readiness and the deploy validation; a revision that has one anyway
-answers 503 to every non-public request that is not from a server. With a
-malformed value it still serves listed servers; with no allowed client there
-are none.
+the container directly. A malformed value, or `1` without
+`PUBLIC_API_SERVER_AUTH_ISSUER`, fails readiness and the deploy validation; a
+revision that has one anyway answers 503 to every non-public request that is
+not from a server. With a malformed value it still serves servers; without
+the server issuer there are none.
 
 The deploy's own tests of each candidate send the CI server credential, so
 they pass with enforcement on or off. Each push.yml job that calls a deployed
@@ -1076,12 +1077,16 @@ client's settings are in both the `staging` and `production` environments:
 | Setting | Kind |
 | --- | --- |
 | `CI_SERVER_AUTH0_DOMAIN` | variable; the tenant's host, whose issuer `https://<host>/` must equal the environment's `PUBLIC_API_SERVER_AUTH_ISSUER` |
-| `CI_SERVER_AUTH0_CLIENT_ID` | variable; must be in the environment's `PUBLIC_API_SERVER_CLIENT_IDS` |
+| `CI_SERVER_AUTH0_CLIENT_ID` | variable; the client's grant for API v1 in that tenant holds `internal_api:access` |
 | `CI_SERVER_AUTH0_CLIENT_SECRET` | secret |
 | `CI_SERVER_AUTH0_AUDIENCE` | variable; equals the environment's `PUBLIC_API_AUTH_AUDIENCE` |
 
-The script checks those three conditions before it requests a token, so one
-environment's token never reaches the other environment's candidate. A
+Before it requests a token, the script checks that the tenant and audience
+are the environment's own, so one environment's token never reaches the other
+environment's candidate. After Auth0 answers, it masks the token and checks
+that its `scope` holds `internal_api:access`, so a grant without the
+permission stops the job at that step, before any test gets 401; in the two
+deploy jobs that is before a candidate is deployed. A
 missing setting fails the job; so does a test run without
 `CI_SERVER_ACCESS_TOKEN`, rather than skipping.
 

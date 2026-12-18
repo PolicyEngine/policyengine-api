@@ -515,7 +515,6 @@ jobs:
       PUBLIC_API_AUTH_REQUIRED: ${{ vars.PUBLIC_API_AUTH_REQUIRED }}
       PUBLIC_API_AUTH_ISSUER: ${{ vars.PUBLIC_API_AUTH_ISSUER }}
       PUBLIC_API_AUTH_AUDIENCE: ${{ vars.PUBLIC_API_AUTH_AUDIENCE }}
-      PUBLIC_API_SERVER_CLIENT_IDS: ${{ vars.PUBLIC_API_SERVER_CLIENT_IDS }}
       PUBLIC_API_SERVER_CREDENTIAL_REQUIRED: ${{ vars.PUBLIC_API_SERVER_CREDENTIAL_REQUIRED }}
       PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}
       # Read-only (read:users) Auth0 client for admins' views of users. Unlike
@@ -704,7 +703,6 @@ jobs:
           # The staging candidate's settings, which the client must match.
           PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}
           PUBLIC_API_AUTH_AUDIENCE: ${{ vars.PUBLIC_API_AUTH_AUDIENCE }}
-          PUBLIC_API_SERVER_CLIENT_IDS: ${{ vars.PUBLIC_API_SERVER_CLIENT_IDS }}
       - name: Wait for Cloud Run staging candidate health before live tests
         run: bash .github/scripts/health_check.sh "${{ needs.deploy-cloud-run-staging.outputs.url }}/health"
       - name: Run live staging tests, one pytest worker per test
@@ -872,7 +870,6 @@ jobs:
       PUBLIC_API_AUTH_REQUIRED: ${{ vars.PUBLIC_API_AUTH_REQUIRED }}
       PUBLIC_API_AUTH_ISSUER: ${{ vars.PUBLIC_API_AUTH_ISSUER }}
       PUBLIC_API_AUTH_AUDIENCE: ${{ vars.PUBLIC_API_AUTH_AUDIENCE }}
-      PUBLIC_API_SERVER_CLIENT_IDS: ${{ vars.PUBLIC_API_SERVER_CLIENT_IDS }}
       PUBLIC_API_SERVER_CREDENTIAL_REQUIRED: ${{ vars.PUBLIC_API_SERVER_CREDENTIAL_REQUIRED }}
       PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}
       AUTH0_MANAGEMENT_DOMAIN: ${{ vars.AUTH0_MANAGEMENT_DOMAIN }}

@@ -50,7 +50,7 @@ def enforcement(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch)
 
 
 def _ci_server_headers() -> dict[str, str]:
-    """Return the headers a CI job sends, with a listed client's token."""
+    """Return the headers a CI job sends, with a server's token."""
     return server_credential_headers({CI_SERVER_ACCESS_TOKEN_ENV: server_token()})
 
 
