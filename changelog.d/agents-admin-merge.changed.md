@@ -1,1 +1,0 @@
-Remove the written rule that told agents never to merge API v1 pull requests with `gh pr merge --admin` or GitHub's option to bypass branch rules (`api.process.agents-never-bypass`). No check enforced it, and GitHub's own branch rules are unchanged.

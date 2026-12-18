@@ -1,3 +1,15 @@
+## [5.76.5] - 2026-12-18
+
+### Changed
+
+- Remove the written rule that told agents never to merge API v1 pull requests with `gh pr merge --admin` or GitHub's option to bypass branch rules (`api.process.agents-never-bypass`). No check enforced it, and GitHub's own branch rules are unchanged.
+- API v1 lets a server in when its Auth0 token's permissions hold `internal_api:access`, whatever its client ID, and no longer reads `PUBLIC_API_SERVER_CLIENT_IDS`. A server token without the permission gets 401 on every route, `GET /health` included. `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1` now needs `PUBLIC_API_SERVER_AUTH_ISSUER`, and each deployment job checks that its CI token holds the permission before it tests a candidate.
+
+### Fixed
+
+- An API v1 release no longer stops when someone saves a report or a simulation while it publishes the metadata catalog.
+
+
 ## [5.76.4] - 2026-12-18
 
 ### Fixed
