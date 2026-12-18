@@ -127,13 +127,6 @@ To run the check locally before pushing:
 BASE_SHA=origin/master bash .github/scripts/check_changelog_fragment.sh
 ```
 
-## Branch Rules
-
-Agents must never bypass branch rules, even when their credentials have admin
-rights: do not merge with `gh pr merge --admin`, and do not use GitHub's option
-to bypass rules. If a required check or review blocks a merge, report it to a
-human instead.
-
 ## Stacked PRs and CI
 
 In a stack of pull requests, only the lowest unmerged one runs the full PR

@@ -56,16 +56,19 @@ Every served request's record says who sent it. Before route matching, the
 ASGI shell checks the `Authorization` header (`policyengine_api.request_caller`)
 and adds to the request's runtime record, for Flask and native routes alike:
 
-- `caller.kind`: `none` (no credential), `server` (an allowed Auth0
-  client-credentials token) or `user` (a signed-in user's valid token);
+- `caller.kind`: `none` (no credential), `server` (an Auth0
+  client-credentials token from API v1's own tenant whose permissions hold
+  `internal_api:access`) or `user` (a signed-in user's valid token);
 - `caller.client_id`: the server's Auth0 client ID, only for `server`.
 
 A user's subject or email address is never recorded. While enforcement is
 off, a request without a credential records nothing of its own. A refused
 credential is a runtime event at INFO, `public_api_credential_refused`, with
 `refusal_reason`, the method, the path, `request.id` (the response's
-`X-PolicyEngine-Request-Id`) and, for a validly signed client token of an
-unlisted client or from the users' tenant, `caller.client_id`. With `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, a request
+`X-PolicyEngine-Request-Id`) and, for a validly signed client token without
+`internal_api:access` (`refusal_reason=client_not_allowed`) or from the
+users' tenant, `caller.client_id`. With
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, a request
 refused for having no server credential is the same event, with
 `refusal_reason=credential_required` and its `caller.kind`. A refused request
 to a Flask route never reaches Flask, so that event is its only record. A

@@ -70,6 +70,7 @@ from tests.integration.stored_report_rows import (
 from tests.unit.credential_token_support import (
     ALLOWED_CLIENT_ID,
     SECOND_ALLOWED_CLIENT_ID,
+    SERVER_ACCESS_PERMISSION,
     bearer,
     configure_credentials,
     server_token,
@@ -312,7 +313,7 @@ def case(
     report: ReportWithRuns,
     runtime_sessions: sessionmaker[Session],
 ) -> TeamReportCase:
-    """Serve the routes to a listed server client whose token has the permission.
+    """Serve the routes to a server client whose token has both permissions.
 
     The server's client uses the real authenticator, so it acts for no user;
     the service's Sessions act as API v1's runtime role.
@@ -336,8 +337,14 @@ def case(
 
 
 def team_server(client: TestClient, client_id: str) -> TeamServer:
-    """Send requests as the server ``client_id``, holding the permission."""
-    token = server_token(client_id, scope=TEAM_REPORT_PERMISSION)
+    """Send requests as the server ``client_id``, holding both permissions.
+
+    Every server needs the server access permission; a team server also needs
+    the team-report permission.
+    """
+    token = server_token(
+        client_id, scope=f"{SERVER_ACCESS_PERMISSION} {TEAM_REPORT_PERMISSION}"
+    )
     return TeamServer(client=client, headers={"Authorization": bearer(token)})
 
 

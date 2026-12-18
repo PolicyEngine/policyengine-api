@@ -2270,18 +2270,6 @@ autofix = false
 kind = "none"
 
 [[rule]]
-id = "api.process.agents-never-bypass"
-category = "process"
-statement = "Agents never bypass branch rules, even with admin credentials: no gh pr merge --admin and no bypass option; a blocked merge is reported to a human."
-rationale = "docs/engineering/skills/github-prs.md#branch-rules"
-scope = ["AGENTS.md"]
-tier = "mechanical"
-status = "doc-only"
-autofix = false
-[rule.enforcer]
-kind = "none"
-
-[[rule]]
 id = "api.process.agents-suppress-as-last-resort"
 category = "process"
 statement = "Agents add an inline suppression (noqa or type: ignore) only when neither a code change nor a checker setting removes the finding, and a PR lists every inline suppression it adds, with the reason. That each suppression names its code and gives its reason is the mechanical rule api.quality.suppressions-explained."

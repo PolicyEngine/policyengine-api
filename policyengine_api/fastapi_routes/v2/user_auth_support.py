@@ -16,9 +16,9 @@ user's token in ``PolicyEngine-User-Authorization: Bearer``, which takes the
 place of ``Authorization`` above, or the same unauthenticated-user header.
 That user is then authenticated by the same code as a direct request's
 credential. A forwarded token is not checked before routing, so an invalid
-one gets the ``invalid_token`` challenge below (a token from the Public
-API's own tenant included, since that tenant signs no users), and a forwarded
-client token from the users' tenant gets 403 even from an unlisted client.
+one gets the ``invalid_token`` challenge below (a token from API v1's own
+tenant included, since that tenant signs no users), and a forwarded client
+token from the users' tenant gets 403, whatever permissions it holds.
 Without a server credential the forwarded header is ignored.
 
 Failures map to the shared API v2 error envelope:

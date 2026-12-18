@@ -557,8 +557,17 @@ an omission. A privilege is declared on the whole table, or with
 `update_columns(...)` on only the columns it names; PostgreSQL then refuses a
 statement that sets any other column, so neither simulation API role can
 change what a run is. A role never holds both kinds of `UPDATE` on one table:
-the whole-table one would let it set every column. The migration role owns every table and isn't listed. Three rules
-check the declarations:
+the whole-table one would let it set every column. The migration role owns every table and isn't listed.
+
+The catalog writer has no declared access to saved simulations and reports
+(`simulations`, `reports`, `report_runs`) or to `dataset_versions`, so the
+database itself refuses any change to them by the release's publication step.
+Publication doesn't check this by counting rows: people save simulations and
+reports while a release runs, and a count can't tell whose rows are new.
+Staging and production still hold the `SELECT` on those four tables that
+earlier releases granted, which `apply` reports as undeclared.
+
+Three rules check the declarations:
 
 - `api.v2.runtime-privileges-declared`: a unit test reads each connector
   module and fails when it needs a privilege its role isn't declared to hold.

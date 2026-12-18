@@ -803,9 +803,12 @@ The initializer validates the complete normalized source before database
 mutation. Publication then uses one PostgreSQL transaction, a transaction-level
 advisory lock, private temporary staging tables, bounded `COPY` operations, and
 set-based reconciliation. Before commit it compares persisted relationships and
-counts, confirms input-only region defaults, confirms canonical parameter-value
-uniqueness, confirms no package-derived `DatasetVersion` rows were added, and
-confirms existing simulation and report record counts are unchanged.
+counts, confirms input-only region defaults, and confirms canonical
+parameter-value uniqueness. It doesn't count the stored simulations, reports
+and dataset versions, because people save simulations and reports while a
+release runs. The catalog writer role has no declared access to those tables,
+so the database refuses any change that publication would make to them (see
+"Table privileges" in `docs/engineering/skills/alembic-migrations.md`).
 
 A failed attempt rolls back all catalog changes. Retry the same artifact only
 after correcting the external failure. A matching retry preserves identifiers,
