@@ -108,6 +108,35 @@ it; requests that waited for it answer with a copy of its 503. The event never
 carries an error's message: SQLAlchemy's and the driver's name the SQL
 statement and its parameters, and can name hosts, addresses and credentials.
 
+## Connections to API v2's database
+
+A connection to API v2's database that is refused because too many clients are
+connected is tried again for up to five seconds; any other failure is raised at
+once (`policyengine_api.data.v2.connection_opening`). Two runtime events report
+it:
+
+- `v2_database_connection_retried`, at WARNING: a later try succeeded, so the
+  code that asked for the connection only waited;
+- `v2_database_connection_failed`, at ERROR: no try succeeded, and that code got
+  the error. A `/v2/` route then answers with an error. Copying an API v1 write
+  into API v2, and the check of the countries list at startup, log the failure
+  and go on.
+
+Neither is recorded when a statement of API v1's fails on an open connection, or
+when every connection of the process's own pool stayed in use for five seconds.
+SQLAlchemy's own statements before it hands out a connection, its liveness check
+and the initialization on a process's first one, count as opening it.
+
+Both carry `database.connection_failure`, the reason of the last failure;
+`database.connection_attempts`; and `failure_category`, the reason again, which
+the scheduled error-issue job groups events by. The reason is one of
+`client_limit_reached`, `credentials_refused`, `host_not_found`, `timed_out`,
+`refused_by_host`, `tls_failed` and `unrecognised`, from fixed phrases in the
+driver's message. The events never carry the message itself, which can name
+hosts, addresses, roles and credentials. For `client_limit_reached`, see
+"Connections to API v2's database" in
+[`cloud-run-operations.md`](../../migration/cloud-run-operations.md).
+
 ## Simulation client transport
 
 The simulation HTTP client reads identifiers from request context. Its request
