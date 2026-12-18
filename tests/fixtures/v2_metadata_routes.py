@@ -131,6 +131,7 @@ def resource_results() -> tuple[dict[str, object], dict[str, object]]:
         description=None,
         data_type="float",
         unit="/1",
+        period="year",
         economy=True,
         household=False,
     )
@@ -148,6 +149,7 @@ def resource_results() -> tuple[dict[str, object], dict[str, object]]:
         description="The amount the marginal tax rate calculation adds",
         data_type="int",
         unit="currency-USD",
+        period=None,
         economy=True,
         household=True,
     )

@@ -8,8 +8,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
+from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.dependencies import (
+    _current_package_versions,
     _default_v2_country_service_factory,
 )
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
@@ -65,16 +67,27 @@ def build_v2_country_router(
     @router.get(
         "/countries",
         response_model=CountryListResponse,
-        summary="List the served countries and the calculations each supports",
+        summary="List the served countries, what each supports and its versions",
     )
     def list_countries(
         _query: CountryListQueryDependency,
     ) -> CountryListResponse | JSONResponse:
         def read() -> CountryListResponse:
-            countries = service_factory().list_countries()
+            # A release that adds a country inserts its row before the older
+            # instances stop. They have no package for it, so they leave it out.
+            countries = [
+                country
+                for country in service_factory().list_countries()
+                if country.id in COUNTRY_PACKAGE_VERSIONS
+            ]
             return CountryListResponse(
                 result=CountryListResult(
-                    items=[CountryItem.from_read(country) for country in countries]
+                    items=[
+                        CountryItem.from_read(
+                            country, _current_package_versions(country.id)
+                        )
+                        for country in countries
+                    ]
                 )
             )
 

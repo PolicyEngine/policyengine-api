@@ -241,6 +241,7 @@ def _comparison_pairs(
             col(StagedParameter.description),
             col(StagedParameter.data_type),
             col(StagedParameter.unit),
+            *(() if dynamic else (col(StagedParameter.period),)),
             *format_2(
                 col(StagedParameter.economy),
                 col(StagedParameter.household),
@@ -258,6 +259,7 @@ def _comparison_pairs(
                 col(model.description),
                 col(model.data_type),
                 col(model.unit),
+                *((col(Parameter.period),) if model is Parameter else ()),
                 *format_2(col(model.economy), col(model.household)),
             )
             .select_from(_versioned_from(model))

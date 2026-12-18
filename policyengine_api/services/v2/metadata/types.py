@@ -185,7 +185,11 @@ class MetadataParameterSummary(StrictResponseModel):
     /v2/dynamic-parameter-values. economy and household say whether a reform
     of an economy or of a household may change it; they are null in versions
     published before catalog format 2. A dynamic may set a dynamic parameter
-    when either is true.
+    when either is true. period is the period a policy parameter's value
+    covers, in the country package's words (for example ``month`` or
+    ``year``). It is null when the package states none, in versions published
+    from a PolicyEngine.py release without it, and for every dynamic
+    parameter.
     """
 
     id: UUID
@@ -194,6 +198,7 @@ class MetadataParameterSummary(StrictResponseModel):
     description: str | None
     data_type: str | None
     unit: str | None
+    period: str | None
     economy: bool | None
     household: bool | None
 
@@ -283,11 +288,15 @@ class MetadataModelVersionDetail(MetadataModelVersion):
 class MetadataParameterChild(StrictResponseModel):
     """A direct child in the parameter tree.
 
-    A node has a child_count; a parameter leaf carries the parameter's summary.
+    A node has a child_count; a parameter leaf carries the parameter's summary,
+    which holds its description. description is a node's of the policy parameter
+    tree, null when the country package states none; it is null for every
+    parameter leaf and in the dynamic parameter tree.
     """
 
     path: str
     label: str
+    description: str | None = None
     type: Literal["node", "parameter"]
     child_count: int | None = None
     parameter: MetadataParameterSummary | None = None

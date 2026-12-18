@@ -406,6 +406,7 @@ def test_a_null_value_between_numbers_changes_editability_twice() -> None:
         description=None,
         data_type="float",
         unit="/1",
+        period=None,
         values=tuple(
             ParameterValueRecord(
                 id=uuid4(),

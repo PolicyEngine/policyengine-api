@@ -1785,7 +1785,11 @@
           "stable_response_fields": [
             "status",
             "message",
-            "result.items"
+            "result.items",
+            "result.items.id",
+            "result.items.household_enabled",
+            "result.items.society_wide_enabled",
+            "result.items.current_versions"
           ]
         }
       ]

@@ -390,7 +390,10 @@ class Parameter(IdentifiedModel, table=True):
     """A leaf policy parameter of a model version, unique by name within it.
 
     Its values are current law and the values each policy sets. The version's
-    model assumptions are ``DynamicParameter`` rows instead.
+    model assumptions are ``DynamicParameter`` rows instead. ``period`` is the
+    period a value covers, as the country package states it (for example
+    ``month``); it is null when the package states none, and in every version
+    published from a PolicyEngine.py release without the field.
     """
 
     __tablename__ = "parameters"
@@ -407,6 +410,7 @@ class Parameter(IdentifiedModel, table=True):
     description: str | None = None
     data_type: str | None = Field(default=None, max_length=128)
     unit: str | None = Field(default=None, max_length=128)
+    period: str | None = None
     # Catalog format 2 fields; null in versions published before it.
     economy: bool | None = None
     household: bool | None = None

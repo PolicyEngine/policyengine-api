@@ -106,7 +106,8 @@ class StagedParameter(StagingBase, table=True):
 
     ``is_dynamic`` marks a model assumption, which publication stores in
     ``dynamic_parameters`` (``dynamic_parameter_records``); its values follow it
-    by name.
+    by name. ``dynamic_parameters`` has no ``period``, so publication leaves a
+    model assumption's out.
     """
 
     __tablename__ = "stage_catalog_parameters"
@@ -119,6 +120,7 @@ class StagedParameter(StagingBase, table=True):
     description: str | None = Field(default=None, sa_type=sa.Text)
     data_type: str | None = Field(default=None, sa_type=sa.Text)
     unit: str | None = Field(default=None, sa_type=sa.Text)
+    period: str | None = Field(default=None, sa_type=sa.Text)
     economy: bool = Field(sa_type=sa.Boolean)
     household: bool = Field(sa_type=sa.Boolean)
     is_dynamic: bool = Field(sa_type=sa.Boolean)

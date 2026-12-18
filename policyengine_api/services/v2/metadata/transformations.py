@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from policyengine_api.data.v2.models import Parameter
 from policyengine_api.dataset_display import get_dataset_display_label
 from policyengine_api.services.v2.metadata.types import (
     CurrentLawValueRow,
@@ -44,7 +45,6 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import (
         Dataset,
         DynamicParameter,
-        Parameter,
         ParameterValue,
         Region,
         Variable,
@@ -194,7 +194,10 @@ def dated_values_by_parameter_name(
 def metadata_parameter(
     parameter: Parameter | DynamicParameter,
 ) -> MetadataParameterSummary:
-    """Return the API representation of a stored policy or dynamic parameter."""
+    """Return the API representation of a stored policy or dynamic parameter.
+
+    The catalog stores no period for a dynamic parameter, so its period is None.
+    """
     return MetadataParameterSummary(
         id=parameter.id,
         name=parameter.name,
@@ -202,6 +205,7 @@ def metadata_parameter(
         description=parameter.description,
         data_type=parameter.data_type,
         unit=parameter.unit,
+        period=parameter.period if isinstance(parameter, Parameter) else None,
         economy=parameter.economy,
         household=parameter.household,
     )
@@ -332,15 +336,17 @@ def metadata_region(region: Region) -> MetadataRegion:
 def metadata_parameter_children(rows: list[Any]) -> list[MetadataParameterChild]:
     """Build parameter-tree children from read_parameter_children rows.
 
-    Parameter leaves carry the same summary as the parameter routes. Every
-    stored child has a label in the form v3 shows it: its stored label with
-    underscores as spaces and its first letter upper-cased, "Bracket N" for a
-    bracket, or the last part of its name in that form.
+    Parameter leaves carry the same summary as the parameter routes, which
+    holds their description; a node carries its own. Every stored child has a
+    label in the form app v3 shows it: its stored label with underscores as
+    spaces and its first letter upper-cased, "Bracket N" for a bracket, or the
+    last part of its name in that form.
     """
     return [
         MetadataParameterChild(
             path=row.path,
             label=row.label,
+            description=row.description if row.type == "node" else None,
             type=row.type,
             child_count=row.child_count,
             parameter=(
