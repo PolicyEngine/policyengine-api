@@ -471,9 +471,17 @@ def _assert_revision(sessions: sessionmaker[Session], revision: str) -> None:
 
 def _enum_type_names(sessions: sessionmaker[Session]) -> set[str]:
     """Return the name of every enum type in the database, in any schema."""
+    return set(_enum_type_labels(sessions))
+
+
+def _enum_type_labels(sessions: sessionmaker[Session]) -> dict[str, list[str]]:
+    """Return every enum type's labels, in order, by the type's name."""
     inspector = schema_inspector(sessions)
     assert isinstance(inspector, PGInspector)
-    return {enum_type["name"] for enum_type in inspector.get_enums(schema="*")}
+    return {
+        enum_type["name"]: enum_type["labels"]
+        for enum_type in inspector.get_enums(schema="*")
+    }
 
 
 def _assert_revision_without_enum_types(
@@ -842,24 +850,28 @@ def test_comparison_tables_drop_changes_nothing_else(
         command.downgrade(config, "base")
         command.upgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
         parent = schema_shape(v2_owner_sessions)
-        parent_enum_types = _enum_type_names(v2_owner_sessions)
+        parent_enum_types = _enum_type_labels(v2_owner_sessions)
         command.upgrade(config, COMPARISON_TABLES_DROP_REVISION)
         revision = schema_shape(v2_owner_sessions)
-        revision_enum_types = _enum_type_names(v2_owner_sessions)
+        revision_enum_types = _enum_type_labels(v2_owner_sessions)
         command.downgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
         downgraded = schema_shape(v2_owner_sessions)
-        downgraded_enum_types = _enum_type_names(v2_owner_sessions)
+        downgraded_enum_types = _enum_type_labels(v2_owner_sessions)
     finally:
         command.upgrade(config, "head")
 
     assert set(parent) >= COMPARISON_TABLES
-    assert parent_enum_types >= COMPARISON_ENUM_TYPES
+    assert set(parent_enum_types) >= COMPARISON_ENUM_TYPES
     assert revision == {
         table_name: shape
         for table_name, shape in parent.items()
         if table_name not in COMPARISON_TABLES
     }
-    assert revision_enum_types == parent_enum_types - COMPARISON_ENUM_TYPES
+    assert revision_enum_types == {
+        type_name: labels
+        for type_name, labels in parent_enum_types.items()
+        if type_name not in COMPARISON_ENUM_TYPES
+    }
     assert downgraded == parent
     assert downgraded_enum_types == parent_enum_types
 

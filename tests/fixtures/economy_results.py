@@ -2,9 +2,9 @@
 
 ``economy_result_rows`` follows the simulation service's writer,
 ``policyengine_simulation_persistence.worker_stores.report_run_results`` in
-PolicyEngine/policyengine-sim-api (last changed in ``c02145fd``), field for
-field, so API v1's rebuild of a result from its rows is tested against the
-same mapping. Its ``withheld_area_codes`` rows
+PolicyEngine/policyengine-sim-api, field for field, as that code was at commit
+``c02145fd``, so API v1's rebuild of a result from its rows is tested against
+the same mapping. Its ``withheld_area_codes`` rows
 follow the writer as PolicyEngine/policyengine-sim-api#1068 changes it
 (``46c38f07``): one row per code a result's ``constituency_withheld_codes``
 and ``local_authority_withheld_codes`` list. Its budget rows follow the

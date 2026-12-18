@@ -2553,9 +2553,9 @@ they are.
 
 Deploying it:
 
-- **Releases from before the revision** map both tables, but no statement of
-  theirs names them, so they keep serving while the release job runs the
-  revision, and after a rollback.
+- **Releases from before the revision** map both tables, but nothing that
+  serves a request reads or writes them, so they keep serving while the
+  release job runs the revision, and after a rollback.
 - **The simulation service.** A deployment of one of its releases from before
   E7 · 1 checks that both tables exist, and fails once they don't. Sending
   requests back to a version of the service that is already deployed still

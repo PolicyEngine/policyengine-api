@@ -122,10 +122,14 @@ interval after the API v1 rollout.
 After deploying the collector and both consumers, query the collector's Cloud
 Run logs from the deployment timestamp forward. A successful rollout has no
 new metric export errors containing `InvalidArgument`, `out-of-order`,
-`Duplicate TimeSeries`, `frequency`, or a missing `location`. Then run one API
-v1 society report and confirm that Cloud Monitoring receives new
-`policyengine.*` metric points from the API, simulation entry service, Modal
-gateway, coordinator, and both API v2 simulation workers.
+`Duplicate TimeSeries`, `frequency`, or a missing `location`. Then confirm that
+Cloud Monitoring receives new `policyengine.*` metric points after each of two
+society reports:
+
+- one requested through API v1's routes: from the API, simulation entry
+  service, and Modal gateway;
+- one requested through API v2's routes: from the API, simulation entry
+  service, coordinator, and both API v2 simulation workers.
 
 Compare the deployed interval with the recorded pre-fix baseline: 46 collector
 metric export errors comprising 863 rejected points. Trace export had no
