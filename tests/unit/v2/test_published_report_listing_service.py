@@ -4,7 +4,8 @@ Anyone lists a country's published reports as the research page's cards:
 each card's title (the saved report's name), summary, authors, tags, the
 date its report data last changed (when the page last moved to a newer
 run) and its card image's type and SHA-256. The newest report data comes
-first. A card names nothing of the owner's.
+first. A card names nothing of the owner's. With a slug, the listing holds
+the country's one page that has, or had, that address.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import pytest
 from sqlalchemy import update
 from sqlmodel import col
 
-from policyengine_api.data.v2.models import PublishedReportVersion
+from policyengine_api.data.v2.models import PublishedReport
 from policyengine_api.services.v2.published_reports.types import (
     PublicationCreateInput,
     PublicationUpdateInput,
@@ -59,8 +60,10 @@ def _publish(
     name: str = "Expanded child tax credit",
     country_id: str = "us",
     days_later: int = 0,
+    slug: str | None = None,
 ) -> SavedReportRows:
     """Publish a new saved report whose report data changed ``days_later``."""
+    chosen_slug = {} if slug is None else {"slug": slug}
     with sessions.begin() as session:
         saved = store_saved_report(session, name=name, country_id=country_id)
         assert saved.report_id is not None
@@ -70,22 +73,22 @@ def _publish(
         country_id=country_id,
         user_report_id=saved.user_report_id,
         publication_input=PublicationCreateInput.model_validate(
-            publication_body(run_id)
+            publication_body(run_id, **chosen_slug)
         ),
     )
-    _set_version_dates(sessions, saved.user_report_id, days_later=days_later)
+    _set_report_data_date(sessions, saved.user_report_id, days_later=days_later)
     return saved
 
 
-def _set_version_dates(
+def _set_report_data_date(
     sessions: sessionmaker[Session], user_report_id: UUID, *, days_later: int
 ) -> None:
-    """Date every version of the page ``days_later`` after the first change."""
+    """Date the page's move to its run ``days_later`` after the first change."""
     with sessions.begin() as session:
         session.execute(
-            update(PublishedReportVersion)
-            .where(col(PublishedReportVersion.user_report_id) == user_report_id)
-            .values(created_at=FIRST_DATA_CHANGE + timedelta(days=days_later))
+            update(PublishedReport)
+            .where(col(PublishedReport.user_report_id) == user_report_id)
+            .values(run_published_at=FIRST_DATA_CHANGE + timedelta(days=days_later))
         )
 
 
@@ -95,14 +98,26 @@ def _list(sessions: sessionmaker[Session], **page: int):
     )
 
 
+def _found(
+    sessions: sessionmaker[Session], slug: str, *, country_id: str = "us"
+) -> list[tuple[UUID, str]]:
+    """Return the ID and current slug of each card the listing finds at ``slug``."""
+    listing = published_report_service(sessions).list_published_reports(
+        country_id=country_id, slug=slug, offset=0, limit=100
+    )
+    assert listing.has_more is False
+    return [(card.id, card.slug) for card in listing.items]
+
+
 def test_anyone_lists_a_published_report_as_its_card(sessions) -> None:
-    saved = _publish(sessions)
+    saved = _publish(sessions, slug="child-tax-credit")
 
     listing = _list(sessions)
 
     assert listing.items == (
         PublishedReportCardRead(
             id=saved.user_report_id,
+            slug="child-tax-credit",
             country_id="us",
             title="Expanded child tax credit",
             summary="What a larger child tax credit costs and who gains.",
@@ -120,6 +135,7 @@ def test_a_card_names_nothing_of_the_owner(sessions) -> None:
 
     assert fields == {
         "id",
+        "slug",
         "country_id",
         "title",
         "summary",
@@ -143,12 +159,7 @@ def test_the_newest_report_data_comes_first(sessions) -> None:
         user_report_id=moved.user_report_id,
         version_input=PublicationVersionInput(run_id=newest_run_id),
     )
-    with sessions.begin() as session:
-        session.execute(
-            update(PublishedReportVersion)
-            .where(col(PublishedReportVersion.report_run_id) == newest_run_id)
-            .values(created_at=FIRST_DATA_CHANGE + timedelta(days=3))
-        )
+    _set_report_data_date(sessions, moved.user_report_id, days_later=3)
 
     listing = _list(sessions)
 
@@ -228,3 +239,49 @@ def test_pages_with_the_same_report_data_date_keep_one_order(sessions) -> None:
     listed = [card.id for card in (*first.items, *rest.items)]
     assert sorted(listed) == sorted(saved.user_report_id for saved in saved_reports)
     assert len(set(listed)) == 3
+
+
+def test_a_slug_finds_the_one_page_that_has_or_had_it(sessions) -> None:
+    renamed = _publish(sessions, slug="child-tax-credit")
+    other = _publish(sessions, slug="child-tax-credit-2026", days_later=1)
+    published_report_service(sessions).update_publication(
+        principal=renamed.principal,
+        country_id="us",
+        user_report_id=renamed.user_report_id,
+        publication_input=PublicationUpdateInput.model_validate({"slug": "ctc"}),
+    )
+
+    assert _found(sessions, "ctc") == [(renamed.user_report_id, "ctc")]
+    assert _found(sessions, "child-tax-credit") == [(renamed.user_report_id, "ctc")]
+    assert _found(sessions, "child-tax-credit-2026") == [
+        (other.user_report_id, "child-tax-credit-2026")
+    ]
+    assert len(_list(sessions).items) == 2
+
+
+def test_an_unknown_slug_or_another_countrys_finds_nothing(sessions) -> None:
+    british = _publish(sessions, slug="two-child-limit", country_id="uk")
+    _publish(sessions, slug="child-tax-credit")
+
+    assert _found(sessions, "flat-tax") == []
+    assert _found(sessions, "child-tax") == []
+    assert _found(sessions, "two-child-limit") == []
+    assert _found(sessions, "two-child-limit", country_id="uk") == [
+        (british.user_report_id, "two-child-limit")
+    ]
+
+
+def test_a_current_slug_is_found_before_another_pages_earlier_one(sessions) -> None:
+    """Code keeps one slug to one page; if two ever hold it, the current one wins."""
+    earlier = _publish(sessions, slug="flat-tax", days_later=1)
+    current = _publish(sessions, slug="child-tax-credit")
+    with sessions.begin() as session:
+        session.execute(
+            update(PublishedReport)
+            .where(col(PublishedReport.user_report_id) == earlier.user_report_id)
+            .values(earlier_slugs=["child-tax-credit"])
+        )
+
+    assert _found(sessions, "child-tax-credit") == [
+        (current.user_report_id, "child-tax-credit")
+    ]

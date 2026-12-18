@@ -3,7 +3,10 @@
 Authors and tags are IDs from the website's ``authors.json`` and tag lists,
 checked for form only; output cards are named by keys v3 defines, each at
 most once. A page holds at most 100 blocks, each Markdown block at most
-20,000 characters, and a summary of 1 to 300 characters.
+20,000 characters, and a summary of 1 to 300 characters. Its slug, the last
+part of its address, is 1 to 100 lower-case letters and digits in words
+joined by single hyphens. An output card takes the page's full width, or half
+of it with the author's text beside it, and may have a caption.
 """
 
 from __future__ import annotations
@@ -18,7 +21,47 @@ from policyengine_api.services.v2.published_reports.types import (
     PublicationCreateInput,
     PublicationUpdateInput,
 )
-from tests.unit.v2.published_report_support import publication_body, without_run
+from tests.unit.v2.published_report_support import (
+    output_block,
+    publication_body,
+    without_run,
+)
+
+LONGEST_SLUG = "a" * 100
+MALFORMED_SLUGS = [
+    "",
+    "a" * 101,
+    "Child-tax-credit",
+    "child tax credit",
+    "child_tax_credit",
+    "child--tax-credit",
+    "-child-tax-credit",
+    "child-tax-credit-",
+    "child-tax-credit\n",
+    "us/child-tax-credit",
+    "crédit",
+    615,
+]
+MALFORMED_LAYOUTS = [
+    {"width": "third", "side_text": "Child poverty falls most."},
+    {"width": None},
+    {"width": "half"},
+    {"width": "half", "side_text": None},
+    {"width": "half", "side_text": ""},
+    {"width": "half", "side_text": "  \n"},
+    {"width": "half", "side_text": "s" * 20_001},
+    {"width": "half", "side_text": "Text with a \x00 in it"},
+    {"width": "full", "side_text": "Child poverty falls most."},
+    {"side_text": "Child poverty falls most."},
+    {"caption": ""},
+    {"caption": "c" * 501},
+    {"caption": "Source:\nPolicyEngine"},
+    {"caption": "Source: PolicyEngine\n"},
+    {"caption": "Source:\rPolicyEngine"},
+    {"caption": "Source:\u2028PolicyEngine"},
+    {"caption": "A \x00 caption"},
+    {"height": "half"},
+]
 
 
 def _markdown(text: str) -> dict[str, str]:
@@ -38,9 +81,106 @@ def test_a_publication_takes_its_run_fields_and_content() -> None:
     assert publication.author_ids == ["nikhil-woodruff"]
     assert [block.model_dump() for block in publication.content] == [
         _markdown("## Why this reform"),
-        _output("budgetary_impact"),
-        _output("poverty_impact"),
+        output_block("budgetary_impact"),
+        output_block("poverty_impact"),
     ]
+
+
+@pytest.mark.parametrize(
+    "slug", ["ctc", "2026", "expanding-the-child-tax-credit", LONGEST_SLUG]
+)
+def test_a_page_is_published_at_the_slug_its_author_sends(slug: str) -> None:
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), slug=slug)
+    )
+
+    assert publication.slug == slug
+
+
+@pytest.mark.parametrize("slug", [*MALFORMED_SLUGS, None])
+def test_a_malformed_slug_is_refused(slug: object) -> None:
+    with pytest.raises(ValidationError, match="slug"):
+        PublicationCreateInput.model_validate(publication_body(uuid4(), slug=slug))
+
+
+def test_a_publication_needs_a_slug() -> None:
+    body = publication_body(uuid4())
+    del body["slug"]
+
+    with pytest.raises(ValidationError, match="slug"):
+        PublicationCreateInput.model_validate(body)
+
+
+@pytest.mark.parametrize("slug", [*MALFORMED_SLUGS, None])
+def test_an_edit_refuses_a_malformed_slug(slug: object) -> None:
+    with pytest.raises(ValidationError, match="slug"):
+        PublicationUpdateInput.model_validate({"slug": slug})
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {},
+        {"width": "full"},
+        {"width": "half", "side_text": "Child poverty falls most."},
+        {"width": "half", "side_text": "s" * 20_000},
+        {"caption": "Source: PolicyEngine, 2026."},
+        {"caption": "c" * 500},
+        {"caption": None, "side_text": None},
+        {
+            "width": "half",
+            "side_text": "Child poverty falls most.\n\n- by half",
+            "caption": "Source: **PolicyEngine**, 2026.",
+        },
+    ],
+)
+def test_a_card_keeps_the_layout_its_author_sends(layout: dict[str, Any]) -> None:
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), content=[{**_output("poverty_impact"), **layout}])
+    )
+
+    assert [block.model_dump() for block in publication.content] == [
+        output_block("poverty_impact", **layout)
+    ]
+
+
+@pytest.mark.parametrize("layout", MALFORMED_LAYOUTS)
+def test_a_malformed_card_layout_is_refused(layout: dict[str, Any]) -> None:
+    content = [{**_output("poverty_impact"), **layout}]
+
+    with pytest.raises(ValidationError, match="content"):
+        PublicationCreateInput.model_validate(
+            publication_body(uuid4(), content=content)
+        )
+    with pytest.raises(ValidationError, match="content"):
+        PublicationUpdateInput.model_validate({"content": content})
+
+
+def test_the_refusal_of_a_half_width_card_names_what_is_missing() -> None:
+    with pytest.raises(ValidationError, match="half-width card needs side_text"):
+        PublicationUpdateInput.model_validate(
+            {"content": [{**_output("poverty_impact"), "width": "half"}]}
+        )
+    with pytest.raises(ValidationError, match="full-width card has no side_text"):
+        PublicationUpdateInput.model_validate(
+            {"content": [{**_output("poverty_impact"), "side_text": "Beside it"}]}
+        )
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        {"width": "full"},
+        {"width": "half"},
+        {"caption": "Source: PolicyEngine, 2026."},
+        {"side_text": "Child poverty falls most."},
+    ],
+)
+def test_a_text_takes_no_card_layout(layout: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        PublicationCreateInput.model_validate(
+            publication_body(uuid4(), content=[{**_markdown("Text"), **layout}])
+        )
 
 
 def test_tags_content_and_past_versions_have_defaults() -> None:
@@ -119,7 +259,8 @@ def test_an_edit_takes_only_the_fields_sent() -> None:
 
 
 @pytest.mark.parametrize(
-    "field", ["summary", "author_ids", "tags", "content", "show_past_versions"]
+    "field",
+    ["slug", "summary", "author_ids", "tags", "content", "show_past_versions"],
 )
 def test_an_edit_cannot_clear_a_field(field: str) -> None:
     with pytest.raises(ValidationError, match="cannot be null"):
@@ -144,6 +285,7 @@ def test_an_edit_may_send_every_field_a_publication_has_but_its_run() -> None:
     edit = PublicationUpdateInput.model_validate(without_run(publication_body(uuid4())))
 
     assert edit.model_fields_set == {
+        "slug",
         "summary",
         "author_ids",
         "tags",

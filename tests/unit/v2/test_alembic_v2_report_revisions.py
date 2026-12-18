@@ -3,8 +3,9 @@
 The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
-types (24b571d7d079), team reports (52651be86d9d) and who chooses a user
-report's runs (915fb5a82eb3). As in
+types (24b571d7d079), team reports (52651be86d9d), who chooses a user
+report's runs (915fb5a82eb3) and published reports in one table
+(a514e1cb44b1). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -21,6 +22,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     INLINE_HOUSEHOLD_JOBS_REVISION,
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
     PUBLISHED_REPORT_IMAGES_REVISION,
+    PUBLISHED_REPORTS_ONE_TABLE_REVISION,
     PUBLISHED_REPORTS_REVISION,
     REPORT_TYPES_REVISION,
     SAVED_REPORT_CURRENT_RUNS_REVISION,
@@ -460,3 +462,79 @@ def test_run_choice_revision_is_generated_with_one_data_step() -> None:
         downgrade,
     )
     assert "op.bulk_insert(" not in revision
+
+
+def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
+    """Published reports move into one table, and no stored page is lost.
+
+    It is generated on the revision recording who chooses a user report's
+    runs, with its ID chosen through ``--rev-id``. ``published_reports``
+    gains nine columns with their keys, indexes and checks, and
+    ``published_report_versions`` and ``published_report_images`` are
+    dropped. Its one hand-written step, Anthony's approved migration decision
+    (E9 · 1), comes first in each direction: it stops, changing nothing, while
+    ``published_reports`` holds a row, because the revision moves none.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == USER_REPORT_RUN_CHOICE_REVISION
+    ]
+    assert [child.revision for child in children] == [
+        PUBLISHED_REPORTS_ONE_TABLE_REVISION
+    ]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+    columns = {
+        "slug",
+        "earlier_slugs",
+        "report_run_id",
+        "budget_window_run_id",
+        "run_published_at",
+        "earlier_runs",
+        "image_media_type",
+        "image_sha256",
+        "image_data",
+    }
+    checks = {
+        "ck_published_reports_one_run",
+        "ck_published_reports_image_whole",
+        "ck_published_reports_image_media_type",
+        "ck_published_reports_image_sha256",
+        "ck_published_reports_image_size",
+    }
+    dropped_tables = {"published_report_versions", "published_report_images"}
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate "
+        f"--rev-id {PUBLISHED_REPORTS_ONE_TABLE_REVISION}" in revision
+    )
+    assert "E9 · 1" in revision
+    for body in (upgrade, downgrade):
+        # The check comes before every schema operation.
+        refusal = body.index("_refuse_while_a_page_is_stored()")
+        assert refusal < re.search(r"\bop\.(?!f\()\w+\(", body).start()
+        assert body.count("_refuse_while_a_page_is_stored()") == 1
+        for operation in ("op.execute(", "op.bulk_insert(", "op.alter_column("):
+            assert operation not in body, operation
+    added = re.findall(
+        r"op\.add_column\('published_reports', sa\.Column\('(\w+)'", upgrade
+    )
+    assert len(added) == len(columns)
+    assert set(added) == columns
+    dropped = re.findall(r"op\.drop_column\('published_reports', '(\w+)'\)", downgrade)
+    assert len(dropped) == len(columns)
+    assert set(dropped) == columns
+    assert set(re.findall(r"op\.drop_table\('(\w+)'\)", upgrade)) == dropped_tables
+    assert set(re.findall(r"op\.create_table\('(\w+)'", downgrade)) == dropped_tables
+    for check in checks:
+        assert upgrade.count(check) == 1, check
+        assert downgrade.count(check) == 1, check
+    assert "op.create_table(" not in upgrade
+    assert "op.drop_table(" not in downgrade
+    assert "op.drop_column(" not in upgrade
+    assert "op.add_column(" not in downgrade
