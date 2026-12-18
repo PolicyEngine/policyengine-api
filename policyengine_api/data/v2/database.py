@@ -9,23 +9,28 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, func, inspect, select
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
 from sqlmodel import Session, create_engine
 
+from policyengine_api.data.v2.connection_opening import open_with_retry
 from policyengine_api.data.v2.settings import (
     V2ConfigurationError,
     V2DatabaseSettings,
     load_v2_runtime_database_settings,
+    transaction_mode_url,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from sqlalchemy import Engine
-    from sqlalchemy.engine import URL, Inspector
+    from sqlalchemy.engine import URL, Connection, Dialect, Inspector
+    from sqlalchemy.engine.interfaces import DBAPIConnection
+    from sqlalchemy.orm import SessionTransaction
+    from sqlalchemy.pool import ConnectionPoolEntry
 
 DATABASE_POOL_RECYCLE_SECONDS = 1800
 DATABASE_POOL_SIZE = 5
@@ -69,10 +74,26 @@ def _url_fingerprint(settings: V2DatabaseSettings) -> tuple[object, ...]:
     )
 
 
+def _open_v2_connection(
+    dialect: Dialect,
+    _pool_entry: ConnectionPoolEntry | None,
+    arguments: Sequence[Any],
+    options: dict[str, Any],
+) -> DBAPIConnection:
+    """Open the connection SQLAlchemy asks for, trying a refused one again."""
+    return open_with_retry(lambda: dialect.connect(*arguments, **options))
+
+
 def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
-    """Construct an unconnected SQLModel engine for an explicit v2 target."""
-    return create_engine(
-        settings.connection.url,
+    """Construct an unconnected SQLModel engine for an explicit v2 target.
+
+    It connects in the pooler's transaction mode, where each transaction can
+    run on another database connection. psycopg therefore prepares no
+    statements, and the limit on a statement's time is set in each transaction
+    (``_limit_statement_time``): the pooler ignores a startup option.
+    """
+    engine = create_engine(
+        transaction_mode_url(settings.connection.url),
         pool_pre_ping=True,
         pool_recycle=DATABASE_POOL_RECYCLE_SECONDS,
         pool_size=DATABASE_POOL_SIZE,
@@ -80,14 +101,48 @@ def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
         pool_timeout=DATABASE_TIMEOUT_SECONDS,
         connect_args={
             "connect_timeout": DATABASE_TIMEOUT_SECONDS,
-            "options": (f"-c statement_timeout={DATABASE_TIMEOUT_SECONDS * 1_000}"),
+            "prepare_threshold": None,
         },
     )
+    event.listen(engine, "do_connect", _open_v2_connection)
+    return engine
+
+
+def _limit_statement_time(
+    _session: OrmSession, transaction: SessionTransaction, connection: Connection
+) -> None:
+    """Cancel any statement of this transaction that runs too long.
+
+    The setting ends with the transaction, so the database connection's next
+    client doesn't get it. A Session can't run a statement while it begins, so
+    another one does, inside the same transaction, which closing that Session
+    leaves open. A savepoint keeps its transaction's setting.
+    """
+    if transaction.nested:
+        return
+    limit = func.set_config(
+        "statement_timeout",
+        str(DATABASE_TIMEOUT_SECONDS * 1_000),
+        True,  # noqa: FBT003  # PostgreSQL's is_local: until the transaction ends
+    )
+    with Session(bind=connection) as session:
+        session.execute(select(limit))
 
 
 def build_v2_session_factory(engine: Engine) -> sessionmaker[Session]:
     """Build a factory whose ordinary sessions are SQLModel Sessions."""
     return sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+
+
+def _runtime_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """Build a factory whose sessions limit the time each statement runs.
+
+    For requests. Commands such as catalog publication and migration run
+    statements that take longer, and use the other factories.
+    """
+    factory = build_v2_session_factory(engine)
+    event.listen(factory, "after_begin", _limit_statement_time)
+    return factory
 
 
 class ReadOnlySessionError(RuntimeError):
@@ -102,12 +157,12 @@ def _refuse_flush(*_flush_arguments: object) -> None:
 def build_v2_read_session_factory(
     session_factory: sessionmaker[Session],
 ) -> sessionmaker[Session]:
-    """Build a factory of Sessions for v2 metadata reads, run without a transaction.
+    """Build a factory of Sessions for v2 metadata reads, which write no rows.
 
-    The sessions share the pool of ``session_factory``'s engine in autocommit
-    mode, so psycopg sends each statement on its own: no BEGIN before the first
-    read and no ROLLBACK when the session closes. Only the metadata reader uses
-    them: each of its reads is one statement on a published catalog version.
+    The sessions share ``session_factory``'s engine. Their reads run in a
+    transaction, because the limit on a statement's time holds only inside one.
+    Only the metadata reader uses them: each of its reads is one statement on a
+    published catalog version.
     After publication the version's row changes only in its time-period
     options, its ``catalog_last_published_at`` (set by each publication of it),
     its ``catalog_values_pruned_at`` (set by pruning, cleared by restoration)
@@ -117,19 +172,15 @@ def build_v2_read_session_factory(
     none of those rows reads ``catalog_values_pruned_at`` again, so no common
     snapshot is needed. The sessions refuse to flush added or changed rows;
     statements passed directly to ``execute`` are not checked, so they must
-    stay reads. The pool restores the ordinary mode when a connection returns.
+    stay reads.
     """
     engine: Engine = session_factory.kw["bind"]
     return _read_session_factory(engine)
 
 
 def _read_session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Build the read Session factory on ``engine``'s pool, as described above."""
-    factory = sessionmaker(
-        bind=engine.execution_options(isolation_level="AUTOCOMMIT"),
-        class_=Session,
-        expire_on_commit=False,
-    )
+    """Build the read Session factory on ``engine``, as described above."""
+    factory = _runtime_session_factory(engine)
     event.listen(factory, "before_flush", _refuse_flush)
     return factory
 
@@ -237,7 +288,7 @@ def get_v2_session_factory(
     engine = _v2_engine(settings)
     with _state_lock:
         if _engine_state.session_factory is None:
-            _engine_state.session_factory = build_v2_session_factory(engine)
+            _engine_state.session_factory = _runtime_session_factory(engine)
         return _engine_state.session_factory
 
 

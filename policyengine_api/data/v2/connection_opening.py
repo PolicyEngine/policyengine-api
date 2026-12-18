@@ -1,8 +1,29 @@
-"""Opening a connection to API v2's database."""
+"""Open connections to API v2's database, and say why one could not be opened.
+
+Supabase's pooler and PostgreSQL both refuse a new client while too many are
+connected. Others disconnect within moments, so such a refusal is tried again
+for up to ``RETRY_SECONDS``. Any other failure is raised at once, because
+waiting doesn't change it.
+
+Each failure has one ``ConnectionFailureReason``, found by looking for fixed
+phrases in the driver's message: a connection that was never opened carries no
+SQLSTATE. Two runtime events say what happened:
+
+- ``v2_database_connection_retried`` (WARNING): a later try succeeded;
+- ``v2_database_connection_failed`` (ERROR): none did, and the error is raised.
+
+Each has ``database.connection_failure`` (the reason), ``failure_category``
+(the reason again: the scheduled error-issue job groups events by it) and
+``database.connection_attempts``. Neither holds the driver's message, which can
+name hosts, addresses, roles and credentials. Recording an event never changes
+what ``open_with_retry`` returns or raises.
+"""
 
 from __future__ import annotations
 
-import time  # noqa: F401  # the tests replace this module's clock
+import contextlib
+import random
+import time
 from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar
 
@@ -13,18 +34,125 @@ __all__ = ["ConnectionFailureReason", "connection_failure_reason", "open_with_re
 
 ConnectionT = TypeVar("ConnectionT")
 
+RETRY_SECONDS = 5.0
+"""How long a refused connection is tried again, from the first try."""
+FIRST_WAIT_SECONDS = (0.1, 0.5)
+"""The shortest and longest first wait. Both double after each try."""
+LONGEST_WAIT_SECONDS = 1.0
+
+_random_numbers = random.SystemRandom()
+
+CONNECTION_RETRIED_EVENT = "v2_database_connection_retried"
+CONNECTION_FAILED_EVENT = "v2_database_connection_failed"
+
 
 class ConnectionFailureReason(StrEnum):
-    """Why a connection could not be opened."""
+    """Why a connection could not be opened. Events hold only these values."""
 
+    CLIENT_LIMIT_REACHED = "client_limit_reached"
+    CREDENTIALS_REFUSED = "credentials_refused"
+    HOST_NOT_FOUND = "host_not_found"
+    TIMED_OUT = "timed_out"
+    REFUSED_BY_HOST = "refused_by_host"
+    TLS_FAILED = "tls_failed"
     UNRECOGNISED = "unrecognised"
 
 
-def connection_failure_reason(_error: BaseException) -> ConnectionFailureReason:
-    """Return why a connection could not be opened."""
+# Lower-case phrases of the pooler's, PostgreSQL's, libpq's and psycopg's
+# messages. The first reason with a phrase in the message is returned.
+_REASON_PHRASES: tuple[tuple[ConnectionFailureReason, tuple[str, ...]], ...] = (
+    (
+        ConnectionFailureReason.CLIENT_LIMIT_REACHED,
+        (
+            "max clients reached",
+            "max client connections reached",
+            "too many connections",
+            "too many clients",
+            "remaining connection slots are reserved",
+        ),
+    ),
+    (
+        ConnectionFailureReason.CREDENTIALS_REFUSED,
+        (
+            "password authentication failed",
+            "tenant or user not found",
+            "no pg_hba.conf entry",
+            "is not permitted to log in",
+            '" does not exist',
+        ),
+    ),
+    (
+        ConnectionFailureReason.HOST_NOT_FOUND,
+        ("failed to resolve host", "could not translate host name"),
+    ),
+    (ConnectionFailureReason.TIMED_OUT, ("timeout expired", "timed out")),
+    (ConnectionFailureReason.REFUSED_BY_HOST, ("connection refused",)),
+    (ConnectionFailureReason.TLS_FAILED, ("ssl", "certificate")),
+)
+
+
+def connection_failure_reason(error: BaseException) -> ConnectionFailureReason:
+    """Return why a connection could not be opened, from the error's message.
+
+    The message itself is never returned, recorded or kept.
+    """
+    message = str(error).lower()
+    for reason, phrases in _REASON_PHRASES:
+        if any(phrase in message for phrase in phrases):
+            return reason
     return ConnectionFailureReason.UNRECOGNISED
 
 
 def open_with_retry(open_connection: Callable[[], ConnectionT]) -> ConnectionT:
-    """Open a connection once."""
-    return open_connection()
+    """Return ``open_connection``'s connection, trying a refused one again.
+
+    Only ``CLIENT_LIMIT_REACHED`` is tried again, after a random wait that
+    grows with each try, so that processes refused together don't come back
+    together. The last try is at ``RETRY_SECONDS``, and its error is raised.
+    """
+    deadline = time.monotonic() + RETRY_SECONDS
+    shortest_wait, longest_wait = FIRST_WAIT_SECONDS
+    attempts = 0
+    refusal: ConnectionFailureReason | None = None
+    while True:
+        attempts += 1
+        try:
+            connection = open_connection()
+        except Exception as error:
+            reason = connection_failure_reason(error)
+            seconds_left = deadline - time.monotonic()
+            if (
+                reason is not ConnectionFailureReason.CLIENT_LIMIT_REACHED
+                or seconds_left <= 0
+            ):
+                _record(CONNECTION_FAILED_EVENT, "ERROR", reason, attempts)
+                raise
+            refusal = reason
+        else:
+            if refusal is not None:
+                _record(CONNECTION_RETRIED_EVENT, "WARNING", refusal, attempts)
+            return connection
+        wait = _random_numbers.uniform(shortest_wait, longest_wait)
+        time.sleep(min(wait, seconds_left))
+        shortest_wait = min(shortest_wait * 2, LONGEST_WAIT_SECONDS)
+        longest_wait = min(longest_wait * 2, LONGEST_WAIT_SECONDS)
+
+
+def _record(
+    event_name: str, severity: str, reason: ConnectionFailureReason, attempts: int
+) -> None:
+    """Record one event; recording never changes the connection's result."""
+    with contextlib.suppress(Exception):
+        from policyengine_api import (  # noqa: PLC0415  # importing it builds the process-wide runtime, which importing the database module alone must not
+            observability,
+        )
+
+        observability.get_runtime().event(
+            event_name,
+            severity=severity,
+            attributes={
+                "database.connection_failure": reason.value,
+                "database.connection_attempts": attempts,
+                "failure_category": reason.value,
+            },
+        )

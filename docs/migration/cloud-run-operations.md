@@ -146,6 +146,9 @@ Values measured and justified in
   8 for the 100% Cloud Run cutover because at the 50/50 split the service already sat
   pinned at the ceiling of 4 during the daytime peak (`instance_count` flatlined at
   4.0), so carrying all traffic needs the extra headroom.
+- **A change to the instances, workers or connection pool changes how many
+  connections API v1 can hold** to API v2's database: see "Connections to API
+  v2's database" below.
 - **Request timeout: staging 900s, production 300s.** `cloud_run_env.sh` defaults
   `CLOUD_RUN_TIMEOUT` to 300, the deploy script passes it to `gcloud run deploy` as
   `--timeout`, and only `deploy-cloud-run-staging` pins it (`CLOUD_RUN_TIMEOUT: "900"`).
@@ -237,6 +240,45 @@ Consequences to keep in mind:
 - Readiness in CI is governed by `.github/scripts/health_check.sh` polling
   `/health` (defaults: 900s budget, 5s interval, 15s per-request `--max-time`;
   all env-overridable).
+
+## Connections to API v2's database
+
+API v1 connects to API v2's database (Supabase's PostgreSQL) through Supabase's
+connection pooler, Supavisor. The pooler has two modes, at two ports of one
+address, and each has its own limit on clients. These are the limits read on
+2026-12-18, the same for the staging and production projects:
+
+| Mode | Port | A client holds a database connection | Clients allowed |
+|---|---|---|---|
+| Session | 5432 | Until it disconnects | 15 for each database role |
+| Transaction | 6543 | While a transaction runs | 200 |
+
+- **API v1 uses transaction mode.** The runtime secret names port 5432, and
+  `policyengine_api.data.v2.settings.transaction_mode_url` replaces the port
+  when the engine is built. An earlier version of API v1, which refuses port
+  6543, therefore still starts with the same secret after a rollback. In
+  session mode the live version's idle connections took all 15 places, so a
+  new version's first requests were refused and its release stopped
+  (2026-12-18).
+- **API v1 can hold 180 connections during a release:** 8 instances with 2
+  worker processes each, and up to 10 connections in each process's pool
+  (`DATABASE_POOL_SIZE` plus `DATABASE_POOL_MAX_OVERFLOW` in
+  `policyengine_api/data/v2/database.py`), which is 160, and 20 more for the
+  new version's first instance. Before raising any of these numbers, check that
+  the total stays below 200. In transaction mode, 15 is the number of
+  transactions that can run at once for one role; the pooler makes others wait.
+- **Nothing may stay on a connection between transactions,** because the next
+  one can run on another database connection. Use `SET LOCAL` and
+  `pg_advisory_xact_lock`, not `SET` and `pg_advisory_lock`. psycopg's prepared
+  statements are off (`prepare_threshold=None`) for the same reason.
+- **Each statement may run for five seconds** (`DATABASE_TIMEOUT_SECONDS`). The
+  pooler ignores a startup option in either mode, so API v1 sets
+  `statement_timeout` at the start of each transaction. Without it, the
+  database's own limit applies: two minutes, read on staging on 2026-12-18.
+- **A connection refused because too many clients are connected is tried again
+  for five seconds** (`policyengine_api.data.v2.connection_opening`). Two
+  runtime events report it: see "Connections to API v2's database" in
+  [`observability.md`](../engineering/skills/observability.md).
 
 ## Automated revision promotion and rollback
 

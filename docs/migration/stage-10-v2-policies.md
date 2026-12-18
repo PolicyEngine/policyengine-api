@@ -10,10 +10,13 @@ integer identifiers remain in Cloud SQL throughout this stage.
    and the running PolicyEngine.py version. Policy creation does not fall back
    to v1 metadata or another catalog version.
 2. The runtime Supabase URL and target identity settings must identify the same
-   reviewed project and require TLS. Use either the direct endpoint or
-   Supavisor session mode on port 5432. The runtime rejects transaction-pooling
-   endpoints on port 6543 because they cannot apply the per-session statement
-   timeout.
+   reviewed project and require TLS. Use either the direct endpoint or the
+   pooler's (Supavisor's), with the port of its session mode, 5432. The runtime
+   connects to the pooler's transaction mode, port 6543 of the same address,
+   and limits each statement to five seconds in each transaction. The secret
+   keeps port 5432 because earlier versions of API v1 refuse to start with
+   6543, and `scripts/migrate_saved_records_to_api_v2.py` connects with the
+   secret's own port.
 3. Before applying the Phase 10 revisions beginning with `711ec2f0a5a5`, run the dormant-table qualification
    against the exact migration target:
 
