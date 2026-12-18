@@ -1,9 +1,10 @@
 """Open connections to API v2's database, and say why one could not be opened.
 
 Supabase's pooler and PostgreSQL both refuse a new client while too many are
-connected. Others disconnect within moments, so such a refusal is tried again
-for up to ``RETRY_SECONDS``. Any other failure is raised at once, because
-waiting doesn't change it.
+connected. Another request of the process may give its connection back, or
+another client may disconnect, so such a refusal is tried again for up to
+``RETRY_SECONDS``. Any other failure is raised at once, because waiting doesn't
+change it.
 
 Each failure has one ``ConnectionFailureReason``, found by looking for fixed
 phrases in the driver's message: a connection that was never opened carries no
@@ -23,9 +24,12 @@ from __future__ import annotations
 
 import contextlib
 import random
+import re
 import time
 from enum import StrEnum
 from typing import TYPE_CHECKING, TypeVar
+
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -58,36 +62,38 @@ class ConnectionFailureReason(StrEnum):
     UNRECOGNISED = "unrecognised"
 
 
-# Lower-case phrases of the pooler's, PostgreSQL's, libpq's and psycopg's
-# messages. The first reason with a phrase in the message is returned.
+# Phrases of the pooler's, PostgreSQL's, libpq's and psycopg's messages. The
+# first reason with a phrase in the message is returned.
 _REASON_PHRASES: tuple[tuple[ConnectionFailureReason, tuple[str, ...]], ...] = (
     (
         ConnectionFailureReason.CLIENT_LIMIT_REACHED,
         (
-            "max clients reached",
-            "max client connections reached",
-            "too many connections",
-            "too many clients",
-            "remaining connection slots are reserved",
+            r"max clients reached",
+            r"max client connections reached",
+            r"too many connections",
+            r"too many clients",
+            r"remaining connection slots are reserved",
         ),
     ),
     (
         ConnectionFailureReason.CREDENTIALS_REFUSED,
         (
-            "password authentication failed",
-            "tenant or user not found",
-            "no pg_hba.conf entry",
-            "is not permitted to log in",
-            '" does not exist',
+            r"password authentication failed",
+            r"too many authentication failures",
+            r"tenant/user .* not found",
+            r"user not found",
+            r"no pg_hba\.conf entry",
+            r"is not permitted to log in",
+            r'(role|database) ".*" does not exist',
         ),
     ),
     (
         ConnectionFailureReason.HOST_NOT_FOUND,
-        ("failed to resolve host", "could not translate host name"),
+        (r"failed to resolve host", r"could not translate host name"),
     ),
-    (ConnectionFailureReason.TIMED_OUT, ("timeout expired", "timed out")),
-    (ConnectionFailureReason.REFUSED_BY_HOST, ("connection refused",)),
-    (ConnectionFailureReason.TLS_FAILED, ("ssl", "certificate")),
+    (ConnectionFailureReason.TIMED_OUT, (r"timeout expired", r"timed out")),
+    (ConnectionFailureReason.REFUSED_BY_HOST, (r"connection refused",)),
+    (ConnectionFailureReason.TLS_FAILED, (r"ssl", r"certificate")),
 )
 
 
@@ -96,9 +102,9 @@ def connection_failure_reason(error: BaseException) -> ConnectionFailureReason:
 
     The message itself is never returned, recorded or kept.
     """
-    message = str(error).lower()
+    message = str(error)
     for reason, phrases in _REASON_PHRASES:
-        if any(phrase in message for phrase in phrases):
+        if any(re.search(phrase, message, re.IGNORECASE) for phrase in phrases):
             return reason
     return ConnectionFailureReason.UNRECOGNISED
 
@@ -107,8 +113,10 @@ def open_with_retry(open_connection: Callable[[], ConnectionT]) -> ConnectionT:
     """Return ``open_connection``'s connection, trying a refused one again.
 
     Only ``CLIENT_LIMIT_REACHED`` is tried again, after a random wait that
-    grows with each try, so that processes refused together don't come back
+    grows with each try, so that requests refused together don't come back
     together. The last try is at ``RETRY_SECONDS``, and its error is raised.
+    A pool whose connections all stayed in use raises ``PoolTimeoutError``
+    after a wait of its own. It opened no connection, so no event is recorded.
     """
     deadline = time.monotonic() + RETRY_SECONDS
     shortest_wait, longest_wait = FIRST_WAIT_SECONDS
@@ -118,6 +126,8 @@ def open_with_retry(open_connection: Callable[[], ConnectionT]) -> ConnectionT:
         attempts += 1
         try:
             connection = open_connection()
+        except PoolTimeoutError:
+            raise
         except Exception as error:
             reason = connection_failure_reason(error)
             seconds_left = deadline - time.monotonic()

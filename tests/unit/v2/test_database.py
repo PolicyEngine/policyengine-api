@@ -7,7 +7,7 @@ from typing import Any
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import literal
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
@@ -121,30 +121,25 @@ def test_the_runtime_engine_uses_transaction_mode() -> None:
     assert engine.url.set(port=5432) == settings.connection.url
 
 
-def test_the_runtime_engine_opens_connections_with_the_second_try(
+def test_the_runtime_sessions_open_connections_with_the_second_try(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    class NoConnectionOpenedError(Exception):
+        """Raised in place of opening a connection."""
+
+    def open_nothing(_open_connection: Callable[[], object]) -> object:
+        raise NoConnectionOpenedError
+
+    monkeypatch.setattr(database, "open_with_retry", open_nothing)
     settings = load_v2_runtime_database_settings(_environment())
-    driver_connection = object()
-    opened: list[object] = []
-
-    def open_once(open_connection: Callable[[], object]) -> object:
-        opened.append(open_connection())
-        return opened[-1]
-
-    monkeypatch.setattr(database, "open_with_retry", open_once)
-    dialect = Mock()
-    dialect.connect.return_value = driver_connection
-
-    engine = database._v2_engine(settings)
-    connection = database._open_v2_connection(
-        dialect, None, ("address",), {"connect_timeout": 5}
+    factories = (
+        database.get_v2_session_factory(settings),
+        database.get_v2_read_session_factory(settings),
     )
 
-    assert event.contains(engine, "do_connect", database._open_v2_connection)
-    assert connection is driver_connection
-    assert opened == [driver_connection]
-    dialect.connect.assert_called_once_with("address", connect_timeout=5)
+    for factory in factories:
+        with factory() as session, pytest.raises(NoConnectionOpenedError):
+            session.execute(select(literal(1)))
 
 
 def test_session_factory_builds_sqlmodel_sessions() -> None:

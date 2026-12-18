@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import event, func, inspect, select
+from sqlalchemy import event, func, inspect, select, true
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, QueuePool
 from sqlmodel import Session, create_engine
+from typing_extensions import override
 
 from policyengine_api.data.v2.connection_opening import open_with_retry
 from policyengine_api.data.v2.settings import (
@@ -24,13 +25,12 @@ from policyengine_api.data.v2.settings import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator
 
     from sqlalchemy import Engine
-    from sqlalchemy.engine import URL, Connection, Dialect, Inspector
-    from sqlalchemy.engine.interfaces import DBAPIConnection
+    from sqlalchemy.engine import URL, Connection, Inspector
     from sqlalchemy.orm import SessionTransaction
-    from sqlalchemy.pool import ConnectionPoolEntry
+    from sqlalchemy.pool import PoolProxiedConnection
 
 DATABASE_POOL_RECYCLE_SECONDS = 1800
 DATABASE_POOL_SIZE = 5
@@ -74,14 +74,18 @@ def _url_fingerprint(settings: V2DatabaseSettings) -> tuple[object, ...]:
     )
 
 
-def _open_v2_connection(
-    dialect: Dialect,
-    _pool_entry: ConnectionPoolEntry | None,
-    arguments: Sequence[Any],
-    options: dict[str, Any],
-) -> DBAPIConnection:
-    """Open the connection SQLAlchemy asks for, trying a refused one again."""
-    return open_with_retry(lambda: dialect.connect(*arguments, **options))
+class _RetryingQueuePool(QueuePool):
+    """The runtime engine's pool, which tries again after a refused connection.
+
+    Each try starts with the pool's idle connections, because another request
+    may have given one back since the last, and opens a connection only when
+    there is none.
+    """
+
+    @override
+    def connect(self) -> PoolProxiedConnection:
+        """Return a pooled connection, trying again when one is refused."""
+        return open_with_retry(super().connect)
 
 
 def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
@@ -92,8 +96,9 @@ def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
     statements, and the limit on a statement's time is set in each transaction
     (``_limit_statement_time``): the pooler ignores a startup option.
     """
-    engine = create_engine(
+    return create_engine(
         transaction_mode_url(settings.connection.url),
+        poolclass=_RetryingQueuePool,
         pool_pre_ping=True,
         pool_recycle=DATABASE_POOL_RECYCLE_SECONDS,
         pool_size=DATABASE_POOL_SIZE,
@@ -104,8 +109,6 @@ def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
             "prepare_threshold": None,
         },
     )
-    event.listen(engine, "do_connect", _open_v2_connection)
-    return engine
 
 
 def _limit_statement_time(
@@ -114,19 +117,22 @@ def _limit_statement_time(
     """Cancel any statement of this transaction that runs too long.
 
     The setting ends with the transaction, so the database connection's next
-    client doesn't get it. A Session can't run a statement while it begins, so
-    another one does, inside the same transaction, which closing that Session
-    leaves open. A savepoint keeps its transaction's setting.
+    client doesn't get it. A savepoint keeps its transaction's setting. A
+    Session can't run a statement while it begins, so another one does, inside
+    the same transaction. Its join mode leaves that transaction, and any
+    savepoint open in it, as they are when it closes.
     """
     if transaction.nested:
         return
+    # set_config's third argument, true, keeps the setting to the transaction,
+    # as SET LOCAL does.
     limit = func.set_config(
-        "statement_timeout",
-        str(DATABASE_TIMEOUT_SECONDS * 1_000),
-        True,  # noqa: FBT003  # PostgreSQL's is_local: until the transaction ends
+        "statement_timeout", str(DATABASE_TIMEOUT_SECONDS * 1_000), true()
     )
-    with Session(bind=connection) as session:
-        session.execute(select(limit))
+    with Session(
+        bind=connection, join_transaction_mode="rollback_only"
+    ) as limit_session:
+        limit_session.execute(select(limit))
 
 
 def build_v2_session_factory(engine: Engine) -> sessionmaker[Session]:

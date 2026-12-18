@@ -196,12 +196,14 @@ mapping and its record reports `policy_created=false`. Destination revision and 
 Supabase committed but the Cloud SQL processing marker did not. There is no
 background processor or reconciliation process.
 
-The v2 runtime applies one five-second value to pool acquisition, PostgreSQL
-connection establishment, and each SQL statement. The API does not retry these
-operations internally. Native v2 routes return a secret-safe HTTP 503 for a
-timeout or other SQLAlchemy database failure so the caller can retry the
-complete request. v1 mirroring logs the same failure and returns the v1
-response.
+The v2 runtime applies one five-second value to pool acquisition, each attempt
+to connect, and each SQL statement. The API retries none of these internally,
+with one exception: a connection refused because too many clients are connected
+is tried again for five seconds (see "Connections to API v2's database" in
+[`cloud-run-operations.md`](cloud-run-operations.md)). Native v2 routes return
+a secret-safe HTTP 503 for a timeout or other SQLAlchemy database failure so the
+caller can retry the complete request. v1 mirroring logs the same failure and
+returns the v1 response.
 
 Browser preflight requests are handled by the outer ASGI CORS middleware before
 FastAPI or Flask route resolution. It permits the public HTTP methods and

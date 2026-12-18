@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 import psycopg
 import pytest
 from policyengine_observability import CustomLogDestination, OTelConfig, configure
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from policyengine_api import observability
 from policyengine_api.data.v2 import connection_opening
@@ -234,6 +235,22 @@ def test_another_failure_after_a_refusal_is_raised_at_once(
     assert event["attributes"]["database.connection_attempts"] == 2
 
 
+def test_a_full_pool_is_not_a_failed_connection(
+    clock: Clock, recorded: RecordList
+) -> None:
+    """The pool has waited its own five seconds, and opened nothing."""
+    error = PoolTimeoutError("QueuePool limit reached, connection timed out")
+    opener = Opener(error)
+
+    with pytest.raises(PoolTimeoutError) as raised:
+        open_with_retry(opener)
+
+    assert raised.value is error
+    assert opener.attempts == 1
+    assert clock.waits == []
+    assert recorded.connection_events() == []
+
+
 def test_a_failing_event_runtime_changes_no_answer(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -274,6 +291,24 @@ def test_a_failing_event_runtime_changes_no_answer(
         ),
         (WRONG_PASSWORD_MESSAGE, "credentials_refused"),
         (f"{SERVER}FATAL:  Tenant or user not found", "credentials_refused"),
+        (
+            f"{SERVER}FATAL:  (ENOTFOUND) tenant/user reader.private-project not found",
+            "credentials_refused",
+        ),
+        (
+            f"{SERVER}FATAL:  (EAUTHQUERY) user not found in the database",
+            "credentials_refused",
+        ),
+        (
+            f"{SERVER}FATAL:  (ECIRCUITBREAKER) too many authentication failures, new "
+            "connections are temporarily blocked",
+            "credentials_refused",
+        ),
+        (f'{SERVER}FATAL:  database "reports" does not exist', "credentials_refused"),
+        (
+            f'{SERVER}root certificate file "/home/reader/root.crt" does not exist',
+            "tls_failed",
+        ),
         (f'{SERVER}FATAL:  role "reader" does not exist', "credentials_refused"),
         (
             "failed to resolve host 'pooler.example.internal': [Errno 8] nodename nor "

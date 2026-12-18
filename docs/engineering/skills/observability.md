@@ -116,9 +116,15 @@ once (`policyengine_api.data.v2.connection_opening`). Two runtime events report
 it:
 
 - `v2_database_connection_retried`, at WARNING: a later try succeeded, so the
-  request only waited;
-- `v2_database_connection_failed`, at ERROR: no try succeeded, and the request
-  got the error.
+  code that asked for the connection only waited;
+- `v2_database_connection_failed`, at ERROR: no try succeeded, and that code got
+  the error. A `/v2/` route then answers with an error. Copying an API v1 write
+  into API v2, and the check of the countries list at startup, log the failure
+  and go on.
+
+Neither is recorded when a connection was opened and a statement then failed,
+or when every connection of the process's own pool stayed in use for five
+seconds.
 
 Both carry `database.connection_failure`, the reason of the last failure;
 `database.connection_attempts`; and `failure_category`, the reason again, which

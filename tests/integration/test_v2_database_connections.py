@@ -9,6 +9,7 @@ PostgreSQL database (tests/integration/conftest.py).
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from sqlalchemy.dialects.postgresql import OID
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import registry
-from sqlmodel import Field, Session, SQLModel, col
+from sqlmodel import Field, SQLModel, col
 
 from policyengine_api.data.v2 import database
 from policyengine_api.data.v2.settings import (
@@ -26,14 +27,20 @@ from policyengine_api.data.v2.settings import (
     SupabaseTargetSettings,
     V2DatabaseSettings,
 )
-from tests.fixtures.database_sessions import create_role, drop_role
+from tests.fixtures.database_sessions import (
+    create_role,
+    drop_role,
+    sessions_without_listeners,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from sqlalchemy.orm import sessionmaker
+    from sqlmodel import Session
 
 SECONDS_HELD = 1.0
+REQUESTS_AT_ONCE = 4
 
 
 class PostgresRoleTable(SQLModel, registry=registry()):
@@ -109,15 +116,15 @@ def test_a_read_waits_for_a_connection_another_client_holds(
 ) -> None:
     """The role's one connection is taken for a second; the read then succeeds."""
     held = threading.Event()
-    released = threading.Event()
 
     def hold_the_only_connection() -> None:
-        with database.unpooled_v2_sessions(runtime_settings.connection.url) as other:
-            with other() as session:
-                session.execute(select(func.current_user()))
-                held.set()
-                threading.Event().wait(SECONDS_HELD)
-            released.set()
+        with (
+            database.unpooled_v2_sessions(runtime_settings.connection.url) as other,
+            other() as session,
+        ):
+            session.execute(select(func.current_user()))
+            held.set()
+            threading.Event().wait(SECONDS_HELD)
 
     holder = threading.Thread(target=hold_the_only_connection)
     holder.start()
@@ -129,7 +136,29 @@ def test_a_read_waits_for_a_connection_another_client_holds(
         holder.join()
 
     assert reader == one_connection_role
-    assert released.is_set()
+
+
+def test_a_read_takes_the_connection_another_request_gives_back(
+    runtime_settings: V2DatabaseSettings, one_connection_role: str
+) -> None:
+    """Requests of one process share the one connection its role may hold.
+
+    The first keeps it in the process's pool when it ends, so a refused request
+    never gets another: each try has to look in the pool again.
+    """
+    sessions = database.get_v2_session_factory(runtime_settings)
+    start_together = threading.Barrier(REQUESTS_AT_ONCE)
+
+    def read(_request: int) -> str:
+        start_together.wait()
+        with sessions() as session:
+            session.execute(select(func.pg_sleep(0.05)))
+            return session.execute(select(func.current_user())).scalar_one()
+
+    with ThreadPoolExecutor(REQUESTS_AT_ONCE) as requests:
+        readers = list(requests.map(read, range(REQUESTS_AT_ONCE)))
+
+    assert readers == [one_connection_role] * REQUESTS_AT_ONCE
 
 
 def test_every_transaction_limits_its_statements_to_five_seconds(
@@ -169,14 +198,43 @@ def test_the_limit_ends_with_its_transaction(
     """
     with runtime_sessions() as session:
         session.execute(select(func.current_user()))
-        bind = session.get_bind()
 
-    with Session(bind) as session_without_the_limit:
-        limit_afterwards = session_without_the_limit.execute(
+    with sessions_without_listeners(runtime_sessions)() as session:
+        limit_afterwards = session.execute(
             select(func.current_setting("statement_timeout"))
         ).scalar_one()
 
     assert limit_afterwards == "0"
+
+
+def test_a_savepoint_keeps_its_transactions_limit(
+    runtime_sessions: sessionmaker[Session],
+) -> None:
+    """The transaction starts with a savepoint, which is then rolled back."""
+    limit = select(func.current_setting("statement_timeout"))
+
+    with runtime_sessions() as session:
+        with session.begin_nested() as savepoint:
+            in_savepoint = session.execute(limit).scalar_one()
+            savepoint.rollback()
+        after_savepoint = session.execute(limit).scalar_one()
+
+    assert (in_savepoint, after_savepoint) == ("5s", "5s")
+
+
+def test_commands_sessions_have_no_limit(
+    runtime_settings: V2DatabaseSettings,
+) -> None:
+    """Catalog publication and migration run statements that take longer."""
+    with (
+        database.unpooled_v2_sessions(runtime_settings.connection.url) as sessions,
+        sessions() as session,
+    ):
+        limit = session.execute(
+            select(func.current_setting("statement_timeout"))
+        ).scalar_one()
+
+    assert limit == "0"
 
 
 def test_a_repeated_statement_is_never_prepared(

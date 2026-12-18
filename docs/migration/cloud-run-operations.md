@@ -260,13 +260,27 @@ address, and each has its own limit on clients. These are the limits read on
   session mode the live version's idle connections took all 15 places, so a
   new version's first requests were refused and its release stopped
   (2026-12-18).
-- **API v1 can hold 180 connections during a release:** 8 instances with 2
-  worker processes each, and up to 10 connections in each process's pool
-  (`DATABASE_POOL_SIZE` plus `DATABASE_POOL_MAX_OVERFLOW` in
-  `policyengine_api/data/v2/database.py`), which is 160, and 20 more for the
-  new version's first instance. Before raising any of these numbers, check that
-  the total stays below 200. In transaction mode, 15 is the number of
-  transactions that can run at once for one role; the pooler makes others wait.
+- **How many connections API v1 can hold.** Each worker process keeps up to 5
+  connections while idle (`DATABASE_POOL_SIZE` in
+  `policyengine_api/data/v2/database.py`), and can open 5 more while requests
+  need them (`DATABASE_POOL_MAX_OVERFLOW`). With 2 processes in each instance:
+
+  | Instances | Kept while idle | Most the pools allow |
+  |---|---|---|
+  | 8, the production limit | 80 | 160 |
+  | 9: the first instance of a new version beside them | 90 | 180 |
+  | 16: both versions at the limit, just after traffic moves | 160 | 320 |
+
+  `--max-instances` applies to each version, so the last row is possible until
+  the old version's instances stop. It can pass 200 only if nearly every
+  instance needs connections beyond those it keeps, and an instance answers at
+  most 6 requests at once. Check this table against the limit of 200 before
+  raising any of these numbers.
+- **Only 15 transactions of one role run at once** in transaction mode. The
+  pooler makes the others wait, for up to 60 seconds by its default; this
+  project's value wasn't read. API v1's limit of five seconds doesn't cover
+  that wait, because it starts only once a transaction runs. Keep transactions
+  short.
 - **Nothing may stay on a connection between transactions,** because the next
   one can run on another database connection. Use `SET LOCAL` and
   `pg_advisory_xact_lock`, not `SET` and `pg_advisory_lock`. psycopg's prepared
