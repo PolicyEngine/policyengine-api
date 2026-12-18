@@ -6,10 +6,14 @@ reverses that writer. ``economy_result_rows_golden.json`` holds what the
 writer itself stored at a named commit
 (``scripts/generate_economy_result_golden.py``), so a rebuild that matches it
 reverses the real writer, and a change in the writer fails once the file is
-generated again. The cliff columns the writer stored on its report run,
-which revision 4e30076d4b9f drops, are left out: a result's cliff impact
-comes from its two simulation runs' cliff calculations, so the golden rows
-rebuild their results without one, whatever those columns held.
+generated again. ``economy_result_rows_golden_uk_household_names.json`` holds
+what an earlier commit of the writer stored for a UK report, whose tax and
+benefit rows are ``household_tax`` and ``household_benefits`` as in every UK
+report stored before PolicyEngine/policyengine-sim-api#1171; the script
+doesn't generate it again. The cliff columns that earlier writer stored on
+its report run, which revision 4e30076d4b9f drops, are left out: a result's
+cliff impact comes from its two simulation runs' cliff calculations, so the
+golden rows rebuild their results without one, whatever those columns held.
 """
 
 from __future__ import annotations
@@ -56,11 +60,22 @@ from tests.fixtures.economy_results import (
     us_economy_result,
 )
 
-GOLDEN = json.loads(
-    (
-        Path(__file__).parents[2] / "fixtures" / "economy_result_rows_golden.json"
-    ).read_text()
+FIXTURES = Path(__file__).parents[2] / "fixtures"
+GOLDEN = json.loads((FIXTURES / "economy_result_rows_golden.json").read_text())
+GOLDEN_UK_HOUSEHOLD_NAMES = json.loads(
+    (FIXTURES / "economy_result_rows_golden_uk_household_names.json").read_text()
 )
+# Every golden case, with the file it comes from and a test ID that tells the
+# two files' UK cases apart.
+GOLDEN_CASES = [
+    *(pytest.param(GOLDEN, case, id=case["name"]) for case in GOLDEN["cases"]),
+    *(
+        pytest.param(
+            GOLDEN_UK_HOUSEHOLD_NAMES, case, id=f"{case['name']}-household-names"
+        )
+        for case in GOLDEN_UK_HOUSEHOLD_NAMES["cases"]
+    ),
+]
 
 TABLE_MODELS = {
     "budget_summary": BudgetSummary,
@@ -77,7 +92,8 @@ TABLE_MODELS = {
     "withheld_area_codes": WithheldAreaCode,
     "cliff_impacts": CliffImpact,
 }
-# The cliff columns report runs held when the golden rows were recorded.
+# The cliff columns report runs held when the UK household-names rows were
+# recorded.
 REPORT_RUN_CLIFF_COLUMNS = (
     "baseline_cliff_gap",
     "baseline_cliff_share",
@@ -162,14 +178,14 @@ def as_json(value: Any) -> Any:
     return json.loads(json.dumps(value))
 
 
-def golden_rows(case: dict[str, Any]) -> EconomyResultRows:
+def golden_rows(golden_file: dict[str, Any], case: dict[str, Any]) -> EconomyResultRows:
     """Load one golden case's stored rows as the database connectors read them.
 
-    Run IDs come back as UUIDs and each row gets a new ID, as the writer
-    draws them. The report run's cliff columns are left out, and neither
-    side has a cliff calculation.
+    The case's run IDs are its file's. Run IDs come back as UUIDs and each
+    row gets a new ID, as the writer draws them. The report run's cliff
+    columns are left out, and neither side has a cliff calculation.
     """
-    run_ids = {key: UUID(value) for key, value in GOLDEN["run_ids"].items()}
+    run_ids = {key: UUID(value) for key, value in golden_file["run_ids"].items()}
 
     def loaded(table: str, row: dict[str, Any]) -> Any:
         return TABLE_MODELS[table](
@@ -200,13 +216,11 @@ def golden_rows(case: dict[str, Any]) -> EconomyResultRows:
     )
 
 
-@pytest.mark.parametrize(
-    "case", GOLDEN["cases"], ids=[case["name"] for case in GOLDEN["cases"]]
-)
+@pytest.mark.parametrize(("golden_file", "case"), GOLDEN_CASES)
 def test_rows_the_simulation_services_own_writer_stored_rebuild_its_result(
-    case: dict[str, Any],
+    golden_file: dict[str, Any], case: dict[str, Any]
 ) -> None:
-    rebuilt = result_transformations.economy_result(golden_rows(case))
+    rebuilt = result_transformations.economy_result(golden_rows(golden_file, case))
 
     assert rebuilt.model_dump(mode="json", by_alias=True) == {
         **case["output"],
@@ -398,6 +412,82 @@ def test_a_uk_result_without_its_tax_row_is_unreadable_and_names_gov_tax() -> No
         result_transformations.economy_result(rows)
 
 
+# A US report's tax row: the household's taxes and the three federal employer
+# payroll taxes, and, in a report stored before the simulation service named
+# it so, the household's taxes alone.
+US_TAX_ROW = "household_tax_and_federal_employer_payroll_tax"
+EARLIER_US_TAX_ROW = "household_tax"
+
+
+def _with_us_tax_rows(
+    rows: EconomyResultRows, changes_by_name: dict[str, float]
+) -> EconomyResultRows:
+    """Return a US report's rows with its tax row stored once per name, with its change.
+
+    The report's own tax row, by either name, is replaced.
+    """
+    tax_row = next(
+        row
+        for row in rows.budget_summary
+        if row.variable_name in {US_TAX_ROW, EARLIER_US_TAX_ROW}
+    )
+    return replace(
+        rows,
+        budget_summary=(
+            *(
+                row
+                for row in rows.budget_summary
+                if row.variable_name not in {US_TAX_ROW, EARLIER_US_TAX_ROW}
+            ),
+            *(
+                tax_row.model_copy(update={"variable_name": name, "change": change})
+                for name, change in changes_by_name.items()
+            ),
+        ),
+    )
+
+
+def test_a_us_result_reads_its_tax_from_the_row_counting_employer_payroll_tax() -> None:
+    output = us_economy_result()
+    rows = stored_rows(output, country="us")
+
+    stored_names = {row.variable_name for row in rows.budget_summary}
+    assert US_TAX_ROW in stored_names
+    assert EARLIER_US_TAX_ROW not in stored_names
+    budget = result_transformations.economy_result(rows).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_us_result_stored_before_the_rename_reads_household_tax() -> None:
+    output = us_economy_result()
+    earlier = _with_us_tax_rows(
+        stored_rows(output, country="us"),
+        {EARLIER_US_TAX_ROW: output["budget"]["tax_revenue_impact"]},
+    )
+
+    budget = result_transformations.economy_result(earlier).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_us_result_holding_both_namings_reads_the_new_row() -> None:
+    output = us_economy_result()
+    tax = output["budget"]["tax_revenue_impact"]
+    both = _with_us_tax_rows(
+        stored_rows(output, country="us"),
+        {US_TAX_ROW: tax, EARLIER_US_TAX_ROW: tax + 1_000.0},
+    )
+
+    budget = result_transformations.economy_result(both).budget
+    assert budget.model_dump(mode="json") == output["budget"]
+
+
+def test_a_us_result_without_its_tax_row_is_unreadable_and_names_the_new_row() -> None:
+    rows = _with_us_tax_rows(stored_rows(us_economy_result(), country="us"), {})
+
+    with pytest.raises(EconomyResultUnreadableError, match=f"no {US_TAX_ROW} row"):
+        result_transformations.economy_result(rows)
+
+
 def test_an_intra_decile_breakdown_without_rows_has_empty_categories() -> None:
     rows = stored_rows(us_economy_result(), country="us")
     rows = replace(
@@ -431,8 +521,8 @@ def _without(rows: EconomyResultRows, table: str, keep: Any) -> EconomyResultRow
     [
         (
             "budget_summary",
-            lambda row: row.variable_name != "household_tax",
-            "household_tax",
+            lambda row: row.variable_name != US_TAX_ROW,
+            f"the budget summary has no {US_TAX_ROW} row",
         ),
         (
             "budget_summary",
