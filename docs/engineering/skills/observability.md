@@ -14,6 +14,8 @@ Use each identifier for its defined scope:
 | `submission_claim_id` | One attempt to acquire ownership of a simulation submission | API v1 economy service | Only as submission metadata |
 | `job_id` | One annual simulation job | Simulation API | Yes, as functional job state |
 | `batch_job_id` | One budget window simulation job | Simulation API | Yes, as functional batch state |
+| `evaluation_id` | One run of an API v2 report, or of a simulation calculated on its own: that run's ID | Simulation API | Yes, as the run's ID |
+| `simulation_execution_id` | One run of an API v2 simulation: that run's ID | Simulation API | Yes, as the run's ID |
 
 `observability_id` is a canonical UUID string used only to query diagnostic
 records. Do not use it for idempotency, cache ownership, authorization,
