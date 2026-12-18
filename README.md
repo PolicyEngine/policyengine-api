@@ -57,7 +57,6 @@ prefix it the same way, for example `uv run --frozen --extra dev pytest tests/un
 
 - `POLICYENGINE_DB_PASSWORD`
 - `POLICYENGINE_DB_INSTANCE_CONNECTION_NAME`
-- `POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN`
 - `OPENAI_API_KEY`
 - `HUGGING_FACE_TOKEN` (the local PolicyEngine Core compatibility variable;
   managed deployments source it from the purpose-specific GitHub secret
@@ -194,7 +193,7 @@ The Cloud Run image starts only Gunicorn. Deployed revisions connect to their
 environment's managed Memorystore instance and never launch Redis in the
 application container.
 
-NOTE: Calculations are not possible in the uk app without access to a specific dataset. Expect an error: "ValueError: Invalid response code 404 for url https://api.github.com/repos/policyengine/non-public-microdata/releases/tags/uk-2024-march-efo."
+NOTE: UK calculations need the private UK data, which loads from Hugging Face. Without a `HUGGING_FACE_TOKEN` that can read `policyengine/policyengine-uk-data-private` and `policyengine/populace-uk-private`, they fail when the dataset downloads. See `docs/engineering/uk-private-hugging-face-credential.md`.
 
 ## Testing, Formatting, Changelogging
 

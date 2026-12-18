@@ -145,6 +145,5 @@ if [[ "${include_database_password}" -eq 1 ]]; then
   fi
   sync_secret POLICYENGINE_DB_PASSWORD "${db_password_secret_name}"
 fi
-sync_secret POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN policyengine-api-prod-github-microdata-token
 sync_secret OPENAI_API_KEY policyengine-api-prod-openai-api-key
 sync_secret PE_UK_PRIVATE_HF_READ_TOKEN pe-uk-private-hf-read-token

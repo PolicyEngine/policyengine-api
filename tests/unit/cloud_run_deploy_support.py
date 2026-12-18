@@ -104,7 +104,6 @@ def required_runtime_env() -> dict[str, str]:
         ),
         "CLOUD_RUN_POLICYENGINE_DB_PASSWORD_SECRET": PRODUCTION_DB_PASSWORD_SECRET,
         "POLICYENGINE_DB_PASSWORD": "raw-db-secret-value",
-        "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN": ("raw-github-secret-value"),
         "OPENAI_API_KEY": "raw-openai-secret-value",
         "PE_UK_PRIVATE_HF_READ_TOKEN": "raw-hf-secret-value",
         "SIMULATION_ENTRYPOINT_URL": "https://simulation.example.test",
