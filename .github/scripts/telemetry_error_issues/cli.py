@@ -21,10 +21,12 @@ from typing import TYPE_CHECKING, NamedTuple, TypeVar
 
 from telemetry_error_issues.bigquery import (
     BigQueryClient,
+    fetch_dashboard_calls,
     fetch_error_records,
     fetch_request_counts,
     library_client,
 )
+from telemetry_error_issues.dashboard_calls import build_refused_call_groups
 from telemetry_error_issues.github_client import GitHubClient
 from telemetry_error_issues.groups import build_groups
 from telemetry_error_issues.log_source import (
@@ -276,9 +278,18 @@ def _report(arguments: argparse.Namespace, runtime: Runtime) -> str:
     request_counts = _stage(
         "query request counts", lambda: fetch_request_counts(bigquery_client, window)
     )
-    groups = _stage(
+    dashboard_calls = _stage(
+        "query dashboard calls", lambda: fetch_dashboard_calls(bigquery_client, window)
+    )
+    error_groups = _stage(
         "group errors",
         lambda: build_groups(records, request_counts, window, settings.fingerprint_key),
+    )
+    refused_call_groups = _stage(
+        "group refused dashboard calls",
+        lambda: build_refused_call_groups(
+            dashboard_calls, window, settings.fingerprint_key
+        ),
     )
     github = GitHubClient(
         settings.repository,
@@ -290,7 +301,12 @@ def _report(arguments: argparse.Namespace, runtime: Runtime) -> str:
     result = _stage(
         "sync issues",
         lambda: sync_issues(
-            groups, window, settings.log_source, github, dry_run=arguments.dry_run
+            # First, because a dashboard here fails for most of its visitors.
+            [*refused_call_groups, *error_groups],
+            window,
+            settings.log_source,
+            github,
+            dry_run=arguments.dry_run,
         ),
     )
     summary = render_summary(result, window, dry_run=arguments.dry_run)

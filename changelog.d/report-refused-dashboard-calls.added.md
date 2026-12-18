@@ -1,0 +1,1 @@
+Record which dashboard each request from the website is for, and open a GitHub issue from the daily telemetry error report when API v1 refuses at least half of a dashboard's calls to one route over seven days.

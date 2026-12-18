@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import bigquery
 from google.oauth2.credentials import Credentials
+from telemetry_error_issues.dashboard_calls import DashboardCalls
 from telemetry_error_issues.groups import RequestCount
 from telemetry_error_issues.log_source import (
     DATASET_PATTERN,
@@ -157,6 +158,43 @@ FROM completed_requests
 GROUP BY service_name, environment_name, route
 """
 
+# API v1 records caller.dashboard only for a request that names a dashboard, so
+# every other caller's requests are left out.
+DASHBOARD_CALLS_QUERY = r"""
+WITH dashboard_requests AS (
+  SELECT
+    timestamp,
+    JSON_VALUE(json_payload, '$."service.name"') AS service_name,
+    JSON_VALUE(json_payload, '$."deployment.environment.name"') AS environment_name,
+    JSON_VALUE(json_payload, '$."http.route"') AS route,
+    JSON_VALUE(json_payload, '$.attributes."caller.dashboard"') AS dashboard,
+    JSON_VALUE(json_payload, '$."http.response.status_code"') AS status_code
+  FROM `{log_view}`
+  WHERE timestamp >= @week_start AND timestamp < @window_end
+    AND JSON_VALUE(json_payload, '$.schema_version') = 'policyengine.observability.v2'
+    AND JSON_VALUE(json_payload, '$."service.namespace"') = @service_namespace
+    AND JSON_VALUE(json_payload, '$."event.name"') = 'request.completed'
+    AND JSON_VALUE(json_payload, '$.attributes."caller.dashboard"') IS NOT NULL
+    AND COALESCE(JSON_VALUE(json_payload, '$."http.route"'), '')
+      NOT IN UNNEST(@excluded_routes)
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY insert_id, timestamp ORDER BY receive_timestamp
+  ) = 1
+)
+SELECT
+  service_name,
+  environment_name,
+  route,
+  dashboard,
+  status_code,
+  TIMESTAMP_TRUNC(timestamp, HOUR) AS hour,
+  COUNT(*) AS calls,
+  MIN(timestamp) AS first_call,
+  MAX(timestamp) AS last_call
+FROM dashboard_requests
+GROUP BY service_name, environment_name, route, dashboard, status_code, hour
+"""
+
 
 class BigQueryError(ApiError):
     """A BigQuery request failed."""
@@ -284,6 +322,13 @@ def _integer(value: object) -> int | None:
     return None
 
 
+def _time(value: object) -> datetime:
+    if not isinstance(value, datetime):
+        msg = "a query returned no time where one is required"
+        raise TypeError(msg)
+    return value
+
+
 def _boolean(value: object) -> bool | None:
     if isinstance(value, bool):
         return value
@@ -354,6 +399,32 @@ def fetch_request_counts(
             environment_name=_text(row["environment_name"]),
             route=_text(row["route"]),
             requests=_integer(row["requests"]) or 0,
+        )
+        for row in rows
+    ]
+
+
+def fetch_dashboard_calls(
+    client: BigQueryClient, window: ReportingWindow
+) -> list[DashboardCalls]:
+    """Return the calls each dashboard made in the week that ends with the window."""
+    parameters = _query_parameters(
+        {"week_start": window.week_start, "window_end": window.end},
+        {"service_namespace": client.log_source.service_namespace},
+    )
+    sql = _query_text(DASHBOARD_CALLS_QUERY, client.log_source)
+    rows = client.query(sql, parameters, "dashboard-calls")
+    return [
+        DashboardCalls(
+            service_name=_text(row["service_name"]) or MISSING,
+            environment_name=_text(row["environment_name"]),
+            route=_text(row["route"]),
+            dashboard=_text(row["dashboard"]),
+            status_code=_integer(row["status_code"]),
+            hour=_time(row["hour"]),
+            calls=_integer(row["calls"]) or 0,
+            first_call=_time(row["first_call"]),
+            last_call=_time(row["last_call"]),
         )
         for row in rows
     ]
