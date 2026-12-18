@@ -210,6 +210,11 @@ def validate_supabase_database_identity(
         raise V2ConfigurationError(msg)
 
 
+def transaction_mode_url(url: URL) -> URL:
+    """Return the address the runtime's engine connects to."""
+    return url
+
+
 def _database_settings(
     raw_url: str,
     environ: Mapping[str, str],
