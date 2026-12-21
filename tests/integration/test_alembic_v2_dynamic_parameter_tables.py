@@ -395,24 +395,26 @@ def _version_ids(countries: list[StoredCountry]) -> list[UUID]:
 
 
 def _parameter_rows(session: Session, model: Any, version_ids: list[UUID]) -> set:
-    """Return a parameter table's rows of the given versions, every column."""
+    """Return a parameter table's rows of the given versions, every column.
+
+    The columns are named, because the revisions this module runs are older
+    than ``parameters.period``, which the mapped class also selects.
+    """
     return {
-        (
-            row.id,
-            row.created_at,
-            row.name,
-            row.label,
-            row.description,
-            row.data_type,
-            row.unit,
-            row.economy,
-            row.household,
-            row.tax_benefit_model_version_id,
-        )
-        for row in session.scalars(
-            select(model).where(
-                col(model.tax_benefit_model_version_id).in_(version_ids)
-            )
+        tuple(row)
+        for row in session.execute(
+            select(
+                col(model.id),
+                col(model.created_at),
+                col(model.name),
+                col(model.label),
+                col(model.description),
+                col(model.data_type),
+                col(model.unit),
+                col(model.economy),
+                col(model.household),
+                col(model.tax_benefit_model_version_id),
+            ).where(col(model.tax_benefit_model_version_id).in_(version_ids))
         )
     }
 

@@ -844,8 +844,12 @@ def test_openapi_declares_a_parameters_period_and_a_folders_description() -> Non
             {"type": "string"},
             {"type": "null"},
         ], schema_name
-    for schema_name in ("MetadataParameterSummary", "MetadataCatalogParameter"):
-        assert "period" in schemas[schema_name]["required"], schema_name
+    for schema_name, field in (
+        ("MetadataParameterSummary", "period"),
+        ("MetadataCatalogParameter", "period"),
+        ("MetadataParameterChild", "description"),
+    ):
+        assert field in schemas[schema_name]["required"], schema_name
 
 
 def test_openapi_requires_every_catalog_format_2_field_as_nullable() -> None:

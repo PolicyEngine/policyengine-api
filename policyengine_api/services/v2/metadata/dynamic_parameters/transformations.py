@@ -141,6 +141,8 @@ def dynamic_parameter_children(
         MetadataParameterChild(
             path=row.path,
             label=row.label,
+            # The dynamic parameter tree gives no folder's description.
+            description=None,
             type=row.child_type,
             child_count=(row.reform_child_count if level.settable else row.child_count),
             parameter=(

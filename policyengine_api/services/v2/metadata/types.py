@@ -296,7 +296,7 @@ class MetadataParameterChild(StrictResponseModel):
 
     path: str
     label: str
-    description: str | None = None
+    description: str | None
     type: Literal["node", "parameter"]
     child_count: int | None = None
     parameter: MetadataParameterSummary | None = None

@@ -2554,8 +2554,11 @@ downgrade drops the column.
   don't downgrade past the revision from then on.
 - **Model assumptions.** `dynamic_parameters` gains no such column, and
   publication leaves a model assumption's period out.
-- **Releases from before the revision** don't map the column. They read and
-  publish parameters without naming it.
+- **Releases from before the revision** don't map the column, so their reads
+  are unchanged while they still serve: from the time the revision runs until
+  the new release serves all traffic, and after any rollback. Their catalog
+  publication refuses the database, as it refuses every revision but its own
+  head (`_verify_expected_revision`).
 - **The simulation service's models.** Its
   `policyengine-simulation-persistence` compares only the `parameters` columns
   it names, so its schema comparison is unaffected.

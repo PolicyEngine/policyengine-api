@@ -508,7 +508,7 @@ class DynamicParameter(IdentifiedModel, table=True):
 
     Every parameter a dynamic may set (``policyengine_api.dynamic_parameters``:
     ``gov.simulation.``, US ``simulation.`` and UK ``gov.dynamic.``), with a
-    policy parameter's columns and catalog ID
+    policy parameter's columns other than ``period``, and its catalog ID
     (``catalog_identifier("parameter", version, name)``). Its values are its
     current law and the values each dynamic sets.
     """
