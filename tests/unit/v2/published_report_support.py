@@ -213,9 +213,13 @@ def store_budget_window_run(
 
 
 def publication_body(run_id: UUID, **changes: Any) -> dict[str, Any]:
-    """Return a publication's fields as an author sends them."""
+    """Return a publication's fields as an author sends them.
+
+    Each call proposes another slug, because no two pages may have one.
+    """
     body: dict[str, Any] = {
         "run_id": str(run_id),
+        "slug": f"child-tax-credit-{uuid4().hex}",
         "summary": "What a larger child tax credit costs and who gains.",
         "author_ids": ["nikhil-woodruff"],
         "tags": ["us", "child-tax-credit"],
@@ -227,6 +231,18 @@ def publication_body(run_id: UUID, **changes: Any) -> dict[str, Any]:
         "show_past_versions": False,
     }
     return {**body, **changes}
+
+
+def output_block(key: str, **layout: Any) -> dict[str, Any]:
+    """Return an output card as it is stored and read: full width by default."""
+    return {
+        "type": "output",
+        "output": key,
+        "width": "full",
+        "caption": None,
+        "side_text": None,
+        **layout,
+    }
 
 
 def without_run(body: dict[str, Any]) -> dict[str, Any]:
