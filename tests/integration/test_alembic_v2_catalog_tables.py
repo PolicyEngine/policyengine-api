@@ -494,7 +494,7 @@ def test_catalog_pruning_columns_are_added_null_and_dropped_without_loss(
 
 
 # The parent of the revision that adds the parameters' period.
-PARAMETER_PERIOD_PARENT_REVISION = "915fb5a82eb3"
+PARAMETER_PERIOD_PARENT_REVISION = "ffdaf741878e"
 
 
 def test_parameter_period_column_is_added_null_and_dropped_without_loss(

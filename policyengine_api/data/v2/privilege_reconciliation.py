@@ -515,7 +515,7 @@ def run(
     if create_roles and not settings.disposable_test:
         msg = "--create-missing-roles is only allowed for the disposable test database"
         raise V2ConfigurationError(msg)
-    declared = declared_privileges(environment)
+    declared = declared_privileges()
     awaiting = ROLES_AWAITING_PROVISIONING
     with session_factories(settings) as sessions, sessions.begin() as session:
         qualify_v2_target(session, settings)

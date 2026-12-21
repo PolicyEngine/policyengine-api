@@ -1,11 +1,13 @@
 """store policy parameters period
 
 Revision ID: e68f33aa9851
-Revises: 915fb5a82eb3
+Revises: ffdaf741878e
 Create Date: 2026-12-18 22:39:00.464769
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id e68f33aa9851
 
-The operations are exactly as generated.
+The operations are exactly as generated. Generated on 915fb5a82eb3; its
+down_revision moved to ffdaf741878e when the comparison tables' drop reached
+master first, and generating it again there gives the same operations.
 
 Adds the nullable parameters.period: the period a policy parameter's value
 covers, in the country package's words (for example month or year). Catalog
@@ -22,7 +24,7 @@ import sqlmodel
 
 
 revision: str = 'e68f33aa9851'
-down_revision: Union[str, None] = '915fb5a82eb3'
+down_revision: Union[str, None] = 'ffdaf741878e'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

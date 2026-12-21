@@ -64,7 +64,6 @@ ignore_jobs = [
 guard_test_globs = [
   "tests/**/test_*boundar*.py",
   "tests/**/test_import_side_effects.py",
-  "tests/unit/v2/test_stage12_comparison_isolation.py",
 ]
 extra_guard_tests = [
   "tests/unit/v2/test_catalog_selection_modules.py::test_importing_the_validation_module_loads_no_database_code",
@@ -450,8 +449,6 @@ allowed_ignore_imports = [
   "policyengine_api.data.v2.models.associations -> sqlmodel",
   "policyengine_api.data.v2.models.base -> sqlalchemy",
   "policyengine_api.data.v2.models.base -> sqlmodel",
-  "policyengine_api.data.v2.models.comparison_runs -> sqlalchemy",
-  "policyengine_api.data.v2.models.comparison_runs -> sqlmodel",
   "policyengine_api.data.v2.models.countries -> sqlalchemy",
   "policyengine_api.data.v2.models.countries -> sqlmodel",
   "policyengine_api.data.v2.models.household_mappings -> sqlalchemy",
@@ -1147,43 +1144,6 @@ workflow = ".github/workflows/pr.yml"
 job = "test"
 invocation = "make test"
 
-[[rule]]
-id = "api.stage12.comparison-tables-isolated"
-category = "isolation"
-statement = "Serving routes and services never read the Stage 12 comparison tables, and production tables never depend on them."
-rationale = "docs/migration/stage-12-worker-contract.md"
-scope = ["policyengine_api/services/v2/comparison_runs/*.py"]
-tier = "mechanical"
-status = "enforced"
-autofix = false
-[rule.enforcer]
-kind = "pytest"
-nodes = [
-  "tests/unit/v2/test_stage12_comparison_isolation.py::test_normal_routes_and_services_do_not_read_comparison_tables",
-  "tests/unit/v2/test_stage12_comparison_isolation.py::test_production_tables_have_no_comparison_table_dependency",
-]
-[[rule.ci]]
-workflow = ".github/workflows/pr.yml"
-job = "test"
-invocation = "make test"
-
-[[rule]]
-id = "api.stage12.retirement-owned"
-category = "isolation"
-statement = "Retiring the Stage 12 comparison schema stays owned by a named follow-up change in the Stage 12 worker contract."
-rationale = "docs/migration/stage-12-worker-contract.md"
-scope = ["docs/migration/stage-12-worker-contract.md"]
-tier = "mechanical"
-status = "enforced"
-autofix = false
-[rule.enforcer]
-kind = "pytest"
-nodes = ["tests/unit/v2/test_stage12_comparison_isolation.py::test_retirement_is_owned_by_a_named_follow_up_change"]
-[[rule.ci]]
-workflow = ".github/workflows/pr.yml"
-job = "test"
-invocation = "make test"
-
 # --- Migration and schema --------------------------------------------------
 
 [[rule]]
@@ -1267,7 +1227,6 @@ nodes = [
   "tests/unit/v2/test_privilege_manifest.py::test_column_privileges_name_their_tables_columns_alone",
   "tests/unit/v2/test_privilege_manifest.py::test_v2_schema_has_no_sequences_the_manifest_would_need_to_cover",
   "tests/unit/v2/test_privilege_manifest.py::test_runtime_connectors_need_only_declared_runtime_privileges",
-  "tests/unit/v2/test_privilege_manifest.py::test_stage12_connectors_need_only_declared_stage12_privileges",
 ]
 [[rule.ci]]
 workflow = ".github/workflows/pr.yml"
@@ -1281,9 +1240,9 @@ test = "tests/unit/v2/test_privilege_manifest.py::test_rule_proof_runtime_privil
 [[rule]]
 id = "api.v2.runtime-privileges-tested-as-runtime-role"
 category = "migration"
-statement = "The cross-database integration tests run the v2 user services, the parameter tree read and the dynamic parameter reads as policyengine_v2_runtime, catalog publication as policyengine_v2_catalog_writer, the comparison-run services as policyengine_stage12_<environment>, and the simulation API's table writes as policyengine_v2_simulation_service and policyengine_v2_modal_worker, holding only their declared privileges, so a statement those privileges don't allow fails CI."
+statement = "The cross-database integration tests run the v2 user services, the parameter tree read and the dynamic parameter reads as policyengine_v2_runtime, catalog publication as policyengine_v2_catalog_writer, and the simulation API's table writes as policyengine_v2_simulation_service and policyengine_v2_modal_worker, holding only their declared privileges, so a statement those privileges don't allow fails CI."
 rationale = "docs/engineering/skills/alembic-migrations.md#table-privileges"
-scope = ["tests/integration/conftest.py", "tests/integration/test_v2_user_identity_persistence.py", "tests/integration/test_v2_user_type_persistence.py", "tests/integration/test_v2_stage12_comparison_persistence.py", "tests/integration/test_v2_metadata_routes.py", "tests/integration/test_v2_dynamic_parameter_routes.py", "tests/integration/test_v2_catalog_publication.py", "tests/integration/test_v2_simulation_role_privileges.py"]
+scope = ["tests/integration/conftest.py", "tests/integration/test_v2_user_identity_persistence.py", "tests/integration/test_v2_user_type_persistence.py", "tests/integration/test_v2_metadata_routes.py", "tests/integration/test_v2_dynamic_parameter_routes.py", "tests/integration/test_v2_catalog_publication.py", "tests/integration/test_v2_simulation_role_privileges.py"]
 tier = "mechanical"
 status = "enforced"
 autofix = false
@@ -1858,7 +1817,7 @@ job = "quality-guards"
 invocation = "run_quality_guards.py"
 [rule.baseline]
 file = "rules/baselines/suppressions.txt"
-count = 29
+count = 28
 [rule.proof]
 bad_fixture = "rules/fixtures/api.quality.suppressions-explained/rejected_module.txt"
 good_fixture = "rules/fixtures/api.quality.suppressions-explained/accepted_module.txt"

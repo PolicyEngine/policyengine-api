@@ -134,7 +134,7 @@ def test_verify_fails_when_a_role_can_update_the_whole_table(
     monkeypatch.setattr(
         privilege_reconciliation,
         "declared_privileges",
-        lambda _environment: {role: {"regions": READ | {update_columns("label")}}},
+        lambda: {role: {"regions": READ | {update_columns("label")}}},
     )
     monkeypatch.setattr(
         privilege_reconciliation, "ROLES_AWAITING_PROVISIONING", frozenset()
@@ -175,7 +175,7 @@ def test_apply_revokes_a_new_tables_whole_table_update_and_verify_passes(
     role = temporary_role()
     declared = {role: {"regions": READ | {update_columns("label")}}}
     monkeypatch.setattr(
-        privilege_reconciliation, "declared_privileges", lambda _environment: declared
+        privilege_reconciliation, "declared_privileges", lambda: declared
     )
     monkeypatch.setattr(
         privilege_reconciliation, "ROLES_AWAITING_PROVISIONING", frozenset()
@@ -310,7 +310,7 @@ def test_the_deploy_steps_pass_and_name_a_role_awaiting_creation(
     monkeypatch.setattr(
         privilege_reconciliation,
         "declared_privileges",
-        lambda _environment: {role: {"regions": READ}, absent_role: {"regions": READ}},
+        lambda: {role: {"regions": READ}, absent_role: {"regions": READ}},
     )
     monkeypatch.setattr(
         privilege_reconciliation,
@@ -348,7 +348,7 @@ def test_verify_fails_once_a_role_awaiting_creation_exists_without_its_privilege
     monkeypatch.setattr(
         privilege_reconciliation,
         "declared_privileges",
-        lambda _environment: {role: {"regions": READ}, absent_role: {"regions": READ}},
+        lambda: {role: {"regions": READ}, absent_role: {"regions": READ}},
     )
     monkeypatch.setattr(
         privilege_reconciliation,
