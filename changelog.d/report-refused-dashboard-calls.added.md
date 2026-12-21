@@ -1,0 +1,1 @@
+Record which dashboard each request from the website is for, and open a GitHub issue from the daily telemetry error report when API v1 gives dashboards' calls to one route the same 4xx status at least 5 times in a day.

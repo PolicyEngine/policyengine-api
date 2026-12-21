@@ -1,4 +1,4 @@
-"""Create, update and reopen one GitHub issue per production error group."""
+"""Create, update and reopen one GitHub issue per reported group."""
 
 from __future__ import annotations
 
@@ -6,6 +6,10 @@ import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from telemetry_error_issues.dashboard_calls import (
+    RefusedCallGroup,
+    enough_refused_calls,
+)
 from telemetry_error_issues.github_client import GitHubClient, GitHubLabelError
 from telemetry_error_issues.records import FINGERPRINT_ALGORITHM
 from telemetry_error_issues.rendering import (
@@ -22,8 +26,8 @@ from telemetry_error_issues.rendering import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from telemetry_error_issues.groups import ErrorGroup
     from telemetry_error_issues.log_source import LogSource
+    from telemetry_error_issues.rendering import ReportedGroup
     from telemetry_error_issues.window import ReportingWindow
 
 BOT_LOGIN = "github-actions[bot]"
@@ -119,12 +123,29 @@ def _meets_thresholds(occurrences: int, affected_requests: int) -> bool:
     )
 
 
+def _opens_issue(group: ReportedGroup) -> bool:
+    """Return whether the group's failures in the window open an issue."""
+    if isinstance(group, RefusedCallGroup):
+        return enough_refused_calls(group.production_occurrences)
+    return _meets_thresholds(
+        group.production.occurrences, group.production.affected_requests
+    )
+
+
+def _failed_again_since(group: ReportedGroup, moment: datetime) -> bool:
+    """Return whether the group's failures from ``moment`` reopen its issue."""
+    occurrences, affected_requests = group.production_since(moment)
+    if isinstance(group, RefusedCallGroup):
+        return enough_refused_calls(occurrences)
+    return _meets_thresholds(occurrences, affected_requests)
+
+
 def _folded(names: Iterable[str]) -> set[str]:
     """Return label names case-folded, as GitHub compares them."""
     return {name.casefold() for name in names}
 
 
-def _issue_labels(group: ErrorGroup) -> list[str]:
+def _issue_labels(group: ReportedGroup) -> list[str]:
     service_label = f"{SERVICE_LABEL_PREFIX}{group.family}"
     if len(service_label) > MAX_LABEL_LENGTH:
         return [BASE_LABEL]
@@ -142,7 +163,7 @@ def _parse_time(value: object) -> datetime | None:
 
 
 class IssueSynchronizer:
-    """Creates and updates one issue per production error group."""
+    """Creates and updates one issue per reported group."""
 
     def __init__(
         self,
@@ -160,8 +181,8 @@ class IssueSynchronizer:
         # Case-folded names: GitHub label names are unique regardless of case.
         self._known_labels: set[str] | None = None
 
-    def run(self, groups: Iterable[ErrorGroup]) -> SyncResult:
-        """Sync each group, opening at most five issues, largest groups first."""
+    def run(self, groups: Iterable[ReportedGroup]) -> SyncResult:
+        """Sync each group in order, opening at most five issues."""
         issues = _issues_by_fingerprint(self._github.list_issues(BOT_LOGIN))
         actions: list[SyncAction] = []
         opened = 0
@@ -171,9 +192,7 @@ class IssueSynchronizer:
             if issue is not None:
                 number = issue["number"]
                 action = self._update(group, issue)
-            elif not _meets_thresholds(
-                group.production.occurrences, group.production.affected_requests
-            ):
+            elif not _opens_issue(group):
                 action = "below-threshold"
             elif opened >= MAX_NEW_ISSUES_PER_RUN:
                 action = "deferred"
@@ -186,8 +205,8 @@ class IssueSynchronizer:
                     fingerprint=group.fingerprint,
                     kind=group.kind,
                     family=group.family,
-                    production_occurrences=group.production.occurrences,
-                    staging_occurrences=group.staging.occurrences,
+                    production_occurrences=group.production_occurrences,
+                    staging_occurrences=group.staging_occurrences,
                     issue_number=number,
                     action=action,
                 )
@@ -204,7 +223,7 @@ class IssueSynchronizer:
                 self._github.create_label(name, color, description)
                 self._known_labels.add(name.casefold())
 
-    def _open(self, group: ErrorGroup) -> int | None:
+    def _open(self, group: ReportedGroup) -> int | None:
         if self._dry_run:
             return None
         labels = _issue_labels(group)
@@ -233,7 +252,7 @@ class IssueSynchronizer:
         closed_at = _parse_time(issue.get("closed_at"))
         return None if closed_at is None else closed_at + REOPEN_DELAY
 
-    def _update(self, group: ErrorGroup, issue: Mapping[str, Any]) -> str:
+    def _update(self, group: ReportedGroup, issue: Mapping[str, Any]) -> str:
         body = issue.get("body") or ""
         state = parse_state(body)
         reported_end = _parse_time(state.get("window_end")) if state else None
@@ -243,7 +262,7 @@ class IssueSynchronizer:
             body, issue_section(group, self._window, self._log_source)
         )
         since = self._reopen_since(issue)
-        if since is not None and _meets_thresholds(*group.production_since(since)):
+        if since is not None and _failed_again_since(group, since):
             if not self._dry_run:
                 self._reopen(issue["number"], new_body, group, since)
             return "reopened"
@@ -254,7 +273,7 @@ class IssueSynchronizer:
         return "updated"
 
     def _reopen(
-        self, number: int, body: str, group: ErrorGroup, since: datetime
+        self, number: int, body: str, group: ReportedGroup, since: datetime
     ) -> None:
         occurrences, affected_requests = group.production_since(since)
         self._ensure_labels([REGRESSION_LABEL])
@@ -271,7 +290,7 @@ class IssueSynchronizer:
 
 
 def sync_issues(
-    groups: Iterable[ErrorGroup],
+    groups: Iterable[ReportedGroup],
     window: ReportingWindow,
     log_source: LogSource,
     github: GitHubClient,

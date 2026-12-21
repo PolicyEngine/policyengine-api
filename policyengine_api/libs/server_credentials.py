@@ -127,12 +127,14 @@ class RequestCaller:
     """The caller of one request.
 
     ``client_id`` and ``permissions``, those the server's token grants, are
-    set only for a server.
+    set only for a server. ``dashboard`` is the dashboard the server says it
+    called for. It is only recorded: no route may decide anything by it.
     """
 
     kind: CallerKind
     client_id: str | None = None
     permissions: frozenset[str] = frozenset()
+    dashboard: str | None = None
 
 
 NO_CREDENTIAL = RequestCaller(kind=CallerKind.NONE)

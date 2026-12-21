@@ -46,6 +46,10 @@ ROUTE_LITERAL = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}$")
 # Literal route segments are words such as "v2" or "user-policies". A segment
 # with more digits than this is more likely a record ID than code.
 MAX_ROUTE_LITERAL_DIGITS = 2
+# The names API v1 records (DASHBOARD_NAME_PATTERN in
+# policyengine_api/request_caller.py).
+DASHBOARD_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_DASHBOARD_LENGTH = 63
 FAMILY_PATTERN = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
 MAX_FAMILY_LENGTH = 63
 OPERATION_PATTERN = re.compile(r"^[A-Za-z_][\w.:/-]*$", re.ASCII)
@@ -156,6 +160,15 @@ def public_family(value: str | None) -> str:
 def public_operation(value: str | None) -> str:
     """Return a code-defined operation name, or a placeholder for anything else."""
     return _validated(value, OPERATION_PATTERN, MAX_OPERATION_LENGTH)
+
+
+def is_dashboard_name(value: str | None) -> bool:
+    """Return whether ``value`` is a name from the website's list of dashboards."""
+    return (
+        value is not None
+        and len(value) <= MAX_DASHBOARD_LENGTH
+        and DASHBOARD_PATTERN.fullmatch(value) is not None
+    )
 
 
 def _route_segment_is_code(segment: str) -> bool:

@@ -84,6 +84,16 @@ class ErrorGroup:
     related_fingerprints: tuple[str, ...]
     occurrences: tuple[Occurrence, ...]
 
+    @property
+    def production_occurrences(self) -> int:
+        """Return the production occurrences in the window."""
+        return self.production.occurrences
+
+    @property
+    def staging_occurrences(self) -> int:
+        """Return the staging occurrences in the window."""
+        return self.staging.occurrences
+
     def production_since(self, moment: datetime) -> tuple[int, int]:
         """Return production occurrences and affected requests from ``moment``."""
         recent = [

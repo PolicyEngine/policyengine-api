@@ -11,7 +11,8 @@ into their thread.
 
 Both frameworks add :func:`caller_attributes` to the request's observability
 record: ``caller.kind`` (``none``, ``server`` or ``user``) and, for a server,
-``caller.client_id``. While enforcement is off, a request without a
+``caller.client_id`` and the dashboard it names in ``PolicyEngine-Dashboard``,
+``caller.dashboard``. While enforcement is off, a request without a
 credential is served as before and records nothing of its own; its record
 carries ``caller.kind=none``.
 
@@ -38,7 +39,9 @@ container directly. Each such refusal is the same INFO event, with
 from __future__ import annotations
 
 import contextlib
+import re
 from contextvars import ContextVar, Token
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from starlette.concurrency import run_in_threadpool
@@ -70,6 +73,14 @@ if TYPE_CHECKING:
 AUTHORIZATION_HEADER = "authorization"
 CALLER_KIND_ATTRIBUTE = "caller.kind"
 CALLER_CLIENT_ID_ATTRIBUTE = "caller.client_id"
+CALLER_DASHBOARD_ATTRIBUTE = "caller.dashboard"
+# The dashboard whose page a server's request is for. The website sends it,
+# from its own list of dashboards (policyengine-app-v2's
+# website/src/lib/dashboardApi/dashboardName.ts): the last part of the
+# dashboard's path, such as "keep-your-pay-act". Anything else is ignored.
+DASHBOARD_HEADER = "policyengine-dashboard"
+DASHBOARD_NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_DASHBOARD_NAME_LENGTH = 63
 AUTHENTICATION_REQUIRED_MESSAGE = "Authentication is required"
 AUTHENTICATION_UNAVAILABLE_MESSAGE = "Authentication is unavailable"
 BEARER_CHALLENGE = "Bearer"
@@ -111,7 +122,17 @@ def caller_attributes(caller: RequestCaller) -> dict[str, str]:
     attributes = {CALLER_KIND_ATTRIBUTE: caller.kind.value}
     if caller.client_id is not None:
         attributes[CALLER_CLIENT_ID_ATTRIBUTE] = caller.client_id
+    if caller.dashboard is not None:
+        attributes[CALLER_DASHBOARD_ATTRIBUTE] = caller.dashboard
     return attributes
+
+
+def _dashboard_name(request: Request) -> str | None:
+    """Return the dashboard ``request`` names, or None without a valid name."""
+    name = request.headers.get(DASHBOARD_HEADER, "")
+    if len(name) > MAX_DASHBOARD_NAME_LENGTH:
+        return None
+    return name if DASHBOARD_NAME_PATTERN.fullmatch(name) else None
 
 
 def bind_request_caller(caller: RequestCaller) -> Token[RequestCaller | None]:
@@ -219,11 +240,13 @@ async def check_request_caller(
 
     A credential that fails validation is refused whether or not enforcement
     is on; with enforcement on, so is any non-public request that is not from
-    a server.
+    a server. A server's caller includes the dashboard it names.
     """
     caller = await _checked_credential(request, runtime)
-    if isinstance(caller, Response) or caller.kind is CallerKind.SERVER:
+    if isinstance(caller, Response):
         return caller
+    if caller.kind is CallerKind.SERVER:
+        return replace(caller, dashboard=_dashboard_name(request))
     if is_public_request(request):
         return caller
     try:
