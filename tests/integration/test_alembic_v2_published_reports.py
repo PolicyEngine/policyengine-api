@@ -24,8 +24,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
-
 # The revision before the published-report tables: dropping dynamic_id.
 PREVIOUS_REVISION = "1c651058fac5"
 PUBLISHED_TABLES = ("published_reports", "published_report_versions")
@@ -33,7 +31,6 @@ PUBLISHED_TABLES = ("published_reports", "published_report_versions")
 
 def test_the_previous_revision_has_no_published_report_tables(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> None:
     command.upgrade(alembic_v2_config(), "head")
@@ -53,7 +50,7 @@ def test_the_previous_revision_has_no_published_report_tables(
         command.upgrade(alembic_v2_config(), "head")
         regranted = grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
     assert regranted.can_apply, (regranted.missing_roles, regranted.missing_tables)
     with v2_owner_sessions() as session:

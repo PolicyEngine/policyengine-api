@@ -1,7 +1,8 @@
 """Rebuild a report run's economy result from its result rows.
 
 This reverses the simulation service's writer
-(``policyengine_stage12_persistence.report_run_results``), part by part:
+(``policyengine_simulation_persistence.worker_stores.report_run_results``),
+part by part:
 
 - ``budget`` from ``budget_summary``'s household totals: the tax, benefit and
   US state income tax changes, the baseline net income and the household

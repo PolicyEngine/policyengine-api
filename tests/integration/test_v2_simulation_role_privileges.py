@@ -389,8 +389,7 @@ def test_modal_workers_insert_withheld_area_codes_that_the_public_api_reads(
 ) -> None:
     """The workers insert and read the rows, API v1 only reads them.
 
-    The simulation service, the Stage 12 role and the catalog writer can't read
-    them.
+    The simulation service and the catalog writer can't read them.
     """
     act_as(session, managed_v2_roles.simulation_service)
     ids = _create_simulation_rows(session, public_api_rows)
@@ -443,11 +442,7 @@ def test_modal_workers_insert_withheld_area_codes_that_the_public_api_reads(
             code="E14001064",
         ),
     )
-    for role in (
-        managed_v2_roles.simulation_service,
-        managed_v2_roles.stage12,
-        CATALOG_WRITER_ROLE,
-    ):
+    for role in (managed_v2_roles.simulation_service, CATALOG_WRITER_ROLE):
         act_as(session, role)
         _refused(session, _row_count(WithheldAreaCode))
 
@@ -636,7 +631,7 @@ def test_each_simulation_role_updates_exactly_its_declared_columns(
     column; a model with such a column and no class there fails the test.
     """
     role = getattr(managed_v2_roles, role_kind)
-    declared = declared_privileges(managed_v2_roles.deployment_environment)[role]
+    declared = declared_privileges()[role]
     act_as(session, role)
 
     for model in (
@@ -800,7 +795,7 @@ def test_api_v1_reads_cliff_results_and_other_roles_cannot(
 ) -> None:
     """API v1 reads a report run's two cliff results and writes none.
 
-    The catalog writer and the Stage 12 role can't read them.
+    The catalog writer can't read them.
     """
     act_as(session, managed_v2_roles.simulation_service)
     ids = _create_simulation_rows(session, public_api_rows)
@@ -844,9 +839,8 @@ def test_api_v1_reads_cliff_results_and_other_roles_cannot(
         ),
     )
     _refused(session, update_row(CliffImpactColumns, calculation_id, cliff_gap=0))
-    for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
-        act_as(session, role)
-        _refused(session, _row_count(CliffImpact))
+    act_as(session, CATALOG_WRITER_ROLE)
+    _refused(session, _row_count(CliffImpact))
 
 
 def test_only_the_modal_workers_delete_household_jobs(
@@ -924,8 +918,7 @@ def test_the_simulation_service_records_the_variables_a_household_run_calculates
 ) -> None:
     """The service inserts a household run's variables once; nobody changes them.
 
-    The Modal worker and API v1 read them; the catalog writer and the Stage
-    12 role can't.
+    The Modal worker and API v1 read them; the catalog writer can't.
     """
     run_variables = v2_model("household_run_variables")
     act_as(session, managed_v2_roles.simulation_service)
@@ -966,9 +959,8 @@ def test_the_simulation_service_records_the_variables_a_household_run_calculates
                 variables=["household_tax"],
             ),
         )
-    for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
-        act_as(session, role)
-        _refused(session, _row_count(run_variables))
+    act_as(session, CATALOG_WRITER_ROLE)
+    _refused(session, _row_count(run_variables))
 
 
 def _start_household_calculation(
@@ -1065,7 +1057,7 @@ def test_modal_workers_claim_household_run_calculations_and_write_results(
 
     It never inserts a calculation, changes the run or request it calculates
     or deletes one. API v1 reads the result and writes nothing; the catalog
-    writer and the Stage 12 role can't read it.
+    writer can't read it.
     """
     run_calculations = v2_model("household_run_calculations")
     act_as(session, managed_v2_roles.simulation_service)
@@ -1125,6 +1117,5 @@ def test_modal_workers_claim_household_run_calculations_and_write_results(
         session,
         update_row(HouseholdRunCalculationColumns, calculation_id, result=None),
     )
-    for role in (managed_v2_roles.stage12, CATALOG_WRITER_ROLE):
-        act_as(session, role)
-        _refused(session, _row_count(run_calculations))
+    act_as(session, CATALOG_WRITER_ROLE)
+    _refused(session, _row_count(run_calculations))

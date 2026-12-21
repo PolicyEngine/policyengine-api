@@ -9,9 +9,8 @@ has ``household_enabled`` set and ``society_wide_enabled`` unset.
 dynamics and the five user association tables reference ``countries.id``.
 Other v2 country
 columns do not: the mapping tables that pair v1 records with their v2 copies
-keep their US-and-UK checks, and the simulation-domain tables, the comparison
-run tables and the retired association ``country`` columns store unconstrained
-text.
+keep their US-and-UK checks, and the simulation-domain tables and the retired
+association ``country`` columns store unconstrained text.
 """
 
 import sqlalchemy as sa
