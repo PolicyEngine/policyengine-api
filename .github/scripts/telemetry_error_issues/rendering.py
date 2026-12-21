@@ -42,10 +42,10 @@ ERROR_GROUP_NOTE = (
     "latest day's measures; text outside it is kept."
 )
 REFUSED_CALLS_NOTE = (
-    "The daily telemetry error report opened this issue because API v1 refused "
-    "at least half of the calls a dashboard made to one route in seven days. "
-    "Each run that still finds such a dashboard replaces the marked section "
-    "below; text outside it is kept."
+    "The daily telemetry error report opened this issue because API v1 gave "
+    "dashboards' calls to one route the same 4xx status at least 5 times in "
+    "one day. Each run that finds more of these calls replaces the marked "
+    "section below with that day's counts; text outside it is kept."
 )
 
 
@@ -279,13 +279,12 @@ def _dashboards_table(group: RefusedCallGroup) -> list[str]:
     return [
         (
             "| Dashboard | Refused calls | All calls | Share refused "
-            "| Refused on the last day | First refused | Last refused |"
+            "| First refused | Last refused |"
         ),
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- |",
         *(
             f"| {code(refusals.dashboard)} | {refusals.refused_calls:,} "
             f"| {refusals.calls:,} | {refusals.refused_share:.0%} "
-            f"| {refusals.refused_in_window:,} "
             f"| {eastern_time(refusals.first_refused)} "
             f"| {eastern_time(refusals.last_refused)} |"
             for refusals in group.dashboards
@@ -297,7 +296,7 @@ def _refused_calls_section(
     group: RefusedCallGroup, window: ReportingWindow, log_source: LogSource
 ) -> str:
     logs_url = _logs_url(
-        _refused_call_filters(group), window.week_start, window.end, log_source
+        _refused_call_filters(group), window.start, window.end, log_source
     )
     lines = [
         SECTION_START,
@@ -306,19 +305,18 @@ def _refused_calls_section(
         f"- Kind: {group.kind} (fingerprint algorithm {FINGERPRINT_ALGORITHM})",
         f"- Service: {code(group.family)}",
         f"- Route: {code(group.route)}",
-        f"- Most frequent refusal: {_status_text(group)}",
-        f"- Seven days: {eastern_time(window.week_start)} to "
-        f"{eastern_time(window.end)}",
+        f"- Response: {_status_text(group)}",
+        f"- Window: {window_text(window)}",
         "",
         "Each dashboard is named by the last part of its path on "
-        "www.policyengine.org. Refused calls are those answered with any 4xx "
-        "status.",
+        "www.policyengine.org. All calls counts the dashboard's calls to the "
+        "route in the window, whatever their status.",
         "",
         *_dashboards_table(group),
         "",
         (
-            f"[Matching log records in Logs Explorer]({logs_url}), for the seven "
-            f"days. It needs read access to the `{log_source.project_id}` project."
+            f"[Matching log records in Logs Explorer]({logs_url}), for the window "
+            f"only. It needs read access to the `{log_source.project_id}` project."
         ),
         "",
         _state_comment(group, window),

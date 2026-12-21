@@ -5,9 +5,9 @@ Cloud Logging bucket through its linked BigQuery dataset. It groups the records
 by a keyed fingerprint, measures each group in production and staging, and
 creates or updates one GitHub issue per production error group.
 
-It also reads the calls that name a dashboard, from that day and the six before
-it, and reports each dashboard whose calls API v1 mostly refuses with a 4xx
-status: one issue per route and status (see ``dashboard_calls``).
+It also reads the day's calls that name a dashboard, and reports those that API
+v1 refused with a 4xx status: one issue per route and status, once there are 5
+(see ``dashboard_calls``).
 
 Workflow logs, job summaries and issues in this repository are public. The
 script therefore publishes only fingerprints, counts, code-defined names and a

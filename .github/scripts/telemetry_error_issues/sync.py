@@ -6,7 +6,10 @@ import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from telemetry_error_issues.dashboard_calls import RefusedCallGroup
+from telemetry_error_issues.dashboard_calls import (
+    RefusedCallGroup,
+    enough_refused_calls,
+)
 from telemetry_error_issues.github_client import GitHubClient, GitHubLabelError
 from telemetry_error_issues.records import FINGERPRINT_ALGORITHM
 from telemetry_error_issues.rendering import (
@@ -121,14 +124,20 @@ def _meets_thresholds(occurrences: int, affected_requests: int) -> bool:
 
 
 def _opens_issue(group: ReportedGroup) -> bool:
-    """Return whether the group gets an issue when it has none.
-
-    Every refused-call group does: only dashboards that met their own
-    thresholds (see ``dashboard_calls``) are in one.
-    """
-    return isinstance(group, RefusedCallGroup) or _meets_thresholds(
+    """Return whether the group's failures in the window open an issue."""
+    if isinstance(group, RefusedCallGroup):
+        return enough_refused_calls(group.production_occurrences)
+    return _meets_thresholds(
         group.production.occurrences, group.production.affected_requests
     )
+
+
+def _failed_again_since(group: ReportedGroup, moment: datetime) -> bool:
+    """Return whether the group's failures from ``moment`` reopen its issue."""
+    occurrences, affected_requests = group.production_since(moment)
+    if isinstance(group, RefusedCallGroup):
+        return enough_refused_calls(occurrences)
+    return _meets_thresholds(occurrences, affected_requests)
 
 
 def _folded(names: Iterable[str]) -> set[str]:
@@ -253,7 +262,7 @@ class IssueSynchronizer:
             body, issue_section(group, self._window, self._log_source)
         )
         since = self._reopen_since(issue)
-        if since is not None and _meets_thresholds(*group.production_since(since)):
+        if since is not None and _failed_again_since(group, since):
             if not self._dry_run:
                 self._reopen(issue["number"], new_body, group, since)
             return "reopened"

@@ -189,7 +189,7 @@ def test_main_opens_an_issue_for_a_dashboard_whose_calls_are_refused(
             "dashboard": "keep-your-pay-act",
             "status_code": "422",
             "hour": WINDOW_NOON,
-            "calls": 3,
+            "calls": 5,
             "first_call": WINDOW_NOON,
             "last_call": hours_after_window_noon(0.5),
         }
@@ -201,7 +201,7 @@ def test_main_opens_an_issue_for_a_dashboard_whose_calls_are_refused(
     assert exit_code == 0, stderr
     assert "HTTP 422 for dashboards" in github.issues[1]["title"]
     assert "`keep-your-pay-act`" in github.issues[1]["body"]
-    assert "| refused_dashboard_calls | `policyengine-api` | 3 | 0 | #1 |" in stdout
+    assert "| refused_dashboard_calls | `policyengine-api` | 5 | 0 | #1 |" in stdout
 
 
 def test_main_dry_run_reports_actions_without_writing(tmp_path: Path) -> None:

@@ -170,7 +170,7 @@ WITH dashboard_requests AS (
     JSON_VALUE(json_payload, '$.attributes."caller.dashboard"') AS dashboard,
     JSON_VALUE(json_payload, '$."http.response.status_code"') AS status_code
   FROM `{log_view}`
-  WHERE timestamp >= @week_start AND timestamp < @window_end
+  WHERE timestamp >= @window_start AND timestamp < @window_end
     AND JSON_VALUE(json_payload, '$.schema_version') = 'policyengine.observability.v2'
     AND JSON_VALUE(json_payload, '$."service.namespace"') = @service_namespace
     AND JSON_VALUE(json_payload, '$."event.name"') = 'request.completed'
@@ -407,9 +407,9 @@ def fetch_request_counts(
 def fetch_dashboard_calls(
     client: BigQueryClient, window: ReportingWindow
 ) -> list[DashboardCalls]:
-    """Return the calls each dashboard made in the week that ends with the window."""
+    """Return the calls each dashboard made in the window, by route, status and hour."""
     parameters = _query_parameters(
-        {"week_start": window.week_start, "window_end": window.end},
+        {"window_start": window.start, "window_end": window.end},
         {"service_namespace": client.log_source.service_namespace},
     )
     sql = _query_text(DASHBOARD_CALLS_QUERY, client.log_source)
