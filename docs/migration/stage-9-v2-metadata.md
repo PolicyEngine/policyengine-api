@@ -79,6 +79,13 @@ lists requested names the version has no parameter for, so a reform saved
 against an older version still opens. `GET /v2/parameters` pages and details
 carry the same `economy` and `household` flags.
 
+Every answer that describes a policy parameter also carries `period`, the
+period its value covers, in the country package's words (`month`, `year`,
+`day` and others; any text is possible): `GET /v2/parameters` pages and
+details, `GET /v2/parameters/children` and `GET /v2/model-catalog/parameters`.
+It is null when the package states none, and for every parameter of a version
+published from a PolicyEngine.py release whose parameters have no `period`.
+
 `GET /v2/parameters` also accepts repeated `name` keys (at most 100) to page
 only those exact parameters, and `GET /v2/parameter-values` repeated
 `parameter_name` keys to page only those parameters' values.
@@ -301,6 +308,12 @@ publishes entities, basic inputs and these flags:
 | Variable | `is_input_variable`, `hidden_input`, `module_name`, `adds_parameter_path` and `subtracts_parameter_path` (the parameter whose dated value lists the variables summed; `adds` and `subtracts` keep the list PolicyEngine.py resolved), `enum_values` (`value` and declared `label`, in order), `unit` (for example `currency-USD`) and `definition_period` (`year`, `month` or `eternity`), which the household builder and breakdown read |
 | Parameter | `economy`, `household` |
 
+Publication also stores a policy parameter's `period` where PolicyEngine.py
+publishes one. It is optional, so a release without it publishes as before,
+with null periods; a period that is not text stops extraction. Each later
+publication of a stored version compares its periods with the installed
+package's, as it does every other field.
+
 Bracket schedules are parameter nodes with their stored label, or none when the
 package stores none. An empty basic-input list is stored as empty. Extraction
 stops before reading any record if the installed PolicyEngine.py does not
@@ -444,10 +457,11 @@ answer as their policy counterparts do:
 | `GET /v2/model-catalog/dynamic-parameters` | `CatalogQuery` | `/v2/model-catalog/parameters`, without names |
 
 - **Items** are the policy routes' items: a parameter's summary (`id`,
-  `name`, `label`, `description`, `data_type`, `unit`, `economy`,
+  `name`, `label`, `description`, `data_type`, `unit`, `period`, `economy`,
   `household`) and a value's (`id`, `parameter_id`, `value`, `start_date`,
   `end_date`). `parameter_id` is the dynamic parameter's catalog ID, which
-  `POST /v2/dynamics` takes.
+  `POST /v2/dynamics` takes. `period` is always null here, as the catalog
+  stores none for a dynamic parameter, and so is a folder's `description`.
 - **IDs outside the category** answer 404: a policy parameter's or policy
   value's ID, a value a dynamic sets, and another version's ID. The policy
   routes answer 404 for a dynamic parameter's IDs.
@@ -545,8 +559,9 @@ tree only if a person decides on that migration.
 `reform_changeable=true` keeps only the children a reform can change, sorted
 by label, with child counts that count only those. Without it, children are
 in path order, with a schedule's brackets in bracket order. A node carries
-its child count, a parameter its summary. An unknown parent path has no
-children. The route reads its query through the shared strict query models,
+its child count and its `description` from `parameter_nodes` (null when the
+country package states none), a parameter its summary, which holds its own
+description. An unknown parent path has no children. The route reads its query through the shared strict query models,
 so unknown or repeated parameters, an unsupported country and a malformed
 `policyengine_version` return 422 (the last two returned 400 before). A
 catalog version without a tree returns 503 with a message that names the

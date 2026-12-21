@@ -1,0 +1,1 @@
+API v2 now gives dashboards more from its catalog: `GET /v2/countries` names the country package and PolicyEngine.py versions each country runs on, every answer about a policy parameter has its `period` (null until API v1 installs a PolicyEngine.py release that publishes periods), and `GET /v2/parameters/children` gives each folder's `description`.

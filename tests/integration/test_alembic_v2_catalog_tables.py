@@ -25,7 +25,11 @@ from policyengine_api.data.v2.models import (
     Variable,
 )
 from tests.fixtures.database_sessions import schema_inspector
-from tests.fixtures.integration.alembic_v2 import alembic_v2_config, table_columns
+from tests.fixtures.integration.alembic_v2 import (
+    alembic_v2_config,
+    schema_shape,
+    table_columns,
+)
 from tests.integration.simulation_rows import add_row, refused
 
 if TYPE_CHECKING:
@@ -484,6 +488,64 @@ def test_catalog_pruning_columns_are_added_null_and_dropped_without_loss(
         command.upgrade(config, "head")
         with v2_owner_sessions() as session:
             assert _catalog_pruning_columns(session, version_id) == (None, None)
+    finally:
+        command.upgrade(config, "head")
+        _delete_probe_catalog(v2_owner_sessions)
+
+
+# The parent of the revision that adds the parameters' period.
+PARAMETER_PERIOD_PARENT_REVISION = "a514e1cb44b1"
+
+
+def test_parameter_period_column_is_added_null_and_dropped_without_loss(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    """The revision adds one nullable text column, with no default, to ``parameters``.
+
+    A stored parameter starts with no period, the column takes text of any
+    length, and downgrading drops only the column: the parameter stays.
+    """
+    config = alembic_v2_config()
+    try:
+        command.downgrade(config, PARAMETER_PERIOD_PARENT_REVISION)
+        shape_before = schema_shape(v2_owner_sessions)
+        with v2_owner_sessions.begin() as session:
+            version_id = _catalog_version_published_before_format_2(session)
+
+        command.upgrade(config, "head")
+
+        shape_after = schema_shape(v2_owner_sessions)
+        assert shape_after["parameters"] == {
+            **shape_before["parameters"],
+            "columns": {
+                **shape_before["parameters"]["columns"],
+                "period": ("VARCHAR", True, None),
+            },
+        }
+        assert shape_after["dynamic_parameters"] == shape_before["dynamic_parameters"]
+        version_periods = select(col(Parameter.period)).where(
+            col(Parameter.tax_benefit_model_version_id) == version_id
+        )
+        long_period = "month " * 100
+        with v2_owner_sessions.begin() as session:
+            assert session.scalars(version_periods).one() is None
+            session.execute(
+                update(Parameter)
+                .where(col(Parameter.tax_benefit_model_version_id) == version_id)
+                .values(period=long_period)
+            )
+            assert session.scalars(version_periods).one() == long_period
+
+        command.downgrade(config, PARAMETER_PERIOD_PARENT_REVISION)
+
+        assert schema_shape(v2_owner_sessions) == shape_before
+        with v2_owner_sessions() as session:
+            assert (
+                session.scalar(
+                    _version_row_count(ParameterBeforeCatalogFormat2, version_id)
+                )
+                == 1
+            )
     finally:
         command.upgrade(config, "head")
         _delete_probe_catalog(v2_owner_sessions)

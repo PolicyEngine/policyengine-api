@@ -462,11 +462,20 @@ def add_dynamic_parameter_records(model: SimpleNamespace, country_id: str) -> No
 def catalog_with_dynamic_parameters(
     *,
     policyengine_version: str = POLICYENGINE_VERSION,
+    parameter_period: str | None = None,
 ) -> NormalizedCatalog:
-    """Return the normalized fixture with each country's model assumptions."""
+    """Return the normalized fixture with each country's model assumptions.
+
+    Without ``parameter_period``, the fixture is like a .py release whose
+    parameters have no ``period`` field. With it, every parameter states that
+    period, model assumptions included.
+    """
     models = source_models(policyengine_version=policyengine_version)
     for country_id, model in models.items():
         add_dynamic_parameter_records(model, country_id)
+        if parameter_period is not None:
+            for parameter in model.parameters:
+                parameter.period = parameter_period
     return extract_catalog(
         bundle=bundle(policyengine_version=policyengine_version),
         policyengine_version=policyengine_version,
