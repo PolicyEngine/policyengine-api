@@ -17,12 +17,8 @@ the whole-table one would let it change every column.
 
 Roles and what decides their privileges:
 
-- ``policyengine_v2_runtime``: the Public API on Cloud Run. Every connector
-  module under ``policyengine_api/services/v2/`` except ``comparison_runs``
-  runs as this role.
-- ``policyengine_stage12_<environment>``: the simulation API and its Modal
-  worker. The ``comparison_runs`` connectors describe their operations on the
-  temporary Stage 12 tables (``docs/migration/stage-12-worker-contract.md``).
+- ``policyengine_v2_runtime``: API v1 on Cloud Run. Every connector module
+  under ``policyengine_api/services/v2/`` runs as this role.
 - ``policyengine_v2_catalog_writer``: the metadata catalog publication
   (``scripts/publish_v2_metadata_catalog.py``). Its privileges follow what
   publication writes and reads, plus ``MAINTAIN`` on the catalog tables it
@@ -77,8 +73,7 @@ appears, so the manifest can be extended to cover it.
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
@@ -86,7 +81,6 @@ RUNTIME_ROLE: Final = "policyengine_v2_runtime"
 CATALOG_WRITER_ROLE: Final = "policyengine_v2_catalog_writer"
 SIMULATION_SERVICE_ROLE: Final = "policyengine_v2_simulation_service"
 MODAL_WORKER_ROLE: Final = "policyengine_v2_modal_worker"
-STAGE12_ROLE_PREFIX: Final = "policyengine_stage12_"
 PERSISTENT_ENVIRONMENTS: Final = frozenset({"staging", "production"})
 # Declared roles an operator hasn't created in staging and production yet. While
 # one is missing, the deploy's ``apply`` and ``verify`` skip it and name it,
@@ -94,7 +88,6 @@ PERSISTENT_ENVIRONMENTS: Final = frozenset({"staging", "production"})
 # Remove a role from this set when it exists in both environments, so that its
 # absence fails the deploy again.
 ROLES_AWAITING_PROVISIONING: Final[frozenset[str]] = frozenset()
-ENVIRONMENT_PATTERN: Final = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 
 
 class TablePrivilege(StrEnum):
@@ -159,7 +152,6 @@ class TableAccess:
 
     runtime: frozenset[DeclaredPrivilege]
     catalog_writer: frozenset[DeclaredPrivilege]
-    stage12: frozenset[DeclaredPrivilege]
     simulation_service: frozenset[DeclaredPrivilege]
     modal_worker: frozenset[DeclaredPrivilege]
 
@@ -168,14 +160,12 @@ def _access(
     *,
     runtime: frozenset[DeclaredPrivilege] = NO_ACCESS,
     catalog_writer: frozenset[DeclaredPrivilege] = NO_ACCESS,
-    stage12: frozenset[DeclaredPrivilege] = NO_ACCESS,
     simulation_service: frozenset[DeclaredPrivilege] = NO_ACCESS,
     modal_worker: frozenset[DeclaredPrivilege] = NO_ACCESS,
 ) -> TableAccess:
     return TableAccess(
         runtime=runtime,
         catalog_writer=catalog_writer,
-        stage12=stage12,
         simulation_service=simulation_service,
         modal_worker=modal_worker,
     )
@@ -230,7 +220,6 @@ _WINDOW_FAILURE_COLUMNS: Final = (
 
 def _run_table(
     *result_columns: str,
-    catalog_writer: frozenset[DeclaredPrivilege] = NO_ACCESS,
     worker_deletes: bool = False,
 ) -> TableAccess:
     """Access to a run table whose Modal worker writes the named result columns.
@@ -242,7 +231,6 @@ def _run_table(
     )
     return _access(
         runtime=READ,
-        catalog_writer=catalog_writer,
         simulation_service=READ_INSERT | {update_columns(*_CALL_START_COLUMNS)},
         modal_worker=READ
         | worker_deletion
@@ -267,8 +255,7 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # creates them, as it does policies, through /v2/dynamics and the v1-to-v2
     # policy copy; a dynamic never changes once stored.
     "dynamics": _access(runtime=READ_INSERT, **_RUN_INPUT_READS),
-    # Simulations, reports, their runs and household jobs. The catalog writer
-    # checks that publication leaves the rows of three of them untouched.
+    # Simulations, reports, their runs and household jobs.
     "budget_window_runs": _access(
         runtime=READ,
         simulation_service=READ_INSERT | {update_columns(*_WINDOW_FAILURE_COLUMNS)},
@@ -279,14 +266,10 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # grants DELETE on the whole table, so the deletion's statement, not the
     # database, keeps it to jobs with no household ID.
     "household_jobs": _run_table("result", worker_deletes=True),
-    "report_runs": _run_table(
-        "spm_provenance",
-        "data_version",
-        catalog_writer=READ,
-    ),
-    "reports": replace(_SIMULATION_DEFINITION, catalog_writer=READ),
+    "report_runs": _run_table("spm_provenance", "data_version"),
+    "reports": _SIMULATION_DEFINITION,
     "simulation_runs": _run_table("output_uri", "output_sha256", "household_result"),
-    "simulations": replace(_SIMULATION_DEFINITION, catalog_writer=READ),
+    "simulations": _SIMULATION_DEFINITION,
     # A simulation run's cliff calculations, started and finished as a run is:
     # the simulation service inserts one and records or fails its Modal call,
     # and the Modal worker claims it and writes its cliff gap and share. Neither
@@ -313,9 +296,10 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     "program_statistics": _RESULT,
     # The UK areas disclosure control withheld from a local-area run's results.
     "withheld_area_codes": _RESULT,
+    # Versions of datasets, which no code reads or writes.
+    "dataset_versions": _access(),
     # Metadata catalog: the catalog writer publishes it, the Public API reads it.
     # The writer also analyzes nine of them after every publication (_ANALYZE).
-    "dataset_versions": _access(catalog_writer=READ),
     "datasets": _access(
         runtime=READ, catalog_writer=READ_INSERT_UPDATE | _ANALYZE, **_RUN_INPUT_READS
     ),
@@ -413,42 +397,16 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # Admins' email invitations: revoking or accepting one updates it, and none
     # is deleted.
     "user_invitations": _access(runtime=READ_INSERT_UPDATE),
-    # Temporary Stage 12 comparison-run tables.
-    "stage12_evaluation_reports": _access(runtime=READ_WRITE, stage12=READ_WRITE),
-    "stage12_evaluation_simulations": _access(runtime=READ_WRITE, stage12=READ_WRITE),
 }
 
 
-class InvalidDeploymentEnvironmentError(ValueError):
-    """Raised for a deployment environment that can't name a Stage 12 role."""
-
-
-def stage12_role(deployment_environment: str) -> str:
-    """Return the Stage 12 role name for a deployment environment.
-
-    Staging and production name their persistent roles; a disposable test
-    database may use any short lowercase name.
-    """
-    if ENVIRONMENT_PATTERN.fullmatch(deployment_environment) is None:
-        msg = (
-            "the deployment environment must be lowercase letters, digits or "
-            f"underscores, got {deployment_environment!r}"
-        )
-        raise InvalidDeploymentEnvironmentError(msg)
-    return f"{STAGE12_ROLE_PREFIX}{deployment_environment}"
-
-
-def declared_privileges(
-    deployment_environment: str,
-) -> dict[str, dict[str, frozenset[DeclaredPrivilege]]]:
+def declared_privileges() -> dict[str, dict[str, frozenset[DeclaredPrivilege]]]:
     """Return each managed role's declared privileges, keyed by role then table."""
-    stage12 = stage12_role(deployment_environment)
     return {
         RUNTIME_ROLE: {table: access.runtime for table, access in TABLE_ACCESS.items()},
         CATALOG_WRITER_ROLE: {
             table: access.catalog_writer for table, access in TABLE_ACCESS.items()
         },
-        stage12: {table: access.stage12 for table, access in TABLE_ACCESS.items()},
         SIMULATION_SERVICE_ROLE: {
             table: access.simulation_service for table, access in TABLE_ACCESS.items()
         },

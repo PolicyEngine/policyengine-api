@@ -3,7 +3,7 @@ r"""Store economy results with the simulation service's own writer, as test data
 API v1 rebuilds a report run's economy result from the rows the
 simulation service writes (``policyengine_api.services.v2.stored_reports.
 economy_results``). This script runs that writer, ``report_run_result`` in
-PolicyEngine/policyengine-sim-api's ``libs/policyengine-stage12-persistence``,
+PolicyEngine/policyengine-sim-api's ``libs/policyengine-simulation-persistence``,
 at one commit of a local clone, on the economy results
 ``tests.fixtures.economy_results`` builds and on variants of them. It writes
 each result, as the writer's own model serializes it, with the report run
@@ -52,25 +52,26 @@ from tests.fixtures.economy_results import (  # noqa: E402  # the repository roo
 )
 
 OUTPUT = REPO_ROOT / "tests" / "fixtures" / "economy_result_rows_golden.json"
-WRITER = (
-    "libs/policyengine-stage12-persistence/src/policyengine_stage12_persistence/"
-    "report_run_results.py"
+PERSISTENCE_SOURCE = "libs/policyengine-simulation-persistence/src"
+WRITER_MODULE = (
+    "policyengine_simulation_persistence/worker_stores/report_run_results.py"
 )
-# Each module the writer imports, by its path in the simulation service's
-# repository; each package gets an empty ``__init__.py``.
+WRITER = f"{PERSISTENCE_SOURCE}/{WRITER_MODULE}"
+# The writer and each module it imports, directly or through another, by its path
+# in the simulation service's repository; each package gets an empty
+# ``__init__.py``.
 WRITER_MODULES = {
-    "policyengine_stage12_persistence/report_run_results.py": WRITER,
+    WRITER_MODULE: WRITER,
     **{
         f"policyengine_simulation_persistence/{module}.py": (
-            "libs/policyengine-simulation-persistence/src/"
-            f"policyengine_simulation_persistence/{module}.py"
+            f"{PERSISTENCE_SOURCE}/policyengine_simulation_persistence/{module}.py"
         )
         for module in (
-            "orm_base",
-            "referenced_tables",
             "result_tables",
-            "table_values",
+            "orm_base",
             "tables",
+            "referenced_tables",
+            "table_values",
         )
     },
     **{
@@ -173,7 +174,7 @@ def generate(repository: Path, commit: str) -> dict[str, Any]:
             target.write_text(_git(repository, "show", f"{resolved}:{path}"))
         sys.path.insert(0, source)
         writer = importlib.import_module(
-            "policyengine_stage12_persistence.report_run_results"
+            "policyengine_simulation_persistence.worker_stores.report_run_results"
         )
         contract = importlib.import_module(
             "policyengine_simulation_contract.macro_output"

@@ -96,18 +96,20 @@ still returns HTTP 400.
 
 ## Database round trips per request
 
-Metadata reads use sessions in autocommit mode on the shared v2 pool
-(`get_v2_read_session_factory`), which only the metadata reader opens: each
-read is one statement on a published catalog version's rows. After
+Metadata reads use sessions on the shared v2 pool
+(`get_v2_read_session_factory`), which only the metadata reader opens. They
+run in a transaction because the limit on a statement's time, five seconds,
+holds only inside one (see "Connections to API v2's database" in
+[`cloud-run-operations.md`](cloud-run-operations.md)). Each read is one
+statement on a published catalog version's rows. After
 publication, the version's own row changes only in its time-period options,
 in `catalog_last_published_at`, which each publication of the version sets,
 and in `catalog_values_pruned_at`, which catalog pruning sets and restoration
 clears; its other rows change only when pruning deletes its current-law
 values, tree rows and search file, which restoration writes back identically
 (see "Catalog pruning"). A read that finds none of those rows reads the
-version's `catalog_values_pruned_at` again, so no
-transaction is needed, and the database receives no `BEGIN` before the reads
-and no `ROLLBACK` when the session closes. The sessions refuse to flush added
+version's `catalog_values_pruned_at` again, so the reads need no common
+snapshot. The sessions refuse to flush added
 or changed rows (`ReadOnlySessionError`); a statement passed directly to
 `execute` is not checked, so the metadata connectors keep to `SELECT`. Each process also keeps every catalog version a request has
 selected (`SelectedCatalogStore`), since a published version's row changes
@@ -118,14 +120,13 @@ pruning or restoration sets or clears its `catalog_values_pruned_at`. Later
 requests for the same country and version therefore skip the selection query;
 failed selections are not kept. A kept selection's
 `catalog_values_pruned_at` can be out of date, so the reads of the rows
-pruning deletes check it again (see "Catalog pruning"). Measured with statement logging in a local
-database, a page of 500 parameters or one parameter's values took five
-statements per request before (the pool's liveness check, `BEGIN`, the catalog
-selection, the read and `ROLLBACK`) and two after, once the process has
-selected that version (the liveness check and the read). A route that makes
-several reads, such as `/v2/model-catalog` (regions and datasets), sends one
-statement per read after the liveness check. The pool's liveness check
-(`pool_pre_ping`) is unchanged.
+pruning deletes check it again (see "Catalog pruning"). By statement logging in a local
+database, a session with one read sends five statements once the process has
+selected that version: the pool's liveness check (`pool_pre_ping`), `BEGIN`,
+the limit on a statement's time, the read and `ROLLBACK`. Each further read,
+such as the second of `/v2/model-catalog` (regions and datasets), adds one
+statement. While the sessions ran in autocommit mode, they sent only the
+liveness check and the reads.
 
 ## Response caching
 
@@ -803,9 +804,12 @@ The initializer validates the complete normalized source before database
 mutation. Publication then uses one PostgreSQL transaction, a transaction-level
 advisory lock, private temporary staging tables, bounded `COPY` operations, and
 set-based reconciliation. Before commit it compares persisted relationships and
-counts, confirms input-only region defaults, confirms canonical parameter-value
-uniqueness, confirms no package-derived `DatasetVersion` rows were added, and
-confirms existing simulation and report record counts are unchanged.
+counts, confirms input-only region defaults, and confirms canonical
+parameter-value uniqueness. It doesn't count the stored simulations, reports
+and dataset versions, because people save simulations and reports while a
+release runs. The catalog writer role has no declared access to those tables,
+so the database refuses any change that publication would make to them (see
+"Table privileges" in `docs/engineering/skills/alembic-migrations.md`).
 
 A failed attempt rolls back all catalog changes. Retry the same artifact only
 after correcting the external failure. A matching retry preserves identifiers,

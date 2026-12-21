@@ -3,9 +3,12 @@
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import literal
+from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
@@ -28,6 +31,12 @@ from tests.fixtures.database_sessions import sqlite_v1_sessions, sqlite_v2_sessi
 # A PostgreSQL URL no test connects to: building an engine opens no connection.
 UNCONNECTED_POSTGRES_URL = (
     "postgresql+psycopg://reader:test-password@127.0.0.1:5432/policyengine"
+)
+
+# The pooler's address as the runtime secret holds it: session mode's port.
+POOLER_SESSION_MODE_URL = (
+    "postgresql+psycopg://runtime.abcdefghijklmnopqrst:test-password@"
+    "aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require"
 )
 
 
@@ -64,32 +73,73 @@ def test_engine_construction_is_lazy_and_reused_without_connecting() -> None:
     assert first.pool.checkedout() == 0
 
 
-def test_engine_uses_one_timeout_for_pool_connection_and_statements(
+def test_engine_uses_one_timeout_for_pool_and_connection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The limit on a statement is set in each transaction, not when connecting.
+
+    The pooler ignores a startup option, so the engine sends none.
+    """
     settings = load_v2_runtime_database_settings(_environment())
     captured: dict[str, object] = {}
-    expected_engine = object()
 
-    def capture_create_engine(url: object, **options: object) -> object:
+    create_engine = database.create_engine
+
+    def capture_create_engine(url: URL, **options: Any) -> object:
         captured["url"] = url
         captured.update(options)
-        return expected_engine
+        return create_engine(url, **options)
 
     monkeypatch.setattr(database, "create_engine", capture_create_engine)
 
-    engine = database._build_v2_engine(settings)
+    database._build_v2_engine(settings)
 
-    assert engine is expected_engine
-    assert captured["url"] is settings.connection.url
+    assert captured["url"] == settings.connection.url
     assert database.DATABASE_TIMEOUT_SECONDS == 5
     assert captured["pool_timeout"] == database.DATABASE_TIMEOUT_SECONDS
+    assert captured["pool_pre_ping"] is True
     assert captured["connect_args"] == {
         "connect_timeout": database.DATABASE_TIMEOUT_SECONDS,
-        "options": (
-            f"-c statement_timeout={database.DATABASE_TIMEOUT_SECONDS * 1_000}"
-        ),
+        "prepare_threshold": None,
     }
+
+
+def test_the_runtime_engine_uses_transaction_mode() -> None:
+    """The secret names the pooler's session mode; the engine takes the other.
+
+    In transaction mode a kept connection holds a database connection only
+    while a transaction runs.
+    """
+    settings = load_v2_runtime_database_settings(
+        {**_environment(), V2_RUNTIME_DATABASE_URL: POOLER_SESSION_MODE_URL}
+    )
+
+    engine = database._v2_engine(settings)
+
+    assert settings.connection.url.port == 5432
+    assert engine.url.port == 6543
+    assert engine.url.set(port=5432) == settings.connection.url
+
+
+def test_the_runtime_sessions_open_connections_with_the_second_try(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NoConnectionOpenedError(Exception):
+        """Raised in place of opening a connection."""
+
+    def open_nothing(_open_connection: Callable[[], object]) -> object:
+        raise NoConnectionOpenedError
+
+    monkeypatch.setattr(database, "open_with_retry", open_nothing)
+    settings = load_v2_runtime_database_settings(_environment())
+    factories = (
+        database.get_v2_session_factory(settings),
+        database.get_v2_read_session_factory(settings),
+    )
+
+    for factory in factories:
+        with factory() as session, pytest.raises(NoConnectionOpenedError):
+            session.execute(select(literal(1)))
 
 
 def test_session_factory_builds_sqlmodel_sessions() -> None:
@@ -141,18 +191,14 @@ def test_forked_process_state_builds_a_new_engine(
     assert database._engine_state.engine_pid == parent_pid + 1
 
 
-def test_read_sessions_share_the_runtime_pool_without_transactions() -> None:
+def test_read_sessions_share_the_runtime_engine() -> None:
     settings = load_v2_runtime_database_settings(_environment())
 
     read_factory = database.get_v2_read_session_factory(settings)
-    runtime_engine = database._v2_engine(settings)
 
     with read_factory() as session:
-        bind = session.bind
-        assert bind.get_execution_options()["isolation_level"] == "AUTOCOMMIT"
-        assert bind.pool is runtime_engine.pool
+        assert session.bind is database._v2_engine(settings)
     assert database.get_v2_read_session_factory(settings) is read_factory
-    assert runtime_engine.get_execution_options().get("isolation_level") is None
 
 
 def test_read_session_factory_is_rebuilt_with_the_engine() -> None:

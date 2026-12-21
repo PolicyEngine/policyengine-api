@@ -106,14 +106,14 @@ def test_render_title_without_a_route() -> None:
     group = _group(
         [
             exception_record(
-                service_name="policyengine-stage12-us-worker",
+                service_name="policyengine-v2-economy-us-worker",
                 route=None,
             )
         ],
     )
 
     assert issue_title(group) == (
-        "[telemetry] policyengine-stage12-us-worker: StaleDataError "
+        "[telemetry] policyengine-v2-economy-us-worker: StaleDataError "
         f"({group.fingerprint})"
     )
 

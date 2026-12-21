@@ -1,10 +1,12 @@
-"""Real RS256 Auth0-style tokens for tests of the Public API's credential checks.
+"""Real RS256 Auth0-style tokens for tests of API v1's credential checks.
 
 There are two issuers, as in production: the signed-in users' tenant
-(``ISSUER``) and the Public API's own tenant for server clients
-(``SERVER_ISSUER``). Each signs with its own key, generated for the test run,
-and :func:`install_token_decoder` makes the Public API verify each issuer's
-tokens with its key's public half, without a network.
+(``ISSUER``) and API v1's own tenant for server clients (``SERVER_ISSUER``).
+Each signs with its own key, generated for the test run, and
+:func:`install_token_decoder` makes API v1 verify each issuer's tokens with
+its key's public half, without a network. A server token holds
+``SERVER_ACCESS_PERMISSION``, which API v1 needs from every server, unless a
+test gives it another ``scope``.
 """
 
 from __future__ import annotations
@@ -24,11 +26,13 @@ if TYPE_CHECKING:
 ISSUER = "https://auth.example.test/"
 SERVER_ISSUER = "https://server-auth.example.test/"
 AUDIENCE = "https://api.policyengine.org/"
-SERVER_CLIENT_IDS_ENV = "PUBLIC_API_SERVER_CLIENT_IDS"
 SERVER_ISSUER_ENV = "PUBLIC_API_SERVER_AUTH_ISSUER"
+# The permission API v1 needs in every server's token, on every route.
+SERVER_ACCESS_PERMISSION = "internal_api:access"
 ALLOWED_CLIENT_ID = "AllowedServerClient0000000000001"
 SECOND_ALLOWED_CLIENT_ID = "AllowedServerClient0000000000002"
-UNLISTED_CLIENT_ID = "UnlistedServerClient000000000003"
+# A client that no setting of API v1 names: only its token's permissions count.
+OTHER_CLIENT_ID = "OtherServerClient000000000000003"
 BROWSER_SIGN_IN_CLIENT_ID = "BrowserSignInClient0000000000004"
 USER_SUBJECT = "google-oauth2|1234567890"
 SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -63,7 +67,9 @@ def server_token(
 ) -> str:
     """Return an Auth0 client-credentials token of ``client_id``.
 
-    By default it comes from the Public API's own tenant (``SERVER_ISSUER``).
+    By default it comes from API v1's own tenant (``SERVER_ISSUER``), and its
+    ``scope`` is ``SERVER_ACCESS_PERMISSION``; a ``scope`` the test passes
+    replaces it, and ``scope=None`` drops it.
     """
     return signed_token(
         signing_key=signing_key,
@@ -72,6 +78,7 @@ def server_token(
             "sub": f"{client_id}@clients",
             "azp": client_id,
             "gty": "client-credentials",
+            "scope": SERVER_ACCESS_PERMISSION,
             **claims,
         },
     )
@@ -107,16 +114,12 @@ class StaticJWKClient:
         return SimpleNamespace(key=self._public_key)
 
 
-def configure_credentials(
-    monkeypatch: pytest.MonkeyPatch,
-    allowed_client_ids: tuple[str, ...] = (ALLOWED_CLIENT_ID, SECOND_ALLOWED_CLIENT_ID),
-) -> None:
-    """Set both issuers, the audience and the allow list, with the test keys."""
+def configure_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Set both issuers and the audience, with the test keys."""
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_REQUIRED_ENV, "1")
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_ISSUER_ENV, ISSUER)
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_AUDIENCE_ENV, AUDIENCE)
     monkeypatch.setenv(SERVER_ISSUER_ENV, SERVER_ISSUER)
-    monkeypatch.setenv(SERVER_CLIENT_IDS_ENV, ",".join(allowed_client_ids))
     install_token_decoder(monkeypatch)
 
 

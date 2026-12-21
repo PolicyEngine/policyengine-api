@@ -225,7 +225,7 @@ def test_primary_uses_a_recorded_cause_copy_without_its_original(
 
     primary = primary_records([records[name] for name in record_order])
 
-    assert [record.error_type for record in primary] == ["Stage12FailureCause"]
+    assert [record.error_type for record in primary] == ["RunFailureCause"]
     assert primary == [copy]
 
 

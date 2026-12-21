@@ -2,9 +2,9 @@
   "generated_by": "scripts/generate_economy_result_golden.py",
   "writer": {
     "repository": "PolicyEngine/policyengine-sim-api",
-    "commit": "fb5f53016c47f69c9b03a88f0955f2c641f0d603",
-    "path": "libs/policyengine-stage12-persistence/src/policyengine_stage12_persistence/report_run_results.py",
-    "last_changed_in": "a43f1232a18ef0accf48c824d53a9b83eaae0f01"
+    "commit": "744b16c1b53fc3d8c0cd31f477ce9b5188c2c363",
+    "path": "libs/policyengine-simulation-persistence/src/policyengine_simulation_persistence/worker_stores/report_run_results.py",
+    "last_changed_in": "972741439399453f97e7aab368263d15b3e85968"
   },
   "run_ids": {
     "report_run_id": "00000000-0000-4000-8000-00000000c001",

@@ -14,8 +14,8 @@ Use each identifier for its defined scope:
 | `submission_claim_id` | One attempt to acquire ownership of a simulation submission | API v1 economy service | Only as submission metadata |
 | `job_id` | One annual simulation job | Simulation API | Yes, as functional job state |
 | `batch_job_id` | One budget window simulation job | Simulation API | Yes, as functional batch state |
-| `evaluation_id` | One Stage 12 comparison report | Stage 12 report construction | Yes, as functional report state |
-| `simulation_execution_id` | One Stage 12 baseline or reform simulation | Stage 12 coordinator | Yes, as functional simulation state |
+| `evaluation_id` | One run of an API v2 report, or of a simulation calculated on its own: that run's ID | Simulation API | Yes, as the run's ID |
+| `simulation_execution_id` | One run of an API v2 simulation: that run's ID | Simulation API | Yes, as the run's ID |
 
 `observability_id` is a canonical UUID string used only to query diagnostic
 records. Do not use it for idempotency, cache ownership, authorization,
@@ -58,16 +58,19 @@ Every served request's record says who sent it. Before route matching, the
 ASGI shell checks the `Authorization` header (`policyengine_api.request_caller`)
 and adds to the request's runtime record, for Flask and native routes alike:
 
-- `caller.kind`: `none` (no credential), `server` (an allowed Auth0
-  client-credentials token) or `user` (a signed-in user's valid token);
+- `caller.kind`: `none` (no credential), `server` (an Auth0
+  client-credentials token from API v1's own tenant whose permissions hold
+  `internal_api:access`) or `user` (a signed-in user's valid token);
 - `caller.client_id`: the server's Auth0 client ID, only for `server`.
 
 A user's subject or email address is never recorded. While enforcement is
 off, a request without a credential records nothing of its own. A refused
 credential is a runtime event at INFO, `public_api_credential_refused`, with
 `refusal_reason`, the method, the path, `request.id` (the response's
-`X-PolicyEngine-Request-Id`) and, for a validly signed client token of an
-unlisted client or from the users' tenant, `caller.client_id`. With `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, a request
+`X-PolicyEngine-Request-Id`) and, for a validly signed client token without
+`internal_api:access` (`refusal_reason=client_not_allowed`) or from the
+users' tenant, `caller.client_id`. With
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, a request
 refused for having no server credential is the same event, with
 `refusal_reason=credential_required` and its `caller.kind`. A refused request
 to a Flask route never reaches Flask, so that event is its only record. A
@@ -104,6 +107,35 @@ routes that share one read of a whole catalog version
 it; requests that waited for it answer with a copy of its 503. The event never
 carries an error's message: SQLAlchemy's and the driver's name the SQL
 statement and its parameters, and can name hosts, addresses and credentials.
+
+## Connections to API v2's database
+
+A connection to API v2's database that is refused because too many clients are
+connected is tried again for up to five seconds; any other failure is raised at
+once (`policyengine_api.data.v2.connection_opening`). Two runtime events report
+it:
+
+- `v2_database_connection_retried`, at WARNING: a later try succeeded, so the
+  code that asked for the connection only waited;
+- `v2_database_connection_failed`, at ERROR: no try succeeded, and that code got
+  the error. A `/v2/` route then answers with an error. Copying an API v1 write
+  into API v2, and the check of the countries list at startup, log the failure
+  and go on.
+
+Neither is recorded when a statement of API v1's fails on an open connection, or
+when every connection of the process's own pool stayed in use for five seconds.
+SQLAlchemy's own statements before it hands out a connection, its liveness check
+and the initialization on a process's first one, count as opening it.
+
+Both carry `database.connection_failure`, the reason of the last failure;
+`database.connection_attempts`; and `failure_category`, the reason again, which
+the scheduled error-issue job groups events by. The reason is one of
+`client_limit_reached`, `credentials_refused`, `host_not_found`, `timed_out`,
+`refused_by_host`, `tls_failed` and `unrecognised`, from fixed phrases in the
+driver's message. The events never carry the message itself, which can name
+hosts, addresses, roles and credentials. For `client_limit_reached`, see
+"Connections to API v2's database" in
+[`cloud-run-operations.md`](../../migration/cloud-run-operations.md).
 
 ## Simulation client transport
 
@@ -292,9 +324,8 @@ span receives it. HTTP completion handling must reapply a bound identifier
 before ending the server request span. Keep these calls behind local exception
 boundaries so a runtime failure cannot change the response.
 
-Stage 12 authoritative and comparison executions use the same
-`observability_id` as the report that dispatched them. Their `evaluation_id`
-and simulation execution identifiers remain separate functional identifiers.
+API v2's worker calls use the same `observability_id` as the report that
+started them.
 
 ## Failure behavior
 

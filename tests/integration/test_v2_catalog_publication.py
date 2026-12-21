@@ -59,9 +59,11 @@ from tests.fixtures.v2_catalog_value_shapes import (
     value_shape_catalog,
 )
 from tests.integration.catalog_publication_support import (
+    SavedCalculationRows,
     clear_format_2_fields,
     emptied_catalog,
     row_counts,
+    save_calculation_rows,
     stored_identifiers,
 )
 from tests.integration.catalog_rows import (
@@ -461,99 +463,24 @@ def test_republish_preserves_existing_run_and_dataset_version_records(
 ) -> None:
     catalog = normalized_catalog()
     publish_catalog(publication_sessions, catalog)
-
-    with publication_sessions() as session:
-        model = session.exec(
-            select(TaxBenefitModel).where(TaxBenefitModel.name == "policyengine-us")
-        ).one()
-        model_version = session.exec(
-            select(TaxBenefitModelVersion).where(
-                TaxBenefitModelVersion.model_id == model.id
-            )
-        ).one()
-        input_dataset = session.exec(
-            select(Dataset).where(
-                Dataset.tax_benefit_model_version_id == model_version.id,
-                Dataset.name == "populace_us_2024",
-            )
-        ).one()
-        region = session.exec(
-            select(Region).where(
-                Region.tax_benefit_model_version_id == model_version.id,
-                Region.code == "us",
-            )
-        ).one()
-        output_dataset = Dataset(
-            name="existing-run-output",
-            description="Existing generated output",
-            storage_path="private-output-reference",
-            year=2025,
-            is_output_dataset=True,
-            tax_benefit_model_version_id=model_version.id,
-        )
-        session.add(output_dataset)
-        session.flush()
-        dataset_version = DatasetVersion(
-            name="existing-user-version",
-            description="Existing independently versioned data",
-            dataset_id=output_dataset.id,
-            tax_benefit_model_id=model.id,
-        )
-        simulation = Simulation(
-            dataset_id=input_dataset.id,
-            tax_benefit_model_version_id=model_version.id,
-            region_id=region.id,
-        )
-        report = Report(
-            country="us",
-            type="economy",
-            tax_benefit_model_id=model.id,
-            dataset_id=input_dataset.id,
-            region_id=region.id,
-        )
-        session.add_all((dataset_version, simulation, report))
-        session.flush()
-        simulation_run = SimulationRun(
-            simulation_id=simulation.id,
-            year=2025,
-            tax_benefit_model_version_id=model_version.id,
-            country_package_version="existing-country-version",
-            policyengine_version="existing-policyengine-version",
-        )
-        session.add(simulation_run)
-        session.flush()
-        report_run = ReportRun(
-            report_id=report.id,
-            baseline_simulation_run_id=simulation_run.id,
-            country_package_version="existing-country-version",
-            policyengine_version="existing-policyengine-version",
-        )
-        session.add(report_run)
-        session.commit()
-        protected_ids = (
-            dataset_version.id,
-            simulation.id,
-            report.id,
-            report_run.id,
-            simulation.dataset_id,
-            report.dataset_id,
-            dataset_version.dataset_id,
-        )
+    saved = save_calculation_rows(publication_sessions)
 
     publish_catalog(publication_sessions, catalog)
 
     with publication_sessions() as session:
-        persisted_dataset_version = session.get(DatasetVersion, protected_ids[0])
-        persisted_simulation = session.get(Simulation, protected_ids[1])
-        persisted_report = session.get(Report, protected_ids[2])
-        persisted_report_run = session.get(ReportRun, protected_ids[3])
+        persisted_dataset_version = session.get(
+            DatasetVersion, saved.dataset_version_id
+        )
+        persisted_simulation = session.get(Simulation, saved.simulation_id)
+        persisted_report = session.get(Report, saved.report_id)
+        persisted_report_run = session.get(ReportRun, saved.report_run_id)
         assert persisted_dataset_version is not None
         assert persisted_simulation is not None
         assert persisted_report is not None
         assert persisted_report_run is not None
-        assert persisted_simulation.dataset_id == protected_ids[4]
-        assert persisted_report.dataset_id == protected_ids[5]
-        assert persisted_dataset_version.dataset_id == protected_ids[6]
+        assert persisted_simulation.dataset_id == saved.input_dataset_id
+        assert persisted_report.dataset_id == saved.input_dataset_id
+        assert persisted_dataset_version.dataset_id == saved.output_dataset_id
         # Republishing keeps every catalog row the simulation and report name.
         for dataset_id in (
             persisted_simulation.dataset_id,
@@ -569,6 +496,41 @@ def test_republish_preserves_existing_run_and_dataset_version_records(
             )
             is not None
         )
+
+
+@pytest.mark.parametrize("saving_point", ["after_copy", "after_reconciliation"])
+def test_rows_saved_during_publication_do_not_stop_it(
+    publication_sessions: sessionmaker[Session],
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+    saving_point: str,
+) -> None:
+    """People save simulations and reports while a release publishes its catalog.
+
+    The release publishes as the catalog writer, which can't write those rows,
+    so rows that appear during its transaction are always someone else's.
+    """
+    writer_sessions = v2_sessions_as_role(CATALOG_WRITER_ROLE)
+    catalog = normalized_catalog()
+    publish_catalog(writer_sessions, catalog)
+    saved_during_publication: list[SavedCalculationRows] = []
+
+    def save_rows(point: str, _session: Session) -> None:
+        if point == saving_point:
+            saved_during_publication.append(save_calculation_rows(publication_sessions))
+
+    evidence = publish_catalog(writer_sessions, catalog, checkpoint=save_rows)
+
+    assert evidence.as_dict()["outcome"] == "ok"
+    (saved,) = saved_during_publication
+    with publication_sessions() as session:
+        for model, row_id in (
+            (Simulation, saved.simulation_id),
+            (SimulationRun, saved.simulation_run_id),
+            (Report, saved.report_id),
+            (ReportRun, saved.report_run_id),
+            (DatasetVersion, saved.dataset_version_id),
+        ):
+            assert session.get(model, row_id) is not None, model.__name__
 
 
 def test_new_version_is_additive_and_concurrent_retries_serialize(

@@ -552,15 +552,13 @@ def test_postgres_catalog_parameters_load_values_and_breadcrumb_labels(
     assert result["missing_names"] == ["gov.removed.amount"]
 
 
-def test_postgres_metadata_reads_send_no_transaction_statements(
+def test_postgres_metadata_reads_run_in_a_transaction(
     published_sessions: sessionmaker[Session],
     disposable_v2_database_url: str,
 ) -> None:
-    # Each metadata read is one statement on rows a published catalog never
-    # changes, so the read session runs in autocommit mode: psycopg then sends
-    # no BEGIN before the reads and no ROLLBACK when the session closes. The
-    # engine has one pooled connection, so the writer below must get the same
-    # connection back in the ordinary, transactional mode.
+    # The 5-second limit on a statement holds only inside a transaction, so
+    # the read session doesn't run in autocommit mode. The engine has one
+    # pooled connection, which the reads must give back outside a transaction.
     from policyengine_api.data.v2.database import build_v2_read_session_factory
 
     del published_sessions  # publishes the catalog these pooled sessions read
@@ -589,7 +587,8 @@ def test_postgres_metadata_reads_send_no_transaction_statements(
 
     assert [item.name for item in result.items] == ["gov.example.rate"]
     assert read_states
-    assert all(state.autocommit for state in read_states)
+    assert all(state.in_transaction for state in read_states)
+    assert not any(state.autocommit for state in read_states)
     [writer_state] = writer_states
     assert {state.connection_id for state in read_states} == {
         writer_state.connection_id
@@ -601,8 +600,9 @@ def test_postgres_metadata_reads_send_no_transaction_statements(
 def test_postgres_production_metadata_reader_keeps_catalogs_and_responses(
     published_sessions: sessionmaker[Session],
 ) -> None:
-    # The production combination: autocommit read sessions, the process's
-    # selected catalogs and its whole-version response cache.
+    # The production combination: read sessions that limit their statements'
+    # time, the process's selected catalogs and its whole-version response
+    # cache.
     from policyengine_api.data.v2.database import build_v2_read_session_factory
     from policyengine_api.fastapi_routes.v2.metadata.response_cache_support import (
         MetadataResponseCache,
@@ -654,13 +654,14 @@ def test_postgres_production_metadata_reader_keeps_catalogs_and_responses(
     assert first_variables.status_code == 200
     assert repeated_variables.content == first_variables.content
     assert repeated_variables.headers["etag"] == first_variables.headers["etag"]
-    # The running version's selection and the variables read (the fixture's
-    # variables name no parameter-defined parts, so no value read); then
-    # nothing for the explicit request, which shares the kept response; then
-    # only the parameter read, the running version's selection being kept.
-    assert statements_for_first == 2
+    # The limit, the running version's selection and the variables read (the
+    # fixture's variables name no parameter-defined parts, so no value read);
+    # then nothing for the explicit request, which shares the kept response;
+    # then only the limit and the parameter read, the running version's
+    # selection being kept.
+    assert statements_for_first == 3
     assert statements_for_repeat == 0
-    assert statements_for_parameters == 1
+    assert statements_for_parameters == 2
     assert [item["name"] for item in parameters.json()["result"]["items"]] == [
         "gov.example.rate"
     ]

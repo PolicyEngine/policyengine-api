@@ -16,7 +16,6 @@ DEP002 streamlit
 # are installed only as other packages' dependencies (DEP003): the
 # policyengine[models] bundle installs the country models and their
 # dependencies, and FastAPI installs starlette.
-DEP003 dpath
 DEP003 jsonschema
 DEP003 numpy
 DEP003 policyengine_core

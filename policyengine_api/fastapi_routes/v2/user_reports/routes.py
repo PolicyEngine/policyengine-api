@@ -52,7 +52,10 @@ from policyengine_api.fastapi_routes.v2.user_resources_support import (
     enforce_user_write_request_size,
     user_resource_operation,
 )
-from policyengine_api.libs.server_credentials import TEAM_REPORT_PERMISSION
+from policyengine_api.libs.server_credentials import (
+    SERVER_ACCESS_PERMISSION,
+    TEAM_REPORT_PERMISSION,
+)
 from policyengine_api.query_parameters import (
     CountryQuery,
     UserReportCollectionQuery,
@@ -116,10 +119,11 @@ TEAM_REPORT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     },
 }
 TEAM_REPORT_CALLER = (
-    "Requires a client-credentials token of a listed PolicyEngine server, "
-    f"carrying the {TEAM_REPORT_PERMISSION} permission: 401 without a valid "
-    "credential, and 403 for a user's credential or a server without the "
-    "permission. A team "
+    "Requires a client-credentials token of a PolicyEngine server, carrying "
+    f"the {SERVER_ACCESS_PERMISSION} permission, as every server's token must, "
+    f"and the {TEAM_REPORT_PERMISSION} permission: 401 without a valid "
+    f"credential or without {SERVER_ACCESS_PERMISSION}, and 403 for a user's "
+    f"credential or a server without {TEAM_REPORT_PERMISSION}. A team "
     "report is a user-report association with no user; it records the "
     "client ID of the server that created it, and only that server reads, "
     "changes or deletes it here (404 for any other). No user's listing "

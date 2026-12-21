@@ -33,7 +33,7 @@ class RealWorkflowTest(unittest.TestCase):
             "projects/policyengine-simulation-entry", jobs["test"].matrix["project"]
         )
         self.assertIn(
-            "libs/policyengine-stage12-persistence", jobs["test"].matrix["project"]
+            "libs/policyengine-simulation-persistence", jobs["test"].matrix["project"]
         )
         self.assertIn("uv run pytest tests/", jobs["test"].run_text)
         self.assertIn("ruff format --check", jobs["lint"].run_text)

@@ -1,7 +1,7 @@
 """Proof fixture: a driver connection, a driver's socket and a schema change.
 
 The rule must reject all three. Two mistakes are taken from this repository's
-history: the Stage 12 provisioning script (removed in d8bd72191) opened
+history: a database provisioning script (removed in d8bd72191) opened
 psycopg connections directly, and the local database bootstrap added in
 6c7804100 created the v1 tables with metadata.create_all at runtime. The
 third reads the socket beneath a pymysql connection, which only a declared

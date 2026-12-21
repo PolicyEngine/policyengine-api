@@ -51,7 +51,6 @@ jobs:
       ALEMBIC_DATABASE_URL: mysql+pymysql://root:policyengine_test@127.0.0.1:3306/policyengine_alembic_test
       V2_MIGRATION_DATABASE_URL: postgresql+psycopg://postgres:policyengine_v2_test@127.0.0.1:5432/policyengine_v2_alembic_test
       V2_ALEMBIC_DISPOSABLE_TEST: "1"
-      # Names the Stage 12 role in the disposable database: policyengine_stage12_test.
       DEPLOYMENT_ENVIRONMENT: test
       RUNTIME_CACHE_TEST_URL: redis://127.0.0.1:6379/0
     steps:
@@ -79,8 +78,8 @@ jobs:
         run: uv run --frozen --extra dev coverage run -a --branch -m pytest -q tests/integration/test_v2_policy_persistence.py tests/integration/test_v2_dynamic_persistence.py tests/integration/test_v1_policy_dual_write.py tests/integration/test_mysql_policy_dual_write.py tests/integration/test_v2_user_policy_mirroring.py tests/integration/test_v1_user_policy_dual_write.py
       - name: Test signed-in identity provisioning, user associations, saved detailed-save records, user types, published reports, team reports, which user-report associations' owners choose their runs, and the one-time migration of saved records
         run: uv run --frozen --extra dev coverage run -a --branch -m pytest -q tests/integration/test_v2_user_identity_persistence.py tests/integration/test_v2_user_type_persistence.py tests/integration/test_v2_saved_detailed_save_records.py tests/integration/test_v2_saved_budget_window_reports.py tests/integration/test_v2_published_reports.py tests/integration/test_v2_saved_record_migration.py tests/integration/test_v2_saved_record_migration_failures.py tests/integration/test_v2_team_reports.py tests/integration/test_v2_user_report_run_choice.py
-      - name: Test comparison-run persistence, the simulation API's roles, shared reports and runs, privilege reconciliation as the managed roles, the v2 migration target checks as roles that don't own the database, and the tests' database sessions
-        run: uv run --frozen --extra dev coverage run -a --branch -m pytest -q tests/integration/test_v2_stage12_comparison_persistence.py tests/integration/test_v2_simulation_role_privileges.py tests/integration/test_v2_shared_report_rows.py tests/integration/test_v2_privilege_reconciliation.py tests/integration/test_v2_migration_target_persistent.py tests/integration/test_database_sessions.py
+      - name: Test the simulation API's roles, shared reports and runs, privilege reconciliation as the managed roles, the v2 migration target checks as roles that don't own the database, API v1's connections to API v2's database, and the tests' database sessions
+        run: uv run --frozen --extra dev coverage run -a --branch -m pytest -q tests/integration/test_v2_simulation_role_privileges.py tests/integration/test_v2_shared_report_rows.py tests/integration/test_v2_privilege_reconciliation.py tests/integration/test_v2_migration_target_persistent.py tests/integration/test_v2_database_connections.py tests/integration/test_database_sessions.py
       - name: Test v2 household persistence, immediate v1 copying, household calculation reads and household reports
         run: uv run --frozen --extra dev coverage run -a --branch -m pytest -q tests/integration/test_v2_household_persistence.py tests/integration/test_v1_household_dual_write.py tests/integration/test_mysql_household_spm_dual_write.py tests/integration/test_v2_household_calculation_reads.py tests/integration/test_v2_household_reports.py
       - name: Test the row counts v1 ORM updates report on MySQL

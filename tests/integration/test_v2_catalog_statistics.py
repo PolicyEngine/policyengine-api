@@ -189,7 +189,7 @@ def writer_without_maintain(
 ) -> Iterator[str]:
     """Create a role with the catalog writer's declared privileges except MAINTAIN."""
     role = f"policyengine_catalog_test_{uuid4().hex[:12]}"
-    writer_tables = declared_privileges("test")[CATALOG_WRITER_ROLE]
+    writer_tables = declared_privileges()[CATALOG_WRITER_ROLE]
     declared = {
         role: {
             table: frozenset(
