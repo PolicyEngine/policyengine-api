@@ -1,3 +1,15 @@
+## [5.78.0] - 2026-12-21
+
+### Added
+
+- API v2 now gives dashboards more from its catalog: `GET /v2/countries` names the country package and PolicyEngine.py versions each country runs on, every answer about a policy parameter has its `period` (null until API v1 installs a PolicyEngine.py release that publishes periods), and `GET /v2/parameters/children` gives each folder's `description`.
+- Record which dashboard each request from the website is for, and open a GitHub issue from the daily telemetry error report when API v1 gives dashboards' calls to one route the same 4xx status at least 5 times in a day.
+
+### Changed
+
+- API v2 keeps each published report in one row of `published_reports`: the runs it has shown and its card image move there, and `published_report_versions` and `published_report_images` are dropped. `POST /v2/user-reports/{id}/publication` requires a `slug`, the last part of the page's address, and `PATCH` can change it; a slug another published report has or had gets 409. `GET /v2/published-reports` takes `slug` and lists the one page that has or had it, and every read of a page gives its current slug. An output card in a page's `content` takes `width` (`full` or `half`), `caption` and `side_text`. A version no longer has an `id`: `GET /v2/published-reports/{id}` takes `run_id` in place of `version_id`.
+
+
 ## [5.77.0] - 2026-12-21
 
 ### Removed
