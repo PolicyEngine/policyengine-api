@@ -2,8 +2,10 @@
 
 Anyone lists a country's published reports, with no credential, as the
 website's research page shows them among its posts: one card per page, with
-its title, summary, author IDs, tags, the date its report data last changed
-and its card image's type and SHA-256, newest report data first.
+its slug, title, summary, author IDs, tags, the date its report data last changed
+and its card image's type and SHA-256, newest report data first. With a slug,
+the listing holds the one page that has or had it, so a page is found by its
+address.
 """
 
 # No postponed annotations: FastAPI resolves each route's dependency
@@ -77,12 +79,16 @@ def build_v2_published_report_listing_router(
         description=(
             "Needs no credential and never provisions a user. Returns one "
             "page of the country's published reports, newest report data "
-            "first: each card's id (the saved report's ID, the page's link), "
-            "title (the saved report's name), summary, author IDs from the "
+            "first: each card's id (the saved report's ID), slug (the page's "
+            "current one, the last part of its address), title (the saved "
+            "report's name), summary, author IDs from the "
             "website's authors.json, tags, report_data_last_modified (when "
             "the page last moved to a newer run; an edit of its text or card "
             "image doesn't change it) and image (the card image's media type "
-            "and SHA-256, or null). Nothing of the owner's is listed. When "
+            "and SHA-256, or null). Nothing of the owner's is listed. With "
+            "slug, the page holds only the country's published report that "
+            "has that slug or had it before, or nothing; a card whose slug "
+            "differs from the one asked for has moved to it. When "
             "has_more is true, ask for the next page with offset + limit."
         ),
     )
@@ -91,7 +97,10 @@ def build_v2_published_report_listing_router(
     ) -> PublishedReportPageResponse | JSONResponse:
         def read() -> PublishedReportPageResponse:
             page = service_factory().list_published_reports(
-                country_id=query.country_id, offset=query.offset, limit=query.limit
+                country_id=query.country_id,
+                slug=query.slug,
+                offset=query.offset,
+                limit=query.limit,
             )
             return PublishedReportPageResponse(
                 result=PublishedReportPageResult.from_page(page)

@@ -1,1 +1,0 @@
-Remove the two tables, and the types, that stored comparisons of API v2's results with API v1's from API v2's database, where nothing reads them any more. API v1's deployments no longer need the comparison's database role to exist.

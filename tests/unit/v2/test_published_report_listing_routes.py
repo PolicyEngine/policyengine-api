@@ -1,9 +1,9 @@
 """The public listing of published reports, for the website's research page.
 
 Anyone lists a country's published reports, with no credential, as cards:
-title, summary, author IDs, tags, the date the report data last changed and
-the card image's type and SHA-256, newest report data first, a page at a
-time.
+slug, title, summary, author IDs, tags, the date the report data last changed
+and the card image's type and SHA-256, newest report data first, a page at a
+time. With a slug, the listing holds the one page that has or had it.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ def _page() -> PublishedReportPage:
         items=(
             PublishedReportCardRead(
                 id=FIRST_ID,
+                slug="child-tax-credit",
                 country_id="us",
                 title="Expanded child tax credit",
                 summary="What a larger child tax credit costs.",
@@ -45,6 +46,7 @@ def _page() -> PublishedReportPage:
             ),
             PublishedReportCardRead(
                 id=SECOND_ID,
+                slug="flat-tax",
                 country_id="us",
                 title="A flat tax",
                 summary="Who gains from a flat tax.",
@@ -85,6 +87,7 @@ def test_anyone_lists_published_reports_as_cards() -> None:
             "items": [
                 {
                     "id": str(FIRST_ID),
+                    "slug": "child-tax-credit",
                     "country_id": "us",
                     "title": "Expanded child tax credit",
                     "summary": "What a larger child tax credit costs.",
@@ -95,6 +98,7 @@ def test_anyone_lists_published_reports_as_cards() -> None:
                 },
                 {
                     "id": str(SECOND_ID),
+                    "slug": "flat-tax",
                     "country_id": "us",
                     "title": "A flat tax",
                     "summary": "Who gains from a flat tax.",
@@ -110,7 +114,10 @@ def test_anyone_lists_published_reports_as_cards() -> None:
         },
     }
     assert publications.calls == [
-        ("list_published_reports", {"country_id": "us", "offset": 0, "limit": 100})
+        (
+            "list_published_reports",
+            {"country_id": "us", "slug": None, "offset": 0, "limit": 100},
+        )
     ]
     assert user_types.calls == []
 
@@ -123,7 +130,26 @@ def test_a_reader_asks_for_a_page_of_the_listing() -> None:
 
     assert response.status_code == 200
     assert publications.calls == [
-        ("list_published_reports", {"country_id": "uk", "offset": 20, "limit": 10})
+        (
+            "list_published_reports",
+            {"country_id": "uk", "slug": None, "offset": 20, "limit": 10},
+        )
+    ]
+
+
+@pytest.mark.parametrize("slug", ["child-tax-credit", "ctc2026", "c", "s" * 100])
+def test_a_reader_asks_for_the_page_at_a_slug(slug: str) -> None:
+    publications = RecordingService(_page())
+    client, _user_types = _public_client(publications)
+
+    response = client.get(f"{LISTING_PATH}?country_id=us&slug={slug}")
+
+    assert response.status_code == 200
+    assert publications.calls == [
+        (
+            "list_published_reports",
+            {"country_id": "us", "slug": slug, "offset": 0, "limit": 100},
+        )
     ]
 
 
@@ -138,6 +164,13 @@ def test_a_reader_asks_for_a_page_of_the_listing() -> None:
         "?country_id=us&limit=501",
         "?country_id=us&limit=10&limit=20",
         "?country_id=us&tag=us",
+        "?country_id=us&slug=",
+        "?country_id=us&slug=Child-tax-credit",
+        "?country_id=us&slug=child--tax-credit",
+        "?country_id=us&slug=child_tax_credit",
+        "?country_id=us&slug=child%22tax",
+        f"?country_id=us&slug={'s' * 101}",
+        "?country_id=us&slug=flat-tax&slug=child-tax-credit",
     ],
 )
 def test_the_listing_checks_its_query(query: str) -> None:
@@ -176,7 +209,7 @@ def test_openapi_documents_the_listing_without_security() -> None:
     assert set(listing["responses"]) >= {"200", "422", "500", "503"}
     assert {
         parameter["name"]: parameter["required"] for parameter in listing["parameters"]
-    } == {"country_id": True, "offset": False, "limit": False}
+    } == {"country_id": True, "slug": False, "offset": False, "limit": False}
 
 
 def test_a_country_with_no_published_reports_lists_none() -> None:

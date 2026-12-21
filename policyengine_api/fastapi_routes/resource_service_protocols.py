@@ -474,13 +474,13 @@ class V2PublishedReportResourceService(Protocol):
     def withdraw_publication(
         self, *, principal: AccountPrincipal, country_id: str, user_report_id: UUID
     ) -> None:
-        """Delete the principal's published report with its versions."""
+        """Delete the principal's published report."""
         ...
 
     def get_published_report(
-        self, *, country_id: str, user_report_id: UUID, version_id: UUID | None
+        self, *, country_id: str, user_report_id: UUID, run_id: UUID | None
     ) -> PublishedReportRead:
-        """Return a published report as anyone reads it, with no credential."""
+        """Return a published report as anyone reads it, with one of its runs."""
         ...
 
     def put_publication_image(
@@ -501,9 +501,9 @@ class V2PublishedReportResourceService(Protocol):
         ...
 
     def list_published_reports(
-        self, *, country_id: str, offset: int, limit: int
+        self, *, country_id: str, slug: str | None, offset: int, limit: int
     ) -> PublishedReportPage:
-        """Return a page of the country's published reports as listing cards."""
+        """Return a page of the country's published reports, or the one at a slug."""
         ...
 
     def get_published_report_image_summary(

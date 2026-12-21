@@ -4,19 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, inspect, or_, select
+from sqlalchemy.orm import defer
 from sqlmodel import Session, col
 
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
     PublishedReport,
-    PublishedReportImage,
-    PublishedReportVersion,
     Report,
     ReportRun,
     UserReportAssociation,
 )
 from policyengine_api.services.v2.published_reports.types import (
+    PublishedImageRow,
     PublishedImageSummaryRow,
     PublishedReportCardRow,
 )
@@ -25,14 +25,26 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from uuid import UUID
 
+    from sqlalchemy import Select
+    from sqlalchemy.orm.interfaces import LoaderOption
+
     from policyengine_api.data.v2.models import ReportRunStatus
+
+
+def _without_image_data() -> LoaderOption:
+    """Leave the card image's bytes, up to 1 MiB, out of a read of a page's row.
+
+    Code that then asks the row for them fails instead of reading them.
+    """
+    image_data = inspect(PublishedReport).attrs["image_data"].class_attribute
+    return defer(image_data, raiseload=True)
 
 
 def read_publication_row(
     session: Session, *, user_report_id: UUID
 ) -> PublishedReport | None:
-    """Return the saved report's published report, or None."""
-    return session.get(PublishedReport, user_report_id)
+    """Return the saved report's published report without its image's bytes, or None."""
+    return session.get(PublishedReport, user_report_id, options=[_without_image_data()])
 
 
 def lock_publication_row(
@@ -41,10 +53,12 @@ def lock_publication_row(
     """Return the saved report's published report, locked until the transaction ends.
 
     An edit, a move, a withdrawal and a card image's upload and removal each
-    lock it, so none of them changes a page another has just withdrawn.
+    lock it, so none of them changes a page another has just withdrawn. Its
+    image's bytes are left out.
     """
     return session.scalar(
         select(PublishedReport)
+        .options(_without_image_data())
         .where(col(PublishedReport.user_report_id) == user_report_id)
         .with_for_update()
     )
@@ -53,9 +67,13 @@ def lock_publication_row(
 def read_published_report_rows(
     session: Session, *, country_id: str, user_report_id: UUID
 ) -> tuple[PublishedReport, UserReportAssociation] | None:
-    """Return a published report of the country with its saved report, or None."""
+    """Return a published report of the country with its saved report, or None.
+
+    The page's image's bytes are left out.
+    """
     row = session.execute(
         select(PublishedReport, UserReportAssociation)
+        .options(_without_image_data())
         .join(
             UserReportAssociation,
             col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
@@ -68,49 +86,61 @@ def read_published_report_rows(
     return None if row is None else (row[0], row[1])
 
 
-def read_publication_version_rows(
-    session: Session, *, user_report_id: UUID
-) -> list[tuple[PublishedReportVersion, ReportRun | None]]:
-    """Return the published report's versions, newest first, each with its run.
+def _pages_with_slug(slug: str) -> Select[tuple[UUID]]:
+    """Select the page that has the slug, before one that had it.
 
-    A version of an economy or household report comes with its report run;
-    a budget window's comes with None, for ``read_window_first_years``.
+    ``earlier_slugs`` is searched as the text of its JSON list for the slug
+    in quotation marks, which is exact: a slug holds only letters, digits and
+    hyphens, so no part of another one matches.
     """
-    rows = session.execute(
-        select(PublishedReportVersion, ReportRun)
-        .outerjoin(
-            ReportRun,
-            col(ReportRun.id) == col(PublishedReportVersion.report_run_id),
-        )
-        .where(col(PublishedReportVersion.user_report_id) == user_report_id)
-        .order_by(
-            col(PublishedReportVersion.created_at).desc(),
-            col(PublishedReportVersion.id).desc(),
-        )
-    ).all()
-    return [(row[0], row[1]) for row in rows]
+    has_slug = col(PublishedReport.slug) == slug
+    had_slug = cast(col(PublishedReport.earlier_slugs), Text).contains(f'"{slug}"')
+    return (
+        select(col(PublishedReport.user_report_id))
+        .where(or_(has_slug, had_slug))
+        .order_by(has_slug.desc(), col(PublishedReport.user_report_id))
+        .limit(1)
+    )
+
+
+def read_slug_owner(session: Session, *, slug: str) -> UUID | None:
+    """Return the ID of the published report that has or had the slug, or None.
+
+    Publishing keeps a slug to one page, of either country; were two ever to
+    hold it, the one whose current slug it is comes first.
+    """
+    return session.scalar(_pages_with_slug(slug))
+
+
+def read_report_runs(
+    session: Session, *, run_ids: Sequence[UUID]
+) -> dict[UUID, ReportRun]:
+    """Return the report runs with these IDs, by ID; one that is gone is left out."""
+    runs = session.scalars(select(ReportRun).where(col(ReportRun.id).in_(run_ids)))
+    return {run.id: run for run in runs}
 
 
 def read_window_first_years(
     session: Session, *, budget_window_run_ids: Sequence[UUID]
-) -> dict[UUID, ReportRun]:
+) -> dict[UUID, ReportRun | None]:
     """Return each budget-window run's first year's report run, by window run.
 
     The simulation service creates every year of a window run on one set of
     versions, so its first year's are the window run's. A window run with no
-    year is left out.
+    year has None, and one that is gone is left out.
     """
-    if not budget_window_run_ids:
-        return {}
-    years = session.scalars(
-        select(ReportRun)
-        .where(col(ReportRun.budget_window_run_id).in_(budget_window_run_ids))
-        .order_by(col(ReportRun.budget_window_run_id), col(ReportRun.year))
+    rows = session.execute(
+        select(col(BudgetWindowRun.id), ReportRun)
+        .outerjoin(
+            ReportRun,
+            col(ReportRun.budget_window_run_id) == col(BudgetWindowRun.id),
+        )
+        .where(col(BudgetWindowRun.id).in_(budget_window_run_ids))
+        .order_by(col(BudgetWindowRun.id), col(ReportRun.year))
     ).all()
-    first_years: dict[UUID, ReportRun] = {}
-    for year in years:
-        if year.budget_window_run_id is not None:
-            first_years.setdefault(year.budget_window_run_id, year)
+    first_years: dict[UUID, ReportRun | None] = {}
+    for window_run_id, year in rows:
+        first_years.setdefault(window_run_id, year)
     return first_years
 
 
@@ -147,21 +177,6 @@ def read_budget_window_run_status(
     )
 
 
-def read_publication_image_summary(
-    session: Session, *, user_report_id: UUID
-) -> PublishedImageSummaryRow | None:
-    """Return the published report's card image type and SHA-256, or None.
-
-    The image's bytes aren't read.
-    """
-    row = session.execute(
-        select(
-            col(PublishedReportImage.media_type), col(PublishedReportImage.sha256)
-        ).where(col(PublishedReportImage.user_report_id) == user_report_id)
-    ).one_or_none()
-    return None if row is None else PublishedImageSummaryRow(row[0], row[1])
-
-
 def read_published_image_summary(
     session: Session, *, country_id: str, user_report_id: UUID
 ) -> PublishedImageSummaryRow | None:
@@ -171,93 +186,90 @@ def read_published_image_summary(
     The image's bytes aren't read.
     """
     row = session.execute(
-        select(col(PublishedReportImage.media_type), col(PublishedReportImage.sha256))
-        .join(
-            PublishedReport,
-            col(PublishedReport.user_report_id)
-            == col(PublishedReportImage.user_report_id),
-        )
+        select(col(PublishedReport.image_media_type), col(PublishedReport.image_sha256))
         .join(
             UserReportAssociation,
             col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
         )
         .where(
-            col(PublishedReportImage.user_report_id) == user_report_id,
+            col(PublishedReport.user_report_id) == user_report_id,
             col(UserReportAssociation.country_id) == country_id,
         )
     ).one_or_none()
-    return None if row is None else PublishedImageSummaryRow(row[0], row[1])
+    if row is None or row[0] is None or row[1] is None:
+        return None
+    return PublishedImageSummaryRow(media_type=row[0], sha256=row[1])
 
 
 def read_published_image_row(
     session: Session, *, country_id: str, user_report_id: UUID
-) -> PublishedReportImage | None:
-    """Return the card image of a published report of the country, or None."""
-    return session.scalar(
-        select(PublishedReportImage)
-        .join(
-            PublishedReport,
-            col(PublishedReport.user_report_id)
-            == col(PublishedReportImage.user_report_id),
+) -> PublishedImageRow | None:
+    """Return the card image of a published report of the country, or None.
+
+    The only read of the image's bytes.
+    """
+    row = session.execute(
+        select(
+            col(PublishedReport.image_media_type),
+            col(PublishedReport.image_sha256),
+            col(PublishedReport.image_data),
         )
         .join(
             UserReportAssociation,
             col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
         )
         .where(
-            col(PublishedReportImage.user_report_id) == user_report_id,
+            col(PublishedReport.user_report_id) == user_report_id,
             col(UserReportAssociation.country_id) == country_id,
         )
-    )
+    ).one_or_none()
+    if row is None or row[0] is None or row[1] is None or row[2] is None:
+        return None
+    return PublishedImageRow(media_type=row[0], sha256=row[1], data=row[2])
 
 
 def read_published_report_card_rows(
-    session: Session, *, country_id: str, offset: int, limit: int
+    session: Session,
+    *,
+    country_id: str,
+    slug: str | None,
+    offset: int,
+    limit: int,
 ) -> list[PublishedReportCardRow]:
     """Return a page of the country's published reports as listing cards.
 
-    The newest report data comes first: each page's newest version's
-    ``created_at``, then its ID, so pages with the same date keep one order.
-    Each card's columns are read, never a page's content or its image's
-    bytes. ``limit`` cards at most.
+    With ``slug``, only the one that has or had it, if it is the country's.
+    The newest report data comes first: when each page moved to the run it
+    shows, then its ID, so pages with the same date keep one order. Each
+    card's columns are read, never a page's content or its image's bytes.
+    ``limit`` cards at most.
     """
-    newest_versions = (
-        select(
-            col(PublishedReportVersion.user_report_id).label("user_report_id"),
-            func.max(col(PublishedReportVersion.created_at)).label(
-                "report_data_last_modified"
-            ),
-        )
-        .group_by(col(PublishedReportVersion.user_report_id))
-        .subquery()
-    )
-    rows = session.execute(
+    cards = (
         select(
             col(PublishedReport.user_report_id),
+            col(PublishedReport.slug),
             col(UserReportAssociation.name),
             col(PublishedReport.summary),
             col(PublishedReport.author_ids),
             col(PublishedReport.tags),
-            newest_versions.c.report_data_last_modified,
-            col(PublishedReportImage.media_type),
-            col(PublishedReportImage.sha256),
+            col(PublishedReport.run_published_at),
+            col(PublishedReport.image_media_type),
+            col(PublishedReport.image_sha256),
         )
         .join(
             UserReportAssociation,
             col(UserReportAssociation.id) == col(PublishedReport.user_report_id),
         )
-        .join(
-            newest_versions,
-            newest_versions.c.user_report_id == col(PublishedReport.user_report_id),
-        )
-        .outerjoin(
-            PublishedReportImage,
-            col(PublishedReportImage.user_report_id)
-            == col(PublishedReport.user_report_id),
-        )
         .where(col(UserReportAssociation.country_id) == country_id)
-        .order_by(
-            newest_versions.c.report_data_last_modified.desc(),
+    )
+    if slug is not None:
+        # Both select from published_reports: without correlate(None) the
+        # subquery would take the outer statement's row, not search the table.
+        slug_owner = _pages_with_slug(slug).correlate(None).scalar_subquery()
+        cards = cards.where(col(PublishedReport.user_report_id) == slug_owner)
+    rows = session.execute(
+        cards.order_by(
+            col(PublishedReport.run_published_at).desc(),
             col(PublishedReport.user_report_id).desc(),
         )
         .offset(offset)
@@ -266,13 +278,14 @@ def read_published_report_card_rows(
     return [
         PublishedReportCardRow(
             user_report_id=row[0],
-            title=row[1],
-            summary=row[2],
-            author_ids=list(row[3]),
-            tags=list(row[4]),
-            report_data_last_modified=row[5],
-            image_media_type=row[6],
-            image_sha256=row[7],
+            slug=row[1],
+            title=row[2],
+            summary=row[3],
+            author_ids=list(row[4]),
+            tags=list(row[5]),
+            report_data_last_modified=row[6],
+            image_media_type=row[7],
+            image_sha256=row[8],
         )
         for row in rows
     ]

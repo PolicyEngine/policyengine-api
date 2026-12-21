@@ -30,8 +30,6 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "legacy_user_policy_mappings",
         "parameter_search_files",
         "parameter_tree_children",
-        "published_report_images",
-        "published_report_versions",
         "published_reports",
         "labor_supply_decile_responses",
         "labor_supply_responses",
@@ -133,11 +131,16 @@ USER_REPORT_USER_HOUSEHOLDS_REVISION = "272001a4bb0f"
 USER_REPORT_RUN_CHOICE_REVISION = "915fb5a82eb3"
 # The comparison tables' drop, on the revision recording who chooses a user
 # report's runs: the tables and types that only the comparison of API v1's
-# results with API v2's used are gone. It is the parent of the revision that
-# adds the parameters' period.
+# results with API v2's used are gone. It is the parent of the one-table
+# published reports revision.
 COMPARISON_TABLES_DROP_REVISION = "ffdaf741878e"
-# The parameters' period revision, on the comparison tables' drop: a policy
-# parameter's period, as text.
+# The one-table published reports revision, on the comparison tables' drop:
+# a published report's slug, runs and card image are columns of
+# published_reports, and its two other tables are dropped. It is the parent
+# of the revision that adds the parameters' period.
+PUBLISHED_REPORTS_ONE_TABLE_REVISION = "a514e1cb44b1"
+# The parameters' period revision, on the one-table published reports
+# revision: a policy parameter's period, as text.
 PARAMETER_PERIOD_REVISION = "e68f33aa9851"
 
 
@@ -148,6 +151,7 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_PERIOD_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
         PARAMETER_PERIOD_REVISION,
+        PUBLISHED_REPORTS_ONE_TABLE_REVISION,
         COMPARISON_TABLES_DROP_REVISION,
         USER_REPORT_RUN_CHOICE_REVISION,
         USER_REPORT_USER_HOUSEHOLDS_REVISION,

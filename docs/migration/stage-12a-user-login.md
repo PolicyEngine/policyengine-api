@@ -631,37 +631,64 @@ owner_chooses_run, created_at, updated_at, households}`:
 ### Published reports
 
 An author or admin publishes one of their saved reports as a public,
-read-only page that research posts can link to (D6 · 1). The page is linked
-by the saved report's ID and shows one succeeded run of the detailed-save
-report the saved report names. Every route takes `country_id`.
+read-only page that research posts can link to (D6 · 1). The page is keyed
+by the saved report's ID, has an address its author chooses (its slug, E9 ·
+1), and shows one succeeded run of the detailed-save report the saved report
+names. One row of `published_reports` holds everything about it. Every route
+takes `country_id`.
 
 | Route | Who | What it does |
 | --- | --- | --- |
-| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
+| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `slug`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
 | `GET /v2/user-reports/{id}/publication` | The owner, any type | The page with every version, newest first. |
 | `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null. |
 | `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
-| `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its versions. 204. |
-| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2). |
-| `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `version_id` to read an earlier version. |
+| `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its row. 204. |
+| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2), or with `slug` the one that has or had it. |
+| `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `run_id` to read an earlier version. |
 | `PUT /v2/user-reports/{id}/publication/image` | The owner, author or admin | Uploads the page's card image as the raw body (D6 · 2), replacing any. 200. |
 | `DELETE /v2/user-reports/{id}/publication/image` | The owner, author or admin | Removes the card image. 204, or 404 when there is none. |
 | `GET /v2/published-reports/{id}/image` | Anyone, no credential | The card image. |
 
+- **Slug** (E9 · 1): the last part of the page's address, such as
+  `expanding-the-child-tax-credit`: 1 to 100 characters, lower-case letters
+  and digits in words joined by single hyphens, checked for form by the
+  routes. Publishing requires one, and API v2 proposes none. No two pages, of
+  either country, have the same one: `uq_published_reports_slug` refuses it
+  in the database, and the service refuses it first (409, naming the slug).
+  When the author changes it, the older one goes to `earlier_slugs` and stays
+  the page's: it still finds the page, no other page may take it (409, which
+  the service alone checks), and the page may take it back. Withdrawing the
+  page frees them all. Every read of a page gives its current slug.
+- **Finding a page by its address:** `GET /v2/published-reports` with `slug`
+  lists the country's one page that has or had it, or nothing. A card whose
+  `slug` differs from the one asked for has moved to it. A page of the other
+  country isn't listed.
 - **Runs:** a version names one run: a report run of an economy or household
   report, or a budget-window run of a budget window. It must have succeeded
   (409 otherwise) and be one of the report's runs (404 otherwise). A page
-  shows each run at most once (409). Running the report again never moves
-  the page.
+  shows each run at most once (409), so a version is named by its `run_id`.
+  Running the report again never moves the page. The row names the run the
+  page shows now (`report_run_id` or `budget_window_run_id`, and
+  `run_published_at`), which can't be deleted; `earlier_runs` lists the ones
+  before it, newest first, which the database doesn't keep. One that is gone
+  is left out of the page's versions.
 - **Fields:** `summary` is 1 to 300 characters; `author_ids` are 1 to 10 IDs
   from the website's `authors.json`, and `tags` up to 20 of its topic and
   location tags, both lower-case words joined by hyphens and checked for
   form only. `content` is an ordered list of at most 100 blocks, Markdown
   (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
   rendered without raw HTML) or an output card
-  (`{"type": "output", "output": <key>}`, by v3's key, each at most once);
+  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once);
   a card left out is removed. One content serves every version. Request
   bodies are at most 16 MiB.
+- **A card's layout** (E9 · 1) is in its block: `width` is `full`, the width
+  of the page's text and the default, or `half`; `side_text`, the Markdown
+  beside a half-width card (at most 20,000 characters, not only blanks), is
+  required with `half` and refused with `full`; and `caption`, one line of
+  Markdown below the card, is at most 500 characters and not only blanks.
+  Every read gives all three; a block stored without them reads as `full`
+  with two nulls. A Markdown block takes none of them.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
   be read.
@@ -683,21 +710,21 @@ report the saved report names. Every route takes `country_id`.
   report, or its owner's account, deletes the page. Repointing a published
   saved report to another report, or clearing or blanking its name (the
   page's title),
-  is refused (409) until the page is withdrawn. A run a page has shown can't
+  is refused (409) until the page is withdrawn. The run a page shows can't
   be deleted.
 - **The listing** (D6 · 2) is for the website's research page
   (`policyengine.org/{country}/research`), which lists published reports
-  among its posts. Each card has `id` (the saved report's ID, the page's
-  link), `title` (the saved report's name), `summary`, `author_ids`, `tags`,
+  among its posts. Each card has `id` (the saved report's ID), `slug`,
+  `title` (the saved report's name), `summary`, `author_ids`, `tags`,
   `report_data_last_modified` and `image`. `report_data_last_modified` is
-  when the page last moved to a newer run, its newest version's date; an
+  when the page last moved to a newer run (`run_published_at`); an
   edit of its text or card image changes the page reads' `updated_at`, not
   it. The newest report data comes first, and the page is the shared
   `items`, `offset`, `limit` (100 by default, at most 500) and `has_more`.
   A card names nothing of the owner's, and the listing reads neither a
   page's content nor its image's bytes.
-- **Card images** (`published_report_images`, D6 · 2): a page has at most
-  one, which the research page's listing card shows. It is a PNG, JPEG or
+- **Card images** (`image_media_type`, `image_sha256` and `image_data`,
+  D6 · 2): a page has at most one, which the research page's listing card shows. It is a PNG, JPEG or
   WebP of at most 1 MiB (413 above), recognised by its first bytes, which
   the request's `Content-Type` must name (415 otherwise); never SVG, which
   can carry scripts. Uploading or removing it sets the page's `updated_at`,
@@ -710,7 +737,7 @@ report the saved report names. Every route takes `country_id`.
   `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
   from treating it as anything but an image. Images are sent without gzip,
   since PNG, JPEG and WebP are compressed already; replacing or removing an
-  image doesn't read the stored bytes either.
+  image doesn't read the stored bytes either, and no read of a page does.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
   row, and a page's edit, move and withdrawal, and its card image's upload
   and removal, lock the page's, so each waits for another write of the same

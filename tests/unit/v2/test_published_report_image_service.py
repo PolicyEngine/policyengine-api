@@ -5,9 +5,9 @@ type), uploads its card image: a PNG, JPEG or WebP of at most 1 MiB,
 recognised by its first bytes, which must agree with the type the upload
 declares. Uploading again replaces it, and the owner may remove it. The
 owner's read and the public read name the image's type and SHA-256, and
-anyone reads the image itself. Withdrawing the page deletes the image;
-SQLite doesn't enforce the foreign key that deletes it on PostgreSQL, so the
-withdrawal deletes it itself.
+anyone reads the image itself. The image is kept on the page's own row, so
+withdrawing the page deletes it, and no other read of the page reads its
+bytes.
 """
 
 from __future__ import annotations
@@ -17,10 +17,19 @@ from typing import TYPE_CHECKING
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import InvalidRequestError
+from sqlmodel import col
 
-from policyengine_api.data.v2.models import PublishedReportImage
+from policyengine_api.data.v2.models import PublishedReport
+from policyengine_api.services.v2.published_reports.database_connectors.reads import (
+    lock_publication_row,
+    read_publication_row,
+    read_published_report_rows,
+)
 from policyengine_api.services.v2.published_reports.types import (
     PublicationCreateInput,
+    PublicationUpdateInput,
+    PublicationVersionInput,
     PublishedImageSummary,
     PublishedImageUpload,
 )
@@ -34,7 +43,7 @@ from policyengine_api.services.v2.published_reports.validators import (
 from policyengine_api.services.v2.user_reports.validators import (
     UserReportNotFoundError,
 )
-from tests.fixtures.database_sessions import sqlite_v2_sessions
+from tests.fixtures.database_sessions import recorded_statements, sqlite_v2_sessions
 from tests.unit.v2.published_report_support import (
     author_principal,
     publication_body,
@@ -97,9 +106,18 @@ def _upload(
     )
 
 
-def _stored_image_count(sessions: sessionmaker[Session]) -> int:
+def _stored_images(
+    sessions: sessionmaker[Session],
+) -> list[tuple[str | None, str | None, bytes | None]]:
+    """Return the three image columns of every page that has any of them set."""
+    columns = (
+        col(PublishedReport.image_media_type),
+        col(PublishedReport.image_sha256),
+        col(PublishedReport.image_data),
+    )
     with sessions() as session:
-        return len(session.scalars(select(PublishedReportImage)).all())
+        rows = session.execute(select(*columns)).all()
+    return [(row[0], row[1], row[2]) for row in rows if any(row)]
 
 
 def test_an_author_uploads_a_card_image_and_the_reads_name_it(sessions) -> None:
@@ -148,7 +166,64 @@ def test_uploading_again_replaces_the_card_image(sessions) -> None:
         hashlib.sha256(JPEG_BYTES).hexdigest(),
         JPEG_BYTES,
     )
-    assert _stored_image_count(sessions) == 1
+    assert _stored_images(sessions) == [("image/jpeg", image.sha256, JPEG_BYTES)]
+
+
+def test_only_the_image_read_reads_the_images_bytes(sessions) -> None:
+    saved = _published(sessions)
+    service = published_report_service(sessions)
+    _upload(service, saved, PNG_BYTES)
+    with sessions.begin() as session:
+        assert saved.report_id is not None
+        newer_run_id = store_report_run(session, saved.report_id, days_later=1)
+    page = {"country_id": "us", "user_report_id": saved.user_report_id}
+    owned_page = {**page, "principal": saved.principal}
+
+    with recorded_statements(sessions) as statements:
+        service.get_publication(**owned_page)
+        service.get_published_report(**page)
+        service.get_published_report_image_summary(**page)
+        service.list_published_reports(country_id="us", offset=0, limit=100)
+        service.update_publication(
+            **owned_page,
+            publication_input=PublicationUpdateInput(summary="A shorter summary."),
+        )
+        service.add_publication_version(
+            **owned_page, version_input=PublicationVersionInput(run_id=newer_run_id)
+        )
+        _upload(service, saved, JPEG_BYTES, "image/jpeg")
+        service.remove_publication_image(**owned_page)
+        _upload(service, saved, PNG_BYTES)
+    with recorded_statements(sessions) as image_statements:
+        service.get_published_report_image(**page)
+    service.withdraw_publication(**owned_page)
+
+    reads = [text for text in statements if text.lstrip().startswith("SELECT")]
+    assert any("published_reports.content" in text for text in reads)
+    assert not [text for text in reads if "image_data" in text]
+    assert any("image_data" in text for text in image_statements)
+
+
+@pytest.mark.parametrize("read", ["by its ID", "locked", "for anyone"])
+def test_a_page_read_without_its_image_refuses_to_load_it(sessions, read: str) -> None:
+    """Code that reads the bytes by mistake fails instead of reading up to 1 MiB."""
+    saved = _published(sessions)
+    _upload(published_report_service(sessions), saved, PNG_BYTES)
+
+    with sessions() as session:
+        if read == "by its ID":
+            page = read_publication_row(session, user_report_id=saved.user_report_id)
+        elif read == "locked":
+            page = lock_publication_row(session, user_report_id=saved.user_report_id)
+        else:
+            rows = read_published_report_rows(
+                session, country_id="us", user_report_id=saved.user_report_id
+            )
+            page = None if rows is None else rows[0]
+        assert page is not None
+        assert page.image_media_type == "image/png"
+        with pytest.raises(InvalidRequestError, match="image_data"):
+            _ = page.image_data
 
 
 @pytest.mark.parametrize(
@@ -210,7 +285,7 @@ def test_an_image_of_another_type_or_declared_as_another_is_refused(
     with pytest.raises(UnsupportedPublishedImageError):
         _upload(published_report_service(sessions), saved, data, declared_media_type)
 
-    assert _stored_image_count(sessions) == 0
+    assert _stored_images(sessions) == []
 
 
 def test_an_image_over_one_mebibyte_is_refused(sessions) -> None:
@@ -239,7 +314,7 @@ def test_the_owner_removes_the_card_image(sessions) -> None:
     )
     assert owner_read.image is None
     assert owner_read.updated_at >= uploaded.updated_at
-    assert _stored_image_count(sessions) == 0
+    assert _stored_images(sessions) == []
     with pytest.raises(PublishedImageNotFoundError):
         service.get_published_report_image(
             country_id="us", user_report_id=saved.user_report_id
@@ -287,7 +362,7 @@ def test_an_unpublished_or_unowned_saved_report_has_no_card_image_to_change(
             user_report_id=saved.user_report_id,
             image=PublishedImageUpload(declared_media_type="image/png", data=PNG_BYTES),
         )
-    assert _stored_image_count(sessions) == 0
+    assert _stored_images(sessions) == []
 
 
 def test_anyone_reads_the_card_image_of_a_published_report_in_its_country(
@@ -358,4 +433,4 @@ def test_withdrawing_deletes_the_card_image(sessions) -> None:
         user_report_id=saved.user_report_id,
     )
 
-    assert _stored_image_count(sessions) == 0
+    assert _stored_images(sessions) == []
