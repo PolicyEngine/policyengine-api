@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
@@ -12,7 +13,6 @@ from operator import attrgetter
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import dpath
 from policyengine_core.model_api import Enum, Reform, Variable
 from policyengine_core.parameters import (
     Parameter,
@@ -82,16 +82,18 @@ def _serialize_axis_result(
     entity_index: int,
     count_entities: int,
 ) -> list[object]:
-    if variable.value_type == Enum:
-        result = result.decode_to_str()
+    """Return one entity's values of an axis result, one per axis point.
 
+    ``result`` was read with ``decode_enums=True``, so an enum variable's values
+    are already its member names, and are written as text.
+    """
     entity_values: list[object] = (
         result.reshape((-1, count_entities)).T[entity_index].tolist()
     )
 
     if variable.value_type is float:
         return [_serialize_float(value) for value in entity_values]
-    if variable.value_type is str:
+    if variable.value_type in (str, Enum):
         return [str(value) for value in entity_values]
     return entity_values
 
@@ -466,7 +468,9 @@ class PolicyEngineCountry:
             population = simulation.get_population(entity_plural)
             try:
                 variable = system.get_variable(variable_name)
-                result = simulation.calculate(variable_name, period)
+                # Core returns an enum result as its member names, as
+                # policyengine-uk already does for every read outside a formula.
+                result = simulation.calculate(variable_name, period, decode_enums=True)
 
                 if has_axes:
                     count_entities = len(household[entity_plural])
@@ -485,11 +489,9 @@ class PolicyEngineCountry:
                     )
                 else:
                     entity_index = population.get_index(entity_id)
-                    if variable.value_type == Enum:
-                        entity_result = result.decode()[entity_index].name
-                    elif variable.value_type is float:
+                    if variable.value_type is float:
                         entity_result = _serialize_float(result[entity_index])
-                    elif variable.value_type is str:
+                    elif variable.value_type in (str, Enum):
                         entity_result = str(result[entity_index])
                     else:
                         entity_result = result.tolist()[entity_index]
@@ -674,24 +676,20 @@ def get_requested_computations(
     ``include_provided_values``, whatever its value. ``variable_names`` keeps only
     cells for those variables.
     """
-    requested_computations = dpath.util.search(
-        household,
-        "*/*/*/*",
-        afilter=lambda value: include_provided_values or value is None,
-        yielded=True,
-    )
-    requested_computation_data = []
+    return [
+        (entity_plural, entity_id, variable_name, period)
+        for entity_plural, entities in _dict_items(household)
+        for entity_id, variables in _dict_items(entities)
+        for variable_name, values in _dict_items(variables)
+        if variable_names is None or variable_name in variable_names
+        for period, value in _dict_items(values)
+        if include_provided_values or value is None
+    ]
 
-    for computation in requested_computations:
-        path = computation[0]
-        entity_plural, entity_id, variable_name, period = path.split("/")
-        if variable_names is not None and variable_name not in variable_names:
-            continue
-        requested_computation_data.append(
-            (entity_plural, entity_id, variable_name, period)
-        )
 
-    return requested_computation_data
+def _dict_items(value: object) -> Iterable[tuple[str, Any]]:
+    """Return a dictionary's items, or nothing for any other value."""
+    return value.items() if isinstance(value, dict) else ()
 
 
 # One loaded model for each country in the one country list.

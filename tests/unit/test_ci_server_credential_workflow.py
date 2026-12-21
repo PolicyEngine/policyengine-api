@@ -38,7 +38,6 @@ TOKEN_STEP_ENV = {
 DEPLOYMENT_AUTH_ENV = {
     "PUBLIC_API_SERVER_AUTH_ISSUER": "${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}",
     "PUBLIC_API_AUTH_AUDIENCE": "${{ vars.PUBLIC_API_AUTH_AUDIENCE }}",
-    "PUBLIC_API_SERVER_CLIENT_IDS": "${{ vars.PUBLIC_API_SERVER_CLIENT_IDS }}",
 }
 # A deploy job tests the revision it deployed itself.
 OWN_REVISION_URL = "${{ steps.candidate.outputs.url }}"

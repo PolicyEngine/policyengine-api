@@ -367,6 +367,17 @@ def v1_cloud_sql_sessions(
         orm_pool_events.stop_recording_connector_refresh_logs()
 
 
+def sessions_without_listeners(
+    sessions: sessionmaker[Session],
+) -> sessionmaker[Session]:
+    """Build v2 Session factories on ``sessions``' engine, without its listeners.
+
+    They show what a connection of the runtime's pool is like when no listener
+    has changed its transaction's settings.
+    """
+    return build_v2_session_factory(sessions.kw["bind"])
+
+
 def _set_transaction_role(session: OrmSession, role: str) -> None:
     # set_config's third argument, true, keeps the setting to the transaction,
     # as SET LOCAL does.

@@ -184,35 +184,16 @@ def test_readiness_accepts_a_certified_measurement_configuration(monkeypatch):
                 "projects/p/secrets/auth0-profiles/versions/latest"
             ),
         },
-        # An allow list of server clients needs the Auth0 settings that check
-        # their tokens, and must be a comma-separated list of client IDs.
-        {"PUBLIC_API_SERVER_CLIENT_IDS": "client-a"},
-        {
-            "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
-            "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
-            "PUBLIC_API_SERVER_CLIENT_IDS": "client-a,",
-        },
-        {
-            "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
-            "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
-            "PUBLIC_API_SERVER_CLIENT_IDS": "client-a client-b",
-        },
         # Enforcement is 0 or 1, and refusing every request without a server
-        # credential needs at least one allowed server client.
+        # credential needs the issuer of server tokens, or no token is one.
         {"PUBLIC_API_SERVER_CREDENTIAL_REQUIRED": "true"},
         {
             "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
             "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
             "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED": "1",
         },
-        # Server tokens come from the Public API's own tenant: an allow list
-        # needs its issuer, which is HTTPS, needs the audience, and differs
-        # from the signed-in users' issuer.
-        {
-            "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
-            "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
-            "PUBLIC_API_SERVER_CLIENT_IDS": "client-a",
-        },
+        # Server tokens come from API v1's own tenant: its issuer is HTTPS,
+        # needs the audience, and differs from the signed-in users' issuer.
         {
             "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
             "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
@@ -231,7 +212,6 @@ def test_inconsistent_user_auth_settings_fail_readiness(monkeypatch, environment
         "PUBLIC_API_AUTH_REQUIRED",
         "PUBLIC_API_AUTH_ISSUER",
         "PUBLIC_API_AUTH_AUDIENCE",
-        "PUBLIC_API_SERVER_CLIENT_IDS",
         "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED",
         "PUBLIC_API_SERVER_AUTH_ISSUER",
         "AUTH0_MANAGEMENT_DOMAIN",
@@ -262,7 +242,6 @@ def test_required_user_auth_settings_pass_readiness(monkeypatch):
     monkeypatch.setenv(
         "PUBLIC_API_SERVER_AUTH_ISSUER", "https://server-auth.example.test"
     )
-    monkeypatch.setenv("PUBLIC_API_SERVER_CLIENT_IDS", "client-a,client_B9")
 
     with patch(
         "policyengine_api.data.v2.settings.load_v2_runtime_database_settings",
@@ -273,16 +252,13 @@ def test_required_user_auth_settings_pass_readiness(monkeypatch):
 
 
 @pytest.mark.parametrize("enforcement", ["0", "1"])
-def test_enforcement_with_allowed_server_clients_passes_readiness(
-    monkeypatch, enforcement
-):
+def test_enforcement_with_a_server_issuer_passes_readiness(monkeypatch, enforcement):
     monkeypatch.setenv("PUBLIC_API_AUTH_REQUIRED", "1")
     monkeypatch.setenv("PUBLIC_API_AUTH_ISSUER", "https://auth.example.test")
     monkeypatch.setenv("PUBLIC_API_AUTH_AUDIENCE", "https://api.policyengine.org/")
     monkeypatch.setenv(
         "PUBLIC_API_SERVER_AUTH_ISSUER", "https://server-auth.example.test"
     )
-    monkeypatch.setenv("PUBLIC_API_SERVER_CLIENT_IDS", "client-a")
     monkeypatch.setenv("PUBLIC_API_SERVER_CREDENTIAL_REQUIRED", enforcement)
 
     with patch(

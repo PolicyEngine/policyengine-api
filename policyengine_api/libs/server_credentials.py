@@ -1,9 +1,9 @@
-"""Server credentials: Auth0 client-credentials tokens from allowed clients.
+"""Server credentials: Auth0 client-credentials tokens that hold the permission.
 
-PolicyEngine's own servers call the Public API with an Auth0
-client-credentials access token in ``Authorization: Bearer``. Their clients
-live in the Public API's own Auth0 tenant for the environment (decision
-1.1 · 5), apart from the tenant that signs users in:
+PolicyEngine's own servers call API v1 with an Auth0 client-credentials
+access token in ``Authorization: Bearer``. Their clients live in API v1's own
+Auth0 tenant for the environment (decision 1.1 · 5), apart from the tenant
+that signs users in:
 
 - a server token's issuer is ``PUBLIC_API_SERVER_AUTH_ISSUER`` (for example
   ``https://policyengine-api.uk.auth0.com/``), and its audience is
@@ -15,38 +15,39 @@ The two issuers must differ. Each token is verified by
 :func:`policyengine_api.libs.user_auth.authenticate_bearer` with the settings
 of the issuer it names: that tenant's signing keys, issuer and audience. From
 the server issuer only a ``<client ID>@clients`` subject is accepted, and the
-client ID must be listed in ``PUBLIC_API_SERVER_CLIENT_IDS``: client IDs
-separated by commas, with no spaces. An empty or unset list allows no client,
-and a list needs the server issuer.
+token's permissions (:func:`policyengine_api.libs.user_auth.token_permissions`)
+must hold :data:`SERVER_ACCESS_PERMISSION`, whatever the client ID. Auth0
+puts that permission in a server's tokens once the server's grant for API v1
+holds it, so giving a server access is a change in Auth0 alone.
 
 :func:`identify_caller` classifies one request's ``Authorization`` header:
 
 - absent, or only spaces and tabs: no credential (:attr:`CallerKind.NONE`);
-- a valid token of a listed client from the server issuer: a server
-  (:attr:`CallerKind.SERVER`), with its client ID;
+- a valid client token from the server issuer that holds the server access
+  permission: a server (:attr:`CallerKind.SERVER`), with its client ID;
 - a valid token of a signed-in user from the users' issuer: a user
   (:attr:`CallerKind.USER`). It is not a server credential; the user routes
   check it again themselves;
 - anything else is refused with :class:`CredentialRefusedError`: another
   scheme, a token that fails signature or claim validation (an expired user
-  token included), a valid token of an unlisted client, a client token from
-  the users' issuer, or a token without a client subject from the server
-  issuer.
+  token included), a valid client token from the server issuer without the
+  server access permission, a client token from the users' issuer, or a
+  token without a client subject from the server issuer.
 
 A bearer token that cannot be checked, because the signing keys cannot be
 fetched or the issuer and audience are not set, raises
 :class:`CredentialCheckUnavailableError`. Malformed settings raise
 :class:`UserAuthConfigurationError` from the loaders, before classification.
 
-A server's caller carries the permissions its token grants
-(:func:`policyengine_api.libs.user_auth.token_permissions`). Each permission
-a route checks is named here: :data:`TEAM_REPORT_PERMISSION` lets a server
+A server's caller carries the permissions its token grants. Each permission
+API v1 checks is named here: :data:`SERVER_ACCESS_PERMISSION` makes a token
+a server credential, and :data:`TEAM_REPORT_PERMISSION` lets a server
 create, change and delete team reports, user-report associations with no
 user.
 
 ``PUBLIC_API_SERVER_CREDENTIAL_REQUIRED`` switches enforcement on (``1``) or
-off (``0``, empty or unset, the deployed default). With it on, the Public API
-serves only server credentials outside its public routes
+off (``0``, empty or unset, the deployed default). With it on, API v1 serves
+only server credentials outside its public routes
 (:func:`load_server_credential_requirement`;
 :mod:`policyengine_api.request_caller` applies it).
 
@@ -84,9 +85,11 @@ from policyengine_api.libs.user_auth import (
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-PUBLIC_API_SERVER_CLIENT_IDS_ENV = "PUBLIC_API_SERVER_CLIENT_IDS"
 PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV = "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED"
 PUBLIC_API_SERVER_AUTH_ISSUER_ENV = "PUBLIC_API_SERVER_AUTH_ISSUER"
+# The permission, defined on API v1's Auth0 API in both of its tenants, that
+# every server's token needs, on every route.
+SERVER_ACCESS_PERMISSION = "internal_api:access"
 # The permission, defined on API v1's Auth0 API in both of its tenants, that
 # a server's token needs to create, read, change and delete team reports.
 TEAM_REPORT_PERMISSION = "team_reports:write"
@@ -109,6 +112,9 @@ class RefusalReason(StrEnum):
     """Why a credential was refused, as it is logged."""
 
     FAILED_VALIDATION = "invalid_token"
+    # A client token from the server issuer without the server access
+    # permission. The value predates the permission, and searches of older
+    # logs use it.
     CLIENT_NOT_ALLOWED = "client_not_allowed"
     DUPLICATE_HEADER = "duplicate_authorization_header"
     CREDENTIAL_REQUIRED = "credential_required"
@@ -135,26 +141,14 @@ NO_CREDENTIAL = RequestCaller(kind=CallerKind.NONE)
 SIGNED_IN_USER = RequestCaller(kind=CallerKind.USER)
 
 
-@dataclass(frozen=True)
-class ServerCredentialSettings:
-    """Where server tokens come from, and which clients' tokens are accepted.
-
-    ``issuer`` is the Public API's own tenant, normalized to a trailing ``/``,
-    or empty when no server token can be accepted.
-    """
-
-    allowed_client_ids: frozenset[str]
-    issuer: str = ""
-
-
 class CredentialRefusedError(Exception):
     """Raised for an ``Authorization`` header that is not a valid credential."""
 
     def __init__(self, reason: RefusalReason, *, client_id: str | None = None) -> None:
         """Record the reason, and the client ID of a validly signed client token.
 
-        The client ID is set for an unlisted client and for a client token
-        from the users' tenant.
+        The client ID is set for a client token without the server access
+        permission and for a client token from the users' tenant.
         """
         super().__init__(reason.value)
         self.reason = reason
@@ -165,40 +159,14 @@ class CredentialCheckUnavailableError(Exception):
     """Raised when a bearer token cannot be checked by this deployment."""
 
 
-def load_server_credential_settings(
-    environ: Mapping[str, str] | None = None,
-) -> ServerCredentialSettings:
-    """Load and validate the server issuer and the allow list of client IDs.
+def load_server_issuer(environ: Mapping[str, str] | None = None) -> str:
+    """Return the issuer of server tokens, or empty when none is accepted.
 
-    Raise :class:`UserAuthConfigurationError` for a malformed list, a list
-    without the server issuer, or a server issuer that is not an HTTPS URL,
-    has no audience to check, or equals the users' issuer.
+    The issuer is API v1's own tenant, normalized to a trailing ``/``. Raise
+    :class:`UserAuthConfigurationError` for one that is not an HTTPS URL, has
+    no audience to check, or equals the users' issuer.
     """
     values = os.environ if environ is None else environ
-    issuer = _load_server_issuer(values)
-    allow_list = values.get(PUBLIC_API_SERVER_CLIENT_IDS_ENV, "")
-    if not allow_list.strip():
-        return ServerCredentialSettings(allowed_client_ids=frozenset(), issuer=issuer)
-    client_ids = allow_list.split(",")
-    if not all(re.fullmatch(CLIENT_ID_PATTERN, client_id) for client_id in client_ids):
-        msg = (
-            f"{PUBLIC_API_SERVER_CLIENT_IDS_ENV} must be Auth0 client IDs "
-            "separated by commas, with no spaces or empty entries"
-        )
-        raise UserAuthConfigurationError(msg)
-    if not issuer:
-        msg = (
-            f"{PUBLIC_API_SERVER_CLIENT_IDS_ENV} requires "
-            f"{PUBLIC_API_SERVER_AUTH_ISSUER_ENV} and {PUBLIC_API_AUTH_AUDIENCE_ENV}"
-        )
-        raise UserAuthConfigurationError(msg)
-    return ServerCredentialSettings(
-        allowed_client_ids=frozenset(client_ids), issuer=issuer
-    )
-
-
-def _load_server_issuer(values: Mapping[str, str]) -> str:
-    """Return the normalized server issuer, or empty when it is not set."""
     configured_issuer = values.get(PUBLIC_API_SERVER_AUTH_ISSUER_ENV, "").strip()
     if not configured_issuer:
         return ""
@@ -228,9 +196,9 @@ def load_server_credential_requirement(
     """Return whether every non-public request needs a server credential.
 
     Raise :class:`UserAuthConfigurationError` for a value other than ``0``,
-    ``1`` or empty, and for ``1`` without an allowed client, which would
-    refuse every request. With ``1`` it also loads the allow list, so a
-    malformed allow list or Auth0 setting raises the same error.
+    ``1`` or empty, and for ``1`` without the server issuer, which would
+    refuse every request. With ``1`` it also loads the server issuer, so a
+    malformed issuer or Auth0 setting raises the same error.
     """
     values = os.environ if environ is None else environ
     requirement = values.get(PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV, "").strip()
@@ -239,10 +207,10 @@ def load_server_credential_requirement(
         raise UserAuthConfigurationError(msg)
     if requirement != "1":
         return False
-    if not load_server_credential_settings(values).allowed_client_ids:
+    if not load_server_issuer(values):
         msg = (
             f"{PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV}=1 requires "
-            f"{PUBLIC_API_SERVER_CLIENT_IDS_ENV}"
+            f"{PUBLIC_API_SERVER_AUTH_ISSUER_ENV}"
         )
         raise UserAuthConfigurationError(msg)
     return True
@@ -284,14 +252,16 @@ def _verified_principal(
 
 
 def _server_caller(
-    authorization: str,
-    auth_settings: UserAuthSettings,
-    credential_settings: ServerCredentialSettings,
+    authorization: str, auth_settings: UserAuthSettings, server_issuer: str
 ) -> RequestCaller:
-    """Verify a token that names the server issuer as a listed client's."""
+    """Verify a token that names the server issuer as a server's.
+
+    The token must be a client's, and its permissions must hold
+    :data:`SERVER_ACCESS_PERMISSION`, whatever its client ID.
+    """
     server_settings = UserAuthSettings(
         required=False,
-        issuer=credential_settings.issuer,
+        issuer=server_issuer,
         audience=auth_settings.audience,
     )
     principal = _verified_principal(authorization, server_settings)
@@ -302,7 +272,7 @@ def _server_caller(
     )
     if client_id is None:
         raise CredentialRefusedError(RefusalReason.NON_CLIENT_FROM_SERVER_ISSUER)
-    if client_id not in credential_settings.allowed_client_ids:
+    if SERVER_ACCESS_PERMISSION not in principal.permissions:
         raise CredentialRefusedError(
             RefusalReason.CLIENT_NOT_ALLOWED, client_id=client_id
         )
@@ -314,15 +284,15 @@ def _server_caller(
 
 
 def identify_caller(
-    authorization: str | None,
-    auth_settings: UserAuthSettings,
-    credential_settings: ServerCredentialSettings,
+    authorization: str | None, auth_settings: UserAuthSettings, server_issuer: str
 ) -> RequestCaller:
     """Classify one ``Authorization`` header, or refuse it.
 
-    A token that names the server issuer is verified with the server tenant's
-    settings and must be a listed client's; any other token is verified with
-    the users' settings and must be a user's. Raise
+    ``server_issuer`` is :func:`load_server_issuer`'s, empty when no server
+    token is accepted. A token that names the server issuer is verified with
+    the server tenant's settings, and must be a client's that holds the server
+    access permission; any other token is verified with the users' settings
+    and must be a user's. Raise
     :class:`CredentialRefusedError` for a header that is not a valid
     credential, and :class:`CredentialCheckUnavailableError` for a bearer token
     that cannot be checked.
@@ -333,15 +303,12 @@ def identify_caller(
         token = bearer_token(authorization)
     except MissingBearerTokenError as error:
         raise CredentialRefusedError(RefusalReason.FAILED_VALIDATION) from error
-    if (
-        credential_settings.issuer
-        and _claimed_issuer(token) == credential_settings.issuer
-    ):
-        return _server_caller(authorization, auth_settings, credential_settings)
+    if server_issuer and _claimed_issuer(token) == server_issuer:
+        return _server_caller(authorization, auth_settings, server_issuer)
     principal = _verified_principal(authorization, auth_settings)
     if principal.kind is PrincipalKind.USER:
         return SIGNED_IN_USER
-    # Server clients live in the Public API's own tenant, not the users'.
+    # Server clients live in API v1's own tenant, not the users'.
     raise CredentialRefusedError(
         RefusalReason.CLIENT_FROM_USER_ISSUER,
         client_id=_client_id(principal.subject),

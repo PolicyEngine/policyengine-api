@@ -57,7 +57,7 @@ from policyengine_api.libs.server_credentials import (
     RequestCaller,
     identify_caller,
     load_server_credential_requirement,
-    load_server_credential_settings,
+    load_server_issuer,
 )
 from policyengine_api.libs.user_auth import (
     UserAuthConfigurationError,
@@ -171,9 +171,7 @@ def is_public_request(request: Request) -> bool:
 def _identify(authorization: str) -> RequestCaller:
     """Load the settings and classify ``authorization``; may fetch signing keys."""
     return identify_caller(
-        authorization,
-        load_user_auth_settings(),
-        load_server_credential_settings(),
+        authorization, load_user_auth_settings(), load_server_issuer()
     )
 
 

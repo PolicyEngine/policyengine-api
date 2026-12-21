@@ -29,7 +29,7 @@ INSTALLED_PACKAGE_PREFIX = re.compile(r"^.*/(?:site|dist)-packages/")
 STANDARD_LIBRARY_PREFIX = re.compile(r"^.*/lib/python3(?:\.\d+)?/")
 APPLICATION_PACKAGES = (
     r"(?:policyengine_api|policyengine_fastapi"
-    r"|policyengine_simulation_[a-z0-9_]+|policyengine_stage12_[a-z0-9_]+)/"
+    r"|policyengine_simulation_[a-z0-9_]+)/"
 )
 APPLICATION_PATH = re.compile(rf"^{APPLICATION_PACKAGES}")
 APPLICATION_PATH_IN_ABSOLUTE_PATH = re.compile(rf"(?:^|/)({APPLICATION_PACKAGES}.*)$")

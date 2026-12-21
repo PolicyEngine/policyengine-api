@@ -22,8 +22,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
-
 # The revision before the card images: the inline household jobs revision.
 PREVIOUS_REVISION = "b2d498bf5fa3"
 IMAGES_TABLE = "published_report_images"
@@ -31,7 +29,6 @@ IMAGES_TABLE = "published_report_images"
 
 def test_the_previous_revision_has_no_published_report_images(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> None:
     try:
@@ -43,7 +40,7 @@ def test_the_previous_revision_has_no_published_report_images(
         command.upgrade(alembic_v2_config(), "head")
         grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
     with v2_owner_sessions() as session:
         inspector = schema_inspector(session)

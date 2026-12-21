@@ -42,7 +42,7 @@ MIN_FINGERPRINT_KEY_LENGTH = 32
 # event. A worker's copy often has the original's frames and timestamp. The
 # copy sets no event name or attribute of its own, so only its class tells it
 # apart from other handled exceptions.
-RECORDED_CAUSE_COPY_TYPES = frozenset({"Stage12FailureCause"})
+RECORDED_CAUSE_COPY_TYPES = frozenset({"RunFailureCause"})
 
 
 @dataclass(frozen=True)

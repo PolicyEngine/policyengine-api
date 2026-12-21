@@ -9,23 +9,28 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, func, inspect, select, true
 from sqlalchemy.orm import Session as OrmSession
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, QueuePool
 from sqlmodel import Session, create_engine
+from typing_extensions import override
 
+from policyengine_api.data.v2.connection_opening import open_with_retry
 from policyengine_api.data.v2.settings import (
     V2ConfigurationError,
     V2DatabaseSettings,
     load_v2_runtime_database_settings,
+    transaction_mode_url,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from sqlalchemy import Engine
-    from sqlalchemy.engine import URL, Inspector
+    from sqlalchemy.engine import URL, Connection, Inspector
+    from sqlalchemy.orm import SessionTransaction
+    from sqlalchemy.pool import PoolProxiedConnection
 
 DATABASE_POOL_RECYCLE_SECONDS = 1800
 DATABASE_POOL_SIZE = 5
@@ -69,10 +74,31 @@ def _url_fingerprint(settings: V2DatabaseSettings) -> tuple[object, ...]:
     )
 
 
+class _RetryingQueuePool(QueuePool):
+    """The runtime engine's pool, which tries again after a refused connection.
+
+    Each try starts with the pool's idle connections, because another request
+    may have given one back since the last. It opens a connection when there is
+    none, or when the idle one it gets was lost and has to be opened again.
+    """
+
+    @override
+    def connect(self) -> PoolProxiedConnection:
+        """Return a pooled connection, trying again when one is refused."""
+        return open_with_retry(super().connect)
+
+
 def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
-    """Construct an unconnected SQLModel engine for an explicit v2 target."""
+    """Construct an unconnected SQLModel engine for an explicit v2 target.
+
+    It connects in the pooler's transaction mode, where each transaction can
+    run on another database connection. psycopg therefore prepares no
+    statements, and the limit on a statement's time is set in each transaction
+    (``_limit_statement_time``): the pooler ignores a startup option.
+    """
     return create_engine(
-        settings.connection.url,
+        transaction_mode_url(settings.connection.url),
+        poolclass=_RetryingQueuePool,
         pool_pre_ping=True,
         pool_recycle=DATABASE_POOL_RECYCLE_SECONDS,
         pool_size=DATABASE_POOL_SIZE,
@@ -80,14 +106,49 @@ def _build_v2_engine(settings: V2DatabaseSettings) -> Engine:
         pool_timeout=DATABASE_TIMEOUT_SECONDS,
         connect_args={
             "connect_timeout": DATABASE_TIMEOUT_SECONDS,
-            "options": (f"-c statement_timeout={DATABASE_TIMEOUT_SECONDS * 1_000}"),
+            "prepare_threshold": None,
         },
     )
+
+
+def _limit_statement_time(
+    _session: OrmSession, transaction: SessionTransaction, connection: Connection
+) -> None:
+    """Cancel any statement of this transaction that runs too long.
+
+    The setting ends with the transaction, so the database connection's next
+    client doesn't get it. A savepoint keeps its transaction's setting. A
+    Session can't run a statement while it begins, so another one does, inside
+    the same transaction. Its join mode leaves that transaction, and any
+    savepoint open in it, as they are when it closes.
+    """
+    if transaction.nested:
+        return
+    # set_config's third argument, true, keeps the setting to the transaction,
+    # as SET LOCAL does.
+    limit = func.set_config(
+        "statement_timeout", str(DATABASE_TIMEOUT_SECONDS * 1_000), true()
+    )
+    with Session(
+        bind=connection, join_transaction_mode="rollback_only"
+    ) as limit_session:
+        limit_session.execute(select(limit))
 
 
 def build_v2_session_factory(engine: Engine) -> sessionmaker[Session]:
     """Build a factory whose ordinary sessions are SQLModel Sessions."""
     return sessionmaker(bind=engine, class_=Session, expire_on_commit=False)
+
+
+def _runtime_session_factory(engine: Engine) -> sessionmaker[Session]:
+    """Build a factory whose sessions limit the time each statement runs.
+
+    For requests. Commands such as catalog publication and migration run
+    statements that take longer, and use the other factories.
+    """
+    factory = build_v2_session_factory(engine)
+    event.listen(factory, "after_begin", _limit_statement_time)
+    return factory
 
 
 class ReadOnlySessionError(RuntimeError):
@@ -102,12 +163,12 @@ def _refuse_flush(*_flush_arguments: object) -> None:
 def build_v2_read_session_factory(
     session_factory: sessionmaker[Session],
 ) -> sessionmaker[Session]:
-    """Build a factory of Sessions for v2 metadata reads, run without a transaction.
+    """Build a factory of Sessions for v2 metadata reads, which write no rows.
 
-    The sessions share the pool of ``session_factory``'s engine in autocommit
-    mode, so psycopg sends each statement on its own: no BEGIN before the first
-    read and no ROLLBACK when the session closes. Only the metadata reader uses
-    them: each of its reads is one statement on a published catalog version.
+    The sessions share ``session_factory``'s engine. Their reads run in a
+    transaction, because the limit on a statement's time holds only inside one.
+    Only the metadata reader uses them: each of its reads is one statement on a
+    published catalog version.
     After publication the version's row changes only in its time-period
     options, its ``catalog_last_published_at`` (set by each publication of it),
     its ``catalog_values_pruned_at`` (set by pruning, cleared by restoration)
@@ -117,19 +178,15 @@ def build_v2_read_session_factory(
     none of those rows reads ``catalog_values_pruned_at`` again, so no common
     snapshot is needed. The sessions refuse to flush added or changed rows;
     statements passed directly to ``execute`` are not checked, so they must
-    stay reads. The pool restores the ordinary mode when a connection returns.
+    stay reads.
     """
     engine: Engine = session_factory.kw["bind"]
     return _read_session_factory(engine)
 
 
 def _read_session_factory(engine: Engine) -> sessionmaker[Session]:
-    """Build the read Session factory on ``engine``'s pool, as described above."""
-    factory = sessionmaker(
-        bind=engine.execution_options(isolation_level="AUTOCOMMIT"),
-        class_=Session,
-        expire_on_commit=False,
-    )
+    """Build the read Session factory on ``engine``, as described above."""
+    factory = _runtime_session_factory(engine)
     event.listen(factory, "before_flush", _refuse_flush)
     return factory
 
@@ -237,7 +294,7 @@ def get_v2_session_factory(
     engine = _v2_engine(settings)
     with _state_lock:
         if _engine_state.session_factory is None:
-            _engine_state.session_factory = build_v2_session_factory(engine)
+            _engine_state.session_factory = _runtime_session_factory(engine)
         return _engine_state.session_factory
 
 

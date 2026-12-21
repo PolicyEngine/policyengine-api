@@ -276,7 +276,7 @@ response shapes, has been removed; this section describes them.
 
 HTTP response cache identity includes the normalized selection and model/bundle
 versions, and validates certification before reading the cache. The stored
-calculated-household cache uses schema version 4, includes the selection in
+calculated-household cache uses schema version 5, includes the selection in
 identity, and stores provenance atomically with the result and its
 warnings. Missing, old, rich or mismatched canonical receipts are cache misses
 and are recalculated rather than translated.

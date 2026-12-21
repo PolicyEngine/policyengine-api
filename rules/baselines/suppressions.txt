@@ -6,7 +6,6 @@
 # the rule's baseline count.
 policyengine_api/api.py :: # ruff: noqa: E402
 policyengine_api/data/v2/models/__init__.py :: from policyengine_api.data.v2.models.associations import (  # noqa: E402
-policyengine_api/data/v2/models/__init__.py :: from policyengine_api.data.v2.models.comparison_runs import (  # noqa: E402
 policyengine_api/data/v2/models/__init__.py :: from policyengine_api.data.v2.models.countries import Country  # noqa: E402
 policyengine_api/data/v2/models/__init__.py :: from policyengine_api.data.v2.models.household_mappings import (  # noqa: E402
 policyengine_api/data/v2/models/__init__.py :: from policyengine_api.data.v2.models.households import (  # noqa: E402

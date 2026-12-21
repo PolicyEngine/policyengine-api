@@ -13,7 +13,6 @@ from policyengine.countries.uk.regions import (
     build_uk_region_registry,
     uk_region_registry,
 )
-from policyengine_core.enums import EnumArray
 from policyengine_core.model_api import Enum
 
 from policyengine_api.country import (
@@ -44,11 +43,6 @@ class _InstalledWheelStandIn:
         return self.root / path
 
 
-class ExampleEnum(Enum):
-    FIRST = "First"
-    SECOND = "Second"
-
-
 class TestCountryJsonSafety:
     def test__json_safe_serializes_dates(self):
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
@@ -71,7 +65,7 @@ class TestHouseholdCalculation:
         class SimulationWithoutTracing:
             __slots__ = ()
 
-            def calculate(self, variable_name, period):
+            def calculate(self, variable_name, period, *, decode_enums=False):
                 return np.array([40])
 
             def get_population(self, entity_plural):
@@ -99,7 +93,8 @@ class TestHouseholdCalculation:
     @pytest.mark.parametrize(
         ("value_type", "calculated", "expected"),
         [
-            (Enum, EnumArray(np.array([1]), ExampleEnum), "SECOND"),
+            # With decode_enums=True, core returns an enum result as its names.
+            (Enum, np.array(["SECOND"]), "SECOND"),
             (str, np.array(["second"]), "second"),
         ],
         ids=["enum", "str"],
@@ -113,7 +108,7 @@ class TestHouseholdCalculation:
     ):
         variable = SimpleNamespace(value_type=value_type)
         simulation = SimpleNamespace(
-            calculate=lambda _variable_name, _period: calculated,
+            calculate=lambda _variable_name, _period, *, decode_enums=False: calculated,
             get_population=lambda _entity_plural: SimpleNamespace(
                 get_index=lambda _entity_id: 0
             ),
@@ -138,6 +133,122 @@ class TestHouseholdCalculation:
         assert value == expected
         assert type(value) is str
 
+    @pytest.mark.parametrize("has_axes", [False, True], ids=["no_axes", "axes"])
+    def test__calculate_reads_every_variable_with_decode_enums(
+        self, monkeypatch, has_axes
+    ):
+        axis_point_count = 3 if has_axes else 1
+        reads = []
+
+        class SimulationRecordingReads:
+            __slots__ = ()
+
+            def calculate(self, variable_name, period, **keyword_arguments):
+                reads.append((variable_name, keyword_arguments))
+                return np.zeros(axis_point_count)
+
+            def get_population(self, entity_plural):
+                return SimpleNamespace(
+                    get_index=lambda _entity_id: 0, count=axis_point_count
+                )
+
+        variable = SimpleNamespace(value_type=float)
+        system = SimpleNamespace(
+            variables={"age": variable, "employment_income": variable},
+            get_variable=lambda _variable_name: variable,
+        )
+        country = PolicyEngineCountry.__new__(PolicyEngineCountry)
+        monkeypatch.setattr(
+            country,
+            "_create_simulation",
+            lambda _household, _reform, **_kwargs: (SimulationRecordingReads(), system),
+        )
+        household = {
+            "people": {
+                "you": {
+                    "age": {"2025": None},
+                    "employment_income": {"2025": None},
+                }
+            }
+        }
+        if has_axes:
+            household["axes"] = [
+                [
+                    {
+                        "name": "employment_income",
+                        "period": "2025",
+                        "min": 0,
+                        "max": 40_000,
+                        "count": axis_point_count,
+                    }
+                ]
+            ]
+
+        result = country.calculate(household, None)
+
+        assert result.warnings == ()
+        assert reads == [
+            ("age", {"decode_enums": True}),
+            ("employment_income", {"decode_enums": True}),
+        ]
+
+    def test__uk_enum_values_are_names_without_and_with_axes(self):
+        """policyengine-uk's enum results are their member names, not null.
+
+        policyengine-uk returns names for a read made outside a calculation, so
+        decoding that result again failed and left the cell null.
+        """
+        without_axes = COUNTRIES["uk"].calculate(
+            _uk_single_adult_household(tenure_type=None), None
+        )
+        with_axes = COUNTRIES["uk"].calculate(
+            _with_employment_income_axis(_uk_single_adult_household(tenure_type=None)),
+            None,
+        )
+
+        household_without_axes = without_axes.household["households"]["household"]
+        household_with_axes = with_axes.household["households"]["household"]
+        assert household_without_axes["tenure_type"]["2026"] == "RENT_PRIVATELY"
+        assert household_with_axes["tenure_type"]["2026"] == ["RENT_PRIVATELY"] * 3
+        assert with_axes.warnings == ()
+
+
+def _uk_single_adult_household(*, tenure_type):
+    """Return a UK household of one adult in 2026, with ``tenure_type`` as given."""
+    return {
+        "people": {
+            "adult": {
+                "age": {"2026": 30},
+                "employment_income": {"2026": None},
+            }
+        },
+        "benunits": {"benunit": {"members": ["adult"]}},
+        "households": {
+            "household": {
+                "members": ["adult"],
+                "tenure_type": {"2026": tenure_type},
+            }
+        },
+    }
+
+
+def _with_employment_income_axis(household):
+    """Return ``household`` with an axis over employment income at three points."""
+    return {
+        **household,
+        "axes": [
+            [
+                {
+                    "name": "employment_income",
+                    "period": "2026",
+                    "min": 0,
+                    "max": 60_000,
+                    "count": 3,
+                }
+            ]
+        ],
+    }
+
 
 class TestAxisResults:
     @pytest.mark.parametrize(
@@ -160,9 +271,10 @@ class TestAxisResults:
 
         assert _serialize_axis_result(result, variable, 0, 1) == expected
 
-    def test__serialize_axis_result_decodes_enum_names(self):
+    def test__serialize_axis_result_writes_enum_names_as_text(self):
+        """An enum result, read with decode_enums=True, is already its names."""
         variable = SimpleNamespace(value_type=Enum)
-        result = EnumArray(np.array([0, 1, 0]), ExampleEnum)
+        result = np.array(["FIRST", "SECOND", "FIRST"])
 
         assert _serialize_axis_result(result, variable, 0, 1) == [
             "FIRST",
@@ -170,12 +282,25 @@ class TestAxisResults:
             "FIRST",
         ]
 
+    def test__uk_enum_code_outside_the_enum_is_unknown_with_axes(self):
+        """A code outside the enum is "unknown" at each point, as core names it."""
+        household = _with_employment_income_axis(
+            _uk_single_adult_household(tenure_type=99)
+        )
+
+        result = COUNTRIES["uk"].calculate(household, None)
+
+        household_values = result.household["households"]["household"]
+        assert household_values["tenure_type"]["2026"] == ["unknown"] * 3
+        assert result.warnings == ()
+
     def test__axes_request_includes_provided_values_and_excludes_metadata(self):
         household = {
             "people": {
                 "you": {
                     "age": {"2025": 40},
                     "employment_income": {"2025": None},
+                    "unlisted": {"2025": None},
                 }
             },
             "households": {"household": {"members": ["you"]}},
@@ -217,11 +342,20 @@ class TestAxisResults:
             ("people", "you", "employment_income", "2025")
         ]
 
+    @pytest.mark.parametrize("name", ["Ann/Bo", ""])
+    def test__any_person_name_is_kept(self, name):
+        household = {"people": {name: {"income_tax": {"2026": None, "2025": None}}}}
+
+        assert get_requested_computations(household) == [
+            ("people", name, "income_tax", "2026"),
+            ("people", name, "income_tax", "2025"),
+        ]
+
     def test__axis_calculation_error_returns_null_array_and_warning(self, monkeypatch):
         class BrokenSimulation:
             __slots__ = ()
 
-            def calculate(self, variable_name, period):
+            def calculate(self, variable_name, period, *, decode_enums=False):
                 msg = "calculation failed"
                 raise RuntimeError(msg)
 

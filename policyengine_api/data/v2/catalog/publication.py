@@ -59,12 +59,6 @@ from policyengine_api.data.v2.catalog.publication_types import (
     PublicationEvidence,
 )
 from policyengine_api.data.v2.migration_target import V2_ALEMBIC_HEAD_REVISION
-from policyengine_api.data.v2.models import (
-    DatasetVersion,
-    Report,
-    ReportRun,
-    Simulation,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -83,9 +77,6 @@ if TYPE_CHECKING:
 
 # Stable application-defined PostgreSQL lock ID shared by all v2 catalog publishers.
 PUBLICATION_ADVISORY_LOCK_KEY = 8_629_020_026_090_001
-
-# The tables whose rows publication must leave as they are.
-PROTECTED_MODELS = (DatasetVersion, Simulation, Report, ReportRun)
 
 LOGGER = logging.getLogger(__name__)
 ResultT = TypeVar("ResultT")
@@ -118,13 +109,6 @@ def _acquire_publication_lock(session: Session) -> None:
     session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(PUBLICATION_ADVISORY_LOCK_KEY))
     ).scalar_one()
-
-
-def _protected_row_counts(session: Session) -> tuple[int, ...]:
-    return tuple(
-        session.execute(sa.select(sa.func.count()).select_from(model)).scalar_one()
-        for model in PROTECTED_MODELS
-    )
 
 
 def unpublished_countries(
@@ -181,7 +165,6 @@ def publish_catalog(
         _verify_expected_revision(session)
         _acquire_publication_lock(session)
         require_analyze_privilege(session)
-        before = _protected_row_counts(session)
         create_staging_tables(session)
         stage_catalog(session, catalog, checkpoint=checkpoint)
         if checkpoint is not None:
@@ -211,9 +194,6 @@ def publish_catalog(
         assert_canonical_value_uniqueness(session)
         assert_parameter_trees_written(session, catalog.countries)
         assert_parameter_search_files_written(session, catalog.countries)
-        if _protected_row_counts(session) != before:
-            msg = "publication changed simulation, report, or dataset-version rows"
-            raise CatalogPublicationError(msg)
         if checkpoint is not None:
             checkpoint("after_validation", session)
 

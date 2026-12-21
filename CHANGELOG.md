@@ -1,3 +1,43 @@
+## [5.77.0] - 2026-12-21
+
+### Removed
+
+- Remove the two tables, and the types, that stored comparisons of API v2's results with API v1's from API v2's database, where nothing reads them any more. API v1's deployments no longer need the comparison's database role to exist.
+
+
+## [5.76.6] - 2026-12-18
+
+### Fixed
+
+- A new version of API v1 can connect to API v2's database while the live version is connected, so its release no longer stops with refused connections. API v1 now uses the connection pooler's transaction mode, tries a refused connection again for up to five seconds, records why a connection failed, and cancels any statement that runs longer than five seconds.
+
+
+## [5.76.5] - 2026-12-18
+
+### Changed
+
+- Remove the written rule that told agents never to merge API v1 pull requests with `gh pr merge --admin` or GitHub's option to bypass branch rules (`api.process.agents-never-bypass`). No check enforced it, and GitHub's own branch rules are unchanged.
+- API v1 lets a server in when its Auth0 token's permissions hold `internal_api:access`, whatever its client ID, and no longer reads `PUBLIC_API_SERVER_CLIENT_IDS`. A server token without the permission gets 401 on every route, `GET /health` included. `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1` now needs `PUBLIC_API_SERVER_AUTH_ISSUER`, and each deployment job checks that its CI token holds the permission before it tests a candidate.
+
+### Fixed
+
+- An API v1 release no longer stops when someone saves a report or a simulation while it publishes the metadata catalog.
+
+
+## [5.76.4] - 2026-12-18
+
+### Fixed
+
+- Household calculations no longer fail when a person or group name contains a slash, such as `Ann/Bo`.
+
+
+## [5.76.3] - 2026-12-16
+
+### Fixed
+
+- Household calculations return policyengine-uk enum results, such as `region` and `tenure_type`, as their member names instead of null, with and without axes. API v1 now asks policyengine-core for names on every read (`decode_enums=True`). A number outside an enum's codes comes back as `"unknown"`, as core names it: with axes, where every value is recalculated, including given ones; and for a calculated value that copies such a code, such as `benunit_tenure_type` from a given `tenure_type`. Without axes, a value the request gave is returned as given.
+
+
 ## [5.76.2] - 2026-12-15
 
 ### Changed
