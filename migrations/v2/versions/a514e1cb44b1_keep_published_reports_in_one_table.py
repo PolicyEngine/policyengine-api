@@ -1,9 +1,13 @@
 """keep published reports in one table
 
 Revision ID: a514e1cb44b1
-Revises: 915fb5a82eb3
-Create Date: 2026-12-18 22:07:40.317627
+Revises: ffdaf741878e
+Create Date: 2026-12-21 18:51:23.010435
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id a514e1cb44b1
+
+It was first generated on 915fb5a82eb3. When master gained ffdaf741878e
+(E7 · 5) on the same parent, it was generated again on ffdaf741878e, with
+the same operations, since the two revisions change different tables.
 
 Keeps everything about a published report in its row of published_reports
 (E9 · 1): its slug, the last part of its address, and the slugs it had
@@ -38,7 +42,7 @@ import sqlmodel
 from sqlalchemy.dialects import postgresql
 
 revision: str = 'a514e1cb44b1'
-down_revision: Union[str, None] = '915fb5a82eb3'
+down_revision: Union[str, None] = 'ffdaf741878e'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

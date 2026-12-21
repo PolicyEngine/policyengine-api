@@ -344,7 +344,6 @@ def test_reusable_v2_integration_check_uses_disposable_databases_and_coverage():
     assert "test_v1_user_policy_dual_write.py" in workflow
     assert "test_v2_user_identity_persistence.py" in workflow
     assert "test_v2_user_type_persistence.py" in workflow
-    assert "test_v2_stage12_comparison_persistence.py" in workflow
     assert "test_v2_privilege_reconciliation.py" in workflow
     assert "test_v2_simulation_role_privileges.py" in workflow
     assert "test_v2_household_persistence.py" in workflow

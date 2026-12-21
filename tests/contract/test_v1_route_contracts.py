@@ -43,7 +43,7 @@ from tests.contract.helpers import (
 )
 from tests.contract.registry import APP_V1_COMPATIBLE_ROUTE_CONTRACTS, ContractRequest
 
-_STAGE12_PRIVATE_FIELDS = frozenset(
+_WORKER_PRIVATE_FIELDS = frozenset(
     {
         "evaluation_id",
         "simulation_execution_id",
@@ -55,14 +55,14 @@ _STAGE12_PRIVATE_FIELDS = frozenset(
 )
 
 
-def _assert_no_stage12_private_fields(value: object) -> None:
+def _assert_no_worker_private_fields(value: object) -> None:
     if isinstance(value, dict):
-        assert not (_STAGE12_PRIVATE_FIELDS & value.keys())
+        assert not (_WORKER_PRIVATE_FIELDS & value.keys())
         for child in value.values():
-            _assert_no_stage12_private_fields(child)
+            _assert_no_worker_private_fields(child)
     elif isinstance(value, list):
         for child in value:
-            _assert_no_stage12_private_fields(child)
+            _assert_no_worker_private_fields(child)
 
 
 @dataclass(kw_only=True)
@@ -482,7 +482,7 @@ def test_app_v2_api_v1_route_contract(
     assert_subset(payload, _expected_subset(contract))
     for field_path in contract.stable_response_fields:
         assert_field_path_exists(payload, field_path)
-    _assert_no_stage12_private_fields(payload)
+    _assert_no_worker_private_fields(payload)
 
 
 def test_invalid_country_contract(contract_client: ContractClient):

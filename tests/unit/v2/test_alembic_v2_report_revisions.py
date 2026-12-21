@@ -18,6 +18,7 @@ from alembic.script import ScriptDirectory
 
 from policyengine_api.constants import REPO
 from tests.unit.v2.test_alembic_v2_revisions import (
+    COMPARISON_TABLES_DROP_REVISION,
     HOUSEHOLD_RUN_TABLES_REVISION,
     INLINE_HOUSEHOLD_JOBS_REVISION,
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
@@ -467,8 +468,8 @@ def test_run_choice_revision_is_generated_with_one_data_step() -> None:
 def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
     """Published reports move into one table, and no stored page is lost.
 
-    It is generated on the revision recording who chooses a user report's
-    runs, with its ID chosen through ``--rev-id``. ``published_reports``
+    It is generated on the comparison tables' drop, with its ID chosen
+    through ``--rev-id``. ``published_reports``
     gains nine columns with their keys, indexes and checks, and
     ``published_report_versions`` and ``published_report_images`` are
     dropped. Its one hand-written step, Anthony's approved migration decision
@@ -481,7 +482,7 @@ def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
     children = [
         revision
         for revision in script.walk_revisions()
-        if revision.down_revision == USER_REPORT_RUN_CHOICE_REVISION
+        if revision.down_revision == COMPARISON_TABLES_DROP_REVISION
     ]
     assert [child.revision for child in children] == [
         PUBLISHED_REPORTS_ONE_TABLE_REVISION

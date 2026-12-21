@@ -1,6 +1,6 @@
 """Check the revision that keeps published reports in one table, on Postgres.
 
-Revision a514e1cb44b1, on 915fb5a82eb3 (E9 · 1), gives ``published_reports``
+Revision a514e1cb44b1, on ffdaf741878e (E9 · 1), gives ``published_reports``
 the page's slug, the run it shows, its earlier slugs and runs, and its card
 image, and drops ``published_report_versions`` and
 ``published_report_images``. It moves no row: the upgrade and the downgrade
@@ -40,10 +40,9 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
 
-# The revision before it: who chooses a user-report association's runs.
-PREVIOUS_REVISION = "915fb5a82eb3"
+# The revision before it: the drop of the comparison's tables.
+PREVIOUS_REVISION = "ffdaf741878e"
 ONE_TABLE_REVISION = "a514e1cb44b1"
 PUBLISHED_REPORTS = "published_reports"
 DROPPED_TABLES = {"published_report_versions", "published_report_images"}
@@ -61,7 +60,6 @@ def _require_the_revision() -> None:
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
     """Yield the database owner's Session factories; leave the schema at head."""
@@ -74,7 +72,7 @@ def sessions(
         # Put back every declared grant after a test's downgrade.
         grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
 
 

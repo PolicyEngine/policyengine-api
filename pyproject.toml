@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.76.5"
+version = "5.76.6"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -283,8 +283,6 @@ ignore_imports = [
     "policyengine_api.data.v2.models.associations -> sqlmodel",
     "policyengine_api.data.v2.models.base -> sqlalchemy",
     "policyengine_api.data.v2.models.base -> sqlmodel",
-    "policyengine_api.data.v2.models.comparison_runs -> sqlalchemy",
-    "policyengine_api.data.v2.models.comparison_runs -> sqlmodel",
     "policyengine_api.data.v2.models.countries -> sqlalchemy",
     "policyengine_api.data.v2.models.countries -> sqlmodel",
     "policyengine_api.data.v2.models.household_mappings -> sqlalchemy",
@@ -481,7 +479,6 @@ banned-module-level-imports = [
 runtime-evaluated-base-classes = [
     "policyengine_api.data.v2.models.base.IdentifiedModel",
     "policyengine_api.data.v2.models.base.TimestampedModel",
-    "policyengine_api.data.v2.models.comparison_runs.Stage12RunTimestamps",
     "policyengine_api.data.v2.models.run_results.GeographicImpactBase",
     "policyengine_api.data.v2.models.run_results.UKAreaImpactBase",
     "policyengine_api.fastapi_routes.v2.errors_support.V2ErrorResponse",
@@ -538,7 +535,6 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.simulation_service.types.EconomySimulationCreationInput",
     "policyengine_api.services.v2.simulation_service.types.HouseholdReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.StrictSubmissionModel",
-    "policyengine_api.services.v2.simulations.types.StrictContractModel",
     "policyengine_api.services.v2.stored_reports.economy_results.types.EconomyResultModel",
     "policyengine_api.services.v2.user_accounts.types.AccountUpdateInput",
     "policyengine_api.services.v2.user_accounts.types.StrictAccountInput",

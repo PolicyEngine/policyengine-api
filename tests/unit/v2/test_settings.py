@@ -1,6 +1,7 @@
 """Tests for explicit and secret-safe v2 persistence configuration."""
 
 import pytest
+from sqlalchemy.engine import make_url
 
 from policyengine_api.data.v2.settings import (
     V2_DATA_WRITE_DATABASE_URL,
@@ -13,9 +14,11 @@ from policyengine_api.data.v2.settings import (
     load_v2_data_write_database_settings,
     load_v2_migration_database_settings,
     load_v2_runtime_database_settings,
+    transaction_mode_url,
 )
 
 PROJECT_REF = "abcdefghijklmnopqrst"
+POOLER_HOST = "aws-0-us-east-2.pooler.supabase.com"
 TARGET_ENVIRONMENT = {
     V2_SUPABASE_PROJECT_REF: PROJECT_REF,
     V2_SUPABASE_ENVIRONMENT: "test-foundation",
@@ -207,18 +210,38 @@ def test_pooler_username_can_identify_the_configured_supabase_project() -> None:
     assert settings.connection.url.username == f"data-writer.{PROJECT_REF}"
 
 
-def test_runtime_rejects_transaction_pooling_without_session_timeouts() -> None:
-    with pytest.raises(V2ConfigurationError, match="session mode on port 5432"):
-        load_v2_runtime_database_settings(
-            {
-                **TARGET_ENVIRONMENT,
-                V2_RUNTIME_DATABASE_URL: (
-                    f"postgresql+psycopg://runtime.{PROJECT_REF}:password@"
-                    "aws-0-us-east-2.pooler.supabase.com:6543/"
-                    "postgres?sslmode=require"
-                ),
-            }
-        )
+@pytest.mark.parametrize(
+    ("address", "engine_port"),
+    [
+        (f"runtime.{PROJECT_REF}:password@{POOLER_HOST}:5432", 6543),
+        (f"runtime.{PROJECT_REF}:password@{POOLER_HOST}", 6543),
+        (f"runtime.{PROJECT_REF}:password@{POOLER_HOST}:6543", 6543),
+        (f"runtime:password@db.{PROJECT_REF}.supabase.co:5432", 5432),
+    ],
+    ids=["session mode", "no port", "transaction mode", "not the pooler"],
+)
+def test_the_runtime_engine_takes_the_poolers_transaction_mode_port(
+    address: str, engine_port: int
+) -> None:
+    settings = load_v2_runtime_database_settings(
+        {
+            **TARGET_ENVIRONMENT,
+            V2_RUNTIME_DATABASE_URL: (
+                f"postgresql+psycopg://{address}/postgres?sslmode=require"
+            ),
+        }
+    )
+
+    engine_url = transaction_mode_url(settings.connection.url)
+
+    assert engine_url.port == engine_port
+    assert engine_url.set(port=1) == settings.connection.url.set(port=1)
+
+
+def test_a_local_database_keeps_its_port() -> None:
+    url = make_url("postgresql+psycopg://owner:password@127.0.0.1:55432/test")
+
+    assert transaction_mode_url(url) == url
 
 
 def test_supabase_database_name_must_be_postgres() -> None:
