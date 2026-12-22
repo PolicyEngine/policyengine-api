@@ -4,7 +4,7 @@ from __future__ import annotations
 
 DATASET_FAMILY_DISPLAY_LABELS = (
     # UK Microcosm datasets are named microcosm_*, and so are US ones from
-    # .py 6.28.9. Records stored on earlier versions keep the US name populace_*.
+    # .py 6.28.5. Records stored on earlier versions keep the US name populace_*.
     ("populace_", "Microcosm"),
     ("microcosm_", "Microcosm"),
     ("enhanced_frs_", "Enhanced FRS"),
