@@ -705,7 +705,8 @@ and its `parameter_search_files` rows, and sets its
 `dynamic_parameters` rows, whose deletion would cascade to saved reforms' and
 dynamics' values, and keeps the version's model version row, parameter nodes,
 variables, regions and datasets, and every policy, dynamic and value a
-policy or dynamic owns. The evidence's `deleted_rows` counts each table. This is the one exception to the Alembic skill's rule
+policy or dynamic owns. The evidence's `deleted_rows` counts each table. This and the one-time rewrite of a tree stored without logical parameter
+counts, above, are the two exceptions to the Alembic skill's rule
 that the catalog seeder deletes no retained domain data; its scope is in
 `docs/engineering/skills/alembic-migrations.md` ("Catalog pruning").
 

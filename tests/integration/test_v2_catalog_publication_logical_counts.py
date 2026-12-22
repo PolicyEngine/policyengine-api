@@ -37,6 +37,7 @@ from tests.integration.catalog_publication_support import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from uuid import UUID
 
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
@@ -251,7 +252,8 @@ def test_a_failed_rewrite_leaves_the_tree_it_deleted(
     """Publication's transaction undoes the delete when writing the tree fails.
 
     Building the new tree refuses after the old one is deleted, because the
-    stored version seems to lack its parameters; the old rows, with their IDs
+    stored version seems to lack its parameters. The delete ran and left the
+    version without rows inside the transaction; the old rows, with their IDs
     and without counts, are still stored afterwards.
     """
     catalog = normalized_catalog()
@@ -259,6 +261,22 @@ def test_a_failed_rewrite_leaves_the_tree_it_deleted(
     publish_catalog(publication_sessions, catalog)
     _clear_counts(publication_sessions, version)
     before = _tree_rows(publication_sessions, version)
+    delete_tree = tree_publication_module._delete_tree
+    rows_left_after_delete: list[int | None] = []
+
+    def recorded_delete(session: Session, version_id: UUID) -> None:
+        delete_tree(session, version_id)
+        rows_left_after_delete.append(
+            session.scalar(
+                sa.select(sa.func.count())
+                .select_from(ParameterTreeChild)
+                .where(
+                    col(ParameterTreeChild.tax_benefit_model_version_id) == version_id
+                )
+            )
+        )
+
+    monkeypatch.setattr(tree_publication_module, "_delete_tree", recorded_delete)
     monkeypatch.setattr(
         tree_publication_module,
         "_stored_parameter_ids",
@@ -268,6 +286,7 @@ def test_a_failed_rewrite_leaves_the_tree_it_deleted(
     with pytest.raises(CatalogPublicationError, match="lacks the parameter"):
         publish_catalog(publication_sessions, catalog)
 
+    assert rows_left_after_delete == [0]
     assert _tree_rows(publication_sessions, version) == before
 
 

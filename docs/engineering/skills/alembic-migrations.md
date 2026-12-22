@@ -681,8 +681,12 @@ explicit deployment seeder may materialize those package-derived rows after
 idempotent row-only behavior, recorded source package versions, and fail-closed
 handling of partial catalogs. Such a seeder must perform no DDL, must not run at
 application startup, and must not transform or delete retained domain data;
-those operations remain Alembic migrations. Catalog pruning, below, is the one
-exception.
+those operations remain Alembic migrations. Catalog pruning, below, is one
+exception. The other is the one-time rewrite of a catalog version's parameter
+tree stored without logical parameter counts ("API v2 parameter tree folders'
+logical parameter counts"): publication deletes that version's
+`parameter_tree_children` rows and writes them again, built from the same
+catalog, in its own transaction.
 
 Migration credentials remain separate from future runtime credentials. The
 migration identity may create and alter the v2 application schema; the runtime
