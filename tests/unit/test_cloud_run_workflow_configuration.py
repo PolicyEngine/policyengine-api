@@ -269,10 +269,6 @@ def test_push_workflow_does_not_pass_raw_secrets_to_cloud_run_deploy_commands():
     ]
     raw_secret_envs = (
         "POLICYENGINE_DB_PASSWORD: ${{ secrets.POLICYENGINE_DB_PASSWORD }}",
-        (
-            "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: "
-            "${{ secrets.POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN }}"
-        ),
         "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
         "HUGGING_FACE_TOKEN: ${{ secrets.PE_UK_PRIVATE_HF_READ_TOKEN }}",
     )
@@ -311,18 +307,10 @@ def test_push_workflow_syncs_environment_specific_secrets_before_deployment():
 
     release_test_secret_envs = (
         "POLICYENGINE_DB_PASSWORD: ${{ secrets.POLICYENGINE_DB_PASSWORD }}",
-        (
-            "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: "
-            "${{ secrets.POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN }}"
-        ),
         "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
         "HUGGING_FACE_TOKEN: ${{ secrets.PE_UK_PRIVATE_HF_READ_TOKEN }}",
     )
     shared_sync_secret_envs = (
-        (
-            "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: "
-            "${{ secrets.POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN }}"
-        ),
         "OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}",
         ("PE_UK_PRIVATE_HF_READ_TOKEN: ${{ secrets.PE_UK_PRIVATE_HF_READ_TOKEN }}"),
     )

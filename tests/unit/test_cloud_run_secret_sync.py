@@ -31,9 +31,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 SYNCED_SHARED_CLOUD_RUN_SECRETS = {
-    "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN": (
-        "policyengine-api-prod-github-microdata-token"
-    ),
     "OPENAI_API_KEY": "policyengine-api-prod-openai-api-key",
     "PE_UK_PRIVATE_HF_READ_TOKEN": "pe-uk-private-hf-read-token",
 }
@@ -193,7 +190,6 @@ def test_sync_cloud_run_secrets_is_idempotent_and_grants_complete_batch(tmp_path
     gcloud_path, state_path = _fake_secret_sync_gcloud(tmp_path)
     secret_values = {
         "POLICYENGINE_DB_PASSWORD": "db-value",
-        "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN": "microdata-value",
         "OPENAI_API_KEY": "openai-value",
         "PE_UK_PRIVATE_HF_READ_TOKEN": "hf-value",
     }
@@ -215,13 +211,11 @@ def test_sync_cloud_run_secrets_is_idempotent_and_grants_complete_batch(tmp_path
     assert first_result.returncode == 0, first_result.stderr
     first_state = json.loads(state_path.read_text(encoding="utf-8"))
     assert first_state["version_adds"] == [
-        "policyengine-api-prod-github-microdata-token",
         "policyengine-api-prod-openai-api-key",
     ]
     assert first_state["secrets"] == {
         "policyengine-api-staging-db-password": "db-value",
         "policyengine-api-prod-db-password": "db-value",
-        "policyengine-api-prod-github-microdata-token": "microdata-value",
         "policyengine-api-prod-openai-api-key": "openai-value",
         "pe-uk-private-hf-read-token": "hf-value",
     }
@@ -231,7 +225,6 @@ def test_sync_cloud_run_secrets_is_idempotent_and_grants_complete_batch(tmp_path
     )
     synchronized_secret_names = {
         "policyengine-api-prod-db-password",
-        "policyengine-api-prod-github-microdata-token",
         "policyengine-api-prod-openai-api-key",
         "pe-uk-private-hf-read-token",
     }
@@ -257,7 +250,6 @@ def test_sync_cloud_run_staging_batch_preserves_distinct_database_secret(tmp_pat
         CLOUD_RUN_PROJECT="policyengine-api",
         CLOUD_RUN_REGION="us-central1",
         CLOUD_RUN_SERVICE=STAGING_CLOUD_RUN_SERVICE,
-        POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN="microdata-value",
         OPENAI_API_KEY="openai-value",
         PE_UK_PRIVATE_HF_READ_TOKEN="hf-value",
     )
@@ -271,7 +263,6 @@ def test_sync_cloud_run_staging_batch_preserves_distinct_database_secret(tmp_pat
     assert state["secrets"]["policyengine-api-staging-db-password"] == "db-value"
     assert "policyengine-api-staging-db-password" not in state["iam"]
     assert set(state["iam"]) == {
-        "policyengine-api-prod-github-microdata-token",
         "policyengine-api-prod-openai-api-key",
         "pe-uk-private-hf-read-token",
     }
@@ -292,6 +283,29 @@ def test_hugging_face_credential_uses_purpose_specific_managed_names():
     assert "secrets.PE_UK_PRIVATE_HF_READ_TOKEN" in workflow_sources
     assert "policyengine-api-prod-hugging-face-token" not in workflow_sources
     assert "pe-uk-private-hf-read-token" in workflow_sources
+
+
+def test_removed_github_microdata_token_is_not_synced_or_deployed():
+    """No workflow or deploy script passes the removed GitHub microdata token on."""
+    workflow_sources = "\n".join(
+        (
+            _pr_workflow(),
+            _push_workflow(),
+            _sync_secrets_workflow(),
+            _sync_secrets_script(),
+            (REPO / ".github/scripts/cloud_run_env.sh").read_text(encoding="utf-8"),
+            (REPO / ".github/scripts/deploy_cloud_run_candidate.sh").read_text(
+                encoding="utf-8"
+            ),
+            (REPO / ".github/scripts/validate_cloud_run_deploy_env.sh").read_text(
+                encoding="utf-8"
+            ),
+        )
+    )
+
+    assert "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN" not in workflow_sources
+    assert "CLOUD_RUN_GITHUB_MICRODATA_TOKEN_SECRET" not in workflow_sources
+    assert "policyengine-api-prod-github-microdata-token" not in workflow_sources
 
 
 def test_sync_cloud_run_secrets_script_is_shell_syntax_valid():
