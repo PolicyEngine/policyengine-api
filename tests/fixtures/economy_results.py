@@ -8,15 +8,25 @@ the same mapping. Its ``withheld_area_codes`` rows
 follow the writer as PolicyEngine/policyengine-sim-api#1068 changes it
 (``46c38f07``): one row per code a result's ``constituency_withheld_codes``
 and ``local_authority_withheld_codes`` list. Its budget rows follow the
-writer as PolicyEngine/policyengine-sim-api#1171 changes it (``a1643ae3``): a
-UK report's tax and benefit rows are ``gov_tax`` and ``gov_spending``; the
-golden rows keep the earlier ``household_tax`` and ``household_benefits``.
-A result's ``cliff_impact`` is
-the one exception: the four cliff columns that writer stored on the report
-run are left out, since revision 4e30076d4b9f drops them, and it becomes a
+writer as two changes name them:
+
+- PolicyEngine/policyengine-sim-api#1171 (``a1643ae3``): a UK report's tax
+  and benefit rows are ``gov_tax`` and ``gov_spending``.
+- PolicyEngine/policyengine-sim-api#1305, which moves the simulation service
+  to .py 6.28.9, a release whose US budget figures count federal employer
+  payroll tax: a US report's tax row is
+  ``household_tax_and_federal_employer_payroll_tax``.
+
+``economy_result_rows_golden_uk_household_names.json`` keeps a UK report's
+earlier ``household_tax`` and ``household_benefits``, and the US cases of
+``economy_result_rows_golden.json`` keep ``household_tax`` until it is
+generated again from the writer that renames it.
+
+A result's ``cliff_impact`` is the one exception to following the writer
+field for field: the four cliff columns that writer stored on the report run
+are left out, since revision 4e30076d4b9f drops them, and it becomes a
 succeeded ``cliff_impacts`` row for each side's simulation run, the rows API
-v1 reads.
-Each row is a dict of the table's columns; ``id`` and
+v1 reads. Each row is a dict of the table's columns; ``id`` and
 ``created_at`` are left for the caller.
 """
 
@@ -489,13 +499,15 @@ def _labor_supply_decile_rows(
 def _budget_rows(
     output: dict[str, Any], keys: dict[str, Any], country: str
 ) -> list[dict[str, Any]]:
-    # As PolicyEngine/policyengine-sim-api#1171 names them: a UK report's tax
-    # and benefit rows are the government accounts it totals.
-    tax, benefits = (
-        ("gov_tax", "gov_spending")
-        if country == "uk"
-        else ("household_tax", "household_benefits")
-    )
+    # As the writer names them: a UK report's tax and benefit rows are the
+    # government accounts it totals (PolicyEngine/policyengine-sim-api#1171),
+    # and a US report's tax row also totals the three federal employer payroll
+    # taxes (the simulation service's pull request moving it to the .py
+    # release that counts them).
+    tax, benefits = {
+        "uk": ("gov_tax", "gov_spending"),
+        "us": ("household_tax_and_federal_employer_payroll_tax", "household_benefits"),
+    }.get(country, ("household_tax", "household_benefits"))
     figures = (
         ("tax_revenue_impact", tax, "change"),
         ("benefit_spending_impact", benefits, "change"),

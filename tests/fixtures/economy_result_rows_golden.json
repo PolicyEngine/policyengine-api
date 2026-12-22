@@ -2,9 +2,9 @@
   "generated_by": "scripts/generate_economy_result_golden.py",
   "writer": {
     "repository": "PolicyEngine/policyengine-sim-api",
-    "commit": "cb1264a595f703f9989b8ee0cac124e031671c37",
-    "path": "libs/policyengine-stage12-persistence/src/policyengine_stage12_persistence/report_run_results.py",
-    "last_changed_in": "c02145fd696e5c7b78c757cf18873507994672a9"
+    "commit": "744b16c1b53fc3d8c0cd31f477ce9b5188c2c363",
+    "path": "libs/policyengine-simulation-persistence/src/policyengine_simulation_persistence/worker_stores/report_run_results.py",
+    "last_changed_in": "972741439399453f97e7aab368263d15b3e85968"
   },
   "run_ids": {
     "report_run_id": "00000000-0000-4000-8000-00000000c001",
@@ -409,10 +409,6 @@
         }
       },
       "report_run_columns": {
-        "baseline_cliff_gap": 1200000000.0,
-        "baseline_cliff_share": 0.04,
-        "reform_cliff_gap": 1100000000.0,
-        "reform_cliff_share": 0.035,
         "spm_provenance": {
           "schema_version": "canonical-spm-comparison-v2",
           "baseline": {
@@ -1217,7 +1213,8 @@
           }
         ],
         "constituency_impacts": [],
-        "local_authority_impacts": []
+        "local_authority_impacts": [],
+        "withheld_area_codes": []
       }
     },
     {
@@ -1575,10 +1572,6 @@
         "cliff_impact": null
       },
       "report_run_columns": {
-        "baseline_cliff_gap": null,
-        "baseline_cliff_share": null,
-        "reform_cliff_gap": null,
-        "reform_cliff_share": null,
         "spm_provenance": null,
         "data_version": "enhanced_frs_2023_24@1.0.0"
       },
@@ -1590,7 +1583,7 @@
             "report_run_id": "00000000-0000-4000-8000-00000000c001",
             "baseline_simulation_run_id": "00000000-0000-4000-8000-00000000c002",
             "reform_simulation_run_id": "00000000-0000-4000-8000-00000000c003",
-            "variable_name": "household_tax",
+            "variable_name": "gov_tax",
             "entity": "household",
             "change": 4000000000.0
           },
@@ -1598,7 +1591,7 @@
             "report_run_id": "00000000-0000-4000-8000-00000000c001",
             "baseline_simulation_run_id": "00000000-0000-4000-8000-00000000c002",
             "reform_simulation_run_id": "00000000-0000-4000-8000-00000000c003",
-            "variable_name": "household_benefits",
+            "variable_name": "gov_spending",
             "entity": "household",
             "change": 1000000000.0
           },
@@ -2403,7 +2396,8 @@
             "relative_household_income_change_lower": null,
             "relative_household_income_change_upper": null
           }
-        ]
+        ],
+        "withheld_area_codes": []
       }
     },
     {
@@ -2825,10 +2819,6 @@
         }
       },
       "report_run_columns": {
-        "baseline_cliff_gap": 1200000000.0,
-        "baseline_cliff_share": 0.04,
-        "reform_cliff_gap": 1100000000.0,
-        "reform_cliff_share": 0.035,
         "spm_provenance": {
           "schema_version": "canonical-spm-comparison-v2",
           "baseline": {
@@ -3677,7 +3667,8 @@
           }
         ],
         "constituency_impacts": [],
-        "local_authority_impacts": []
+        "local_authority_impacts": [],
+        "withheld_area_codes": []
       }
     },
     {
@@ -4077,10 +4068,6 @@
         }
       },
       "report_run_columns": {
-        "baseline_cliff_gap": 1200000000.0,
-        "baseline_cliff_share": 0.04,
-        "reform_cliff_gap": 1100000000.0,
-        "reform_cliff_share": 0.035,
         "spm_provenance": {
           "schema_version": "canonical-spm-comparison-v2",
           "baseline": {
@@ -4885,7 +4872,8 @@
           }
         ],
         "constituency_impacts": [],
-        "local_authority_impacts": []
+        "local_authority_impacts": [],
+        "withheld_area_codes": []
       }
     }
   ]
