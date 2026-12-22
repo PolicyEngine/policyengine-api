@@ -1,3 +1,10 @@
+## [5.81.0] - 2026-12-22
+
+### Added
+
+- API v2's `GET /v2/parameters/children` and `GET /v2/dynamic-parameters/children` now give each folder its `logical_parameter_count`: how many logical parameters are at or below it, counted by the model explorer's rule, where a schedule's brackets and a breakdown's cases count once and `.abolition` parameters don't count (null on a parameter). Each tree counts only its own parameters, so `gov` counts fewer than the explorer's, which also holds model assumptions. A folder counts every logical parameter below it, whichever group the explorer shows it in: the UK's HMRC folders above Scotland's income tax rates count them, although the explorer shows them with the devolved governments. Catalog publication stores the count with each version's parameter tree, and writes again the tree of the version API v1 runs when it was stored without counts.
+
+
 ## [5.80.0] - 2026-12-22
 
 ### Added
