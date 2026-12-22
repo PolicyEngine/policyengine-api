@@ -1,3 +1,10 @@
+## [5.80.0] - 2026-12-22
+
+### Added
+
+- API v2's published reports take and give `image_credit`, a credit for the page's card image, and `hide_header_image`, which shows that image only on the research page's card. An edit removes the credit by sending `image_credit` as null.
+
+
 ## [5.79.0] - 2026-12-22
 
 ### Removed
