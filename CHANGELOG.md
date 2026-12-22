@@ -1,3 +1,10 @@
+## [5.78.1] - 2026-12-22
+
+### Changed
+
+- API v1 reads a stored US report's tax figure from the budget row household_tax_and_federal_employer_payroll_tax, the name the simulation service will give it once it counts federal employer payroll tax, and still from household_tax for reports stored before.
+
+
 ## [5.78.0] - 2026-12-21
 
 ### Added
