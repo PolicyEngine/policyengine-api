@@ -2,9 +2,9 @@
   "generated_by": "scripts/generate_economy_result_golden.py",
   "writer": {
     "repository": "PolicyEngine/policyengine-sim-api",
-    "commit": "744b16c1b53fc3d8c0cd31f477ce9b5188c2c363",
+    "commit": "5f07bb5a404ef67042326b98373bb8dd19ddef9e",
     "path": "libs/policyengine-simulation-persistence/src/policyengine_simulation_persistence/worker_stores/report_run_results.py",
-    "last_changed_in": "972741439399453f97e7aab368263d15b3e85968"
+    "last_changed_in": "46ccd3c11ac6a825f2b87ca131a93f39ea62b952"
   },
   "run_ids": {
     "report_run_id": "00000000-0000-4000-8000-00000000c001",
@@ -562,7 +562,7 @@
             "report_run_id": "00000000-0000-4000-8000-00000000c001",
             "baseline_simulation_run_id": "00000000-0000-4000-8000-00000000c002",
             "reform_simulation_run_id": "00000000-0000-4000-8000-00000000c003",
-            "variable_name": "household_tax",
+            "variable_name": "household_tax_and_federal_employer_payroll_tax",
             "entity": "household",
             "change": 1500.0
           },
@@ -2988,7 +2988,7 @@
             "report_run_id": "00000000-0000-4000-8000-00000000c001",
             "baseline_simulation_run_id": "00000000-0000-4000-8000-00000000c002",
             "reform_simulation_run_id": "00000000-0000-4000-8000-00000000c003",
-            "variable_name": "household_tax",
+            "variable_name": "household_tax_and_federal_employer_payroll_tax",
             "entity": "household",
             "change": 1500.0
           },
@@ -4221,7 +4221,7 @@
             "report_run_id": "00000000-0000-4000-8000-00000000c001",
             "baseline_simulation_run_id": "00000000-0000-4000-8000-00000000c002",
             "reform_simulation_run_id": "00000000-0000-4000-8000-00000000c003",
-            "variable_name": "household_tax",
+            "variable_name": "household_tax_and_federal_employer_payroll_tax",
             "entity": "household",
             "change": -1500.0
           },
