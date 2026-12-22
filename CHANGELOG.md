@@ -1,3 +1,10 @@
+## [5.79.0] - 2026-12-22
+
+### Removed
+
+- Deployments no longer use the `POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN` GitHub token, which the API's datasets don't need: CI stops checking it, and the Cloud Run deploy stops copying it into Secret Manager and setting it on new revisions.
+
+
 ## [5.78.1] - 2026-12-22
 
 ### Changed
