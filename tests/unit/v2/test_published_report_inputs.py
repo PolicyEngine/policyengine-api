@@ -74,6 +74,10 @@ MALFORMED_CREDITS = [
     "Photo: Jane Doe\n",
     "Photo:\rJane Doe",
     "Photo:\u2028Jane Doe",
+    "Photo:\u2029Jane Doe",
+    "Photo:\x85Jane Doe",
+    "Photo:\vJane Doe",
+    "Photo:\x1cJane Doe",
     "Photo: Jane \x00 Doe",
     615,
 ]
@@ -240,6 +244,14 @@ def test_a_malformed_picture_credit_is_refused(credit: object) -> None:
         )
     with pytest.raises(ValidationError, match="image_credit"):
         PublicationUpdateInput.model_validate({"image_credit": credit})
+
+
+def test_a_publication_may_send_no_credit_as_null() -> None:
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), image_credit=None)
+    )
+
+    assert publication.image_credit is None
 
 
 def test_the_refusal_of_a_credit_with_a_line_break_names_it() -> None:

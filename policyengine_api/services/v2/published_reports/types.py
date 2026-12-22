@@ -82,7 +82,7 @@ def _without_nul(text: str) -> str:
 def _on_one_line(text: str) -> str:
     """Refuse a line break of any kind: a caption or a credit is one line."""
     if text.splitlines() != [text]:
-        msg = "A caption or a credit can't hold a line break"
+        msg = "This text is one line, so it can't hold a line break"
         raise ValueError(msg)
     return text
 

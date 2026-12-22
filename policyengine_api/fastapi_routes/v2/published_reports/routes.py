@@ -343,8 +343,11 @@ def build_v2_user_report_publication_router(
         description=(
             "Authors and admins only (403 below author). Sets the fields "
             "sent, checked as on publishing, and the others stay. None may be "
-            "null but image_credit, which null removes. The content is the "
-            "whole page's, for every version. With "
+            "null but image_credit, the card image's credit, which null "
+            "removes. hide_header_image true shows the card image only on the "
+            "research page's card; false shows it at the top of the page as "
+            "well. The "
+            "content is the whole page's, for every version. With "
             "another slug, the page's earlier one still finds it, no other "
             "page may take it, and the page may take it back; 409 when "
             "another published report has the slug sent, or had it before."
