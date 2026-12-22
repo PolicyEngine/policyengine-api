@@ -378,7 +378,8 @@ class V2PublishedReportService:
     ) -> PublicationRead:
         """Set the fields the edit sends on the principal's published report.
 
-        A slug other than its current one keeps that one as an earlier slug.
+        A slug other than its current one keeps that one as an earlier slug,
+        and ``image_credit`` sent as null removes the card image's credit.
         Raise UserReportNotFoundError when the principal has no such saved
         report in the country, PublicationNotFoundError when it isn't
         published, and PublicationSlugTakenError when another published

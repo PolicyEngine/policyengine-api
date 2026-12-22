@@ -1110,7 +1110,10 @@ def test_a_published_page_is_kept_in_one_table() -> None:
     no checks. Its card image is the image's bytes, its media type (PNG, JPEG
     or WebP, never SVG) and the SHA-256 of the bytes in lower-case
     hexadecimal, or three nulls, and the database refuses any other type,
-    another spelling of the digest, or more than 1 MiB.
+    another spelling of the digest, or more than 1 MiB. The picture's credit
+    is at most 300 characters, or null; whether the picture shows only on the
+    research page's card is false unless the author says so, and for every
+    page stored before the column was.
     """
     columns = model_columns("published_reports")
     stored = stored_v2_table("published_reports")
@@ -1131,6 +1134,7 @@ def test_a_published_page_is_kept_in_one_table() -> None:
         "tags",
         "content",
         "show_past_versions",
+        "hide_header_image",
         "created_at",
         "updated_at",
     }
@@ -1140,7 +1144,11 @@ def test_a_published_page_is_kept_in_one_table() -> None:
         "image_media_type",
         "image_sha256",
         "image_data",
+        "image_credit",
     }
+    assert columns["image_credit"].type.length == 300
+    assert isinstance(columns["hide_header_image"].type, sa.Boolean)
+    assert columns["hide_header_image"].server_default.arg.compare(sa.false())
     assert columns["slug"].type.length == 100
     assert isinstance(columns["earlier_slugs"].type, sa.JSON)
     assert isinstance(columns["earlier_runs"].type, sa.JSON)

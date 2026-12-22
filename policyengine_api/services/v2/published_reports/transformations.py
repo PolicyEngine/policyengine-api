@@ -74,11 +74,17 @@ def publication_values(fields: PublicationFields) -> dict[str, Any]:
         "tags": list(fields.tags),
         "content": [block.model_dump() for block in fields.content],
         "show_past_versions": fields.show_past_versions,
+        "image_credit": fields.image_credit,
+        "hide_header_image": fields.hide_header_image,
     }
 
 
 def publication_update_values(edit: PublicationUpdateInput) -> dict[str, Any]:
-    """Return the column values an edit sets: the fields it sends."""
+    """Return the column values an edit sets: the fields it sends.
+
+    ``image_credit`` sent as null sets its column to null, which removes the
+    card image's credit; the edit's check refuses null for every other field.
+    """
     values = edit.model_dump(include=edit.model_fields_set)
     if "content" in values:
         values["content"] = [block.model_dump() for block in edit.content or []]
@@ -224,6 +230,8 @@ def publication_read(
         image=page_image_summary(
             publication.image_media_type, publication.image_sha256
         ),
+        image_credit=publication.image_credit,
+        hide_header_image=publication.hide_header_image,
     )
 
 
@@ -321,6 +329,8 @@ def published_report_read(
         updated_at=page.updated_at,
         report=replace(report, label=title, description=None),
         image=page.image,
+        image_credit=page.image_credit,
+        hide_header_image=page.hide_header_image,
     )
 
 
