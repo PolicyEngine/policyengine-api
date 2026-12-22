@@ -1,3 +1,10 @@
+## [5.82.0] - 2026-12-22
+
+### Removed
+
+- Removed `GET /v2/households`, which listed stored households without a credential. Creating a household and reading one by ID are unchanged.
+
+
 ## [5.81.0] - 2026-12-22
 
 ### Added
