@@ -6,26 +6,20 @@ import string
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from urllib.parse import unquote, urlencode
+from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from flask import Flask, jsonify
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from pydantic import BaseModel
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from policyengine_api.asgi_factory import create_asgi_app
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
-from policyengine_api.fastapi_routes.v2.households.response_models import (
-    HouseholdDetailResponse,
-    HouseholdItem,
-)
 from policyengine_api.libs.server_credentials import (
     PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV,
 )
@@ -421,440 +415,183 @@ def test_household_collection_path_never_returns_household_content(
     check()
 
 
-# The signed-out header carries a UUID the caller generates, so it proves no
-# identity: an operation that accepts it alone is as open as one without security.
-_SELF_ASSERTED_SCHEMES = frozenset({"UnauthenticatedUser"})
-_HTTP_METHODS = frozenset(
-    {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
-)
-
-# A stored household record is any schema with this field, whatever its name.
-_HOUSEHOLD_FIELD = "household_data"
-# Keywords whose values are literal data, so a "$ref" inside them is only text.
-# Outside a schema, only example values are data: "default" there is a status.
-_LITERAL_KEYWORDS = frozenset({"const", "default", "enum", "example", "examples"})
-_LITERAL_OPENAPI_KEYWORDS = frozenset({"example", "examples"})
-# Keywords and objects whose values are keyed by names, which are not keywords.
-_NAMED_SUBSCHEMAS = frozenset(
-    {"$defs", "definitions", "dependentSchemas", "patternProperties", "properties"}
-)
-_NAMED_OPENAPI_MAPS = frozenset({"content", "encoding", "headers", "links"})
-_SCHEMA_KEYWORDS = frozenset({"itemSchema", "schema"})
-# Keywords that place a subschema once in a body. A household reached through
-# any other keyword (items, additionalProperties, contains and the rest) or a
-# streamed item schema may repeat.
-_SINGLE_PLACEMENT = frozenset({"allOf", "anyOf", "oneOf", "properties"})
-
-# Creating a household and reading one by its UUID are the only operations a
-# caller without an account may use to get a stored household record back, and
-# each returns one record. Any other, a list above all, needs a reviewed change
-# to this set. Calculation and report responses embed the household they ran
-# on in another shape; this check doesn't cover them.
-_OPEN_HOUSEHOLD_OPERATIONS = frozenset(
-    {("POST", "/v2/households"), ("GET", "/v2/households/{household_id}")}
+_SCHEMAS = "/components/schemas/"
+_JSON_BODY = "content/application~1json/schema"
+# Every place the OpenAPI document holds a stored household record, as JSON
+# Pointers: the field with the household's inputs, and each reference that leads
+# to a schema holding it. Creating a household and reading one by its UUID each
+# return one record, and nothing else returns any. A new place, a list above
+# all, needs a reviewed change to this set.
+_HOUSEHOLD_PLACES = {
+    f"{_SCHEMAS}HouseholdCreateRequest/properties/household_data",
+    f"{_SCHEMAS}HouseholdItem/properties/household_data",
+    f"{_SCHEMAS}HouseholdDetailResult/properties/item/$ref",
+    f"{_SCHEMAS}HouseholdDetailResponse/properties/result/$ref",
+    f"/paths/~1v2~1households/post/requestBody/{_JSON_BODY}/$ref",
+    f"/paths/~1v2~1households/post/responses/200/{_JSON_BODY}/$ref",
+    f"/paths/~1v2~1households/post/responses/201/{_JSON_BODY}/$ref",
+    f"/paths/~1v2~1households~1{{household_id}}/get/responses/200/{_JSON_BODY}/$ref",
+}
+# The keys that make a place count by themselves: the field with a household's
+# inputs, and the keywords that can point at a schema in a way the check doesn't
+# follow. A "$ref" to a named component schema is followed instead.
+_RECORD_KEYS = frozenset(
+    {"household_data", "$dynamicRef", "$id", "$recursiveRef", "$ref"}
 )
 
 
-class _UnfollowableReferenceError(ValueError):
-    """The OpenAPI check met a reference it can't follow, so it can't vouch."""
-
-    def __init__(self, reference: object) -> None:
-        super().__init__(f"cannot follow reference {reference!r}")
-
-
-def _resolve(reference: object, document: dict) -> object:
-    """Follow a local JSON pointer. Any other reference raises."""
-    if not isinstance(reference, str) or not reference.startswith("#/"):
-        raise _UnfollowableReferenceError(reference)
-    node: object = document
-    for token in unquote(reference[2:]).split("/"):
-        step = token.replace("~1", "/").replace("~0", "~")
-        try:
-            node = node[int(step)] if isinstance(node, list) else node[step]
-        except (IndexError, KeyError, TypeError, ValueError) as error:
-            raise _UnfollowableReferenceError(reference) from error
-    return node
+def _pointers(node: object, parent: str = "") -> Iterator[tuple[str, str, object]]:
+    """Yield the JSON Pointer, key and value of everything in a document."""
+    if isinstance(node, list):
+        node = {str(index): item for index, item in enumerate(node)}
+    if isinstance(node, dict):
+        for key, value in node.items():
+            pointer = f"{parent}/{key.replace('~', '~0').replace('/', '~1')}"
+            yield pointer, key, value
+            yield from _pointers(value, pointer)
 
 
-def _follow(node: object, document: dict) -> object:
-    """Follow a chain of references to the object it ends at."""
-    seen: set[str] = set()
-    while isinstance(node, dict) and "$ref" in node:
-        target = _resolve(node["$ref"], document)
-        if node["$ref"] in seen:
-            raise _UnfollowableReferenceError(node["$ref"])
-        seen.add(node["$ref"])
-        node = target
-    return node
+def _household_places(document: dict) -> set[str]:
+    """Find every place that holds or leads to a stored household record.
 
-
-def _declares_household(node: object) -> bool:
-    properties = node.get("properties") if isinstance(node, dict) else None
-    return isinstance(properties, dict) and _HOUSEHOLD_FIELD in properties
-
-
-def _children(node: dict, *, in_schema: bool) -> Iterator[tuple[str, object, bool]]:
-    """Yield each keyword, value and whether to read the value as a schema.
-
-    Literal data is skipped. The values of a map keyed by names come one by
-    one, so a property named ``default`` or ``example`` is still read.
+    The search reads the whole document as plain JSON, whatever a place means
+    in OpenAPI. It follows references to named component schemas, and reports
+    any other reference as a place of its own, so nothing it can't follow
+    passes unseen.
     """
-    literal = _LITERAL_KEYWORDS if in_schema else _LITERAL_OPENAPI_KEYWORDS
-    named = _NAMED_SUBSCHEMAS if in_schema else _NAMED_OPENAPI_MAPS
-    for keyword, value in node.items():
-        if keyword == "$ref" or keyword in literal:
-            continue
-        child_in_schema = in_schema or keyword in _SCHEMA_KEYWORDS
-        values = (
-            value.values() if keyword in named and isinstance(value, dict) else [value]
-        )
-        for child in values:
-            yield keyword, child, child_in_schema
+    named = {f"#{_SCHEMAS}{name}": name for name in document["components"]["schemas"]}
+    places: set[str] = set()
+    references: dict[str, str] = {}
+    for pointer, key, value in _pointers(document):
+        if isinstance(value, str) and value in named:
+            references[pointer] = named[value]
+        elif key in _RECORD_KEYS:
+            places.add(pointer)
+    while True:
+        holders = {
+            pointer.removeprefix(_SCHEMAS).partition("/")[0]
+            for pointer in places
+            if pointer.startswith(_SCHEMAS)
+        }
+        reached = {pointer for pointer, name in references.items() if name in holders}
+        if reached <= places:
+            return places
+        places |= reached
 
 
-def _reaches_household(node: object, document: dict, *, in_schema: bool) -> bool:
-    """Whether a node, read as a schema or as OpenAPI objects, reaches a household.
-
-    The walk follows every reference and descends into every value except
-    literal data, so it covers every response status (``default`` included),
-    media type and JSON Schema keyword without listing them. A reference it
-    can't follow, ``$dynamicRef`` and ``$recursiveRef`` raise.
-    """
-    followed: set[tuple[str, bool]] = set()
-    pending: list[tuple[object, bool]] = [(node, in_schema)]
-    while pending:
-        current, schema = pending.pop()
-        if isinstance(current, list):
-            pending.extend((item, schema) for item in current)
-            continue
-        if not isinstance(current, dict):
-            continue
-        if _declares_household(current):
-            return True
-        for keyword in ("$dynamicRef", "$recursiveRef"):
-            if keyword in current:
-                raise _UnfollowableReferenceError(current[keyword])
-        if "$ref" in current:
-            target = _resolve(current["$ref"], document)
-            if (current["$ref"], schema) not in followed:
-                followed.add((current["$ref"], schema))
-                pending.append((target, schema))
-        pending.extend(
-            (child, is_schema)
-            for _, child, is_schema in _children(current, in_schema=schema)
-        )
-    return False
+def _published_document() -> dict:
+    client, _flask_calls = _client(FakeHouseholdService())
+    return client.get("/v2/openapi.json").json()
 
 
-def _may_repeat_household(
-    schema: object, document: dict, followed: frozenset[str] = frozenset()
-) -> bool:
-    """Whether a body schema can hold a household more than once.
-
-    It allows only references, named properties and composition on the way to
-    a household, so a keyword it doesn't know counts as one that repeats.
-    """
-    if isinstance(schema, list):
-        return any(_may_repeat_household(item, document, followed) for item in schema)
-    if not isinstance(schema, dict) or _declares_household(schema):
-        return False
-    if "$ref" in schema:
-        target = _resolve(schema["$ref"], document)
-        if schema["$ref"] not in followed and _may_repeat_household(
-            target, document, followed | {schema["$ref"]}
-        ):
-            return True
-    return any(
-        keyword not in _SINGLE_PLACEMENT
-        or _may_repeat_household(child, document, followed)
-        for keyword, child, _ in _children(schema, in_schema=True)
-        if _reaches_household(child, document, in_schema=True)
-    )
+def test_openapi_holds_household_records_only_where_expected() -> None:
+    assert _household_places(_published_document()) == _HOUSEHOLD_PLACES
 
 
-def _may_return_several_households(operation: dict, document: dict) -> bool:
-    """Whether any response of an operation can hold more than one household."""
-    for response in operation.get("responses", {}).values():
-        for media in _follow(response, document).get("content", {}).values():
-            body = _follow(media, document)
-            if _reaches_household(body.get("itemSchema"), document, in_schema=True):
-                return True
-            if _may_repeat_household(body.get("schema"), document):
-                return True
-    return False
+_RECORD = {"$ref": f"#{_SCHEMAS}HouseholdItem"}
+_RECORD_LIST = {"type": "array", "items": _RECORD}
 
 
-def _reachable_without_account(
-    operation: dict[str, object], schema: dict[str, object]
-) -> bool:
-    """Whether a security alternative needs nothing beyond the signed-out header."""
-    security = operation.get("security", schema.get("security")) or []
-    return not security or any(
-        set(alternative) <= _SELF_ASSERTED_SCHEMES for alternative in security
-    )
+def _response(schema: object) -> dict[str, object]:
+    return {"content": {"application/json": {"schema": schema}}}
 
 
-def _open_household_operations(schema: dict[str, object]) -> set[tuple[str, str]]:
-    """Find operations open without an account whose responses hold a household.
-
-    The OpenAPI security requirements say which operations accept a caller
-    without an account. Every response counts, and so does a single household:
-    ``_OPEN_HOUSEHOLD_OPERATIONS`` says which of them may stay.
-    """
-    return {
-        (method.upper(), path)
-        for path, operations in schema["paths"].items()
-        for method, operation in operations.items()
-        if method in _HTTP_METHODS
-        and _reachable_without_account(operation, schema)
-        and any(
-            _reaches_household(response, schema, in_schema=False)
-            for response in operation.get("responses", {}).values()
-        )
-    }
-
-
-class _WrappedHousehold(BaseModel):
-    household: HouseholdItem
-
-
-class _SingleHouseholdWithItemsField(BaseModel):
-    items: HouseholdItem
-
-
-class _RenamedHousehold(HouseholdItem):
-    pass
-
-
-class _HouseholdsUnderKeywordNames(BaseModel):
-    default: HouseholdItem
-    example: list[HouseholdItem]
-
-
-class _NoHousehold(BaseModel):
-    items: list[str]
-
-
-_HOUSEHOLD_REFERENCE = {"$ref": "#/components/schemas/HouseholdItem"}
-
-
-def _json_response(schema: dict[str, object], **media: object) -> dict[str, object]:
-    return {"200": {"content": {"application/json": {"schema": schema, **media}}}}
-
-
-def test_open_household_check_catches_each_response_and_credential_shape() -> None:
-    app = FastAPI()
-    signed_out = [{"UnauthenticatedUser": []}]
-    token = {"UserAccessToken": []}
-    flagged = {
-        "/list": {"response_model": list[HouseholdItem]},
-        "/optional-items": {"response_model": list[HouseholdItem | None]},
-        "/map": {"response_model": dict[str, HouseholdItem]},
-        "/wrapped": {"response_model": list[_WrappedHousehold]},
-        "/one-household": {"response_model": HouseholdDetailResponse},
-        "/single-item": {"response_model": _SingleHouseholdWithItemsField},
-        "/renamed": {"response_model": list[_RenamedHousehold]},
-        "/keyword-names": {"response_model": _HouseholdsUnderKeywordNames},
-        "/default": {"responses": {"default": {"model": list[HouseholdItem]}}},
-        "/other-media-type": {
-            "responses": {
-                200: {
-                    "content": {
-                        "application/x-ndjson": {"schema": _HOUSEHOLD_REFERENCE}
-                    }
-                }
-            }
-        },
-        "/item-schema": {
-            "openapi_extra": {
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/jsonl": {"itemSchema": _HOUSEHOLD_REFERENCE}
-                        }
-                    }
-                }
-            }
-        },
-        "/contains": {
-            "openapi_extra": {
-                "responses": _json_response(
-                    {"type": "array", "contains": _HOUSEHOLD_REFERENCE}
-                )
-            }
-        },
-        "/unevaluated-items": {
-            "openapi_extra": {
-                "responses": _json_response(
-                    {"type": "array", "unevaluatedItems": _HOUSEHOLD_REFERENCE}
-                )
-            }
-        },
-        "/unevaluated-properties": {
-            "openapi_extra": {
-                "responses": _json_response(
-                    {"type": "object", "unevaluatedProperties": _HOUSEHOLD_REFERENCE}
-                )
-            }
-        },
-        "/path-reference": {
-            "openapi_extra": {
-                "responses": {"200": {"$ref": "#/paths/~1list/get/responses/200"}}
-            }
-        },
-        "/response-reference": {"response_model": list[HouseholdItem]},
-        "/signed-out-header": {
-            "response_model": list[HouseholdItem],
-            "openapi_extra": {"security": signed_out},
-        },
-        "/token-or-header": {
-            "response_model": list[HouseholdItem],
-            "openapi_extra": {"security": [token, *signed_out]},
-        },
-        "/optional-token": {
-            "response_model": list[HouseholdItem],
-            "openapi_extra": {"security": [{}, token]},
-        },
-    }
-    not_flagged = {
-        "/token-only": {
-            "response_model": list[HouseholdItem],
-            "openapi_extra": {"security": [token]},
-        },
-        "/token-and-header": {
-            "response_model": list[HouseholdItem],
-            "openapi_extra": {"security": [token | signed_out[0]]},
-        },
-        "/no-household": {"response_model": _NoHousehold},
-        "/examples-only": {
-            "openapi_extra": {
-                "responses": _json_response(
-                    {
-                        "type": "object",
-                        "additionalProperties": {"type": "string"},
-                        "default": _HOUSEHOLD_REFERENCE,
-                        "examples": [_HOUSEHOLD_REFERENCE],
-                    },
-                    example=_HOUSEHOLD_REFERENCE,
-                )
-            }
-        },
-    }
-    for path, route in {**flagged, **not_flagged}.items():
-        app.add_api_route(path, lambda: None, methods=["GET"], **route)
-
-    schema = app.openapi()
-    responses = schema["paths"]["/response-reference"]["get"]["responses"]
-    schema["components"]["responses"] = {"Households": responses["200"]}
-    responses["200"] = {"$ref": "#/components/responses/Households"}
-
-    assert _open_household_operations(schema) == {("GET", path) for path in flagged}
-
-
-def test_open_household_check_reads_document_wide_security() -> None:
-    app = FastAPI()
-    for path, security in {
-        "/inherits-token": None,
-        "/opts-out": [],
-        "/opts-into-header": [{"UnauthenticatedUser": []}],
-    }.items():
-        app.add_api_route(
-            path,
-            lambda: None,
-            methods=["GET"],
-            response_model=list[HouseholdItem],
-            openapi_extra=None if security is None else {"security": security},
-        )
-
-    schema = app.openapi()
-    schema["security"] = [{"UserAccessToken": []}]
-
-    assert _open_household_operations(schema) == {
-        ("GET", "/opts-out"),
-        ("GET", "/opts-into-header"),
-    }
+def _archive(response: object, status: str = "200") -> dict[str, object]:
+    """Describe a new operation, at a path that isn't about households."""
+    return {"/v2/archive": {"get": {"responses": {status: response}}}}
 
 
 @pytest.mark.parametrize(
-    "response",
+    ("parent", "addition"),
     [
-        {"$ref": "#/paths/~1missing/get/responses/200"},
-        {"$ref": "#/components/schemas/Missing"},
-        {"$ref": "households.json#/components/schemas/HouseholdItem"},
-        {"content": {"application/json": {"schema": {"$dynamicRef": "#household"}}}},
-        {"content": {"application/json": {"schema": {"$recursiveRef": "#"}}}},
+        pytest.param("paths", _archive(_response(_RECORD_LIST)), id="list"),
+        pytest.param("paths", _archive(_response(_RECORD), "default"), id="default"),
+        *(
+            pytest.param("paths", _archive(_response({keyword: _RECORD})), id=keyword)
+            for keyword in (
+                "additionalProperties",
+                "contains",
+                "unevaluatedItems",
+                "unevaluatedProperties",
+            )
+        ),
+        pytest.param(
+            "paths",
+            _archive({"content": {"application/jsonl": {"itemSchema": _RECORD}}}),
+            id="stream",
+        ),
+        pytest.param(
+            "paths",
+            _archive(_response({"properties": {"household_data": {}}})),
+            id="inline",
+        ),
+        pytest.param(
+            "paths/~1v2~1households/post/responses",
+            {"206": _response(_RECORD_LIST)},
+            id="list-beside-one-household",
+        ),
+        pytest.param(
+            "paths/~1v2~1households/post/responses/201",
+            {"headers": {"Household": {"schema": _RECORD}}},
+            id="header",
+        ),
+        pytest.param(
+            "paths",
+            _archive(
+                _response({"discriminator": {"mapping": {"stored": _RECORD["$ref"]}}})
+            ),
+            id="discriminator",
+        ),
+        pytest.param(
+            "components/schemas",
+            {"Snapshot": {"properties": {"household_data": {}}}},
+            id="another-schema-name",
+        ),
+        pytest.param(
+            "components/schemas/HouseholdDetailResult/properties",
+            {"previous": _RECORD},
+            id="second-household",
+        ),
+        pytest.param(
+            "components/schemas/HouseholdItem/properties",
+            {"history": _RECORD_LIST},
+            id="households-inside-a-household",
+        ),
+        pytest.param(
+            "paths",
+            {"/v2/archive": {"$ref": "#/components/pathItems/Archive"}},
+            id="path-item-reference",
+        ),
+        *(
+            pytest.param("paths", _archive(response), id=name)
+            for name, response in {
+                "response-reference": {"$ref": "#/components/responses/Archive"},
+                "path-reference": {
+                    "$ref": "#/paths/~1v2~1households/post/responses/201"
+                },
+                "missing-schema": _response({"$ref": f"#{_SCHEMAS}Missing"}),
+                "part-of-a-schema": _response(
+                    {"$ref": f"#{_SCHEMAS}HouseholdDetailResult/properties/item"}
+                ),
+                "other-document": _response(
+                    {"$ref": f"households.json#{_SCHEMAS}HouseholdItem"}
+                ),
+                "dynamic-reference": _response({"$dynamicRef": "#household"}),
+                "recursive-reference": _response({"$recursiveRef": "#"}),
+            }.items()
+        ),
     ],
 )
-def test_open_household_check_rejects_references_it_cannot_follow(
-    response: dict[str, object],
+def test_household_places_reports_an_added_place(
+    parent: str, addition: dict[str, object]
 ) -> None:
-    app = FastAPI()
-    app.add_api_route(
-        "/unknown",
-        lambda: None,
-        methods=["GET"],
-        openapi_extra={"responses": {"200": response}},
-    )
+    document = _published_document()
+    target = document
+    for token in parent.split("/"):
+        target = target[token.replace("~1", "/")]
+    target.update(addition)
 
-    with pytest.raises(_UnfollowableReferenceError):
-        _open_household_operations(app.openapi())
-
-
-def test_repeat_check_catches_a_collection_beside_one_household() -> None:
-    app = FastAPI()
-    one = {"response_model": HouseholdDetailResponse}
-    routes = {
-        "/one": one,
-        "/one-and-a-list": {
-            **one,
-            "responses": {206: {"model": list[HouseholdItem]}},
-        },
-        "/streamed": {
-            **one,
-            "openapi_extra": {
-                "responses": {
-                    "206": {
-                        "content": {
-                            "application/jsonl": {"itemSchema": _HOUSEHOLD_REFERENCE}
-                        }
-                    }
-                }
-            },
-        },
-        "/named-list": {"response_model": _HouseholdsUnderKeywordNames},
-        "/map": {"response_model": dict[str, HouseholdItem]},
-        "/contains": {
-            "openapi_extra": {
-                "responses": _json_response(
-                    {"type": "array", "contains": _HOUSEHOLD_REFERENCE}
-                )
-            }
-        },
-    }
-    for path, route in routes.items():
-        app.add_api_route(path, lambda: None, methods=["GET"], **route)
-
-    schema = app.openapi()
-
-    assert {
-        path
-        for path in routes
-        if _may_return_several_households(schema["paths"][path]["get"], schema)
-    } == set(routes) - {"/one"}
-
-
-def test_only_create_and_read_by_id_return_household_records_without_an_account() -> (
-    None
-):
-    service = FakeHouseholdService()
-    client, _flask_calls = _client(service)
-    schema = client.get("/v2/openapi.json").json()
-
-    assert _open_household_operations(schema) == _OPEN_HOUSEHOLD_OPERATIONS
-    for method, path in _OPEN_HOUSEHOLD_OPERATIONS:
-        operation = schema["paths"][path][method.lower()]
-        assert not _may_return_several_households(operation, schema)
-    assert set(schema["paths"]["/v2/households"]) == {"post"}
+    assert _household_places(document) > _HOUSEHOLD_PLACES
 
 
 @pytest.mark.parametrize(
