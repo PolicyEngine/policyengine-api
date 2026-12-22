@@ -549,3 +549,115 @@ def test_parameter_period_column_is_added_null_and_dropped_without_loss(
     finally:
         command.upgrade(config, "head")
         _delete_probe_catalog(v2_owner_sessions)
+
+
+# The parent of the revision that adds each tree folder's logical parameter count.
+LOGICAL_PARAMETER_COUNT_PARENT_REVISION = "e68f33aa9851"
+
+
+def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    """The revision adds one nullable integer column, with no default, to the tree.
+
+    A tree row stored before it has no count; downgrading drops only the
+    column, and every tree row stays.
+    """
+    config = alembic_v2_config()
+    try:
+        command.upgrade(config, "head")
+        with v2_owner_sessions.begin() as session:
+            version_id = _catalog_version_published_before_format_2(session)
+            parameter_id = session.scalars(
+                select(col(Parameter.id)).where(
+                    col(Parameter.tax_benefit_model_version_id) == version_id
+                )
+            ).one()
+            for path, parent, child_type, child_count, reference in (
+                ("gov", "", "node", 1, None),
+                ("gov.probe", "gov", "node", 1, None),
+                ("gov.probe.rate", "gov.probe", "parameter", None, parameter_id),
+            ):
+                add_row(
+                    session,
+                    ParameterTreeChild,
+                    id=uuid4(),
+                    tax_benefit_model_version_id=version_id,
+                    parent_path=parent,
+                    path=path,
+                    position=0,
+                    label=path,
+                    child_type=child_type,
+                    child_count=child_count,
+                    parameter_id=reference,
+                )
+        in_version = col(ParameterTreeChild.tax_benefit_model_version_id) == version_id
+        tree_rows = (
+            select(col(ParameterTreeChild.path))
+            .where(in_version)
+            .order_by(col(ParameterTreeChild.path))
+        )
+        tree_counts = (
+            select(
+                col(ParameterTreeChild.path),
+                col(ParameterTreeChild.logical_parameter_count),
+            )
+            .where(in_version)
+            .order_by(col(ParameterTreeChild.path))
+        )
+        shape_at_head = schema_shape(v2_owner_sessions)
+
+        command.downgrade(config, LOGICAL_PARAMETER_COUNT_PARENT_REVISION)
+
+        shape_before = schema_shape(v2_owner_sessions)
+        assert shape_at_head["parameter_tree_children"] == {
+            **shape_before["parameter_tree_children"],
+            "columns": {
+                **shape_before["parameter_tree_children"]["columns"],
+                "logical_parameter_count": ("INTEGER", True, None),
+            },
+        }
+        assert {
+            table_name: shape
+            for table_name, shape in shape_at_head.items()
+            if table_name != "parameter_tree_children"
+        } == {
+            table_name: shape
+            for table_name, shape in shape_before.items()
+            if table_name != "parameter_tree_children"
+        }
+        with v2_owner_sessions() as session:
+            assert session.scalars(tree_rows).all() == [
+                "gov",
+                "gov.probe",
+                "gov.probe.rate",
+            ]
+
+        command.upgrade(config, "head")
+
+        assert schema_shape(v2_owner_sessions) == shape_at_head
+        with v2_owner_sessions.begin() as session:
+            assert session.execute(tree_counts).all() == [
+                ("gov", None),
+                ("gov.probe", None),
+                ("gov.probe.rate", None),
+            ]
+            session.execute(
+                update(ParameterTreeChild)
+                .where(in_version, col(ParameterTreeChild.child_type) == "node")
+                .values(logical_parameter_count=1)
+            )
+            assert session.execute(tree_counts).all() == [
+                ("gov", 1),
+                ("gov.probe", 1),
+                ("gov.probe.rate", None),
+            ]
+
+        command.downgrade(config, LOGICAL_PARAMETER_COUNT_PARENT_REVISION)
+
+        assert schema_shape(v2_owner_sessions) == shape_before
+        with v2_owner_sessions() as session:
+            assert len(session.scalars(tree_rows).all()) == 3
+    finally:
+        command.upgrade(config, "head")
+        _delete_probe_catalog(v2_owner_sessions)

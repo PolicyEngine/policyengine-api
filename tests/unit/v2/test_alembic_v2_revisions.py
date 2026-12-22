@@ -140,16 +140,22 @@ COMPARISON_TABLES_DROP_REVISION = "ffdaf741878e"
 # of the revision that adds the parameters' period.
 PUBLISHED_REPORTS_ONE_TABLE_REVISION = "a514e1cb44b1"
 # The parameters' period revision, on the one-table published reports
-# revision: a policy parameter's period, as text.
+# revision: a policy parameter's period, as text. It is the parent of the
+# logical parameter count revision.
 PARAMETER_PERIOD_REVISION = "e68f33aa9851"
+# The logical parameter count revision, on the parameters' period revision:
+# each folder of a version's parameter tree stores how many logical
+# parameters are at or below it.
+LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == PARAMETER_PERIOD_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == LOGICAL_PARAMETER_COUNT_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        LOGICAL_PARAMETER_COUNT_REVISION,
         PARAMETER_PERIOD_REVISION,
         PUBLISHED_REPORTS_ONE_TABLE_REVISION,
         COMPARISON_TABLES_DROP_REVISION,
@@ -1372,3 +1378,47 @@ def test_comparison_tables_drop_revision_is_generated_and_reversible() -> None:
         assert "op.add_column(" not in body
         assert "op.drop_column(" not in body
         assert "op.alter_column(" not in body
+
+
+def test_logical_parameter_count_revision_adds_only_one_nullable_integer_column() -> (
+    None
+):
+    """The revision adds ``parameter_tree_children.logical_parameter_count``.
+
+    It is generated, with no correction, and writes no data: publication
+    writes the column with each version's tree, and rewrites the installed
+    version's tree when its folder rows have none.
+    """
+    paths = list(
+        (REPO / "migrations/v2/versions").glob(
+            f"{LOGICAL_PARAMETER_COUNT_REVISION}_*.py"
+        )
+    )
+    assert len(paths) == 1
+    revision = paths[0].read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert f"down_revision: Union[str, None] = '{PARAMETER_PERIOD_REVISION}'" in (
+        revision
+    )
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column("]
+    assert re.search(
+        r"""op\.add_column\(\s*["']parameter_tree_children["'],\s*"""
+        r"""sa\.Column\(\s*["']logical_parameter_count["'],\s*"""
+        r"sa\.Integer\(\),\s*nullable=True,?\s*\),?\s*\)",
+        upgrade,
+    )
+    assert re.findall(r"\bop\.\w+\(", downgrade) == ["op.drop_column("]
+    assert re.search(
+        r"""op\.drop_column\(\s*["']parameter_tree_children["'],\s*"""
+        r"""["']logical_parameter_count["'],?\s*\)""",
+        downgrade,
+    )
