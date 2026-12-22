@@ -474,22 +474,28 @@ def _dynamic_parameter_value_rows(session: Session, version_ids: list[UUID]) -> 
 
 
 def _tree_rows(session: Session, version_ids: list[UUID]) -> set:
+    """Return the tree rows of the given versions.
+
+    The columns are named, because the revisions this module runs are older
+    than ``parameter_tree_children.logical_parameter_count``, which the mapped
+    class also selects.
+    """
     return {
-        (
-            row.id,
-            row.tax_benefit_model_version_id,
-            row.parent_path,
-            row.path,
-            row.position,
-            row.label,
-            row.child_type,
-            row.child_count,
-            row.reform_position,
-            row.reform_child_count,
-            row.parameter_id,
-        )
-        for row in session.scalars(
-            select(ParameterTreeChild).where(
+        tuple(row)
+        for row in session.execute(
+            select(
+                col(ParameterTreeChild.id),
+                col(ParameterTreeChild.tax_benefit_model_version_id),
+                col(ParameterTreeChild.parent_path),
+                col(ParameterTreeChild.path),
+                col(ParameterTreeChild.position),
+                col(ParameterTreeChild.label),
+                col(ParameterTreeChild.child_type),
+                col(ParameterTreeChild.child_count),
+                col(ParameterTreeChild.reform_position),
+                col(ParameterTreeChild.reform_child_count),
+                col(ParameterTreeChild.parameter_id),
+            ).where(
                 col(ParameterTreeChild.tax_benefit_model_version_id).in_(version_ids)
             )
         )
