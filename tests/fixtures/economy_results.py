@@ -18,9 +18,7 @@ writer as two changes name them:
   ``household_tax_and_federal_employer_payroll_tax``.
 
 ``economy_result_rows_golden_uk_household_names.json`` keeps a UK report's
-earlier ``household_tax`` and ``household_benefits``, and the US cases of
-``economy_result_rows_golden.json`` keep ``household_tax`` until it is
-generated again from the writer that renames it.
+earlier ``household_tax`` and ``household_benefits``.
 
 A result's ``cliff_impact`` is the one exception to following the writer
 field for field: the four cliff columns that writer stored on the report run
