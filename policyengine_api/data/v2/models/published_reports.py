@@ -5,8 +5,9 @@ read-only page, linked by the saved report's ID and found by the slug its
 author chose. The page has its own summary, authors, tags and content, and
 shows one succeeded run of the report: each run it has shown is a version,
 and the newest is the one it shows. A page may have a card image, which the
-research page's listing shows. One row holds all of it. API v1 writes the
-table; nothing else reads it.
+research page's listing shows, with a credit, and its author may show the
+image only on that card. One row holds all of it. API v1 writes the table;
+nothing else reads it.
 """
 
 from datetime import datetime
@@ -25,6 +26,8 @@ MAXIMUM_PUBLISHED_SLUG_LENGTH = 100
 MAXIMUM_PUBLISHED_SUMMARY_LENGTH = 300
 # The largest card image a page may have, in bytes: 1 MiB.
 MAXIMUM_PUBLISHED_IMAGE_BYTES = 1024 * 1024
+# The longest credit a page's card image may have: one line of plain text.
+MAXIMUM_PUBLISHED_IMAGE_CREDIT_LENGTH = 300
 # The card image's media types. SVG is never one: it can carry scripts.
 PublishedImageMediaType = Literal["image/png", "image/jpeg", "image/webp"]
 PUBLISHED_IMAGE_MEDIA_TYPES: tuple[PublishedImageMediaType, ...] = get_args(
@@ -70,6 +73,13 @@ class PublishedReport(SQLModel, table=True):
     the SHA-256 of the bytes in lower-case hexadecimal, which the image's
     reads name and its response gives as its ETag. All three are null for a
     page with no card image.
+
+    ``image_credit`` credits the card image: one line of plain text, at most
+    300 characters, or null for none. The page shows it only while it has a
+    card image, and it stays when the image is removed. ``hide_header_image``
+    shows the card image only on the research page's card, not at the top of
+    the page; it is false unless the author sets it, and the database gives
+    false to every page stored before the column was added.
     """
 
     __tablename__ = "published_reports"
@@ -144,6 +154,12 @@ class PublishedReport(SQLModel, table=True):
     image_media_type: str | None = Field(default=None, max_length=16)
     image_sha256: str | None = Field(default=None, max_length=64)
     image_data: bytes | None = Field(default=None, sa_type=sa.LargeBinary)
+    image_credit: str | None = Field(
+        default=None, max_length=MAXIMUM_PUBLISHED_IMAGE_CREDIT_LENGTH
+    )
+    hide_header_image: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
     # Kept as the base models declare them, without the base's ``id``: the
     # saved report's ID is this row's.
     created_at: datetime = Field(

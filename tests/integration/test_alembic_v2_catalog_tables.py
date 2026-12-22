@@ -552,7 +552,7 @@ def test_parameter_period_column_is_added_null_and_dropped_without_loss(
 
 
 # The parent of the revision that adds each tree folder's logical parameter count.
-LOGICAL_PARAMETER_COUNT_PARENT_REVISION = "e68f33aa9851"
+LOGICAL_PARAMETER_COUNT_PARENT_REVISION = "05a689b9d2c7"
 
 
 def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(

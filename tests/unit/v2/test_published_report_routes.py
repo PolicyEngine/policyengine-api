@@ -3,8 +3,9 @@
 The owner's routes take a user credential. Publishing, editing and moving a
 page to a newer run need author or above; reading the owner's page and
 withdrawing it need only ownership. Anyone reads a published report, with no
-credential, by its saved report's ID. Every read gives the page's slug, and
-each card's width, caption and side text.
+credential, by its saved report's ID. Every read gives the page's slug,
+each card's width, caption and side text, its picture's credit, and whether
+the picture shows only on the research page's card.
 """
 
 from __future__ import annotations
@@ -128,6 +129,8 @@ def _publication() -> PublicationRead:
         published_at=PUBLISHED_AT,
         updated_at=PUBLISHED_AT + timedelta(hours=1),
         image=None,
+        image_credit=None,
+        hide_header_image=False,
     )
 
 
@@ -146,6 +149,8 @@ EXPECTED_PUBLICATION = {
     "published_at": "2026-11-28T09:00:00Z",
     "updated_at": "2026-11-28T10:00:00Z",
     "image": None,
+    "image_credit": None,
+    "hide_header_image": False,
 }
 
 
@@ -174,6 +179,8 @@ def _published_report() -> PublishedReportRead:
             label="Expanded child tax credit", run=report_run_read(id=RUN_ID)
         ),
         image=IMAGE,
+        image_credit=None,
+        hide_header_image=False,
     )
 
 
@@ -569,6 +576,8 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
                 "updated_at": "2026-11-28T10:00:00Z",
                 "report": _report_as_its_route_answers(published),
                 "image": EXPECTED_IMAGE,
+                "image_credit": None,
+                "hide_header_image": False,
             }
         },
     }
@@ -695,7 +704,7 @@ def test_openapi_lists_each_owner_routes_own_failures() -> None:
         assert "v1" not in operation["responses"]["422"]["description"]
 
 
-def test_openapi_shows_no_edit_field_as_nullable() -> None:
+def test_openapi_shows_only_the_credit_as_nullable_in_an_edit() -> None:
     client, _publications, _user_types = _client()
 
     schemas = client.get("/v2/openapi.json").json()["components"]["schemas"]
@@ -708,10 +717,16 @@ def test_openapi_shows_no_edit_field_as_nullable() -> None:
         "tags",
         "content",
         "show_past_versions",
+        "image_credit",
+        "hide_header_image",
     }
-    for name, field in fields.items():
-        alternatives = field.get("anyOf", [field])
-        assert {"type": "null"} not in alternatives, name
+    nullable = {
+        name
+        for name, field in fields.items()
+        if {"type": "null"} in field.get("anyOf", [field])
+    }
+    assert nullable == {"image_credit"}
+    assert all("default" not in field for field in fields.values())
     assert schemas["PublicationPatchRequest"]["minProperties"] == 1
 
 
@@ -753,3 +768,72 @@ def test_the_public_read_of_a_page_without_a_card_image_gives_null() -> None:
 
     assert response.status_code == 200
     assert response.json()["result"]["item"]["image"] is None
+
+
+CREDIT = "Photo: Jane Doe / Unsplash"
+
+
+def test_the_author_publishes_a_credit_and_shows_the_picture_only_on_its_card() -> None:
+    publications = RecordingService(
+        replace(_publication(), image_credit=CREDIT, hide_header_image=True)
+    )
+    client, _publications, _user_types = _client(publications)
+
+    published = client.post(
+        f"{PUBLICATION_PATH}?country_id=us",
+        json=publication_body(RUN_ID, image_credit=CREDIT, hide_header_image=True),
+    )
+    read = client.get(f"{PUBLICATION_PATH}?country_id=us")
+
+    assert published.status_code == 201
+    for response in (published, read):
+        item = response.json()["result"]["item"]
+        assert (item["image_credit"], item["hide_header_image"]) == (CREDIT, True)
+    publication_input = publications.calls[0][1]["publication_input"]
+    assert publication_input.image_credit == CREDIT
+    assert publication_input.hide_header_image is True
+
+
+def test_an_edit_removes_the_credit_with_null() -> None:
+    client, publications, _user_types = _client()
+
+    response = client.patch(
+        f"{PUBLICATION_PATH}?country_id=us", json={"image_credit": None}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["result"]["item"]["image_credit"] is None
+    edit = publications.calls[0][1]["publication_input"]
+    assert edit.model_fields_set == {"image_credit"}
+    assert edit.image_credit is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"hide_header_image": None},
+        {"hide_header_image": "yes"},
+        {"image_credit": "c" * 301},
+        {"image_credit": "Photo:\nJane Doe"},
+    ],
+)
+def test_an_edit_refuses_a_malformed_credit_or_setting(body: dict[str, Any]) -> None:
+    client, publications, _user_types = _client()
+
+    response = client.patch(f"{PUBLICATION_PATH}?country_id=us", json=body)
+
+    assert response.status_code == 422
+    assert publications.calls == []
+
+
+def test_anyone_reads_the_credit_and_where_the_picture_shows() -> None:
+    publications = RecordingService(
+        replace(_published_report(), image_credit=CREDIT, hide_header_image=True)
+    )
+    client, _user_types = _public_client(publications)
+
+    response = client.get(f"{PUBLIC_PATH}?country_id=us")
+
+    assert response.status_code == 200
+    item = response.json()["result"]["item"]
+    assert (item["image_credit"], item["hide_header_image"]) == (CREDIT, True)

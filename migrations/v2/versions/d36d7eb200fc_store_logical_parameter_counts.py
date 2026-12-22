@@ -1,11 +1,14 @@
 """store logical parameter counts
 
 Revision ID: d36d7eb200fc
-Revises: e68f33aa9851
+Revises: 05a689b9d2c7
 Create Date: 2026-12-22 15:53:14.890659
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id d36d7eb200fc
 
-The operations are exactly as generated, on e68f33aa9851.
+The operations are exactly as generated. Generated on e68f33aa9851; its
+down_revision moved to 05a689b9d2c7 when the published reports' picture
+credits revision reached master first, and generating it again there gives
+the same operations.
 
 Adds the nullable parameter_tree_children.logical_parameter_count: on a
 folder's row, how many logical parameters are at or below it, counted by the
@@ -23,7 +26,7 @@ import sqlmodel
 
 
 revision: str = 'd36d7eb200fc'
-down_revision: Union[str, None] = 'e68f33aa9851'
+down_revision: Union[str, None] = '05a689b9d2c7'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -4,8 +4,8 @@ The revisions of the report, report run and saved report tables: shared
 reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
 types (24b571d7d079), team reports (52651be86d9d), who chooses a user
-report's runs (915fb5a82eb3) and published reports in one table
-(a514e1cb44b1). As in
+report's runs (915fb5a82eb3), published reports in one table
+(a514e1cb44b1) and published reports' picture credits (05a689b9d2c7). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -21,7 +21,9 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     COMPARISON_TABLES_DROP_REVISION,
     HOUSEHOLD_RUN_TABLES_REVISION,
     INLINE_HOUSEHOLD_JOBS_REVISION,
+    PARAMETER_PERIOD_REVISION,
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
+    PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
     PUBLISHED_REPORT_IMAGES_REVISION,
     PUBLISHED_REPORTS_ONE_TABLE_REVISION,
     PUBLISHED_REPORTS_REVISION,
@@ -546,3 +548,55 @@ def test_one_table_revision_is_generated_with_one_hand_written_check() -> None:
     assert "op.drop_table(" not in downgrade
     assert "op.drop_column(" not in upgrade
     assert "op.add_column(" not in downgrade
+
+
+def test_picture_credits_revision_adds_only_its_two_columns() -> None:
+    """The revision adds ``image_credit`` and ``hide_header_image`` and drops them.
+
+    It is generated, with no correction, on the parameters' period revision.
+    It writes no data: a stored page reads the new column's default, false,
+    which PostgreSQL gives every row without rewriting the table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == PARAMETER_PERIOD_REVISION
+    ]
+    assert len(children) == 1
+    assert children[0].revision == PUBLISHED_REPORT_IMAGE_CREDITS_REVISION
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column(", "op.add_column("]
+    assert re.search(
+        r"""op\.add_column\(\s*["']published_reports["'],\s*sa\.Column\("""
+        r"""\s*["']image_credit["'],\s*"""
+        r"sqlmodel\.sql\.sqltypes\.AutoString\(length=300\),\s*nullable=True,?\s*"
+        r"\),?\s*\)",
+        upgrade,
+    )
+    assert re.search(
+        r"""op\.add_column\(\s*["']published_reports["'],\s*sa\.Column\("""
+        r"""\s*["']hide_header_image["'],\s*sa\.Boolean\(\),\s*"""
+        r"""server_default=sa\.text\(["']false["']\),\s*nullable=False,?\s*"""
+        r"\),?\s*\)",
+        upgrade,
+    )
+    assert re.findall(r"\bop\.\w+\(", downgrade) == [
+        "op.drop_column(",
+        "op.drop_column(",
+    ]
+    for column in ("image_credit", "hide_header_image"):
+        assert re.search(
+            rf"""op\.drop_column\(\s*["']published_reports["'],\s*["']{column}["'],?\s*\)""",
+            downgrade,
+        )

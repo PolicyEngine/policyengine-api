@@ -141,11 +141,16 @@ COMPARISON_TABLES_DROP_REVISION = "ffdaf741878e"
 PUBLISHED_REPORTS_ONE_TABLE_REVISION = "a514e1cb44b1"
 # The parameters' period revision, on the one-table published reports
 # revision: a policy parameter's period, as text. It is the parent of the
-# logical parameter count revision.
+# published reports' picture credits revision.
 PARAMETER_PERIOD_REVISION = "e68f33aa9851"
-# The logical parameter count revision, on the parameters' period revision:
-# each folder of a version's parameter tree stores how many logical
-# parameters are at or below it.
+# The published reports' picture credits revision, on the parameters' period
+# revision: a published report's picture may have a credit, and may show only
+# on the research page's card. It is the parent of the logical parameter count
+# revision.
+PUBLISHED_REPORT_IMAGE_CREDITS_REVISION = "05a689b9d2c7"
+# The logical parameter count revision, on the published reports' picture
+# credits revision: each folder of a version's parameter tree stores how many
+# logical parameters are at or below it.
 LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
 
 
@@ -156,6 +161,7 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     assert V2_ALEMBIC_HEAD_REVISION == LOGICAL_PARAMETER_COUNT_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
         LOGICAL_PARAMETER_COUNT_REVISION,
+        PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
         PARAMETER_PERIOD_REVISION,
         PUBLISHED_REPORTS_ONE_TABLE_REVISION,
         COMPARISON_TABLES_DROP_REVISION,
@@ -1401,8 +1407,9 @@ def test_logical_parameter_count_revision_adds_only_one_nullable_integer_column(
     ]
     downgrade = revision[revision.index("def downgrade()") :]
 
-    assert f"down_revision: Union[str, None] = '{PARAMETER_PERIOD_REVISION}'" in (
-        revision
+    assert (
+        f"down_revision: Union[str, None] = '{PUBLISHED_REPORT_IMAGE_CREDITS_REVISION}'"
+        in revision
     )
     assert (
         "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
