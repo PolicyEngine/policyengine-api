@@ -19,6 +19,9 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from policyengine_api.asgi_factory import create_asgi_app
 from policyengine_api.data.v2.settings import V2ConfigurationError
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
+from policyengine_api.libs.server_credentials import (
+    PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV,
+)
 from policyengine_api.libs.user_auth import UNAUTHENTICATED_USER_HEADER
 from policyengine_api.migration_flags import (
     RouteImplementation,
@@ -35,7 +38,11 @@ from policyengine_api.services.v2.households.validators import (
     HouseholdValidationError,
     HouseholdValidationReason,
 )
-from tests.unit.credential_token_support import configure_credentials
+from tests.unit.credential_token_support import (
+    bearer,
+    configure_credentials,
+    server_token,
+)
 
 HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-000000000010")
 CREATED_AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -277,7 +284,10 @@ class HouseholdListingService(FakeHouseholdService):
         )
 
 
-def test_anonymous_household_collection_is_not_served() -> None:
+def test_anonymous_household_collection_is_not_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV, "0")
     service = HouseholdListingService()
     client, flask_calls = _client(service)
 
@@ -349,9 +359,12 @@ def test_household_collection_path_never_returns_household_content(
     """No query or credential on the collection path returns stored households.
 
     The backing service would return a page to any route that asked, so the
-    property holds only if no collection route exists to ask it.
+    property holds only if no collection route exists to ask it. Requests without
+    credentials and with an accepted server token both get past the credential
+    check, so they would reach that route.
     """
     configure_credentials(monkeypatch)
+    monkeypatch.setenv(PUBLIC_API_SERVER_CREDENTIAL_REQUIRED_ENV, "0")
     service = HouseholdListingService()
     client, flask_calls = _client(service)
 
@@ -362,6 +375,11 @@ def test_household_collection_path_never_returns_household_content(
         headers=_CREDENTIAL_HEADERS,
     )
     @example(path="/v2/households", query=[("country_id", "us")], headers={})
+    @example(
+        path="/v2/households",
+        query=[("country_id", "us")],
+        headers={"Authorization": bearer(server_token())},
+    )
     @example(
         path="/v2/households",
         query=[("country_id", "uk"), ("offset", "500"), ("limit", "500")],
@@ -463,6 +481,7 @@ def test_openapi_publishes_query_body_item_and_error_schemas() -> None:
         "/v2/households",
         "/v2/households/{household_id}",
     }
+    assert "get" not in schema["paths"]["/v2/households"]
     detail = schema["paths"]["/v2/households/{household_id}"]["get"]
     parameters = {item["name"]: item for item in detail["parameters"]}
     assert set(parameters) == {"household_id", "country_id"}
