@@ -1,6 +1,6 @@
 r"""Store economy results with the simulation service's own writer, as test data.
 
-The Public API rebuilds a report run's economy result from the rows the
+API v1 rebuilds a report run's economy result from the rows the
 simulation service writes (``policyengine_api.services.v2.stored_reports.
 economy_results``). This script runs that writer, ``report_run_result`` in
 PolicyEngine/policyengine-sim-api's ``libs/policyengine-simulation-persistence``,
@@ -11,7 +11,10 @@ columns and table rows the writer returns, to
 ``tests/fixtures/economy_result_rows_golden.json``, which names the commit.
 ``tests/unit/v2/test_economy_result_rebuild.py`` rebuilds every result from
 those rows, so a change in the writer fails that test once this file is
-generated again from a newer commit.
+generated again from a newer commit. It writes no other file:
+``tests/fixtures/economy_result_rows_golden_uk_household_names.json`` keeps
+the rows an earlier writer stored for a UK report under ``household_tax`` and
+``household_benefits``.
 
 Run it from the repository root, naming the clone and the commit::
 
@@ -189,8 +192,10 @@ def generate(repository: Path, commit: str) -> dict[str, Any]:
             output = build()
             stored = writer.report_run_result(
                 copy.deepcopy(output),
-                # The writer reads only the three IDs of its ReportRunIds.
-                run_ids=SimpleNamespace(**RUN_IDS),
+                # The writer reads the three IDs of its ReportRunIds and
+                # whether both sides name one simulation run, which a report
+                # run's two different runs don't.
+                run_ids=SimpleNamespace(**RUN_IDS, names_one_simulation_run=False),
                 country=country,
                 district_codes=district_codes if country == "us" else None,
             )
@@ -203,7 +208,7 @@ def generate(repository: Path, commit: str) -> dict[str, Any]:
                     ).model_dump(mode="json"),
                     "report_run_columns": dict(stored.report_run_columns),
                     "rows": {
-                        rows.table.name: [
+                        rows.model.__tablename__: [
                             {
                                 column: _json_value(value)
                                 for column, value in row.items()
