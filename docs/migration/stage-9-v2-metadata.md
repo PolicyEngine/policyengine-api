@@ -554,8 +554,12 @@ parameter of the tree, in both views; a parameter row's is null. The dynamic
 parameter tree, built on each request, counts the same way. Each tree counts
 only its own parameters: the policy tree leaves out model assumptions and the
 dynamic tree holds only them, so `gov`, which both trees have, counts fewer
-than the explorer's `gov`, which holds every parameter. Every other folder
-counts what the explorer counts for it.
+than the explorer's `gov`, which holds every parameter. A folder counts every
+logical parameter of its subtree, whatever group the explorer shows it in:
+the explorer's UK view shows Scotland's income tax rates
+(`gov.hmrc.income_tax.rates.scotland`) with the devolved governments and
+leaves them out of the HMRC folders above them, which count them here
+(Anthony, 2026-12-22: the explorer applies its own grouping, E8 · 4).
 
 In the same transaction, the command writes the tree of each version in the
 catalog it publishes, which comes from the installed packages, when that
