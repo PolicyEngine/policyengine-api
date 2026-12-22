@@ -112,7 +112,7 @@ def requested_household(variable="spm_unit_spm_threshold", *, axes=False, year="
 def _country_raising(monkeypatch, error):
     """Return a country whose every variable calculation raises `error`."""
 
-    def calculate(_variable, _period):
+    def calculate(_variable, _period, *, decode_enums=False):
         # This also represents a requested resource with a nested SPM dependency.
         raise error
 
@@ -204,7 +204,7 @@ def test_an_inherited_measurement_still_returns_the_rest_of_the_calculation(
     """A missing primitive costs its dependants, not the whole calculation."""
     error = _spm_input_error("SPM_GEOGRAPHY_REQUIRED")
 
-    def calculate(variable, _period):
+    def calculate(variable, _period, *, decode_enums=False):
         if variable == "spm_unit_net_income":
             raise error
         return np.array([CALCULATED_VALUE])
@@ -287,7 +287,7 @@ def test_tax_only_result_reads_provenance_without_calculating_spm(monkeypatch):
     ).model_dump()
     receipt = country_receipt(selection)
 
-    def calculate(variable, _period):
+    def calculate(variable, _period, *, decode_enums=False):
         calculations.append(variable)
         assert variable == "spm_unit_federal_tax"
         return np.array([123.0])
@@ -363,7 +363,7 @@ def _country_calculating(calculate, *, spm_years=()):
 def _calculate_refusing(refused_variable, error):
     """Calculate every variable but `refused_variable`, which raises `error`."""
 
-    def calculate(variable, _period):
+    def calculate(variable, _period, *, decode_enums=False):
         if variable == refused_variable:
             raise error
         return np.full(AXIS_POINTS, CALCULATED_VALUE)
@@ -371,7 +371,7 @@ def _calculate_refusing(refused_variable, error):
     return calculate
 
 
-def _calculate_any_variable(_variable, _period):
+def _calculate_any_variable(_variable, _period, *, decode_enums=False):
     return np.full(AXIS_POINTS, CALCULATED_VALUE)
 
 
@@ -647,7 +647,7 @@ def test_http_tax_only_result_carries_a_receipt_that_measured_no_year(http_clien
     """Only the requested tax is calculated, and its receipt names the chosen area."""
     calculations = []
 
-    def calculate(variable, _period):
+    def calculate(variable, _period, *, decode_enums=False):
         calculations.append(variable)
         return np.full(AXIS_POINTS, CALCULATED_VALUE)
 
@@ -675,7 +675,7 @@ def test_http_full_calculation_adds_omitted_variables_under_the_chosen_measureme
     """`/calculate-full` asks the country for every yearly variable left out."""
     calculations = []
 
-    def calculate(variable, period):
+    def calculate(variable, period, *, decode_enums=False):
         calculations.append((variable, period))
         return np.full(AXIS_POINTS, CALCULATED_VALUE)
 
@@ -755,7 +755,7 @@ def test_uncertifiable_country_receipt_does_not_become_an_internal_failure(monke
     """
     selection = spm.SPMSelection(geography_kind="national").model_dump()
     simulation = SimpleNamespace(
-        calculate=lambda _variable, _period: np.array([123.0]),
+        calculate=lambda _variable, _period, *, decode_enums=False: np.array([123.0]),
         get_population=lambda _entity: SimpleNamespace(get_index=lambda _entity_id: 0),
         spm_config={**selection, "threshold_method": "unreviewed"},
         spm_provenance=dict,

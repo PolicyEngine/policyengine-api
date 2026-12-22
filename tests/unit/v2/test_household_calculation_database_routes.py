@@ -69,6 +69,7 @@ from policyengine_api.services.v2.policies.database_session import (
 from policyengine_api.services.v2.policies.services import V2PolicyService
 from tests.fixtures.database_sessions import drop_tables, sqlite_v2_sessions
 from tests.fixtures.household_calculation_documents import JOB_ID
+from tests.fixtures.simulation_service_requests import installed_versions
 from tests.unit.v2.household_calculation_support import FakeSimulation
 
 if TYPE_CHECKING:
@@ -679,6 +680,7 @@ def test_an_inline_household_is_sent_to_sim_and_nothing_is_stored(
         "add_missing_variables": True,
         "axes": axes,
         "spm": spm,
+        **installed_versions("us"),
     }
     assert _row_counts(sessions) == stored_before
 
@@ -701,6 +703,7 @@ def test_an_inline_household_without_a_policy_is_sent_as_current_law(
         "household": INLINE_HOUSEHOLD,
         "year": INLINE_YEAR,
         "add_missing_variables": False,
+        **installed_versions("us"),
     }
 
 

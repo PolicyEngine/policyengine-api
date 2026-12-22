@@ -145,6 +145,7 @@ def _parameter_rows(country: CountryCatalog) -> Iterator[tuple[object, ...]]:
                 record.description,
                 record.data_type,
                 record.unit,
+                record.period,
                 record.economy,
                 record.household,
                 is_dynamic_record(country.country_id, record.name),

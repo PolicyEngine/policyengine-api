@@ -1,9 +1,10 @@
 """Dynamic parameters and their values have tables of their own (C1 · 50).
 
-``dynamic_parameters`` has ``parameters``' columns, IDs and unique name per
-catalog version. ``dynamic_parameter_values`` holds their current-law values
-(no dynamic) and every dynamic's values, with no policy: one current-law value
-per parameter and start date, and one per dynamic, parameter and start date.
+``dynamic_parameters`` has ``parameters``' columns other than ``period``
+(E8 · 1), and their IDs and unique name per catalog version.
+``dynamic_parameter_values`` holds their current-law values (no dynamic) and
+every dynamic's values, with no policy: one current-law value per parameter
+and start date, and one per dynamic, parameter and start date.
 """
 
 from collections.abc import Iterator
@@ -71,16 +72,19 @@ def _dynamic(
     return dynamic
 
 
-def test_dynamic_parameters_have_policy_parameters_columns_and_name_rule() -> None:
+def test_dynamic_parameters_have_policy_parameters_columns_but_period() -> None:
     dynamic_parameters = stored_v2_table("dynamic_parameters")
-
-    assert {
-        name: (str(column.type), column.nullable)
-        for name, column in dynamic_parameters.columns.items()
-    } == {
+    policy_columns = {
         name: (str(column.type), column.nullable)
         for name, column in stored_v2_table("parameters").columns.items()
     }
+
+    # Only a policy parameter's period is stored.
+    assert policy_columns.pop("period") == ("VARCHAR", True)
+    assert {
+        name: (str(column.type), column.nullable)
+        for name, column in dynamic_parameters.columns.items()
+    } == policy_columns
     assert dynamic_parameters.unique_constraints == {
         "uq_dynamic_parameters_model_version_name": (
             "tax_benefit_model_version_id",

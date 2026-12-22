@@ -1,3 +1,69 @@
+## [5.78.0] - 2026-12-21
+
+### Added
+
+- API v2 now gives dashboards more from its catalog: `GET /v2/countries` names the country package and PolicyEngine.py versions each country runs on, every answer about a policy parameter has its `period` (null until API v1 installs a PolicyEngine.py release that publishes periods), and `GET /v2/parameters/children` gives each folder's `description`.
+- Record which dashboard each request from the website is for, and open a GitHub issue from the daily telemetry error report when API v1 gives dashboards' calls to one route the same 4xx status at least 5 times in a day.
+
+### Changed
+
+- API v2 keeps each published report in one row of `published_reports`: the runs it has shown and its card image move there, and `published_report_versions` and `published_report_images` are dropped. `POST /v2/user-reports/{id}/publication` requires a `slug`, the last part of the page's address, and `PATCH` can change it; a slug another published report has or had gets 409. `GET /v2/published-reports` takes `slug` and lists the one page that has or had it, and every read of a page gives its current slug. An output card in a page's `content` takes `width` (`full` or `half`), `caption` and `side_text`. A version no longer has an `id`: `GET /v2/published-reports/{id}` takes `run_id` in place of `version_id`.
+
+
+## [5.77.0] - 2026-12-21
+
+### Removed
+
+- Remove the two tables, and the types, that stored comparisons of API v2's results with API v1's from API v2's database, where nothing reads them any more. API v1's deployments no longer need the comparison's database role to exist.
+
+
+## [5.76.6] - 2026-12-18
+
+### Fixed
+
+- A new version of API v1 can connect to API v2's database while the live version is connected, so its release no longer stops with refused connections. API v1 now uses the connection pooler's transaction mode, tries a refused connection again for up to five seconds, records why a connection failed, and cancels any statement that runs longer than five seconds.
+
+
+## [5.76.5] - 2026-12-18
+
+### Changed
+
+- Remove the written rule that told agents never to merge API v1 pull requests with `gh pr merge --admin` or GitHub's option to bypass branch rules (`api.process.agents-never-bypass`). No check enforced it, and GitHub's own branch rules are unchanged.
+- API v1 lets a server in when its Auth0 token's permissions hold `internal_api:access`, whatever its client ID, and no longer reads `PUBLIC_API_SERVER_CLIENT_IDS`. A server token without the permission gets 401 on every route, `GET /health` included. `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1` now needs `PUBLIC_API_SERVER_AUTH_ISSUER`, and each deployment job checks that its CI token holds the permission before it tests a candidate.
+
+### Fixed
+
+- An API v1 release no longer stops when someone saves a report or a simulation while it publishes the metadata catalog.
+
+
+## [5.76.4] - 2026-12-18
+
+### Fixed
+
+- Household calculations no longer fail when a person or group name contains a slash, such as `Ann/Bo`.
+
+
+## [5.76.3] - 2026-12-16
+
+### Fixed
+
+- Household calculations return policyengine-uk enum results, such as `region` and `tenure_type`, as their member names instead of null, with and without axes. API v1 now asks policyengine-core for names on every read (`decode_enums=True`). A number outside an enum's codes comes back as `"unknown"`, as core names it: with axes, where every value is recalculated, including given ones; and for a calculated value that copies such a code, such as `benunit_tenure_type` from a given `tenure_type`. Without axes, a value the request gave is returned as given.
+
+
+## [5.76.2] - 2026-12-15
+
+### Changed
+
+- Name the installed .py and country package versions on every API v2 request to the simulation service, so API v2 reports, simulations and household calculations run on the same .py version as API v1's own, and a newer one deployed to the simulation service is used only once API v1 is upgraded.
+
+
+## [5.76.1] - 2026-12-14
+
+### Changed
+
+- Update the PolicyEngine bundle from 6.20.5 to 6.25.2 (policyengine-core 3.43.0, policyengine-us 2.2.3, policyengine-uk 3.0.1), so US and UK economy jobs run in the simulation service's 6.25.2 app, where core builds no microsimulation weights for its own reads and policyengine-us builds each reform's tax-benefit system from the default system instead of reloading every parameter and variable file. Results change with policyengine-us 2.2.3's fixes (a reform to a parameter first dated after 2015 no longer changes years outside the reform's period), policyengine-uk 2.179.3 to 3.0.1 (for example, Wales's £100 Household Energy Payment in 2026-27), a newer certified UK data release, and .py's corrections to the survey-weighted Gini coefficient, quantile groups and UK ISA interest taken out of savings interest twice.
+
+
 ## [5.76.0] - 2026-12-11
 
 ### Added

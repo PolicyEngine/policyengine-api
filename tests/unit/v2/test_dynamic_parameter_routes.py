@@ -36,6 +36,7 @@ SUMMARY_FIELDS = {
     "description",
     "data_type",
     "unit",
+    "period",
     "economy",
     "household",
 }

@@ -3,12 +3,14 @@
 A published report is a saved report its author published as a public
 page. The page has a summary, authors, tags and content of its own, and
 shows one succeeded run of the saved report's report: each run it has
-shown is a version, and the newest is the one it shows. Authors are IDs
+shown is a version, named by its run, and the newest is the one it shows.
+Its author chooses its slug, the last part of its address. Authors are IDs
 from the website's ``authors.json`` and tags the website's topic and
-location tags, both lower-case words joined by hyphens, checked for form
-only. The content is an ordered list of Markdown blocks and output-card
-blocks; a card is named by a key v3 defines, and a card left out is
-removed.
+location tags. A slug, an author and a tag are each lower-case words joined
+by hyphens, checked for form only. The content is an ordered list of
+Markdown blocks and output-card blocks; a card is named by a key app v3
+defines, has the width, caption and side text its author gave it, and is
+removed when it is left out.
 """
 
 from __future__ import annotations
@@ -30,7 +32,11 @@ from policyengine_api.data.v2.models.published_reports import (
     MAXIMUM_PUBLISHED_SUMMARY_LENGTH,
     PublishedImageMediaType,
 )
-from policyengine_api.query_parameters import ResourceId
+from policyengine_api.query_parameters import (
+    HYPHENATED_WORDS_PATTERN,
+    PublishedSlug,
+    ResourceId,
+)
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -47,17 +53,15 @@ MAXIMUM_PUBLISHED_AUTHORS = 10
 MAXIMUM_PUBLISHED_TAGS = 20
 MAXIMUM_CONTENT_BLOCKS = 100
 MAXIMUM_MARKDOWN_LENGTH = 20_000
+MAXIMUM_CAPTION_LENGTH = 500
 MAXIMUM_NAME_LENGTH = 64
 
-# An author or tag ID as the website writes them: lower-case letters and
-# digits in words joined by single hyphens, such as ``nikhil-woodruff``.
+# An author or tag ID as the website writes them, such as ``nikhil-woodruff``.
 WebsiteId = Annotated[
     str,
-    StringConstraints(
-        pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$", max_length=MAXIMUM_NAME_LENGTH
-    ),
+    StringConstraints(pattern=HYPHENATED_WORDS_PATTERN, max_length=MAXIMUM_NAME_LENGTH),
 ]
-# An output card's key as v3 names it, such as ``budgetary_impact``.
+# An output card's key as app v3 names it, such as ``budgetary_impact``.
 OutputKey = Annotated[
     str,
     StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=MAXIMUM_NAME_LENGTH),
@@ -68,6 +72,22 @@ def _without_nul(text: str) -> str:
     """Refuse a NUL character (U+0000), which PostgreSQL can't store in text."""
     if "\x00" in text:
         msg = "Text can't hold a NUL character (U+0000)"
+        raise ValueError(msg)
+    return text
+
+
+def _on_one_line(text: str) -> str:
+    """Refuse a line break of any kind: a caption is one line of Markdown."""
+    if text.splitlines() != [text]:
+        msg = "A caption can't hold a line break"
+        raise ValueError(msg)
+    return text
+
+
+def _not_blank(text: str) -> str:
+    """Refuse text of only blanks, which would show as nothing."""
+    if not text.strip():
+        msg = "Text can't be only blanks"
         raise ValueError(msg)
     return text
 
@@ -101,10 +121,46 @@ class MarkdownBlock(StrictPublicationModel):
 
 
 class OutputBlock(StrictPublicationModel):
-    """One of the report's output cards, named by v3's key for it."""
+    """One of the report's output cards, named by app v3's key, and its layout.
+
+    ``width`` is ``full``, the width of the page's text, or ``half``, with
+    the Markdown ``side_text`` beside the card: a half-width card always has
+    some, so no page shows half a row empty, and a full-width one never does.
+    ``caption`` is a line of Markdown below the card, or None.
+    """
 
     type: Literal["output"]
     output: OutputKey
+    width: Literal["full", "half"] = "full"
+    caption: (
+        Annotated[
+            str,
+            StringConstraints(min_length=1, max_length=MAXIMUM_CAPTION_LENGTH),
+            AfterValidator(_without_nul),
+            AfterValidator(_on_one_line),
+            AfterValidator(_not_blank),
+        ]
+        | None
+    ) = None
+    side_text: (
+        Annotated[
+            str,
+            StringConstraints(min_length=1, max_length=MAXIMUM_MARKDOWN_LENGTH),
+            AfterValidator(_without_nul),
+            AfterValidator(_not_blank),
+        ]
+        | None
+    ) = None
+
+    @model_validator(mode="after")
+    def _side_text_beside_half_width(self) -> OutputBlock:
+        if self.width == "half" and self.side_text is None:
+            msg = "A half-width card needs side_text, the text beside it"
+            raise ValueError(msg)
+        if self.width == "full" and self.side_text is not None:
+            msg = "A full-width card has no side_text; send width half with it"
+            raise ValueError(msg)
+        return self
 
 
 ContentBlock = Annotated[MarkdownBlock | OutputBlock, Field(discriminator="type")]
@@ -144,8 +200,9 @@ def require_distinct(
 
 
 class PublicationFields(StrictPublicationModel):
-    """What a published report shows beside its run."""
+    """What a published report shows beside its run, and its slug."""
 
+    slug: PublishedSlug
     summary: PublishedSummary
     author_ids: AuthorIds
     tags: Tags = Field(default_factory=list)
@@ -201,6 +258,7 @@ class PublicationUpdateInput(StrictPublicationModel):
 
     model_config = ConfigDict(extra="forbid", json_schema_extra=_edit_schema)
 
+    slug: PublishedSlug | None = None
     summary: PublishedSummary | None = None
     author_ids: AuthorIds | None = None
     tags: Tags | None = None
@@ -239,15 +297,23 @@ class PublishedRun:
 
 
 @dataclass(frozen=True)
+class ShownRun:
+    """A run a published report shows or has shown, and when it moved to it."""
+
+    run_id: UUID
+    published_at: datetime
+
+
+@dataclass(frozen=True)
 class PublicationVersionRead:
     """One run a published report has shown, with the versions it ran on.
 
-    ``run_id`` is a report run's or a budget-window run's ID; a budget-window
-    run recorded before its versions were has none. ``published_at`` is when
-    the page moved to the run.
+    ``run_id`` is a report run's or a budget-window run's ID, and names the
+    version: a page shows each run at most once. A budget-window run recorded
+    before its versions were has none. ``published_at`` is when the page
+    moved to the run.
     """
 
-    id: UUID
     run_id: UUID
     country_package_version: str | None
     policyengine_version: str | None
@@ -272,6 +338,15 @@ class PublishedImageSummaryRow:
 
     media_type: str
     sha256: str
+
+
+@dataclass(frozen=True)
+class PublishedImageRow:
+    """A card image's type, SHA-256 and bytes as the database holds them."""
+
+    media_type: str
+    sha256: str
+    data: bytes
 
 
 @dataclass(frozen=True)
@@ -313,12 +388,14 @@ class PublishedImageFile:
 class PublicationRead:
     """A published report as its owner reads it, with every version, newest first.
 
+    ``slug`` is its current one, the last part of its address.
     ``published_at`` is when it was first published, and ``updated_at`` when
     any of it last changed, its card image included. ``image`` names the
     card image, or is None when the page has none.
     """
 
     user_report_id: UUID
+    slug: str
     country_id: str
     summary: str
     author_ids: list[str]
@@ -357,15 +434,16 @@ class PublishedSavedReportRead:
 class PublishedReportRead:
     """A published report as anyone reads it.
 
-    ``id`` is the saved report's ID, the page's link, and ``title`` the
-    saved report's name. ``version`` is the version read, and ``report``
-    the report with that version's run, labelled with the title.
-    ``versions`` lists the versions a reader may open, newest first: every
-    version while the author shows past versions, else only the newest.
-    ``image`` names the page's card image, or is None when it has none.
+    ``id`` is the saved report's ID, ``slug`` the page's current slug, the last part of
+    its address, and ``title`` the saved report's name. ``version`` is the version read,
+    and ``report`` the report with that version's run, labelled with the title.
+    ``versions`` lists the versions a reader may open, newest first: every version while
+    the author shows past versions, else only the newest. ``image`` names the page's
+    card image, or is None when it has none.
     """
 
     id: UUID
+    slug: str
     country_id: str
     title: str | None
     summary: str
@@ -386,12 +464,14 @@ class PublishedReportRead:
 class PublishedReportCardRow:
     """A published report's listing card as the database holds it.
 
-    ``title`` is the saved report's name, ``report_data_last_modified`` the
-    newest version's ``created_at``, and ``image_media_type`` and
-    ``image_sha256`` the card image's, both None without one.
+    ``slug`` is the page's current one, ``title`` the saved report's name,
+    ``report_data_last_modified`` when the page moved to the run it shows,
+    and ``image_media_type`` and ``image_sha256`` the card image's, both None
+    without one.
     """
 
     user_report_id: UUID
+    slug: str
     title: str | None
     summary: str
     author_ids: list[str]
@@ -405,15 +485,16 @@ class PublishedReportCardRow:
 class PublishedReportCardRead:
     """A published report as the research page's listing shows it, as a card.
 
-    ``id`` is the saved report's ID, the page's link, and ``title`` the saved
-    report's name. ``report_data_last_modified`` is when the page last moved
-    to a newer run, its newest version's ``created_at``: an edit of the
-    page's text or card image doesn't change it. ``image`` names the card
-    image, or is None when the page has none. Nothing of the owner's is in
-    it.
+    ``id`` is the saved report's ID, ``slug`` the page's current slug, the
+    last part of its address, and ``title`` the saved report's name.
+    ``report_data_last_modified`` is when the page last moved to a newer run:
+    an edit of the page's text or card image doesn't change it. ``image``
+    names the card image, or is None when the page has none. Nothing of the
+    owner's is in it.
     """
 
     id: UUID
+    slug: str
     country_id: str
     title: str | None
     summary: str

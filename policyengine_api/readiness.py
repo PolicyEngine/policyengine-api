@@ -27,7 +27,7 @@ def validate_policy_runtime_configuration() -> None:
     from policyengine_api.libs.postmark_email import load_postmark_settings
     from policyengine_api.libs.server_credentials import (  # noqa: PLC0415  # keeps importing readiness cheap; only validation needs configuration
         load_server_credential_requirement,
-        load_server_credential_settings,
+        load_server_issuer,
     )
     from policyengine_api.libs.user_auth import (  # noqa: PLC0415  # keeps importing readiness cheap; only validation needs configuration
         load_user_auth_settings,
@@ -50,11 +50,11 @@ def validate_policy_runtime_configuration() -> None:
     # User-owned routes fail closed without these settings; an inconsistent
     # or required-but-missing configuration must stop the deployment here.
     load_user_auth_settings()
-    # A malformed server issuer or allow list, or one without the Auth0
-    # settings that check their tokens, would make every bearer request 503,
-    # signed-in users' included.
-    load_server_credential_settings()
-    # Enforcement that is malformed, or on without an allowed client, would
+    # A malformed server issuer, or one without the Auth0 settings that check
+    # its tokens, would make every bearer request 503, signed-in users'
+    # included.
+    load_server_issuer()
+    # Enforcement that is malformed, or on without the server issuer, would
     # answer every non-public request with 503.
     load_server_credential_requirement()
     load_auth0_management_settings()

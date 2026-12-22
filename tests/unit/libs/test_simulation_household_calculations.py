@@ -28,6 +28,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceUnavailableError,
 )
 from tests.fixtures.household_calculation_documents import JOB_ID
+from tests.fixtures.simulation_service_requests import installed_versions
 from tests.unit.v2.household_calculation_support import (
     ASSUMED_PARAMETER,
     DYNAMIC_ID,
@@ -150,6 +151,7 @@ def test_a_submission_is_posted_and_its_new_job_returned() -> None:
         "household_id": str(HOUSEHOLD_ID),
         "policy_id": str(POLICY_ID),
         "add_missing_variables": False,
+        **installed_versions("us"),
     }
 
 
@@ -172,6 +174,7 @@ def test_a_calculation_naming_a_dynamic_sends_it() -> None:
         "policy_id": str(POLICY_ID),
         "dynamic_id": str(DYNAMIC_ID),
         "add_missing_variables": False,
+        **installed_versions("us"),
     }
 
 

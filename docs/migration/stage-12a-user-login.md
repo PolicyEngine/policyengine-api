@@ -74,12 +74,13 @@ answers first (see [Settings](#settings)):
   and "Authentication is required" (an invalid token never falls back to the
   header);
 - a machine-to-machine (`…@clients`) token from the users' tenant, or from
-  the Public API's own tenant (`PUBLIC_API_SERVER_AUTH_ISSUER`) but of a
-  client not in `PUBLIC_API_SERVER_CLIENT_IDS`: the same 401, as is any
-  token from the Public API's own tenant without a client subject;
-- a listed client's token from the Public API's own tenant: the request is
-  from a server, so the user routes read the user it forwards (below), and
-  answer 401 when it forwards none;
+  API v1's own tenant (`PUBLIC_API_SERVER_AUTH_ISSUER`) but without
+  `internal_api:access` in its permissions: the same 401, as is any token
+  from API v1's own tenant without a client subject;
+- a client's token from API v1's own tenant whose permissions hold
+  `internal_api:access`, whatever the client: the request is from a server,
+  so the user routes read the user it forwards (below), and answer 401 when
+  it forwards none;
 - authentication not configured, or signing keys unreachable: 503.
 
 The user routes' own `WWW-Authenticate: Bearer error="invalid_token"`
@@ -630,37 +631,64 @@ owner_chooses_run, created_at, updated_at, households}`:
 ### Published reports
 
 An author or admin publishes one of their saved reports as a public,
-read-only page that research posts can link to (D6 · 1). The page is linked
-by the saved report's ID and shows one succeeded run of the detailed-save
-report the saved report names. Every route takes `country_id`.
+read-only page that research posts can link to (D6 · 1). The page is keyed
+by the saved report's ID, has an address its author chooses (its slug, E9 ·
+1), and shows one succeeded run of the detailed-save report the saved report
+names. One row of `published_reports` holds everything about it. Every route
+takes `country_id`.
 
 | Route | Who | What it does |
 | --- | --- | --- |
-| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
+| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `slug`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
 | `GET /v2/user-reports/{id}/publication` | The owner, any type | The page with every version, newest first. |
 | `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null. |
 | `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
-| `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its versions. 204. |
-| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2). |
-| `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `version_id` to read an earlier version. |
+| `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its row. 204. |
+| `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2), or with `slug` the one that has or had it. |
+| `GET /v2/published-reports/{id}` | Anyone, no credential | The published report, with `run_id` to read an earlier version. |
 | `PUT /v2/user-reports/{id}/publication/image` | The owner, author or admin | Uploads the page's card image as the raw body (D6 · 2), replacing any. 200. |
 | `DELETE /v2/user-reports/{id}/publication/image` | The owner, author or admin | Removes the card image. 204, or 404 when there is none. |
 | `GET /v2/published-reports/{id}/image` | Anyone, no credential | The card image. |
 
+- **Slug** (E9 · 1): the last part of the page's address, such as
+  `expanding-the-child-tax-credit`: 1 to 100 characters, lower-case letters
+  and digits in words joined by single hyphens, checked for form by the
+  routes. Publishing requires one, and API v2 proposes none. No two pages, of
+  either country, have the same one: `uq_published_reports_slug` refuses it
+  in the database, and the service refuses it first (409, naming the slug).
+  When the author changes it, the older one goes to `earlier_slugs` and stays
+  the page's: it still finds the page, no other page may take it (409, which
+  the service alone checks), and the page may take it back. Withdrawing the
+  page frees them all. Every read of a page gives its current slug.
+- **Finding a page by its address:** `GET /v2/published-reports` with `slug`
+  lists the country's one page that has or had it, or nothing. A card whose
+  `slug` differs from the one asked for has moved to it. A page of the other
+  country isn't listed.
 - **Runs:** a version names one run: a report run of an economy or household
   report, or a budget-window run of a budget window. It must have succeeded
   (409 otherwise) and be one of the report's runs (404 otherwise). A page
-  shows each run at most once (409). Running the report again never moves
-  the page.
+  shows each run at most once (409), so a version is named by its `run_id`.
+  Running the report again never moves the page. The row names the run the
+  page shows now (`report_run_id` or `budget_window_run_id`, and
+  `run_published_at`), which can't be deleted; `earlier_runs` lists the ones
+  before it, newest first, which the database doesn't keep. One that is gone
+  is left out of the page's versions.
 - **Fields:** `summary` is 1 to 300 characters; `author_ids` are 1 to 10 IDs
   from the website's `authors.json`, and `tags` up to 20 of its topic and
   location tags, both lower-case words joined by hyphens and checked for
   form only. `content` is an ordered list of at most 100 blocks, Markdown
   (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
   rendered without raw HTML) or an output card
-  (`{"type": "output", "output": <key>}`, by v3's key, each at most once);
+  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once);
   a card left out is removed. One content serves every version. Request
   bodies are at most 16 MiB.
+- **A card's layout** (E9 · 1) is in its block: `width` is `full`, the width
+  of the page's text and the default, or `half`; `side_text`, the Markdown
+  beside a half-width card (at most 20,000 characters, not only blanks), is
+  required with `half` and refused with `full`; and `caption`, one line of
+  Markdown below the card, is at most 500 characters and not only blanks.
+  Every read gives all three; a block stored without them reads as `full`
+  with two nulls. A Markdown block takes none of them.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
   be read.
@@ -682,21 +710,21 @@ report the saved report names. Every route takes `country_id`.
   report, or its owner's account, deletes the page. Repointing a published
   saved report to another report, or clearing or blanking its name (the
   page's title),
-  is refused (409) until the page is withdrawn. A run a page has shown can't
+  is refused (409) until the page is withdrawn. The run a page shows can't
   be deleted.
 - **The listing** (D6 · 2) is for the website's research page
   (`policyengine.org/{country}/research`), which lists published reports
-  among its posts. Each card has `id` (the saved report's ID, the page's
-  link), `title` (the saved report's name), `summary`, `author_ids`, `tags`,
+  among its posts. Each card has `id` (the saved report's ID), `slug`,
+  `title` (the saved report's name), `summary`, `author_ids`, `tags`,
   `report_data_last_modified` and `image`. `report_data_last_modified` is
-  when the page last moved to a newer run, its newest version's date; an
+  when the page last moved to a newer run (`run_published_at`); an
   edit of its text or card image changes the page reads' `updated_at`, not
   it. The newest report data comes first, and the page is the shared
   `items`, `offset`, `limit` (100 by default, at most 500) and `has_more`.
   A card names nothing of the owner's, and the listing reads neither a
   page's content nor its image's bytes.
-- **Card images** (`published_report_images`, D6 · 2): a page has at most
-  one, which the research page's listing card shows. It is a PNG, JPEG or
+- **Card images** (`image_media_type`, `image_sha256` and `image_data`,
+  D6 · 2): a page has at most one, which the research page's listing card shows. It is a PNG, JPEG or
   WebP of at most 1 MiB (413 above), recognised by its first bytes, which
   the request's `Content-Type` must name (415 otherwise); never SVG, which
   can carry scripts. Uploading or removing it sets the page's `updated_at`,
@@ -709,7 +737,7 @@ report the saved report names. Every route takes `country_id`.
   `Content-Security-Policy: default-src 'none'; sandbox` keep a browser
   from treating it as anything but an image. Images are sent without gzip,
   since PNG, JPEG and WebP are compressed already; replacing or removing an
-  image doesn't read the stored bytes either.
+  image doesn't read the stored bytes either, and no read of a page does.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
   row, and a page's edit, move and withdrawal, and its card image's upload
   and removal, lock the page's, so each waits for another write of the same
@@ -958,9 +986,8 @@ lists which tenant issues each token in each environment.
 | `PUBLIC_API_AUTH_REQUIRED` | GitHub variable (`staging`, `production`) | `1` requires issuer and audience; `0` allows them to be absent, so bearer requests answer 401 or 503 |
 | `PUBLIC_API_AUTH_ISSUER` | GitHub variable | Issuer URL of the users' Auth0 tenant, normalized to a trailing `/`: the custom domain `https://auth.policyengine.org/` in production, the tenant's own domain `https://policyengine-dev.uk.auth0.com/` in staging |
 | `PUBLIC_API_AUTH_AUDIENCE` | GitHub variable | The Public API resource-server identifier |
-| `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` | GitHub variable (optional) | `1` refuses every request without a server credential outside the public routes; unset, empty or `0` (what deploys write by default) serves them. `1` needs `PUBLIC_API_SERVER_CLIENT_IDS` |
-| `PUBLIC_API_SERVER_AUTH_ISSUER` | GitHub variable (optional) | Issuer of server tokens: the Public API's own Auth0 tenant (decision 1.1 · 5), for example `https://policyengine-api.uk.auth0.com/` in production and `https://policyengine-api-staging.uk.auth0.com/` in staging. Normalized to a trailing `/`; HTTPS; needs `PUBLIC_API_AUTH_AUDIENCE` and must differ from `PUBLIC_API_AUTH_ISSUER`. Set it to the new tenant's issuer exactly as its OpenID configuration publishes it: the check can't tell that another domain of the users' tenant, such as `policyengine.uk.auth0.com`, names the same tenant. Unset accepts no server token |
-| `PUBLIC_API_SERVER_CLIENT_IDS` | GitHub variable (optional) | Auth0 client IDs in that tenant, separated by commas, whose client-credentials tokens are server credentials (`policyengine_api.libs.server_credentials`); unset or empty allows none, and a list needs `PUBLIC_API_SERVER_AUTH_ISSUER` |
+| `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` | GitHub variable (optional) | `1` refuses every request without a server credential outside the public routes; unset, empty or `0` (what deploys write by default) serves them. `1` needs `PUBLIC_API_SERVER_AUTH_ISSUER` |
+| `PUBLIC_API_SERVER_AUTH_ISSUER` | GitHub variable (optional) | Issuer of server tokens: API v1's own Auth0 tenant (decision 1.1 · 5), for example `https://policyengine-api.uk.auth0.com/` in production and `https://policyengine-api-staging.uk.auth0.com/` in staging. Normalized to a trailing `/`; HTTPS; needs `PUBLIC_API_AUTH_AUDIENCE` and must differ from `PUBLIC_API_AUTH_ISSUER`. Set it to the new tenant's issuer exactly as its OpenID configuration publishes it: the check can't tell that another domain of the users' tenant, such as `policyengine.uk.auth0.com`, names the same tenant. Unset accepts no server token. A client-credentials token from it is a server credential when its permissions hold `internal_api:access`, whatever its client (`policyengine_api.libs.server_credentials`); no setting names the servers ([Giving a server access to API v1](cloud-run-operations.md#giving-a-server-access-to-api-v1)) |
 | `AUTH0_MANAGEMENT_DOMAIN` | GitHub variable (optional, `production` only) | Canonical tenant domain (the Management API is not served on custom domains) |
 | `AUTH0_MANAGEMENT_CLIENT_ID` | GitHub variable (optional, `production` only) | M2M client with `delete:users` |
 | `AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE` | GitHub secret (optional, `production` only) | Secret Manager version holding the M2M client secret |
@@ -996,7 +1023,7 @@ is sent, each unsent one is a WARNING, and invitations stay open with
 
 `readiness.validate_policy_runtime_configuration` validates the
 `PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`,
-`PUBLIC_API_SERVER_CLIENT_IDS`, `AUTH0_MANAGEMENT_*`,
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED`, `AUTH0_MANAGEMENT_*`,
 `AUTH0_USER_PROFILES_*` and email settings. Inconsistent values fail
 readiness, which the deploy waits on. Request handling reads the
 `PUBLIC_API_AUTH_*` settings only for a bearer token, so nothing in them
@@ -1004,7 +1031,9 @@ blocks a signed-out request. `validate_cloud_run_deploy_env.sh` requires
 `PUBLIC_API_AUTH_REQUIRED` (`0` or `1`) and checks the issuer, audience, and
 all-or-none Management and user profile settings, and it rejects Management
 settings outside production, user profile settings without
-`PUBLIC_API_AUTH_ISSUER` and a malformed `PUBLIC_API_SERVER_CLIENT_IDS`.
+`PUBLIC_API_AUTH_ISSUER`, a server issuer that isn't HTTPS, lacks the
+audience or equals the users' issuer, and
+`PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1` without the server issuer.
 It allows the user profile settings in staging and production, and the
 email settings there too, all three or none, with an HTTPS
 `POLICYENGINE_APP_URL`. `deploy_cloud_run_candidate.sh` writes them to the
@@ -1015,9 +1044,9 @@ unsets the `PUBLIC_API_AUTH_*` and `PUBLIC_API_SERVER_*` settings; the
 
 Every request's `Authorization` header is checked before route matching
 (`policyengine_api.request_caller`), so a bearer token sent to any route, not
-only a user route, is validated. A token that fails validation, an
-unlisted client's token and two `Authorization` headers get the Public API's
-plain 401 (`WWW-Authenticate: Bearer`,
+only a user route, is validated. A token that fails validation, a server
+token without `internal_api:access` and two `Authorization` headers get API
+v1's plain 401 (`WWW-Authenticate: Bearer`,
 `{"status":"error","message":"Authentication is required"}`) before the route
 runs; an expired user token is refused there too, so a user route no longer
 answers it with `error="invalid_token"`. A bearer token that cannot be checked
@@ -1037,10 +1066,9 @@ checked before routing:
   `WWW-Authenticate: Bearer error="invalid_token"` and "The bearer access
   token is invalid", where a direct one now gets the plain 401 above; two
   forwarded headers get that `invalid_token` 401 too;
-- a machine-to-machine token from the users' tenant gets 403 whether or not
-  its client is in `PUBLIC_API_SERVER_CLIENT_IDS`, where a direct one gets
-  401; a forwarded token from the Public API's own tenant is no user token,
-  so it gets the `invalid_token` 401.
+- a machine-to-machine token from the users' tenant gets 403 whatever
+  permissions it holds, where a direct one gets 401; a forwarded token from
+  API v1's own tenant is no user token, so it gets the `invalid_token` 401.
 `PolicyEngine-User-Authorization` is read only from a server; on any other
 request it is ignored. It is not in the OpenAPI schema, because only servers
 send it.
@@ -1053,11 +1081,11 @@ refused too; a server gets the normal 404 for an unknown path. Only
 with `Origin` and `Access-Control-Request-Method`) answer without a
 credential, matched exactly on the decoded path. They are exempted in the
 Public API's own code, because Cloud Run's startup probe calls `/health` on
-the container directly. A malformed value, or `1` with no allowed client,
-fails readiness and the deploy validation; a revision that has one anyway
-answers 503 to every non-public request that is not from a server. With a
-malformed value it still serves listed servers; with no allowed client there
-are none.
+the container directly. A malformed value, or `1` without
+`PUBLIC_API_SERVER_AUTH_ISSUER`, fails readiness and the deploy validation; a
+revision that has one anyway answers 503 to every non-public request that is
+not from a server. With a malformed value it still serves servers; without
+the server issuer there are none.
 
 The deploy's own tests of each candidate send the CI server credential, so
 they pass with enforcement on or off. Each push.yml job that calls a deployed
@@ -1076,12 +1104,16 @@ client's settings are in both the `staging` and `production` environments:
 | Setting | Kind |
 | --- | --- |
 | `CI_SERVER_AUTH0_DOMAIN` | variable; the tenant's host, whose issuer `https://<host>/` must equal the environment's `PUBLIC_API_SERVER_AUTH_ISSUER` |
-| `CI_SERVER_AUTH0_CLIENT_ID` | variable; must be in the environment's `PUBLIC_API_SERVER_CLIENT_IDS` |
+| `CI_SERVER_AUTH0_CLIENT_ID` | variable; the client's grant for API v1 in that tenant holds `internal_api:access` |
 | `CI_SERVER_AUTH0_CLIENT_SECRET` | secret |
 | `CI_SERVER_AUTH0_AUDIENCE` | variable; equals the environment's `PUBLIC_API_AUTH_AUDIENCE` |
 
-The script checks those three conditions before it requests a token, so one
-environment's token never reaches the other environment's candidate. A
+Before it requests a token, the script checks that the tenant and audience
+are the environment's own, so one environment's token never reaches the other
+environment's candidate. After Auth0 answers, it masks the token and checks
+that its `scope` holds `internal_api:access`, so a grant without the
+permission stops the job at that step, before any test gets 401; in the two
+deploy jobs that is before a candidate is deployed. A
 missing setting fails the job; so does a test run without
 `CI_SERVER_ACCESS_TOKEN`, rather than skipping.
 

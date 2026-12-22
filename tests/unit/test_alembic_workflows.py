@@ -225,6 +225,7 @@ def test_reusable_v2_alembic_check_uses_only_disposable_postgres():
     assert "test_alembic_v2_household_job_revisions.py" in lifecycle_script
     assert "test_alembic_v2_inline_household_jobs.py" in lifecycle_script
     assert "test_alembic_v2_published_report_images.py" in lifecycle_script
+    assert "test_alembic_v2_published_reports_one_table.py" in lifecycle_script
     assert "test_alembic_v2_saved_report_current_runs.py" in lifecycle_script
     assert "test_alembic_v2_report_revisions.py" in lifecycle_script
     assert "test_alembic_v2_report_types.py" in lifecycle_script
@@ -343,7 +344,6 @@ def test_reusable_v2_integration_check_uses_disposable_databases_and_coverage():
     assert "test_v1_user_policy_dual_write.py" in workflow
     assert "test_v2_user_identity_persistence.py" in workflow
     assert "test_v2_user_type_persistence.py" in workflow
-    assert "test_v2_stage12_comparison_persistence.py" in workflow
     assert "test_v2_privilege_reconciliation.py" in workflow
     assert "test_v2_simulation_role_privileges.py" in workflow
     assert "test_v2_household_persistence.py" in workflow

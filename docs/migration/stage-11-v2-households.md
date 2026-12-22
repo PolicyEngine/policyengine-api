@@ -378,7 +378,9 @@ model doesn't recognize reaches the caller as a failed job
 (`invalid_inputs`), as for a stored household.
 
 Answers after which no job of the submission runs are 503: its 400 (a
-household, policy or catalog version it can't find, with its reason), its
+household, policy or catalog version it can't find, no worker for the
+PolicyEngine.py version API v1 names, or a worker that installs another
+country package version, with its reason), its
 401, 403, 404, 405, 413 and 429 (its authentication, routing, body-size and
 rate limits, before its route runs), its own 503, which names its code (it
 isn't configured, its manifest or database can't be read, or Modal refused

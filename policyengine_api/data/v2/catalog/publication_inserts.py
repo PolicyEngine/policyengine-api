@@ -266,7 +266,8 @@ def _parameters_insert(
     """Insert the staged parameters of one kind into ``model``'s table.
 
     Model assumptions (``StagedParameter.is_dynamic``) go to
-    ``dynamic_parameters``, the others to ``parameters``, with the same columns.
+    ``dynamic_parameters``, the others to ``parameters``, with the same columns
+    apart from ``period``, which only ``parameters`` has.
     """
     return sa.insert(model).from_select(
         [
@@ -277,6 +278,7 @@ def _parameters_insert(
             "description",
             "data_type",
             "unit",
+            *(() if dynamic else ("period",)),
             "economy",
             "household",
             "tax_benefit_model_version_id",
@@ -289,6 +291,7 @@ def _parameters_insert(
             col(StagedParameter.description),
             col(StagedParameter.data_type),
             col(StagedParameter.unit),
+            *(() if dynamic else (col(StagedParameter.period),)),
             col(StagedParameter.economy),
             col(StagedParameter.household),
             col(TaxBenefitModelVersion.id),

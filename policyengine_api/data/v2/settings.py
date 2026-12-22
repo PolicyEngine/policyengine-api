@@ -33,6 +33,7 @@ PROJECT_REF_PATTERN = re.compile(r"^[a-z0-9]{20}$")
 ENVIRONMENT_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 SECRET_RESOURCE_PATTERN = re.compile(r"^projects/[^/]+/secrets/[^/]+/versions/[^/]+$")
 SUPABASE_DATABASE_NAME = "postgres"
+SUPABASE_POOLER_HOST_SUFFIX = ".pooler.supabase.com"
 SUPABASE_TRANSACTION_POOLER_PORT = 6543
 
 
@@ -198,7 +199,7 @@ def validate_supabase_database_identity(
     is_direct = url.host == direct_host
     is_pooler = bool(
         url.host
-        and url.host.endswith(".pooler.supabase.com")
+        and url.host.endswith(SUPABASE_POOLER_HOST_SUFFIX)
         and url.username
         and url.username.endswith(f".{target.project_ref}")
     )
@@ -208,6 +209,21 @@ def validate_supabase_database_identity(
     if url.database != SUPABASE_DATABASE_NAME:
         msg = f"{setting_name} does not identify the configured Supabase database"
         raise V2ConfigurationError(msg)
+
+
+def transaction_mode_url(url: URL) -> URL:
+    """Return ``url`` with the port of the pooler's transaction mode.
+
+    The runtime secret names the pooler's session mode, whose port is the
+    default one. Each mode has its own limit on connections: in session mode a
+    client holds a database connection until it disconnects, in transaction
+    mode only while a transaction runs. The secret keeps its port, so an
+    earlier version of API v1 still starts with it, as do commands that need
+    session mode. An address that isn't the pooler's is returned unchanged.
+    """
+    if url.host is None or not url.host.endswith(SUPABASE_POOLER_HOST_SUFFIX):
+        return url
+    return url.set(port=SUPABASE_TRANSACTION_POOLER_PORT)
 
 
 def _database_settings(
@@ -240,19 +256,11 @@ def load_v2_runtime_database_settings(
         values,
         secret_loader=secret_loader or _load_secret_from_secret_manager,
     )
-    settings = _database_settings(
+    return _database_settings(
         raw_url,
         setting_name=V2_RUNTIME_DATABASE_URL,
         environ=values,
     )
-    if settings.connection.url.port == SUPABASE_TRANSACTION_POOLER_PORT:
-        msg = (
-            f"{V2_RUNTIME_DATABASE_URL} must use a direct connection or "
-            "Supavisor session mode on port 5432 so the runtime statement "
-            "timeout is applied"
-        )
-        raise V2ConfigurationError(msg)
-    return settings
 
 
 def load_v2_migration_database_settings(

@@ -30,7 +30,7 @@ from policyengine_api.data.v2.privileges import (
 PROJECT_ROOT = Path(__file__).parents[3]
 PROOF_FIXTURES = PROJECT_ROOT / "rules/fixtures/api.v2.deployed-privileges-match"
 RUNTIME = "policyengine_v2_runtime"
-STAGE12 = "policyengine_stage12_staging"
+CATALOG_WRITER = "policyengine_v2_catalog_writer"
 WORKER = "policyengine_v2_modal_worker"
 # The Modal worker may read a run and update two of its columns.
 WORKER_DECLARED = {
@@ -49,7 +49,7 @@ def _declared() -> dict[str, dict[str, frozenset[TablePrivilege]]]:
             "legacy_policy_mappings": READ,
             "reports": frozenset(),
         },
-        STAGE12: {
+        CATALOG_WRITER: {
             "users": frozenset(),
             "legacy_policy_mappings": frozenset(),
             "reports": frozenset(),
@@ -61,7 +61,7 @@ def test_missing_declared_privileges_become_grants() -> None:
     plan = plan_reconciliation(
         _declared(),
         granted=GrantedPrivileges({RUNTIME: {"users": {"SELECT", "INSERT"}}}),
-        existing_roles={RUNTIME, STAGE12},
+        existing_roles={RUNTIME, CATALOG_WRITER},
         existing_tables={"users", "legacy_policy_mappings", "reports"},
     )
 
@@ -85,16 +85,16 @@ def test_privileges_beyond_the_manifest_are_reported_not_granted_or_revoked() ->
                     "legacy_policy_mappings": {"SELECT", "INSERT"},
                     "reports": {"SELECT"},
                 },
-                STAGE12: {"users": {"SELECT"}},
+                CATALOG_WRITER: {"users": {"SELECT"}},
             }
         ),
-        existing_roles={RUNTIME, STAGE12},
+        existing_roles={RUNTIME, CATALOG_WRITER},
         existing_tables={"users", "legacy_policy_mappings", "reports"},
     )
 
     assert plan.grants == ()
     assert plan.undeclared == (
-        PrivilegeEntry(STAGE12, "users", "SELECT"),
+        PrivilegeEntry(CATALOG_WRITER, "users", "SELECT"),
         PrivilegeEntry(RUNTIME, "legacy_policy_mappings", "INSERT"),
         PrivilegeEntry(RUNTIME, "reports", "SELECT"),
         PrivilegeEntry(RUNTIME, "users", "TRUNCATE"),
@@ -106,7 +106,7 @@ def test_privileges_on_tables_outside_the_manifest_are_reported() -> None:
     plan = plan_reconciliation(
         _declared(),
         granted=GrantedPrivileges({RUNTIME: {"scratch_table": {"SELECT"}}}),
-        existing_roles={RUNTIME, STAGE12},
+        existing_roles={RUNTIME, CATALOG_WRITER},
         existing_tables={"users", "legacy_policy_mappings", "reports", "scratch_table"},
     )
 
@@ -121,12 +121,12 @@ def test_missing_roles_and_tables_are_recorded_and_block_the_plan() -> None:
         existing_tables={"users", "reports"},
     )
 
-    assert plan.missing_roles == (STAGE12,)
+    assert plan.missing_roles == (CATALOG_WRITER,)
     assert plan.missing_tables == ("legacy_policy_mappings",)
     assert not plan.can_apply
     # Nothing is granted on a missing table or to a missing role.
     assert all(
-        entry.role != STAGE12 and entry.table != "legacy_policy_mappings"
+        entry.role != CATALOG_WRITER and entry.table != "legacy_policy_mappings"
         for entry in plan.grants
     )
 
@@ -137,29 +137,29 @@ def test_a_missing_role_awaiting_creation_is_skipped_without_blocking() -> None:
         granted=GrantedPrivileges({}),
         existing_roles={RUNTIME},
         existing_tables={"users", "legacy_policy_mappings", "reports"},
-        roles_awaiting_creation={STAGE12},
+        roles_awaiting_creation={CATALOG_WRITER},
     )
 
     assert plan.can_apply
     assert plan.missing_roles == ()
-    assert plan.skipped_roles == (STAGE12,)
+    assert plan.skipped_roles == (CATALOG_WRITER,)
     assert {entry.role for entry in plan.grants} == {RUNTIME}
 
 
 def test_a_role_awaiting_creation_gets_its_privileges_once_it_exists() -> None:
-    declared = {RUNTIME: {"users": READ}, STAGE12: {"users": READ}}
+    declared = {RUNTIME: {"users": READ}, CATALOG_WRITER: {"users": READ}}
 
     plan = plan_reconciliation(
         declared,
         granted=GrantedPrivileges({}),
-        existing_roles={RUNTIME, STAGE12},
+        existing_roles={RUNTIME, CATALOG_WRITER},
         existing_tables={"users"},
-        roles_awaiting_creation={STAGE12},
+        roles_awaiting_creation={CATALOG_WRITER},
     )
 
     assert plan.skipped_roles == ()
     assert plan.grants == (
-        PrivilegeEntry(STAGE12, "users", "SELECT"),
+        PrivilegeEntry(CATALOG_WRITER, "users", "SELECT"),
         PrivilegeEntry(RUNTIME, "users", "SELECT"),
     )
 
@@ -173,7 +173,7 @@ def test_a_missing_role_not_awaiting_creation_still_blocks_the_plan() -> None:
         roles_awaiting_creation={"policyengine_v2_some_other_role"},
     )
 
-    assert plan.missing_roles == (STAGE12,)
+    assert plan.missing_roles == (CATALOG_WRITER,)
     assert plan.skipped_roles == ()
     assert not plan.can_apply
 
@@ -184,14 +184,14 @@ def test_summary_names_the_roles_skipped_until_an_operator_creates_them() -> Non
         undeclared=(),
         missing_roles=(),
         missing_tables=(),
-        skipped_roles=(STAGE12,),
+        skipped_roles=(CATALOG_WRITER,),
     )
 
     summary = render_summary(plan, (), deployment_environment="staging", applied=True)
 
     assert (
         "Declared roles not created yet, skipped until an operator creates them: "
-        f"`{STAGE12}`"
+        f"`{CATALOG_WRITER}`"
     ) in summary
 
 
@@ -200,7 +200,7 @@ def test_grant_statements_group_privileges_per_role_and_table() -> None:
         grants=(
             PrivilegeEntry(RUNTIME, "users", "DELETE"),
             PrivilegeEntry(RUNTIME, "users", "UPDATE"),
-            PrivilegeEntry(STAGE12, "reports", "SELECT"),
+            PrivilegeEntry(CATALOG_WRITER, "reports", "SELECT"),
         ),
         undeclared=(),
         missing_roles=(),
@@ -208,7 +208,7 @@ def test_grant_statements_group_privileges_per_role_and_table() -> None:
     )
 
     assert grant_statements(plan, _quote) == [
-        'GRANT SELECT ON TABLE "public"."reports" TO "policyengine_stage12_staging"',
+        'GRANT SELECT ON TABLE "public"."reports" TO "policyengine_v2_catalog_writer"',
         'GRANT DELETE, UPDATE ON TABLE "public"."users" TO "policyengine_v2_runtime"',
     ]
 

@@ -30,8 +30,10 @@ No job of the submission will run, so the service is unavailable
 (SimulationServiceUnavailableError, which the route answers 503):
 
 - 400 when a household, policy or catalog version it names does not exist
-  (the Public API checks the first two first), with the service's reason,
-  unless its code names a row the caller chose (below);
+  (the Public API checks the first two first), or the service has no worker
+  for the PolicyEngine.py version API v1 names
+  (``unknown_policyengine_version``), with the service's reason, unless its
+  code names a row the caller chose (below);
 - 401, 403, 404, 405, 413 and 429, which its authentication, routing,
   body-size and rate limits answer before its route runs;
 - its own 503, which names its code, when it is not configured, cannot read

@@ -32,8 +32,9 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.published_reports.types import (
         PublicationVersionRead,
-        PublishedImageSummaryRow,
+        PublishedImageSummary,
         PublishedImageUpload,
+        ShownRun,
     )
 
 # A card image as a read returns it: its type and SHA-256, or with its bytes.
@@ -54,6 +55,10 @@ class PublicationNotFoundError(AssociationNotFoundError):
 
 class PublicationExistsError(AssociationConflictError):
     """The saved report is already published (409)."""
+
+
+class PublicationSlugTakenError(AssociationConflictError):
+    """Another published report has the slug, or had it before (409)."""
 
 
 class UnpublishableUserReportError(AssociationConflictError):
@@ -77,7 +82,7 @@ class PublishedReportNotFoundError(LookupError):
 
 
 class PublishedVersionNotFoundError(LookupError):
-    """The published report has no version with this ID that readers may open (404)."""
+    """The published report has no version with this run that readers may open (404)."""
 
 
 class PublicationImageNotFoundError(AssociationNotFoundError):
@@ -133,6 +138,20 @@ def require_unpublished(
         raise PublicationExistsError(msg)
 
 
+def require_free_slug(
+    slug_owner_id: UUID | None, *, user_report_id: UUID, slug: str
+) -> None:
+    """Raise PublicationSlugTakenError when another published report has the slug.
+
+    ``slug_owner_id`` is the ID of the published report that has the slug or
+    had it before, None when there is none. A page may take back one of its
+    own earlier slugs.
+    """
+    if slug_owner_id is not None and slug_owner_id != user_report_id:
+        msg = f"Another published report has the slug {slug}"
+        raise PublicationSlugTakenError(msg)
+
+
 def require_publication(
     publication: PublishedReport | None, *, user_report_id: UUID
 ) -> PublishedReport:
@@ -174,11 +193,9 @@ def require_succeeded_run(
         raise PublicationRunNotSucceededError(msg)
 
 
-def require_new_run(
-    versions: Sequence[PublicationVersionRead], *, run_id: UUID
-) -> None:
-    """Raise PublicationRunAlreadyShownError when a version shows the run."""
-    if any(version.run_id == run_id for version in versions):
+def require_new_run(shown_runs: Sequence[ShownRun], *, run_id: UUID) -> None:
+    """Raise PublicationRunAlreadyShownError when the page shows or showed the run."""
+    if any(shown.run_id == run_id for shown in shown_runs):
         msg = f"The published report has shown run {run_id} already"
         raise PublicationRunAlreadyShownError(msg)
 
@@ -196,19 +213,6 @@ def require_published_report(
     return found
 
 
-def require_versions(
-    versions: Sequence[PublicationVersionRead], *, missing: Exception
-) -> Sequence[PublicationVersionRead]:
-    """Return a published report's versions, or raise ``missing`` when there are none.
-
-    A published report always has a version; a read finds none only when the
-    page was withdrawn, or its saved report deleted, between its statements.
-    """
-    if not versions:
-        raise missing
-    return versions
-
-
 def readable_versions(
     versions: Sequence[PublicationVersionRead], *, show_past_versions: bool
 ) -> tuple[PublicationVersionRead, ...]:
@@ -221,19 +225,19 @@ def readable_versions(
 
 
 def require_readable_version(
-    readable: Sequence[PublicationVersionRead], *, version_id: UUID | None
+    readable: Sequence[PublicationVersionRead], *, run_id: UUID | None
 ) -> PublicationVersionRead:
-    """Return the version to read: ``version_id``, else the newest.
+    """Return the version to read: the one with the run ``run_id``, else the newest.
 
-    Raise PublishedVersionNotFoundError when ``version_id`` names none of
-    the versions a reader may open.
+    Raise PublishedVersionNotFoundError when no version a reader may open
+    has that run.
     """
-    if version_id is None:
+    if run_id is None:
         return readable[0]
     for version in readable:
-        if version.id == version_id:
+        if version.run_id == run_id:
             return version
-    msg = f"The published report has no version {version_id} that readers may open"
+    msg = f"The published report has no version with run {run_id} that readers may open"
     raise PublishedVersionNotFoundError(msg)
 
 
@@ -280,8 +284,8 @@ def require_card_image(image: PublishedImageUpload) -> PublishedImageMediaType:
 
 
 def require_publication_image(
-    image: PublishedImageSummaryRow | None, *, user_report_id: UUID
-) -> PublishedImageSummaryRow:
+    image: PublishedImageSummary | None, *, user_report_id: UUID
+) -> PublishedImageSummary:
     """Return the published report's card image, or raise not found for its owner."""
     if image is None:
         msg = f"Published report {user_report_id} has no card image"

@@ -4,7 +4,7 @@
 ``SingleYearMacroOutput`` (``policyengine_simulation_contract.macro_output``),
 the result format the app reads today. The simulation service's Modal workers
 store each result as rows of the result tables
-(``policyengine_stage12_persistence.report_run_results``);
+(``policyengine_simulation_persistence.worker_stores.report_run_results``);
 ``EconomyResultRows`` holds the rows of one report run, and
 ``economy_results.transformations`` builds the result from them again.
 

@@ -22,6 +22,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceUnavailableError,
     StartedReportRun,
 )
+from tests.fixtures.simulation_service_requests import installed_versions
 
 SIMULATION_URL = "https://simulation.example.test"
 ENVIRONMENT_VARIABLES = (
@@ -129,7 +130,10 @@ def test_a_rerun_posts_force_to_the_reports_runs_route(
     assert request.method == "POST"
     assert str(request.url) == f"{SIMULATION_URL}/reports/{REPORT_ID}/runs"
     assert report_runs_path(REPORT_ID) == f"/reports/{REPORT_ID}/runs"
-    assert json.loads(request.content) == {"force": force}
+    assert json.loads(request.content) == {
+        "force": force,
+        **installed_versions("us"),
+    }
 
 
 def test_a_rerun_asking_for_cliffs_sends_include_cliffs() -> None:
@@ -138,17 +142,24 @@ def test_a_rerun_asking_for_cliffs_sends_include_cliffs() -> None:
     service.rerun(include_cliffs=True)
 
     (request,) = service.requests
-    assert json.loads(request.content) == {"force": False, "include_cliffs": True}
+    assert json.loads(request.content) == {
+        "force": False,
+        "include_cliffs": True,
+        **installed_versions("us"),
+    }
 
 
 def test_a_rerun_not_asking_for_cliffs_sends_no_include_cliffs() -> None:
-    """A service not calculating cliffs per simulation run takes only ``force``."""
+    """A service not calculating cliffs per simulation run refuses the field."""
     service = ScriptedService()
 
     service.rerun(include_cliffs=False)
 
     (request,) = service.requests
-    assert json.loads(request.content) == {"force": False}
+    assert json.loads(request.content) == {
+        "force": False,
+        **installed_versions("us"),
+    }
 
 
 def test_a_rerun_asking_for_cliffs_the_service_does_not_take_is_refused() -> None:
@@ -571,13 +582,16 @@ def test_an_answer_lost_after_sending_may_have_started_a_run(
 
 
 def test_a_rerun_is_sent_through_its_one_replaceable_send_function() -> None:
-    sent: list[tuple[UUID, dict[str, Any]]] = []
+    sent: list[tuple[str, UUID, dict[str, Any]]] = []
 
     def send_rerun(
-        http_client: httpx.Client, report_id: UUID, body: dict[str, Any]
+        http_client: httpx.Client,
+        country_id: str,
+        report_id: UUID,
+        body: dict[str, Any],
     ) -> SimulationAnswer:
         assert str(http_client.base_url).rstrip("/") == SIMULATION_URL
-        sent.append((report_id, body))
+        sent.append((country_id, report_id, body))
         return SimulationAnswer(
             status_code=201, content=json.dumps(RERUN_STARTED).encode()
         )
@@ -588,4 +602,4 @@ def test_a_rerun_is_sent_through_its_one_replaceable_send_function() -> None:
 
     client.rerun_report(rerun_input(force=True))
 
-    assert sent == [(REPORT_ID, {"force": True})]
+    assert sent == [("us", REPORT_ID, {"force": True})]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.76.0"
+version = "5.78.0"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -50,7 +50,7 @@ dependencies = [
     # versions certified by this PolicyEngine bundle. Cloud Run installs the
     # complete frozen environment from uv.lock; the generic image installs
     # this requirement directly.
-    "policyengine[models]==6.20.5",
+    "policyengine[models]==6.25.2",
     # The simulation service's generated client, which builds the requests of
     # API v2's household calculation, simulation and report routes, and the
     # one-time migration command's run-free report create
@@ -59,15 +59,18 @@ dependencies = [
     # including the inline household calculation's
     # (InlineHouseholdCalculationRequest, from 0.20261201.450), the list
     # of variables either household calculation names (variables, from
-    # 0.20261202.458) and the list a household report's create or re-run
-    # names (variables, from 0.20261207.481), and that has
+    # 0.20261202.458), the list a household report's create or re-run
+    # names (variables, from 0.20261207.481) and the versions every request
+    # names (policyengine_version and country_package_version, from
+    # 0.20261214.506), and that has
     # create_report_without_run (from 0.20261201.454) and
     # create_household_run_calculations (from 0.20261207.481); moving it is
     # its own change, tested by
     # tests/unit/libs/test_simulation_generated_client.py,
-    # tests/unit/libs/test_simulation_household_run_calculations.py and
-    # tests/unit/libs/test_simulation_reports_without_runs.py.
-    "policyengine-api-simulation-client==0.20261207.481",
+    # tests/unit/libs/test_simulation_household_run_calculations.py,
+    # tests/unit/libs/test_simulation_reports_without_runs.py and
+    # tests/unit/libs/test_simulation_requests_name_versions.py.
+    "policyengine-api-simulation-client==0.20261214.506",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -281,8 +284,6 @@ ignore_imports = [
     "policyengine_api.data.v2.models.associations -> sqlmodel",
     "policyengine_api.data.v2.models.base -> sqlalchemy",
     "policyengine_api.data.v2.models.base -> sqlmodel",
-    "policyengine_api.data.v2.models.comparison_runs -> sqlalchemy",
-    "policyengine_api.data.v2.models.comparison_runs -> sqlmodel",
     "policyengine_api.data.v2.models.countries -> sqlalchemy",
     "policyengine_api.data.v2.models.countries -> sqlmodel",
     "policyengine_api.data.v2.models.household_mappings -> sqlalchemy",
@@ -479,7 +480,6 @@ banned-module-level-imports = [
 runtime-evaluated-base-classes = [
     "policyengine_api.data.v2.models.base.IdentifiedModel",
     "policyengine_api.data.v2.models.base.TimestampedModel",
-    "policyengine_api.data.v2.models.comparison_runs.Stage12RunTimestamps",
     "policyengine_api.data.v2.models.run_results.GeographicImpactBase",
     "policyengine_api.data.v2.models.run_results.UKAreaImpactBase",
     "policyengine_api.fastapi_routes.v2.errors_support.V2ErrorResponse",
@@ -536,7 +536,6 @@ runtime-evaluated-base-classes = [
     "policyengine_api.services.v2.simulation_service.types.EconomySimulationCreationInput",
     "policyengine_api.services.v2.simulation_service.types.HouseholdReportCreationInput",
     "policyengine_api.services.v2.simulation_service.types.StrictSubmissionModel",
-    "policyengine_api.services.v2.simulations.types.StrictContractModel",
     "policyengine_api.services.v2.stored_reports.economy_results.types.EconomyResultModel",
     "policyengine_api.services.v2.user_accounts.types.AccountUpdateInput",
     "policyengine_api.services.v2.user_accounts.types.StrictAccountInput",

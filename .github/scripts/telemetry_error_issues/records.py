@@ -42,7 +42,7 @@ MIN_FINGERPRINT_KEY_LENGTH = 32
 # event. A worker's copy often has the original's frames and timestamp. The
 # copy sets no event name or attribute of its own, so only its class tells it
 # apart from other handled exceptions.
-RECORDED_CAUSE_COPY_TYPES = frozenset({"Stage12FailureCause"})
+RECORDED_CAUSE_COPY_TYPES = frozenset({"RunFailureCause"})
 
 
 @dataclass(frozen=True)
@@ -205,16 +205,21 @@ def fingerprint_key(secret: str) -> bytes:
     return secret.encode()
 
 
-def fingerprint(record: ErrorRecord, key: bytes) -> str:
-    """Return the record's error group as 16 hex characters of HMAC-SHA256.
+def keyed_fingerprint(parts: Iterable[str], key: bytes) -> str:
+    """Return a group's fingerprint: 16 hex characters of HMAC-SHA256 of ``parts``.
 
     The key keeps anyone from confirming a guessed message or stack frame by
     hashing it and comparing the result with a public fingerprint.
     """
     payload = json.dumps(
-        [FINGERPRINT_ALGORITHM, *fingerprint_parts(record)],
+        [FINGERPRINT_ALGORITHM, *parts],
         ensure_ascii=False,
         separators=(",", ":"),
     )
     digest = hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
     return digest[:FINGERPRINT_LENGTH]
+
+
+def fingerprint(record: ErrorRecord, key: bytes) -> str:
+    """Return the fingerprint of the record's error group."""
+    return keyed_fingerprint(fingerprint_parts(record), key)

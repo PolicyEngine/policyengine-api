@@ -10,10 +10,13 @@ integer identifiers remain in Cloud SQL throughout this stage.
    and the running PolicyEngine.py version. Policy creation does not fall back
    to v1 metadata or another catalog version.
 2. The runtime Supabase URL and target identity settings must identify the same
-   reviewed project and require TLS. Use either the direct endpoint or
-   Supavisor session mode on port 5432. The runtime rejects transaction-pooling
-   endpoints on port 6543 because they cannot apply the per-session statement
-   timeout.
+   reviewed project and require TLS. Use either the direct endpoint or the
+   pooler's (Supavisor's), with the port of its session mode, 5432. The runtime
+   connects to the pooler's transaction mode, port 6543 of the same address,
+   and limits each statement to five seconds in each transaction. The secret
+   keeps port 5432 because earlier versions of API v1 refuse to start with
+   6543, and `scripts/migrate_saved_records_to_api_v2.py` connects with the
+   secret's own port.
 3. Before applying the Phase 10 revisions beginning with `711ec2f0a5a5`, run the dormant-table qualification
    against the exact migration target:
 
@@ -193,12 +196,14 @@ mapping and its record reports `policy_created=false`. Destination revision and 
 Supabase committed but the Cloud SQL processing marker did not. There is no
 background processor or reconciliation process.
 
-The v2 runtime applies one five-second value to pool acquisition, PostgreSQL
-connection establishment, and each SQL statement. The API does not retry these
-operations internally. Native v2 routes return a secret-safe HTTP 503 for a
-timeout or other SQLAlchemy database failure so the caller can retry the
-complete request. v1 mirroring logs the same failure and returns the v1
-response.
+The v2 runtime applies one five-second value to pool acquisition, each attempt
+to connect, and each SQL statement. The API retries none of these internally,
+with one exception: a connection refused because too many clients are connected
+is tried again for five seconds (see "Connections to API v2's database" in
+[`cloud-run-operations.md`](cloud-run-operations.md)). Native v2 routes return
+a secret-safe HTTP 503 for a timeout or other SQLAlchemy database failure so the
+caller can retry the complete request. v1 mirroring logs the same failure and
+returns the v1 response.
 
 Browser preflight requests are handled by the outer ASGI CORS middleware before
 FastAPI or Flask route resolution. It permits the public HTTP methods and

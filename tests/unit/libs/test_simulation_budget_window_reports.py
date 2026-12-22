@@ -26,6 +26,7 @@ from policyengine_api.services.v2.simulation_service.types import (
     SimulationServiceUnavailableError,
     SubmittedBudgetWindow,
 )
+from tests.fixtures.simulation_service_requests import installed_versions
 
 SIMULATION_URL = "https://simulation.example.test"
 ENVIRONMENT_VARIABLES = (
@@ -117,6 +118,7 @@ def test_a_budget_window_is_posted_to_reports_and_its_window_run_returned(
         "region_code": "us",
         "baseline": {"policy_id": None, "dynamic_id": None},
         "reform": {"policy_id": str(POLICY_ID), "dynamic_id": None},
+        **installed_versions("us"),
     }
 
 

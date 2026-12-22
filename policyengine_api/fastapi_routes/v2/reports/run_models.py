@@ -43,7 +43,7 @@ if TYPE_CHECKING:
 
 
 class ReportRerunRequest(StrictSubmissionModel):
-    """Run a stored report again on the simulation service's current versions.
+    """Run a stored report again on the versions API v1 is deployed with.
 
     Without ``force`` (``{}``), each side reuses a run of its own simulation
     that succeeded on those versions; with it, both simulations are
@@ -240,9 +240,10 @@ RERUN_RESPONSES: dict[int | str, dict[str, Any]] = {
             "or is not configured; it answered a readable 503, and the message gives "
             "its status and code, and names the new run it failed when Modal refused "
             "the run's call; it answered a 400 about its own state rather than a row "
-            "the report names (such as a catalog version missing while a release "
-            "deploys), and the message gives its code and reason; it answered 400, "
-            "409 or 422 in a shape the Public API cannot read; or it answered 401, "
+            "the report names (such as no worker for the PolicyEngine.py version API "
+            "v1 is deployed with), and the message gives its code and reason; it "
+            "answered 400, "
+            "409 or 422 in a shape API v1 cannot read; or it answered 401, "
             "403, 404, 405, 413 or 429, which it sends before writing anything. Or "
             "the v2 database, or the catalog the policies are checked against, "
             f"cannot be read. {NOT_RECORDED}"

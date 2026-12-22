@@ -75,7 +75,7 @@ EXCEPTION_GROUP_STACK = """\
         ("policyengine-simulation-py0-412-16", "policyengine-simulation-py"),
         ("policyengine-api", "policyengine-api"),
         ("policyengine-simulation-gateway", "policyengine-simulation-gateway"),
-        ("policyengine-stage12-us-worker", "policyengine-stage12-us-worker"),
+        ("policyengine-v2-economy-us-worker", "policyengine-v2-economy-us-worker"),
     ],
 )
 def test_normalize_service_family_merges_simulation_versions(
@@ -199,11 +199,12 @@ def test_frames_choose_the_three_innermost_application_frames() -> None:
     assert fingerprint_frames(frames) == ("middle", "inner", "callback")
 
 
-def test_frames_count_simulation_and_stage12_packages_as_application_code() -> None:
+def test_frames_count_every_simulation_package_as_application_code() -> None:
     frames = [
         '/pkg/modal/_runtime.py", line 1, in run',
         '/root/policyengine_simulation_executor/run.py", line 2, in execute',
-        '/root/policyengine_stage12_persistence/store.py", line 3, in save',
+        '/root/policyengine_simulation_persistence/worker_stores/engine.py", line 3, '
+        "in save",
         '/pkg/synchronicity/combined_types.py", line 4, in __call__',
     ]
 
@@ -303,7 +304,7 @@ def test_public_family_allows_only_service_names(
     ("value", "expected"),
     [
         ("simulation.dispatch", "simulation.dispatch"),
-        ("stage12/run_comparison", "stage12/run_comparison"),
+        ("household/run_calculation", "household/run_calculation"),
         ("SENTINEL operation", "<unrecognized>"),
         (None, "-"),
     ],
