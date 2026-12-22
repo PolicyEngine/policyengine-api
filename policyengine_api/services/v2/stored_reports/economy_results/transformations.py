@@ -127,9 +127,9 @@ STATE_INCOME_TAX_VARIABLE = "household_state_income_tax"
 #   gov_spending, the model's government accounts, which count employer
 #   National Insurance; UK reports stored before it hold household_tax and
 #   household_benefits.
-# - Since the simulation service's automated pull request moving it to the .py
-#   release that counts federal employer payroll tax in US budget figures
-#   (branch auto/update-policyengine-<version>), a US report's tax row is
+# - Since PolicyEngine/policyengine-sim-api#1305, which moves the simulation
+#   service to .py 6.28.9, a release whose US budget figures count federal
+#   employer payroll tax, a US report's tax row is
 #   household_tax_and_federal_employer_payroll_tax. That is a row name, not a
 #   variable: no single variable holds its figure, which totals household_tax,
 #   employer_social_security_tax, employer_medicare_tax and

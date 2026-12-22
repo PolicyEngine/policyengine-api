@@ -12,9 +12,10 @@ writer as two changes name them:
 
 - PolicyEngine/policyengine-sim-api#1171 (``a1643ae3``): a UK report's tax
   and benefit rows are ``gov_tax`` and ``gov_spending``.
-- The simulation service's automated pull request moving it to the .py
-  release that counts federal employer payroll tax in US budget figures: a
-  US report's tax row is ``household_tax_and_federal_employer_payroll_tax``.
+- PolicyEngine/policyengine-sim-api#1305, which moves the simulation service
+  to .py 6.28.9, a release whose US budget figures count federal employer
+  payroll tax: a US report's tax row is
+  ``household_tax_and_federal_employer_payroll_tax``.
 
 ``economy_result_rows_golden_uk_household_names.json`` keeps a UK report's
 earlier ``household_tax`` and ``household_benefits``, and the US cases of
