@@ -311,7 +311,8 @@ TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # older version's file, which publishing that version again writes back.
     "parameter_search_files": _access(runtime=READ, catalog_writer=READ_INSERT_DELETE),
     # Written with each catalog version that publication publishes; catalog
-    # pruning deletes an older version's rows.
+    # pruning deletes an older version's rows, and publication deletes and
+    # writes again a tree written without logical parameter counts.
     "parameter_tree_children": _access(
         runtime=READ, catalog_writer=READ_INSERT_DELETE | _ANALYZE
     ),

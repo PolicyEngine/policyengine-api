@@ -607,15 +607,18 @@ class ParameterTreeChild(IdentifiedModel, table=True):
 
     Catalog publication writes a version's rows from the installed packages'
     catalog: for each version it publishes, and for the installed version when
-    it is stored with catalog format 2 but without a tree. Other versions have
-    no rows. Every policy parameter of the version, and every node above one,
-    is one row under its parent's path ("" for top-level paths), so listing
-    one level reads one index; model assumptions (``DynamicParameter``) and
-    the folders that hold only them have no rows. ``position`` orders all
-    children of a parent; ``reform_position`` orders only those a reform can
-    change and is null for the others. Node rows
-    count their direct children; parameter rows reference their parameter and
-    copy its flags.
+    it is stored with catalog format 2 but without a tree, or with a node row
+    without ``logical_parameter_count``, which it then deletes and writes
+    again. Other versions have no rows, or keep the rows they have. Every
+    policy parameter of the version, and every node above one, is one row
+    under its parent's path ("" for top-level paths), so listing one level
+    reads one index; model assumptions (``DynamicParameter``) and the folders
+    that hold only them have no rows. ``position`` orders all children of a
+    parent; ``reform_position`` orders only those a reform can change and is
+    null for the others. Node rows count their direct children, and the
+    logical parameters at or below them as the model explorer counts them
+    (``parameter_tree``); that count is null on rows written before it.
+    Parameter rows reference their parameter and copy its flags.
     """
 
     __tablename__ = "parameter_tree_children"
@@ -663,6 +666,7 @@ class ParameterTreeChild(IdentifiedModel, table=True):
     child_count: int | None = None
     reform_position: int | None = None
     reform_child_count: int | None = None
+    logical_parameter_count: int | None = None
     parameter_id: UUID | None = Field(
         default=None,
         foreign_key="parameters.id",

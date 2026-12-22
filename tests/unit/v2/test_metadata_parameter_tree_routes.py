@@ -228,5 +228,4 @@ def test_children_routes_give_each_child_its_logical_parameter_count(
     assert child["properties"].get("logical_parameter_count") == {
         "anyOf": [{"type": "integer"}, {"type": "null"}],
         "title": "Logical Parameter Count",
-        "default": None,
     }
