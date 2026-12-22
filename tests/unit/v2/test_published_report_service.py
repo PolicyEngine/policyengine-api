@@ -9,6 +9,8 @@ when the author shows past versions.
 The author chooses the page's slug, the last part of its address, and may
 change it: an earlier slug still finds the page, and no other page may take
 it. Each card keeps the width, caption and side text its author gave it.
+The page's picture keeps its credit, which an edit removes with null, and
+the author's choice to show it only on the research page's card.
 """
 
 from __future__ import annotations
@@ -520,6 +522,69 @@ def test_the_author_edits_the_fields_sent_and_keeps_the_others(sessions) -> None
     assert edited.tags == published.tags
     assert edited.versions == published.versions
     assert edited.published_at == published.published_at
+
+
+def test_a_page_has_no_credit_and_shows_its_picture_at_the_top_by_default(
+    sessions,
+) -> None:
+    saved, run_id = _saved_report_with_run(sessions)
+    service = published_report_service(sessions)
+
+    publication = _publish(service, saved, run_id)
+    page = service.get_published_report(
+        country_id="us", user_report_id=saved.user_report_id
+    )
+
+    assert (publication.image_credit, publication.hide_header_image) == (None, False)
+    assert (page.image_credit, page.hide_header_image) == (None, False)
+
+
+def test_both_reads_give_the_pictures_credit_and_where_it_shows(sessions) -> None:
+    saved, run_id = _saved_report_with_run(sessions)
+    service = published_report_service(sessions)
+
+    publication = _publish(
+        service,
+        saved,
+        run_id,
+        image_credit="Photo: Jane Doe / Unsplash",
+        hide_header_image=True,
+    )
+    owner_read = service.get_publication(
+        principal=saved.principal, country_id="us", user_report_id=saved.user_report_id
+    )
+    page = service.get_published_report(
+        country_id="us", user_report_id=saved.user_report_id
+    )
+
+    for read in (publication, owner_read, page):
+        assert read.image_credit == "Photo: Jane Doe / Unsplash"
+        assert read.hide_header_image is True
+
+
+def test_an_edit_removes_the_credit_with_null_and_otherwise_keeps_it(sessions) -> None:
+    saved, run_id = _saved_report_with_run(sessions)
+    service = published_report_service(sessions)
+    _publish(service, saved, run_id, image_credit="Photo: Jane Doe")
+
+    other_edit = _edit(service, saved, summary="A shorter summary.")
+    credited_again = _edit(
+        service, saved, image_credit="Photo: John Roe", hide_header_image=True
+    )
+    removed = _edit(service, saved, image_credit=None)
+    page = service.get_published_report(
+        country_id="us", user_report_id=saved.user_report_id
+    )
+
+    assert other_edit.image_credit == "Photo: Jane Doe"
+    assert credited_again.image_credit == "Photo: John Roe"
+    assert removed.image_credit is None
+    assert removed.hide_header_image is True
+    assert page.image_credit is None
+    with sessions() as session:
+        stored = session.get(PublishedReport, saved.user_report_id)
+        assert stored is not None
+        assert stored.image_credit is None
 
 
 def test_editing_or_moving_an_unpublished_report_is_not_found(sessions) -> None:

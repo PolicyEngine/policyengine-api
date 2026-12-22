@@ -327,6 +327,32 @@ def test_the_owner_removes_the_card_image(sessions) -> None:
         )
 
 
+def test_removing_the_card_image_keeps_its_credit_and_where_it_shows(sessions) -> None:
+    """The page shows the credit only while it has a picture, as a post does."""
+    saved = _published(sessions)
+    service = published_report_service(sessions)
+    service.update_publication(
+        principal=saved.principal,
+        country_id="us",
+        user_report_id=saved.user_report_id,
+        publication_input=PublicationUpdateInput.model_validate(
+            {"image_credit": "Photo: Jane Doe", "hide_header_image": True}
+        ),
+    )
+    _upload(service, saved, PNG_BYTES)
+
+    service.remove_publication_image(
+        principal=saved.principal, country_id="us", user_report_id=saved.user_report_id
+    )
+
+    owner_read = service.get_publication(
+        principal=saved.principal, country_id="us", user_report_id=saved.user_report_id
+    )
+    assert owner_read.image is None
+    assert owner_read.image_credit == "Photo: Jane Doe"
+    assert owner_read.hide_header_image is True
+
+
 def test_an_unpublished_or_unowned_saved_report_has_no_card_image_to_change(
     sessions,
 ) -> None:

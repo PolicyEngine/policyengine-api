@@ -6,7 +6,9 @@ most once. A page holds at most 100 blocks, each Markdown block at most
 20,000 characters, and a summary of 1 to 300 characters. Its slug, the last
 part of its address, is 1 to 100 lower-case letters and digits in words
 joined by single hyphens. An output card takes the page's full width, or half
-of it with the author's text beside it, and may have a caption.
+of it with the author's text beside it, and may have a caption. The page's
+picture may have a credit, one line of 1 to 300 characters, which an edit
+removes with null, and may show only on the research page's card.
 """
 
 from __future__ import annotations
@@ -62,6 +64,18 @@ MALFORMED_LAYOUTS = [
     {"caption": "Source:\u2028PolicyEngine"},
     {"caption": "A \x00 caption"},
     {"height": "half"},
+]
+LONGEST_CREDIT = "c" * 300
+MALFORMED_CREDITS = [
+    "",
+    "   ",
+    "c" * 301,
+    "Photo:\nJane Doe",
+    "Photo: Jane Doe\n",
+    "Photo:\rJane Doe",
+    "Photo:\u2028Jane Doe",
+    "Photo: Jane \x00 Doe",
+    615,
 ]
 
 
@@ -198,6 +212,62 @@ def test_tags_content_and_past_versions_have_defaults() -> None:
     assert publication.show_past_versions is False
 
 
+def test_a_page_has_no_credit_and_shows_its_picture_at_the_top_by_default() -> None:
+    publication = PublicationCreateInput.model_validate(publication_body(uuid4()))
+
+    assert publication.image_credit is None
+    assert publication.hide_header_image is False
+
+
+@pytest.mark.parametrize(
+    "credit", ["Photo: Jane Doe / Unsplash", "Photo by **Jane**", LONGEST_CREDIT]
+)
+def test_a_picture_keeps_the_credit_its_author_sends(credit: str) -> None:
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), image_credit=credit)
+    )
+    edit = PublicationUpdateInput.model_validate({"image_credit": credit})
+
+    assert publication.image_credit == credit
+    assert edit.image_credit == credit
+
+
+@pytest.mark.parametrize("credit", MALFORMED_CREDITS)
+def test_a_malformed_picture_credit_is_refused(credit: object) -> None:
+    with pytest.raises(ValidationError, match="image_credit"):
+        PublicationCreateInput.model_validate(
+            publication_body(uuid4(), image_credit=credit)
+        )
+    with pytest.raises(ValidationError, match="image_credit"):
+        PublicationUpdateInput.model_validate({"image_credit": credit})
+
+
+def test_the_refusal_of_a_credit_with_a_line_break_names_it() -> None:
+    with pytest.raises(ValidationError, match="can't hold a line break"):
+        PublicationUpdateInput.model_validate({"image_credit": "Photo:\nJane Doe"})
+
+
+@pytest.mark.parametrize("hidden", [True, False])
+def test_the_author_chooses_whether_the_picture_shows_only_on_its_card(
+    hidden: bool,  # noqa: FBT001  # a test parameter
+) -> None:
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), hide_header_image=hidden)
+    )
+    edit = PublicationUpdateInput.model_validate({"hide_header_image": hidden})
+
+    assert publication.hide_header_image is hidden
+    assert edit.hide_header_image is hidden
+
+
+@pytest.mark.parametrize("hidden", ["yes", 1, None])
+def test_a_malformed_setting_for_the_picture_is_refused(hidden: object) -> None:
+    with pytest.raises(ValidationError, match="hide_header_image"):
+        PublicationCreateInput.model_validate(
+            publication_body(uuid4(), hide_header_image=hidden)
+        )
+
+
 def test_the_limits_themselves_are_accepted() -> None:
     publication = PublicationCreateInput.model_validate(
         publication_body(
@@ -261,7 +331,15 @@ def test_an_edit_takes_only_the_fields_sent() -> None:
 
 @pytest.mark.parametrize(
     "field",
-    ["slug", "summary", "author_ids", "tags", "content", "show_past_versions"],
+    [
+        "slug",
+        "summary",
+        "author_ids",
+        "tags",
+        "content",
+        "show_past_versions",
+        "hide_header_image",
+    ],
 )
 def test_an_edit_cannot_clear_a_field(field: str) -> None:
     with pytest.raises(ValidationError, match="cannot be null"):
@@ -282,8 +360,21 @@ def test_an_edit_is_checked_as_a_publication_is(changes: dict[str, Any]) -> None
         PublicationUpdateInput.model_validate(changes)
 
 
+def test_an_edit_removes_the_pictures_credit_with_null() -> None:
+    edit = PublicationUpdateInput.model_validate({"image_credit": None})
+
+    assert edit.model_fields_set == {"image_credit"}
+    assert edit.image_credit is None
+
+
 def test_an_edit_may_send_every_field_a_publication_has_but_its_run() -> None:
-    edit = PublicationUpdateInput.model_validate(without_run(publication_body(uuid4())))
+    edit = PublicationUpdateInput.model_validate(
+        without_run(
+            publication_body(
+                uuid4(), image_credit="Photo: Jane Doe", hide_header_image=True
+            )
+        )
+    )
 
     assert edit.model_fields_set == {
         "slug",
@@ -292,6 +383,8 @@ def test_an_edit_may_send_every_field_a_publication_has_but_its_run() -> None:
         "tags",
         "content",
         "show_past_versions",
+        "image_credit",
+        "hide_header_image",
     }
 
 
