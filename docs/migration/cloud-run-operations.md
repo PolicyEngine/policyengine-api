@@ -146,6 +146,9 @@ Values measured and justified in
   8 for the 100% Cloud Run cutover because at the 50/50 split the service already sat
   pinned at the ceiling of 4 during the daytime peak (`instance_count` flatlined at
   4.0), so carrying all traffic needs the extra headroom.
+- **A change to the instances, workers or connection pool changes how many
+  connections API v1 can hold** to API v2's database: see "Connections to API
+  v2's database" below.
 - **Request timeout: staging 900s, production 300s.** `cloud_run_env.sh` defaults
   `CLOUD_RUN_TIMEOUT` to 300, the deploy script passes it to `gcloud run deploy` as
   `--timeout`, and only `deploy-cloud-run-staging` pins it (`CLOUD_RUN_TIMEOUT: "900"`).
@@ -238,6 +241,61 @@ Consequences to keep in mind:
   `/health` (defaults: 900s budget, 5s interval, 15s per-request `--max-time`;
   all env-overridable).
 
+## Connections to API v2's database
+
+API v1 connects to API v2's database (Supabase's PostgreSQL) through Supabase's
+connection pooler, Supavisor. The pooler has two modes, at two ports of one
+address, and each has its own limit on clients. These are the limits read on
+2026-12-18, the same for the staging and production projects:
+
+| Mode | Port | A client holds a database connection | Clients allowed |
+|---|---|---|---|
+| Session | 5432 | Until it disconnects | 15 for each database role |
+| Transaction | 6543 | While a transaction runs | 200, perhaps for all roles together: the setting doesn't say |
+
+- **API v1 uses transaction mode.** The runtime secret names port 5432, and
+  `policyengine_api.data.v2.settings.transaction_mode_url` replaces the port
+  when the engine is built. An earlier version of API v1, which refuses port
+  6543, therefore still starts with the same secret after a rollback. In
+  session mode the live version's idle connections took all 15 places, so a
+  new version's first requests were refused and its release stopped
+  (2026-12-18).
+- **How many connections API v1 can hold.** Each worker process keeps up to 5
+  connections while idle (`DATABASE_POOL_SIZE` in
+  `policyengine_api/data/v2/database.py`), and can open 5 more while requests
+  need them (`DATABASE_POOL_MAX_OVERFLOW`). With 2 processes in each instance:
+
+  | Instances | Kept while idle | Most the pools allow |
+  |---|---|---|
+  | 8, the production limit | 80 | 160 |
+  | 9: the first instance of a new version beside them | 90 | 180 |
+  | 16: both versions at the limit, just after traffic moves | 160 | 320 |
+
+  `--max-instances` applies to each version, so the last row is possible until
+  the old version's instances stop. Full pools in 5 of those 16 instances would
+  pass 200. That isn't expected, because an instance answers at most 6 requests
+  at once: with one connection for each request, it holds at most 11, which is
+  176 for 16 instances. Check these numbers against the limit of 200 before
+  raising any of them.
+- **Only 15 transactions of one role run at once** in transaction mode. The
+  pooler makes the others wait, for up to 60 seconds by its default; this
+  project's value wasn't read. API v1's limit of five seconds doesn't cover
+  that wait, because it starts only once a transaction runs. The pooler then
+  refuses the first statement, not the connection, and the request gets
+  SQLAlchemy's `InternalError`. Keep transactions short.
+- **Nothing may stay on a connection between transactions,** because the next
+  one can run on another database connection. Use `SET LOCAL` and
+  `pg_advisory_xact_lock`, not `SET` and `pg_advisory_lock`. psycopg's prepared
+  statements are off (`prepare_threshold=None`) for the same reason.
+- **Each statement may run for five seconds** (`DATABASE_TIMEOUT_SECONDS`). The
+  pooler ignores a startup option in either mode, so API v1 sets
+  `statement_timeout` at the start of each transaction. Without it, the
+  database's own limit applies: two minutes, read on staging on 2026-12-18.
+- **A connection refused because too many clients are connected is tried again
+  for five seconds** (`policyengine_api.data.v2.connection_opening`). Two
+  runtime events report it: see "Connections to API v2's database" in
+  [`observability.md`](../engineering/skills/observability.md).
+
 ## Automated revision promotion and rollback
 
 The push workflow serializes deployments and never promotes `LATEST` or a
@@ -323,7 +381,7 @@ has a custom domain.
 | Token | Requested by | Production tenant and audience | Staging tenant and audience | Settings |
 | --- | --- | --- | --- | --- |
 | Signed-in user, sent to API v1 | App v3; a PolicyEngine server may forward it in `PolicyEngine-User-Authorization` | `policyengine` through `auth.policyengine.org`, `https://api.policyengine.org/` | `policyengine-dev`, `https://staging-api.policyengine.org/` | `PUBLIC_API_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE` |
-| Server, sent to API v1 | PolicyEngine's servers | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE`, `PUBLIC_API_SERVER_CLIENT_IDS` |
+| Server, sent to API v1 | PolicyEngine's servers | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE`; the server's grant holds `internal_api:access` ([Giving a server access to API v1](#giving-a-server-access-to-api-v1)) |
 | CI server, sent to API v1 | Deployed-API test jobs in `push.yml` | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `CI_SERVER_AUTH0_*` |
 | CI test user, sent to API v1 | Staging live tests, by the password-realm grant on the `policyengine-staging-ci` connection | None | `policyengine-dev`, `https://staging-api.policyengine.org/` | `STAGING_AUTH0_TEST_*` |
 | Simulation API, sent by API v1 | API v1 | `policyengine`, `https://simulation-api.policyengine.org` | `policyengine`, `https://simulation-api.policyengine.org` | `GATEWAY_AUTH_*` |
@@ -335,10 +393,14 @@ has a custom domain.
 - API v1 verifies a bearer token with the signing keys, issuer and audience of
   the issuer the token names, and refuses any other issuer.
 - From `PUBLIC_API_AUTH_ISSUER` it accepts signed-in users' tokens only. A
-  client-credentials token from that issuer is refused, even when its client
-  ID is in `PUBLIC_API_SERVER_CLIENT_IDS`.
+  client-credentials token from that issuer is refused, whatever permissions
+  it holds.
 - From `PUBLIC_API_SERVER_AUTH_ISSUER` it accepts only client-credentials
-  tokens of clients in `PUBLIC_API_SERVER_CLIENT_IDS`.
+  tokens whose permissions hold `internal_api:access`, whatever their client.
+  A client's token without it gets 401 "Authentication is required" on every
+  route, `GET /health` included, and the INFO event
+  `public_api_credential_refused` with `refusal_reason` `client_not_allowed`
+  and `caller.client_id`.
 - Deploy validation requires the two issuers to differ.
 - Staging and production differ in both issuer and audience, so a token from
   one environment is refused in the other.
@@ -352,11 +414,39 @@ in: accounts are keyed by issuer and subject, so every user would get a new,
 empty account (see "Settings" in
 [`stage-12a-user-login.md`](stage-12a-user-login.md#settings)).
 
+### Giving a server access to API v1
+
+API v1 has no setting that names its servers. A server is let in when its
+token holds the permission `internal_api:access`, which is defined on API v1's
+API in both server tenants. Auth0 puts in a client-credentials token every
+permission the client's grant for that API holds, in the token's `scope`,
+unless the token request names fewer, so access is given and taken away in
+Auth0 alone, one environment at a time:
+
+1. In the environment's server tenant (`policyengine-api` for production,
+   `policyengine-api-staging` for staging), create a machine-to-machine
+   application for the server, or use its existing one.
+2. Under that tenant's API for API v1 (the identifier
+   `PUBLIC_API_AUTH_AUDIENCE` holds), authorize the application, which
+   creates its grant, and give the grant `internal_api:access`. Give it
+   `team_reports:write` too only if the server creates team reports.
+3. Have the server request tokens with the client-credentials grant, its
+   client ID and secret, and that audience. Send no `scope` parameter, or
+   name `internal_api:access` in it: a request that names other scopes gets
+   only those. A new token holds the permission; check its `scope` before
+   the server's first request.
+
+To take a server's access away, remove `internal_api:access` from its grant,
+or delete the grant. A token already issued keeps working until it expires,
+after the token lifetime set on that API in Auth0. In the same way, a token
+issued before the grant got the permission lacks it, so the server must
+request a new one.
+
 ### Where the settings come from
 
 | Provider | Settings |
 | --- | --- |
-| GitHub `staging` and `production` environment variables | `PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_SERVER_CLIENT_IDS`, `CI_SERVER_AUTH0_DOMAIN`, `CI_SERVER_AUTH0_CLIENT_ID`, `CI_SERVER_AUTH0_AUDIENCE`, `AUTH0_USER_PROFILES_DOMAIN`, `AUTH0_USER_PROFILES_CLIENT_ID` |
+| GitHub `staging` and `production` environment variables | `PUBLIC_API_AUTH_*`, `PUBLIC_API_SERVER_AUTH_ISSUER`, `CI_SERVER_AUTH0_DOMAIN`, `CI_SERVER_AUTH0_CLIENT_ID`, `CI_SERVER_AUTH0_AUDIENCE`, `AUTH0_USER_PROFILES_DOMAIN`, `AUTH0_USER_PROFILES_CLIENT_ID` |
 | GitHub `production` environment variables | `AUTH0_MANAGEMENT_DOMAIN`, `AUTH0_MANAGEMENT_CLIENT_ID` |
 | GitHub `staging` environment variables | `STAGING_AUTH0_TEST_DOMAIN`, `STAGING_AUTH0_TEST_AUDIENCE`, `STAGING_AUTH0_TEST_REALM` |
 | GitHub environment secrets | `CI_SERVER_AUTH0_CLIENT_SECRET`, and in `staging`, `STAGING_AUTH0_TEST_CLIENT_ID`, `STAGING_AUTH0_TEST_CLIENT_SECRET`, `STAGING_AUTH0_TEST_USERNAME`, `STAGING_AUTH0_TEST_PASSWORD` |

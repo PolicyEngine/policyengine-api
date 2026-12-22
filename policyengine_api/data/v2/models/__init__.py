@@ -27,14 +27,6 @@ from policyengine_api.data.v2.models.associations import (  # noqa: E402
     UserReportUserHousehold,
     UserSimulationAssociation,
 )
-from policyengine_api.data.v2.models.comparison_runs import (  # noqa: E402
-    Stage12AggregationStatus,
-    Stage12ComparisonReport,
-    Stage12ComparisonSimulation,
-    Stage12ResultComparisonStatus,
-    Stage12RunStatus,
-    Stage12SimulationRole,
-)
 from policyengine_api.data.v2.models.countries import Country  # noqa: E402
 from policyengine_api.data.v2.models.household_mappings import (  # noqa: E402
     LegacyHouseholdMapping,
@@ -73,8 +65,6 @@ from policyengine_api.data.v2.models.policy_mappings import (  # noqa: E402
 )
 from policyengine_api.data.v2.models.published_reports import (  # noqa: E402  # tables declared after the naming convention above
     PublishedReport,
-    PublishedReportImage,
-    PublishedReportVersion,
 )
 from policyengine_api.data.v2.models.reports import (  # noqa: E402
     BudgetWindowRun,
@@ -181,8 +171,6 @@ __all__ = [
     "Poverty",
     "ProgramStatistics",
     "PublishedReport",
-    "PublishedReportImage",
-    "PublishedReportVersion",
     "Region",
     "RegionType",
     "Report",
@@ -193,12 +181,6 @@ __all__ = [
     "SimulationRun",
     "SimulationStatus",
     "SimulationType",
-    "Stage12AggregationStatus",
-    "Stage12ComparisonReport",
-    "Stage12ComparisonSimulation",
-    "Stage12ResultComparisonStatus",
-    "Stage12RunStatus",
-    "Stage12SimulationRole",
     "TaxBenefitModel",
     "TaxBenefitModelVersion",
     "UKAreaType",

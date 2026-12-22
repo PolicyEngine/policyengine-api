@@ -62,14 +62,11 @@ sqlalchemy.MetaData.create_all = reject_ddl
 before = set(pathlib.Path.cwd().iterdir())
 import policyengine_api.data.v2.settings
 import policyengine_api.data.v2.database
-import policyengine_api.services.v2.comparison_runs
-import policyengine_api.services.v2.reports
-import policyengine_api.services.v2.simulations
 from policyengine_api.data.v2.models import V2_METADATA
 import sys
 after = set(pathlib.Path.cwd().iterdir())
 assert before == after
-assert len(V2_METADATA.tables) == 60
+assert len(V2_METADATA.tables) == 56
 assert "policyengine_api.data.v2.catalog.initialization" not in sys.modules
 assert "policyengine_api.data.v2.policy_migration_qualification" not in sys.modules
 assert (

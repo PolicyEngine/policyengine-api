@@ -16,7 +16,8 @@ list: different countries, a missing table, or no privilege to read it.
 When the check cannot get an answer, it logs why and startup continues: the
 v1 routes do not read the v2 database, and their copies into it already
 continue without it. That covers a database that cannot be reached or
-refuses the credentials, and v2 configuration that cannot be used, including
+refuses the credentials, a connection pooler that has no database connection
+free (``InternalError``), and v2 configuration that cannot be used, including
 a secret that cannot be resolved; the readiness check already reports the
 last as not ready, and recovers once the secret resolves.
 """
@@ -27,7 +28,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Protocol
 
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import InterfaceError, InternalError, OperationalError
 
 from policyengine_api.data.v2.settings import (
     V2_RUNTIME_DATABASE_URL,
@@ -98,7 +99,7 @@ def check_countries_table_at_startup(
             "configuration cannot be used (%s)",
             error,
         )
-    except (OperationalError, InterfaceError) as error:
+    except (OperationalError, InterfaceError, InternalError) as error:
         logger.warning(
             "Skipped the countries table check at startup: the v2 database "
             "could not be queried (%s)",

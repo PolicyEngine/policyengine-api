@@ -147,6 +147,7 @@ def insert_country(
             description=record.description,
             data_type=record.data_type,
             unit=record.unit,
+            period=record.period,
             economy=record.economy,
             household=record.household,
         )

@@ -47,6 +47,7 @@ from tests.integration.stored_report_rows import (
 from tests.integration.user_report_run_support import store_signed_in_user
 from tests.unit.credential_token_support import (
     ALLOWED_CLIENT_ID,
+    SERVER_ACCESS_PERMISSION,
     bearer,
     configure_credentials,
     server_token,
@@ -251,7 +252,11 @@ def case(
     team_client, _flask_calls = user_route_client(
         require_user=None, v2_user_report_service_factory=lambda: service
     )
-    token = server_token(ALLOWED_CLIENT_ID, scope=TEAM_REPORT_PERMISSION)
+    # Every server needs the server access permission; a team server also
+    # needs the team-report permission.
+    token = server_token(
+        ALLOWED_CLIENT_ID, scope=f"{SERVER_ACCESS_PERMISSION} {TEAM_REPORT_PERMISSION}"
+    )
     return RunChoiceCase(
         owner_sessions=owner_sessions,
         runtime_sessions=runtime_sessions,

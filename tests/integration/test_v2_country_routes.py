@@ -18,7 +18,11 @@ from sqlalchemy import delete
 from sqlmodel import col
 
 from policyengine_api.asgi_factory import create_asgi_app
-from policyengine_api.constants import REPO
+from policyengine_api.constants import (
+    COUNTRY_PACKAGE_VERSIONS,
+    POLICYENGINE_VERSION,
+    REPO,
+)
 from policyengine_api.data.v2.models import Country
 from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
 from policyengine_api.migration_flags import (
@@ -78,7 +82,20 @@ def test_postgres_countries_list_the_rows_the_revision_inserted(
     assert response.json() == {
         "status": "ok",
         "message": None,
-        "result": {"items": list(LISTED_COUNTRY_ROWS)},
+        "result": {
+            "items": [
+                {
+                    **row,
+                    "current_versions": {
+                        "country_package_version": COUNTRY_PACKAGE_VERSIONS[
+                            str(row["id"])
+                        ],
+                        "policyengine_version": POLICYENGINE_VERSION,
+                    },
+                }
+                for row in LISTED_COUNTRY_ROWS
+            ]
+        },
     }
 
 

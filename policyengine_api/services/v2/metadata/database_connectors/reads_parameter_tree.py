@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any
 import sqlalchemy as sa
 from sqlmodel import Session, col
 
-from policyengine_api.data.v2.models import Parameter, ParameterTreeChild
+from policyengine_api.data.v2.models import (
+    Parameter,
+    ParameterNode,
+    ParameterTreeChild,
+)
 from policyengine_api.services.v2.metadata.database_connectors.reads import read_rows
 
 if TYPE_CHECKING:
@@ -39,12 +43,22 @@ def _parameter_children_statement(
             col(ParameterTreeChild.label).label("label"),
             col(ParameterTreeChild.child_type).label("type"),
             child_count.label("child_count"),
+            col(ParameterNode.description).label("description"),
             Parameter,
         )
         .select_from(ParameterTreeChild)
         .outerjoin(
             Parameter,
             col(Parameter.id) == col(ParameterTreeChild.parameter_id),
+        )
+        .outerjoin(
+            # uq_parameter_nodes_model_version_name finds the one node, if any.
+            ParameterNode,
+            sa.and_(
+                col(ParameterNode.tax_benefit_model_version_id)
+                == col(ParameterTreeChild.tax_benefit_model_version_id),
+                col(ParameterNode.name) == col(ParameterTreeChild.path),
+            ),
         )
         .where(
             col(ParameterTreeChild.tax_benefit_model_version_id) == model_version_id,
@@ -69,9 +83,10 @@ def read_parameter_children(
     One read of a listing index: every child in tree order, or for a
     reform-changeable level only the children a reform can change, in label order,
     with child counts that count only those. Each row has the child's path,
-    label, type (node or parameter), child count and the stored Parameter
-    (None for a node); limit + 1 rows are fetched so the caller can tell
-    whether another page exists.
+    label, type (node or parameter), child count, the description of the
+    version's parameter node at that path (None without one) and the stored
+    Parameter (None for a node); limit + 1 rows are fetched so the caller can
+    tell whether another page exists.
     """
     return read_rows(
         session,

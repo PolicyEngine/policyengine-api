@@ -300,6 +300,7 @@ class TestAxisResults:
                 "you": {
                     "age": {"2025": 40},
                     "employment_income": {"2025": None},
+                    "unlisted": {"2025": None},
                 }
             },
             "households": {"household": {"members": ["you"]}},
@@ -339,6 +340,15 @@ class TestAxisResults:
 
         assert get_requested_computations(household) == [
             ("people", "you", "employment_income", "2025")
+        ]
+
+    @pytest.mark.parametrize("name", ["Ann/Bo", ""])
+    def test__any_person_name_is_kept(self, name):
+        household = {"people": {name: {"income_tax": {"2026": None, "2025": None}}}}
+
+        assert get_requested_computations(household) == [
+            ("people", name, "income_tax", "2026"),
+            ("people", name, "income_tax", "2025"),
         ]
 
     def test__axis_calculation_error_returns_null_array_and_warning(self, monkeypatch):

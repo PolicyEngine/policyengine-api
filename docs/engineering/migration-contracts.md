@@ -233,7 +233,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 
 | Method | Path | Status | Route group | Required headers | Stable response fields |
 | --- | --- | ---: | --- | --- | --- |
-| `GET` | `/v2/countries` | 200 | `metadata` | none | `status`, `message`, `result.items` |
+| `GET` | `/v2/countries` | 200 | `metadata` | none | `status`, `message`, `result.items`, `result.items.id`, `result.items.household_enabled`, `result.items.society_wide_enabled`, `result.items.current_versions` |
 
 ### `detailed_save_reports_v2`
 

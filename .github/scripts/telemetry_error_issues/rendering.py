@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlencode
 
+from telemetry_error_issues.dashboard_calls import RefusedCallGroup
 from telemetry_error_issues.groups import completions_missing
 from telemetry_error_issues.log_source import (
     LOCATION_PATTERN,
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
     from telemetry_error_issues.groups import EnvironmentMeasures, ErrorGroup
     from telemetry_error_issues.log_source import LogSource
 
+    ReportedGroup = ErrorGroup | RefusedCallGroup
+
 ISSUE_TITLE_PREFIX = "[telemetry]"
 MAX_TITLE_LENGTH = 256
 SECTION_START = "<!-- telemetry-error-issues:start -->"
@@ -33,6 +36,17 @@ NOT_AVAILABLE = "n/a"
 LOGS_EXPLORER_URL = "https://console.cloud.google.com/logs/query"
 SCHEMA_VERSION = "policyengine.observability.v2"
 SIMULATION_FAMILY = "policyengine-simulation-py"
+ERROR_GROUP_NOTE = (
+    "The daily telemetry error report opened this issue for a production "
+    "error group. Each run replaces the marked section below with the "
+    "latest day's measures; text outside it is kept."
+)
+REFUSED_CALLS_NOTE = (
+    "The daily telemetry error report opened this issue because API v1 gave "
+    "dashboards' calls to one route the same 4xx status at least 5 times in "
+    "one day. Each run that finds more of these calls replaces the marked "
+    "section below with that day's counts; text outside it is kept."
+)
 
 
 def code(value: str) -> str:
@@ -40,20 +54,24 @@ def code(value: str) -> str:
     return f"`{value}`"
 
 
-def _place(group: ErrorGroup) -> str:
+def _place(group: ReportedGroup) -> str:
     """Describe where the group fails: its route, else its operation, else nothing."""
     if group.route != MISSING:
         return f" on {code(group.route)}"
+    if isinstance(group, RefusedCallGroup):
+        return ""
     if group.kind == "message" and group.operation != MISSING:
         return f" in {code(group.operation)}"
     return ""
 
 
-def _status_text(group: ErrorGroup) -> str:
+def _status_text(group: ReportedGroup) -> str:
     return "HTTP error" if group.status_code is None else f"HTTP {group.status_code}"
 
 
-def _summary(group: ErrorGroup) -> str:
+def _summary(group: ReportedGroup) -> str:
+    if isinstance(group, RefusedCallGroup):
+        return f"{_status_text(group)} for dashboards"
     if group.kind == "exception":
         return group.error_type
     if group.kind == "message":
@@ -61,7 +79,7 @@ def _summary(group: ErrorGroup) -> str:
     return f"{_status_text(group)} without recorded exception"
 
 
-def issue_title(group: ErrorGroup) -> str:
+def issue_title(group: ReportedGroup) -> str:
     """Return the issue title, which names the fingerprint for matching.
 
     The route is left out when the title would exceed GitHub's length limit.
@@ -100,6 +118,23 @@ def _logs_filters(group: ErrorGroup) -> list[str]:
     return filters
 
 
+def _refused_call_filters(group: RefusedCallGroup) -> list[str]:
+    """Return logging query clauses that select the dashboards' refused calls."""
+    filters = [
+        f'jsonPayload.schema_version="{SCHEMA_VERSION}"',
+        'jsonPayload."event.name"="request.completed"',
+        'jsonPayload."deployment.environment.name"="production"',
+        'jsonPayload.attributes."caller.dashboard":*',
+    ]
+    if group.family not in {MISSING, UNRECOGNIZED}:
+        filters.append(f'jsonPayload."service.name"="{group.family}"')
+    if group.route not in {MISSING, UNRECOGNIZED}:
+        filters.append(f'jsonPayload."http.route"="{group.route}"')
+    if group.status_code is not None:
+        filters.append(f'jsonPayload."http.response.status_code"={group.status_code}')
+    return filters
+
+
 def _log_view_path(log_source: LogSource) -> str:
     """Return the log view's resource name, once each part has passed its pattern."""
     project_id = checked_identifier(
@@ -117,11 +152,18 @@ def logs_explorer_url(
     group: ErrorGroup, window: ReportingWindow, log_source: LogSource
 ) -> str:
     """Return a Logs Explorer link to the group's records in the window."""
+    return _logs_url(_logs_filters(group), window.start, window.end, log_source)
+
+
+def _logs_url(
+    filters: list[str], start: datetime, end: datetime, log_source: LogSource
+) -> str:
+    """Return a Logs Explorer link to the records the filters select in a period."""
     query = "\n".join(
         [
-            *_logs_filters(group),
-            f'timestamp>="{_logs_timestamp(window.start)}"',
-            f'timestamp<"{_logs_timestamp(window.end)}"',
+            *filters,
+            f'timestamp>="{_logs_timestamp(start)}"',
+            f'timestamp<"{_logs_timestamp(end)}"',
         ]
     )
     view = _log_view_path(log_source)
@@ -211,7 +253,7 @@ def _group_details(group: ErrorGroup) -> list[str]:
     return details
 
 
-def _state_comment(group: ErrorGroup, window: ReportingWindow) -> str:
+def _state_comment(group: ReportedGroup, window: ReportingWindow) -> str:
     state = {
         "algorithm": FINGERPRINT_ALGORITHM,
         "fingerprint": group.fingerprint,
@@ -233,10 +275,64 @@ def parse_state(body: str) -> dict[str, Any] | None:
     return state if isinstance(state, dict) else None
 
 
+def _dashboards_table(group: RefusedCallGroup) -> list[str]:
+    return [
+        (
+            "| Dashboard | Refused calls | All calls | Share refused "
+            "| First refused | Last refused |"
+        ),
+        "| --- | --- | --- | --- | --- | --- |",
+        *(
+            f"| {code(refusals.dashboard)} | {refusals.refused_calls:,} "
+            f"| {refusals.calls:,} | {refusals.refused_share:.0%} "
+            f"| {eastern_time(refusals.first_refused)} "
+            f"| {eastern_time(refusals.last_refused)} |"
+            for refusals in group.dashboards
+        ),
+    ]
+
+
+def _refused_calls_section(
+    group: RefusedCallGroup, window: ReportingWindow, log_source: LogSource
+) -> str:
+    logs_url = _logs_url(
+        _refused_call_filters(group), window.start, window.end, log_source
+    )
+    lines = [
+        SECTION_START,
+        f"### Refused dashboard calls {code(group.fingerprint)}",
+        "",
+        f"- Kind: {group.kind} (fingerprint algorithm {FINGERPRINT_ALGORITHM})",
+        f"- Service: {code(group.family)}",
+        f"- Route: {code(group.route)}",
+        f"- Response: {_status_text(group)}",
+        f"- Window: {window_text(window)}",
+        "",
+        "Each dashboard is named by the last part of its path on "
+        "www.policyengine.org. All calls counts the dashboard's calls to the "
+        "route in the window, whatever their status.",
+        "",
+        *_dashboards_table(group),
+        "",
+        (
+            f"[Matching log records in Logs Explorer]({logs_url}), for the window "
+            f"only. It needs read access to the `{log_source.project_id}` project."
+        ),
+        "",
+        _state_comment(group, window),
+        SECTION_END,
+    ]
+    return "\n".join(lines)
+
+
 def issue_section(
-    group: ErrorGroup, window: ReportingWindow, log_source: LogSource
+    group: ReportedGroup,
+    window: ReportingWindow,
+    log_source: LogSource,
 ) -> str:
     """Return the marked section of the issue body, which each run replaces."""
+    if isinstance(group, RefusedCallGroup):
+        return _refused_calls_section(group, window, log_source)
     related = ", ".join(map(code, group.related_fingerprints))
     lines = [
         SECTION_START,
@@ -266,12 +362,12 @@ def issue_section(
 
 
 def issue_body(
-    group: ErrorGroup, window: ReportingWindow, log_source: LogSource
+    group: ReportedGroup,
+    window: ReportingWindow,
+    log_source: LogSource,
 ) -> str:
     """Return a new issue's body: a short note, then the marked section."""
     note = (
-        "The daily telemetry error report opened this issue for a production "
-        "error group. Each run replaces the marked section below with the "
-        "latest day's measures; text outside it is kept."
+        REFUSED_CALLS_NOTE if isinstance(group, RefusedCallGroup) else ERROR_GROUP_NOTE
     )
     return f"{note}\n\n{issue_section(group, window, log_source)}\n"

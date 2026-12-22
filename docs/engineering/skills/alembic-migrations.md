@@ -281,6 +281,7 @@ integration fixtures built on it (`tests/integration/conftest.py`):
 | `v1_cloud_sql_sessions(monkeypatch, url)` | API v1's own Session factory, its Cloud SQL engine built as in production but connected to the local MySQL server at `url`. |
 | `sqlite_v2_file_sessions(path)` | Session factories of a SQLite file copy of the v2 schema, one connection per Session, every transaction starting with `BEGIN IMMEDIATE`, for concurrency tests. |
 | `single_connection_v2_sessions(url)` | The owner's Session factories on a pool of exactly one connection, so every Session gets the same pooled connection back. |
+| `sessions_without_listeners(sessions)` | v2 Session factories on the engine of `sessions`, without the listeners that the runtime's Session factories have, such as the one that limits a statement's time. |
 | `act_as(session, role)`, `act_as_owner(session)` | Act as `role` (`SET LOCAL ROLE`), or as the user the session logged in as, the database's owner (`SET LOCAL ROLE NONE`), until the transaction ends. |
 | `schema_inspector(source)` | SQLAlchemy's `Inspector` of the database a Session or Session factory uses. |
 | `recorded_statements(source)` | A context manager yielding the list of SQL statements sent through a Session or Session factory inside it. |
@@ -542,14 +543,13 @@ lifecycle.
 
 The table privileges of the managed v2 database roles are declared in
 `policyengine_api/data/v2/privileges.py`, not in Alembic revisions: revisions
-stay generated-only, the simulation API's role name differs per environment,
-and a revision runs once per database, so it can't repair drift.
+stay generated-only, and a revision runs once per database, so it can't
+repair drift.
 
 | Role | Used by |
 | --- | --- |
 | `policyengine_v2_runtime` | The Public API on Cloud Run |
 | `policyengine_v2_catalog_writer` | `scripts/publish_v2_metadata_catalog.py`, which also runs `ANALYZE` on nine catalog tables after every publication, with `MAINTAIN` (PostgreSQL 17) |
-| `policyengine_stage12_<environment>` | The simulation API and its Modal worker, on the temporary comparison-run tables |
 | `policyengine_v2_simulation_service` | The simulation API on Cloud Run: creates simulations, reports, their runs, budget-window runs, household jobs and simulation runs' cliff calculations, and reads the policy, dynamic, household and catalog rows a run needs. It updates only the status, Modal call ID, error and completion columns of the runs, household jobs and cliff calculations whose Modal calls it starts, and the status, error and completion columns of a budget-window run, which it fails at once when Modal refuses the calls of the window's first years |
 | `policyengine_v2_modal_worker` | The simulation API's Modal workers: write their runs', household jobs' and cliff calculations' status and results, and budget-window runs' status, and read the rows a run needs. It updates only a run's or cliff calculation's status, Modal call ID, error, time and result columns, and a budget-window run's status, error and time columns: each year's coordinator starts the window's next unstarted year when its own year finishes, the last year to finish marks the window succeeded, and a failed year fails it. The workers' code, not the database, keeps a worker to its own run. It also deletes household jobs: a simulation service deploy that changes versions deletes the finished jobs of households sent in the request, and only its statement keeps the deletion to those jobs |
 
@@ -558,16 +558,24 @@ an omission. A privilege is declared on the whole table, or with
 `update_columns(...)` on only the columns it names; PostgreSQL then refuses a
 statement that sets any other column, so neither simulation API role can
 change what a run is. A role never holds both kinds of `UPDATE` on one table:
-the whole-table one would let it set every column. The migration role owns every table and isn't listed. Three rules
-check the declarations:
+the whole-table one would let it set every column. The migration role owns every table and isn't listed.
+
+The catalog writer has no declared access to saved simulations and reports
+(`simulations`, `reports`, `report_runs`) or to `dataset_versions`, so the
+database itself refuses any change to them by the release's publication step.
+Publication doesn't check this by counting rows: people save simulations and
+reports while a release runs, and a count can't tell whose rows are new.
+Staging and production still hold the `SELECT` on those four tables that
+earlier releases granted, which `apply` reports as undeclared.
+
+Three rules check the declarations:
 
 - `api.v2.runtime-privileges-declared`: a unit test reads each connector
   module and fails when it needs a privilege its role isn't declared to hold.
 - `api.v2.runtime-privileges-tested-as-runtime-role`: the cross-database
   integration tests run the v2 user services and the parameter tree read as
-  `policyengine_v2_runtime`, catalog publication as
-  `policyengine_v2_catalog_writer`, and the comparison-run services as
-  `policyengine_stage12_test`, holding only their declared privileges.
+  `policyengine_v2_runtime` and catalog publication as
+  `policyengine_v2_catalog_writer`, holding only their declared privileges.
   `tests/integration/test_v2_simulation_role_privileges.py` runs the
   simulation API's writes as its two roles; their code lives in the simulation
   API's repository. `tests/integration/test_v2_household_calculation_reads.py`
@@ -623,7 +631,6 @@ When a pull request adds or changes a v2 table, or a connector's use of one:
    uv run python scripts/reconcile_v2_privileges.py apply --create-missing-roles
    uv run python scripts/reconcile_v2_privileges.py verify
    uv run pytest -q tests/integration/test_v2_user_identity_persistence.py \
-     tests/integration/test_v2_stage12_comparison_persistence.py \
      tests/integration/test_v2_metadata_routes.py \
      tests/integration/test_v2_catalog_publication.py \
      tests/integration/test_v2_catalog_publication_pruning.py \
@@ -1712,8 +1719,7 @@ and its `allowList.ts` forwards neither `/v2/dynamics` nor
 The runtime role reads both tables and inserts dynamics' values; the catalog
 writer inserts both, deletes only current-law values (pruning) and analyzes
 both (`MAINTAIN`), and updates neither; the simulation service and
-its Modal workers read both, which C1 · 52 needs; comparison runs have no
-access. `parameter_values.dynamic_id`, its single-owner check and its partial
+its Modal workers read both, which C1 · 52 needs. `parameter_values.dynamic_id`, its single-owner check and its partial
 unique index stay until revision `1c651058fac5` (see "API v2 parameter values
 without dynamics"), because older simulation service releases map the column;
 API v1 stops mapping it from C1 · 51a's release (see "Columns a mapper leaves
@@ -1839,8 +1845,10 @@ the revision file and its one correction, and
 v2 check runs, downgrades to the parent and upgrades again.
 `tests/integration/test_v2_published_reports.py`, which the cross-database
 integration check runs, checks the keys and the refusals as API v1's runtime
-role, which holds `SELECT, INSERT, UPDATE, DELETE` on `published_reports` and
-`SELECT, INSERT, DELETE` on `published_report_versions`.
+role, which holds `SELECT, INSERT, UPDATE, DELETE` on `published_reports`.
+
+Revision `a514e1cb44b1` later drops `published_report_versions`; see "API v2
+published reports in one table".
 
 ### API v2 household jobs of households sent in the request
 
@@ -1942,10 +1950,9 @@ The operations are exactly as generated. The downgrade drops the table with
 its rows. `tests/unit/v2/test_alembic_v2_report_revisions.py` checks the
 revision file, and `tests/integration/test_alembic_v2_published_report_images.py`,
 which the Alembic v2 check runs, downgrades to the parent and upgrades again.
-`tests/integration/test_v2_published_reports.py`, which the cross-database
-integration check runs, checks the key, the checks and the deletions as
-API v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on the
-table.
+
+Revision `a514e1cb44b1` later drops the table and keeps the image on its
+page's row; see "API v2 published reports in one table".
 
 ### API v2 saved reports' current runs
 
@@ -2524,3 +2531,178 @@ parent and checks the flags the upgrade sets, and checks that deleting a
 source clears a copy's source and keeps its flag.
 `tests/integration/test_v2_user_report_run_choice.py` checks the flag and the
 source through the routes.
+
+### API v2 comparison tables' drop
+
+Revision `ffdaf741878e` (parent `915fb5a82eb3`, ID chosen with `--rev-id`)
+was autogenerated after `comparison_runs.py` was deleted from
+`policyengine_api/data/v2/models/` (E7 · 5). Its two tables held API v2's
+calculations of API v1 reports, and whether the two results matched. The
+simulation service stopped writing them, and checking that they exist, in
+E7 · 1, and no API v1 route or service reads them. The revision:
+
+- drops both tables, with every row: first the simulations' table, whose key
+  references the reports' table. Neither table has a key to or from any
+  other;
+- drops the four enum types that only those tables used. Autogenerate leaves a
+  dropped table's types behind, so these drops are its post-generation
+  correction, as the revisions that created the types drop them in their
+  downgrades.
+
+The downgrade creates the types and both tables again, empty. The rows can't
+be recovered from it. The three older revisions that built the tables stay as
+they are.
+
+Deploying it:
+
+- **Releases from before the revision** map both tables, but nothing that
+  serves a request reads or writes them, so they keep serving while the
+  release job runs the revision, and after a rollback.
+- **The simulation service.** A deployment of one of its releases from before
+  E7 · 1 checks that both tables exist, and fails once they don't. Sending
+  requests back to a version of the service that is already deployed still
+  works, because only a deployment runs that check.
+- **Locks while it runs.** `DROP TABLE` locks only the two tables, which
+  nothing reads.
+- **The comparison's database role** stays in staging and production until
+  I1 · 5 drops it. `privileges.py` no longer declares it, so deployments pass
+  whether it exists or not. The tables' grants go with them.
+
+`tests/unit/v2/test_alembic_v2_revisions.py` checks the revision file.
+`tests/integration/test_alembic_v2_lifecycle.py` compares the revision and its
+downgrade with the parent schema, types included, and upgrades a database that
+holds a comparison row.
+
+### API v2 published reports in one table
+
+Revision `a514e1cb44b1` (parent `ffdaf741878e`, ID chosen with `--rev-id`)
+was autogenerated after `PublishedReport`
+(`policyengine_api/data/v2/models/published_reports.py`) gained the page's
+slug, the runs it has shown and its card image, and `PublishedReportVersion`
+and `PublishedReportImage` were deleted (E9 · 1). It was first generated on
+`915fb5a82eb3`; when `master` gained the comparison tables' drop
+`ffdaf741878e` on the same parent, it was generated again on `ffdaf741878e`,
+with the same operations, since the two revisions change different tables.
+The generated part drops
+`published_report_versions` and `published_report_images`, then adds to
+`published_reports`:
+
+- `slug`, the last part of the page's address, unique across both countries
+  (`uq_published_reports_slug`), and `earlier_slugs`, a JSON list of the ones
+  it had before. The database doesn't check `earlier_slugs`; the publishing
+  service refuses a slug another page had;
+- `report_run_id`, `budget_window_run_id` and `run_published_at`: the run the
+  page shows now, and when it moved to it. Exactly one of the two is set
+  (`ck_published_reports_one_run`); each is indexed, and with `report_id`
+  references a run of the page's own report
+  (`fk_published_reports_report_run` and
+  `fk_published_reports_budget_window_run`, `ON DELETE RESTRICT`);
+- `earlier_runs`, a JSON list of `run_id` and `published_at`. The database
+  keeps only the run shown now, where `published_report_versions` kept every
+  run; no role of API v1's or the simulation service's may delete a run;
+- `image_media_type`, `image_sha256` and `image_data`, all three set or none
+  (`ck_published_reports_image_whole`), with the checks the images' table had.
+
+`ck_published_reports_one_run` and `ck_published_reports_image_whole` are
+written as `AND` conditions joined by `OR`, as
+`ck_household_jobs_one_household_source` is, so that a later revision's
+generated downgrade can create them again.
+
+It moves no row, because none is stored: no app could publish a page yet.
+Its one hand-written step, **Anthony's approved migration decision (E9 · 1,
+2026-12-18)**, comes first in the upgrade and in the downgrade: while
+`published_reports` holds a row, it raises an error that says so, and the
+transaction changes nothing.
+
+It has one post-generation correction, for reversibility, commented in the
+revision: Alembic reads `ck_published_report_versions_one_run` back without
+its outer parentheses, which PostgreSQL refuses when the downgrade creates
+the table again, so they are put back. The operations are otherwise exactly
+as generated. The downgrade creates both tables again, empty, and drops the
+columns.
+
+Deploying it:
+
+- **Check for stored pages first.** A revision that refuses to run stops the
+  release, and every release after it. Before merging, read
+  `GET /v2/published-reports` for `us` and `uk` in staging and production,
+  with a server credential where the environment requires one, or look in API
+  v1's request logs for a successful `POST /v2/user-reports/{id}/publication`
+  since the route was added.
+- **Releases from before the revision** can't serve their ten publishing
+  routes once it has run: they read the two dropped tables. Such a release
+  serves from the time the revision runs until the new one serves all
+  traffic, and again after a rollback. Every other route of theirs is
+  unaffected: repointing a user-report association reads
+  `published_reports`, but only columns that stay.
+- **The simulation service's models.** Its
+  `policyengine-simulation-persistence` models none of the three tables.
+- **Locks while it runs.** The revision runs in one transaction. Dropping the
+  versions' foreign keys and adding the two new ones lock `report_runs` and
+  `budget_window_runs` against every read and write until it commits. The
+  tables it changes are empty, so that is short, but it waits for the
+  transactions then open on them. A transaction that holds one of these
+  tables and then needs one the migration already holds can deadlock with
+  it: for example the simulation service writing a budget-window run and its
+  years' report runs in one transaction. PostgreSQL then aborts one of the
+  two; when it aborts the migration, the upgrade rolls back whole and the
+  deploy's migration step fails, and it can be run again. Deploy it when few
+  reports are running.
+- **Before a downgrade,** stop API v1 from publishing. The check counts the
+  committed rows and takes no lock, so a page whose publish commits just
+  after it would lose its slug, runs and image. An upgrade has no such gap:
+  adding the required columns fails while a row is stored. No workflow runs a
+  downgrade.
+
+`tests/unit/v2/test_alembic_v2_report_revisions.py` checks the revision file,
+its one hand-written step and its one correction.
+`tests/integration/test_alembic_v2_published_reports_one_table.py`, which the
+Alembic v2 check runs, compares the revision and its downgrade with the parent
+schema, and checks that each stops, changing nothing, while a page is stored.
+`tests/integration/test_v2_published_reports.py`, which the cross-database
+integration check runs, publishes, edits, finds and withdraws pages as API
+v1's runtime role, which holds `SELECT, INSERT, UPDATE, DELETE` on
+`published_reports`, and checks the keys and checks, some of them as the
+database's owner.
+
+### API v2 policy parameters' periods
+
+Revision `e68f33aa9851` (parent `a514e1cb44b1`, ID chosen with `--rev-id`)
+was autogenerated after `Parameter`
+(`policyengine_api/data/v2/models/metadata.py`) gained `period`, the period a
+policy parameter's value covers, in the country package's words (E8 · 1). It
+was generated on `915fb5a82eb3`. When `master` gained the comparison tables'
+drop `ffdaf741878e` on the same parent, its `down_revision` moved to
+`ffdaf741878e`; when the one-table published reports revision `a514e1cb44b1`
+then reached `master` on `ffdaf741878e`, it moved to `a514e1cb44b1`.
+Generating it again from there gives the same operations.
+It adds the nullable `parameters.period`, text with no length limit and no
+default, and nothing else. The operations are exactly as generated. The
+downgrade drops the column.
+
+- **Which rows have a period.** Catalog publication writes it when it first
+  stores a PolicyEngine.py version whose parameters state one. Every version
+  stored before the revision keeps null, which is also what its release
+  publishes, so the comparison of stored and installed catalogs still passes.
+  A downgrade loses the stored periods and a new upgrade doesn't restore them,
+  so once a version with periods is stored, its comparison fails after both:
+  don't downgrade past the revision from then on.
+- **Model assumptions.** `dynamic_parameters` gains no such column, and
+  publication leaves a model assumption's period out.
+- **Releases from before the revision** don't map the column, so their reads
+  are unchanged while they still serve: from the time the revision runs until
+  the new release serves all traffic, and after any rollback. Their catalog
+  publication refuses the database, as it refuses every revision but its own
+  head (`_verify_expected_revision`).
+- **The simulation service's models.** Its
+  `policyengine-simulation-persistence` compares only the `parameters` columns
+  it names, so its schema comparison is unaffected.
+- **Locks while it runs.** Adding a nullable column without a default rewrites
+  no row. It takes `ACCESS EXCLUSIVE` on `parameters` until the migration
+  commits.
+
+`tests/unit/v2/test_alembic_v2_revisions.py` checks the revision file, and
+`tests/integration/test_alembic_v2_catalog_tables.py` that stored parameters
+survive the upgrade and the downgrade.
+`tests/integration/test_v2_catalog_publication_dynamic_parameters.py` checks
+what publication stores and compares.

@@ -128,7 +128,11 @@ class ParameterValueRecord:
 
 @dataclass(frozen=True, slots=True)
 class ParameterRecord:
-    """A leaf parameter with its unit and every value it has held over time."""
+    """A leaf parameter with its unit and every value it has held over time.
+
+    ``period`` is the period a value covers, as the country package states it,
+    or None when the package, or the .py release, states none.
+    """
 
     id: UUID
     model_version_id: UUID
@@ -137,6 +141,7 @@ class ParameterRecord:
     description: str | None
     data_type: str | None
     unit: str | None
+    period: str | None
     values: tuple[ParameterValueRecord, ...]
     economy: bool
     household: bool

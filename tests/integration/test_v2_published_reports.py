@@ -4,11 +4,13 @@ An author publishes a saved report showing one succeeded run of its report,
 moves the page to newer runs as versions and withdraws it; anyone reads it.
 The database deletes a published report with its saved report, and so with
 its owner's account, refuses to repoint a published saved report to another
-report, and keeps every run a page has shown. A page's card image is
-deleted with it, and the database refuses an image that isn't a PNG, JPEG or
-WebP of at most 1 MiB with its SHA-256. The revisions themselves are tested
-in ``test_alembic_v2_published_reports`` and
-``test_alembic_v2_published_report_images``.
+report, refuses two pages with one slug, and keeps the run a page shows,
+which is one of its own report's. A page's card image is on its row, and the
+database refuses an image that isn't a PNG, JPEG or WebP of at most 1 MiB
+with its SHA-256. The revisions themselves are tested in
+``test_alembic_v2_published_reports``,
+``test_alembic_v2_published_report_images`` and
+``test_alembic_v2_published_reports_one_table``.
 """
 
 from __future__ import annotations
@@ -26,12 +28,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
+    BudgetWindowRun,
     PublishedReport,
-    PublishedReportImage,
-    PublishedReportVersion,
     ReportRun,
     User,
     UserReportAssociation,
+)
+from policyengine_api.services.v2.associations.validators import (
+    AssociationConflictError,
 )
 from policyengine_api.services.v2.published_reports.database_session import (
     PublishedReportDatabaseSession,
@@ -89,6 +93,8 @@ if TYPE_CHECKING:
 
 NEWER_VERSIONS = {**CURRENT_VERSIONS, "policyengine_version": "4.3.0"}
 PUBLISHED_REPORT_KEY = "fk_published_reports_user_report_report"
+REPORT_RUN_KEY = "fk_published_reports_report_run"
+BUDGET_WINDOW_RUN_KEY = "fk_published_reports_budget_window_run"
 
 
 @pytest.fixture
@@ -182,10 +188,14 @@ def _saved_report(session: Session, *, user_id: UUID, report_id: UUID) -> UUID:
     return saved_report_id
 
 
-def _publication_input(run_id: UUID) -> PublicationCreateInput:
+def _publication_input(
+    run_id: UUID, *, slug: str | None = None
+) -> PublicationCreateInput:
+    """Return a page's fields, at a slug of its own unless one is given."""
     return PublicationCreateInput.model_validate(
         {
             "run_id": str(run_id),
+            "slug": slug or f"child-tax-credit-{uuid4().hex}",
             "summary": "What a larger child tax credit costs.",
             "author_ids": ["nikhil-woodruff"],
             "tags": ["us"],
@@ -194,21 +204,37 @@ def _publication_input(run_id: UUID) -> PublicationCreateInput:
     )
 
 
-def _row_counts(
-    owner_sessions: sessionmaker[Session], user_report_id: UUID
-) -> tuple[int, int]:
+def _page_count(owner_sessions: sessionmaker[Session], user_report_id: UUID) -> int:
     with owner_sessions() as session:
-        pages = session.scalar(
+        count = session.scalar(
             select(func.count())
             .select_from(PublishedReport)
             .where(col(PublishedReport.user_report_id) == user_report_id)
         )
-        versions = session.scalar(
-            select(func.count())
-            .select_from(PublishedReportVersion)
-            .where(col(PublishedReportVersion.user_report_id) == user_report_id)
-        )
-    return int(pages or 0), int(versions or 0)
+    return int(count or 0)
+
+
+def _add_page(session: Session, **changes: object) -> None:
+    """Insert a page's row as given, around the publishing service's own checks."""
+    values: dict[str, object] = {
+        "slug": f"flat-tax-{uuid4().hex}",
+        "summary": "Who gains from a flat tax.",
+        "author_ids": ["nikhil-woodruff"],
+        "tags": [],
+        "content": [],
+        "run_published_at": STARTED_AT,
+        **changes,
+    }
+    add_row(session, PublishedReport, **values)
+
+
+def _set_columns(session: Session, user_report_id: UUID, **columns: object) -> None:
+    """Change columns of a page's row, around the publishing service's checks."""
+    session.execute(
+        update(PublishedReport)
+        .where(col(PublishedReport.user_report_id) == user_report_id)
+        .values(**columns)
+    )
 
 
 @pytest.fixture
@@ -273,7 +299,7 @@ def test_an_author_publishes_moves_and_withdraws_a_page(
     past = service.get_published_report(
         country_id="us",
         user_report_id=user_report_id,
-        version_id=moved.versions[1].id,
+        run_id=published["run_id"],
     )
     service.withdraw_publication(
         principal=principal, country_id="us", user_report_id=user_report_id
@@ -297,7 +323,7 @@ def test_an_author_publishes_moves_and_withdraws_a_page(
         published["newer_run_id"],
         published["run_id"],
     ]
-    assert _row_counts(owner_sessions, user_report_id) == (0, 0)
+    assert _page_count(owner_sessions, user_report_id) == 0
 
 
 def test_deleting_the_saved_report_deletes_its_page(
@@ -311,7 +337,7 @@ def test_deleting_the_saved_report_deletes_its_page(
         association_id=published["user_report_id"],
     )
 
-    assert _row_counts(owner_sessions, published["user_report_id"]) == (0, 0)
+    assert _page_count(owner_sessions, published["user_report_id"]) == 0
 
 
 def test_deleting_the_account_deletes_its_page(
@@ -323,7 +349,7 @@ def test_deleting_the_account_deletes_its_page(
     with runtime_sessions.begin() as session:
         session.execute(delete(User).where(col(User.id) == published["user_id"]))
 
-    assert _row_counts(owner_sessions, published["user_report_id"]) == (0, 0)
+    assert _page_count(owner_sessions, published["user_report_id"]) == 0
 
 
 def test_the_database_refuses_to_repoint_a_published_saved_report(
@@ -359,19 +385,15 @@ def test_the_database_refuses_to_repoint_a_published_saved_report(
             .where(col(UserReportAssociation.id) == published["user_report_id"])
             .values(name="A new title")
         )
-    assert _row_counts(owner_sessions, published["user_report_id"]) == (1, 1)
+    assert _page_count(owner_sessions, published["user_report_id"]) == 1
 
 
-def test_a_run_a_page_has_shown_cannot_be_deleted(
+def test_the_run_a_page_shows_cannot_be_deleted(
     owner_sessions: sessionmaker[Session], published: dict[str, Any]
 ) -> None:
     with (
         owner_sessions.begin() as session,
-        refused(
-            session,
-            IntegrityError,
-            match="fk_published_report_versions_report_run_id_report_runs",
-        ),
+        refused(session, IntegrityError, match=REPORT_RUN_KEY),
     ):
         session.execute(
             delete(ReportRun).where(col(ReportRun.id) == published["run_id"])
@@ -381,45 +403,144 @@ def test_a_run_a_page_has_shown_cannot_be_deleted(
         assert session.get(ReportRun, published["run_id"]) is not None
 
 
-def test_a_second_page_or_a_second_version_of_one_run_is_refused(
+def test_an_earlier_run_that_is_gone_is_left_out_of_the_page(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    """The database keeps only the run shown now; the page skips one that is gone."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    moved = service.add_publication_version(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        version_input=PublicationVersionInput(run_id=published["newer_run_id"]),
+    )
+    assert len(moved.versions) == 2
+    with owner_sessions.begin() as session:
+        session.execute(
+            delete(ReportRun).where(col(ReportRun.id) == published["run_id"])
+        )
+
+    page = service.get_publication(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+
+    assert page.versions == moved.versions[:1]
+
+
+def test_a_second_page_of_one_saved_report_is_refused(
     owner_sessions: sessionmaker[Session], published: dict[str, Any]
 ) -> None:
-    """The keys hold a page per saved report and a run per page, behind the locks."""
+    """The primary key holds a page per saved report, behind the row lock."""
     with (
         owner_sessions.begin() as session,
         refused(session, IntegrityError, match="pk_published_reports"),
     ):
-        add_row(
+        _add_page(
             session,
-            PublishedReport,
             user_report_id=published["user_report_id"],
             report_id=published["report"].report_id,
-            summary="A second page",
-            author_ids=["nikhil-woodruff"],
-            tags=[],
-            content=[],
-        )
-    with (
-        owner_sessions.begin() as session,
-        refused(
-            session,
-            IntegrityError,
-            match="uq_published_report_versions_user_report_id_report_run_id",
-        ),
-    ):
-        add_row(
-            session,
-            PublishedReportVersion,
-            id=uuid4(),
-            user_report_id=published["user_report_id"],
             report_run_id=published["run_id"],
         )
 
-    assert _row_counts(owner_sessions, published["user_report_id"]) == (1, 1)
+    assert _page_count(owner_sessions, published["user_report_id"]) == 1
+
+
+def test_two_pages_cannot_have_one_slug(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    """The service refuses a taken slug, and the database refuses one that races it."""
+    service = _service(runtime_sessions)
+    slug = service.get_published_report(
+        country_id="us", user_report_id=published["user_report_id"]
+    ).slug
+    with owner_sessions.begin() as session:
+        second_id = _saved_report(
+            session,
+            user_id=published["user_id"],
+            report_id=published["report"].report_id,
+        )
+
+    with pytest.raises(AssociationConflictError, match=slug):
+        service.publish_report(
+            principal=published["principal"],
+            country_id="us",
+            user_report_id=second_id,
+            publication_input=_publication_input(published["run_id"], slug=slug),
+        )
+    with (
+        runtime_sessions.begin() as session,
+        refused(session, IntegrityError, match="uq_published_reports_slug"),
+    ):
+        _add_page(
+            session,
+            user_report_id=second_id,
+            report_id=published["report"].report_id,
+            report_run_id=published["run_id"],
+            slug=slug,
+        )
+
+    assert _page_count(owner_sessions, second_id) == 0
+
+
+def test_an_earlier_slug_finds_the_page_until_it_is_withdrawn(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    """``earlier_slugs`` is searched as the text PostgreSQL gives of its JSON."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    first_slug = service.get_published_report(
+        country_id="us", user_report_id=user_report_id
+    ).slug
+    second_slug, third_slug = (f"flat-tax-{uuid4().hex}" for _slug in range(2))
+
+    def found(slug: str) -> list[tuple[UUID, str]]:
+        listing = service.list_published_reports(
+            country_id="us", slug=slug, offset=0, limit=100
+        )
+        return [(card.id, card.slug) for card in listing.items]
+
+    for slug in (second_slug, third_slug):
+        service.update_publication(
+            principal=principal,
+            country_id="us",
+            user_report_id=user_report_id,
+            publication_input=PublicationUpdateInput(slug=slug),
+        )
+    with owner_sessions.begin() as session:
+        second_id = _saved_report(
+            session,
+            user_id=published["user_id"],
+            report_id=published["report"].report_id,
+        )
+    with pytest.raises(AssociationConflictError, match=first_slug):
+        service.publish_report(
+            principal=principal,
+            country_id="us",
+            user_report_id=second_id,
+            publication_input=_publication_input(published["run_id"], slug=first_slug),
+        )
+
+    for slug in (first_slug, second_slug, third_slug):
+        assert found(slug) == [(user_report_id, third_slug)], slug
+    assert found(first_slug[:-1]) == []
+    service.withdraw_publication(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+    for slug in (first_slug, second_slug, third_slug):
+        assert found(slug) == [], slug
 
 
 @pytest.mark.parametrize("runs", ["none", "both"])
-def test_a_version_names_exactly_one_run(
+def test_a_page_names_exactly_one_run(
     owner_sessions: sessionmaker[Session],
     catalog: CatalogRows,
     published: dict[str, Any],
@@ -436,16 +557,42 @@ def test_a_version_names_exactly_one_run(
         )
     with (
         owner_sessions.begin() as session,
-        refused(session, IntegrityError, match="ck_published_report_versions_one_run"),
+        refused(session, IntegrityError, match="ck_published_reports_one_run"),
     ):
-        add_row(
+        _set_columns(
             session,
-            PublishedReportVersion,
-            id=uuid4(),
-            user_report_id=published["user_report_id"],
+            published["user_report_id"],
             report_run_id=None if runs == "none" else published["newer_run_id"],
             budget_window_run_id=None if runs == "none" else window_run_id,
         )
+
+
+@pytest.mark.parametrize("kind", ["report run", "budget window run"])
+def test_a_page_cannot_show_a_run_of_another_report(
+    owner_sessions: sessionmaker[Session],
+    catalog: CatalogRows,
+    published: dict[str, Any],
+    kind: str,
+) -> None:
+    succeeded = RunSettings(
+        versions=CURRENT_VERSIONS, status="succeeded", created_at=STARTED_AT
+    )
+    with owner_sessions.begin() as session:
+        if kind == "report run":
+            other_report = store_report(session, catalog)
+            run_id = _store_run(session, catalog, other_report)
+            runs = {"report_run_id": run_id}
+        else:
+            other_report = store_report(session, catalog, budget_window_size=2)
+            run_id = store_budget_window_run(session, catalog, other_report, succeeded)
+            runs = {"report_run_id": None, "budget_window_run_id": run_id}
+    key = REPORT_RUN_KEY if kind == "report run" else BUDGET_WINDOW_RUN_KEY
+
+    with (
+        owner_sessions.begin() as session,
+        refused(session, IntegrityError, match=key),
+    ):
+        _set_columns(session, published["user_report_id"], **runs)
 
 
 def _locks(statements: list[str], table: str) -> bool:
@@ -571,18 +718,15 @@ def test_a_budget_window_is_published_with_its_window_run(
     assert page.report.result is not None
     with (
         owner_sessions.begin() as session,
-        refused(
-            session,
-            IntegrityError,
-            match="uq_published_report_versions_user_report_window_run",
-        ),
+        refused(session, IntegrityError, match=BUDGET_WINDOW_RUN_KEY),
     ):
-        add_row(
-            session,
-            PublishedReportVersion,
-            id=uuid4(),
-            user_report_id=user_report_id,
-            budget_window_run_id=window_run_id,
+        session.execute(
+            delete(ReportRun).where(
+                col(ReportRun.budget_window_run_id) == window_run_id
+            )
+        )
+        session.execute(
+            delete(BudgetWindowRun).where(col(BudgetWindowRun.id) == window_run_id)
         )
 
 
@@ -592,61 +736,35 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 def _store_card_image(
     sessions: sessionmaker[Session], user_report_id: UUID, **changes: object
 ) -> None:
-    """Store a PNG card image for the page, with any column changed."""
-    values: dict[str, object] = {
-        "user_report_id": user_report_id,
-        "media_type": "image/png",
-        "sha256": hashlib.sha256(PNG_BYTES).hexdigest(),
-        "data": PNG_BYTES,
-        **changes,
-    }
+    """Store a PNG card image on the page's row, with any column changed."""
     with sessions.begin() as session:
-        add_row(session, PublishedReportImage, **values)
+        _set_columns(session, user_report_id, **{**_png_columns(), **changes})
 
 
-def _card_image_count(
+def _png_columns() -> dict[str, object]:
+    return {
+        "image_media_type": "image/png",
+        "image_sha256": hashlib.sha256(PNG_BYTES).hexdigest(),
+        "image_data": PNG_BYTES,
+    }
+
+
+def _stored_image(
     owner_sessions: sessionmaker[Session], user_report_id: UUID
-) -> int:
+) -> tuple[str | None, str | None, bytes | None]:
+    """Return the page's three card image columns."""
     with owner_sessions() as session:
-        count = session.scalar(
-            select(func.count())
-            .select_from(PublishedReportImage)
-            .where(col(PublishedReportImage.user_report_id) == user_report_id)
-        )
-    return int(count or 0)
+        row = session.execute(
+            select(
+                col(PublishedReport.image_media_type),
+                col(PublishedReport.image_sha256),
+                col(PublishedReport.image_data),
+            ).where(col(PublishedReport.user_report_id) == user_report_id)
+        ).one()
+    return row[0], row[1], row[2]
 
 
-def test_api_v1s_role_adds_replaces_and_removes_a_card_image(
-    owner_sessions: sessionmaker[Session],
-    runtime_sessions: sessionmaker[Session],
-    published: dict[str, Any],
-) -> None:
-    user_report_id = published["user_report_id"]
-    jpeg_bytes = b"\xff\xd8\xff" + b"\x00" * 32
-
-    _store_card_image(runtime_sessions, user_report_id)
-    with runtime_sessions.begin() as session:
-        session.execute(
-            update(PublishedReportImage)
-            .where(col(PublishedReportImage.user_report_id) == user_report_id)
-            .values(
-                media_type="image/jpeg",
-                sha256=hashlib.sha256(jpeg_bytes).hexdigest(),
-                data=jpeg_bytes,
-            )
-        )
-    with runtime_sessions() as session:
-        stored = session.get(PublishedReportImage, user_report_id)
-        assert stored is not None
-        assert (stored.media_type, stored.data) == ("image/jpeg", jpeg_bytes)
-    with runtime_sessions.begin() as session:
-        session.execute(
-            delete(PublishedReportImage).where(
-                col(PublishedReportImage.user_report_id) == user_report_id
-            )
-        )
-
-    assert _card_image_count(owner_sessions, user_report_id) == 0
+NO_IMAGE = (None, None, None)
 
 
 @pytest.mark.parametrize(
@@ -679,24 +797,29 @@ def test_a_card_image_is_deleted_with_its_page(
         with runtime_sessions.begin() as session:
             session.execute(delete(User).where(col(User.id) == published["user_id"]))
 
-    assert _card_image_count(owner_sessions, user_report_id) == 0
-    assert _row_counts(owner_sessions, user_report_id) == (0, 0)
+    assert _page_count(owner_sessions, user_report_id) == 0
 
 
 @pytest.mark.parametrize(
     ("changes", "constraint"),
     [
-        ({"media_type": "image/svg+xml"}, "ck_published_report_images_media_type"),
-        ({"media_type": "image/gif"}, "ck_published_report_images_media_type"),
         (
-            {"sha256": hashlib.sha256(PNG_BYTES).hexdigest().upper()},
-            "ck_published_report_images_sha256",
+            {"image_media_type": "image/svg+xml"},
+            "ck_published_reports_image_media_type",
         ),
-        ({"sha256": "0" * 63}, "ck_published_report_images_sha256"),
+        ({"image_media_type": "image/gif"}, "ck_published_reports_image_media_type"),
         (
-            {"data": PNG_BYTES + b"\x00" * (1024 * 1024 - len(PNG_BYTES) + 1)},
-            "ck_published_report_images_size",
+            {"image_sha256": hashlib.sha256(PNG_BYTES).hexdigest().upper()},
+            "ck_published_reports_image_sha256",
         ),
+        ({"image_sha256": "0" * 63}, "ck_published_reports_image_sha256"),
+        (
+            {"image_data": PNG_BYTES + b"\x00" * (1024 * 1024 - len(PNG_BYTES) + 1)},
+            "ck_published_reports_image_size",
+        ),
+        ({"image_media_type": None}, "ck_published_reports_image_whole"),
+        ({"image_sha256": None}, "ck_published_reports_image_whole"),
+        ({"image_data": None}, "ck_published_reports_image_whole"),
     ],
 )
 def test_the_database_refuses_a_malformed_card_image(
@@ -709,55 +832,31 @@ def test_the_database_refuses_a_malformed_card_image(
         owner_sessions.begin() as session,
         refused(session, IntegrityError, match=constraint),
     ):
-        add_row(
-            session,
-            PublishedReportImage,
-            **{
-                "user_report_id": published["user_report_id"],
-                "media_type": "image/png",
-                "sha256": hashlib.sha256(PNG_BYTES).hexdigest(),
-                "data": PNG_BYTES,
-                **changes,
-            },
+        _set_columns(
+            session, published["user_report_id"], **{**_png_columns(), **changes}
         )
 
-    assert _card_image_count(owner_sessions, published["user_report_id"]) == 0
+    assert _stored_image(owner_sessions, published["user_report_id"]) == NO_IMAGE
 
 
 def test_an_image_of_exactly_one_mebibyte_is_stored(
     owner_sessions: sessionmaker[Session], published: dict[str, Any]
 ) -> None:
     largest = PNG_BYTES + b"\x00" * (1024 * 1024 - len(PNG_BYTES))
+    digest = hashlib.sha256(largest).hexdigest()
 
     _store_card_image(
         owner_sessions,
         published["user_report_id"],
-        data=largest,
-        sha256=hashlib.sha256(largest).hexdigest(),
+        image_data=largest,
+        image_sha256=digest,
     )
 
-    assert _card_image_count(owner_sessions, published["user_report_id"]) == 1
-
-
-def test_a_card_image_needs_a_published_page(
-    owner_sessions: sessionmaker[Session], published: dict[str, Any]
-) -> None:
-    with (
-        owner_sessions.begin() as session,
-        refused(
-            session,
-            IntegrityError,
-            match="fk_published_report_images_user_report_id_published_reports",
-        ),
-    ):
-        add_row(
-            session,
-            PublishedReportImage,
-            user_report_id=uuid4(),
-            media_type="image/png",
-            sha256=hashlib.sha256(PNG_BYTES).hexdigest(),
-            data=PNG_BYTES,
-        )
+    assert _stored_image(owner_sessions, published["user_report_id"]) == (
+        "image/png",
+        digest,
+        largest,
+    )
 
 
 def test_an_author_uploads_replaces_and_removes_the_card_image(
@@ -802,8 +901,8 @@ def test_an_author_uploads_replaces_and_removes_the_card_image(
     assert page.image == expected
     assert owner_read.image == expected
     assert owner_read.updated_at == replaced.updated_at
-    assert _card_image_count(owner_sessions, user_report_id) == 0
-    assert _row_counts(owner_sessions, user_report_id) == (1, 1)
+    assert _stored_image(owner_sessions, user_report_id) == NO_IMAGE
+    assert _page_count(owner_sessions, user_report_id) == 1
 
 
 def test_card_image_writes_lock_the_page(
@@ -873,7 +972,7 @@ def test_anyone_lists_the_page_as_a_card_without_reading_its_content(
         statement for statement in statements if "SELECT" in statement.upper()
     )
     assert "published_reports.content" not in selected
-    assert "published_report_images.data" not in selected
+    assert "image_data" not in selected
 
 
 def test_image_writes_and_the_image_summary_never_read_the_stored_bytes(
@@ -910,7 +1009,7 @@ def test_image_writes_and_the_image_summary_never_read_the_stored_bytes(
         for statement in statements
         if statement.lstrip().upper().startswith("SELECT")
     )
-    assert "published_report_images.data" not in selected
+    assert "image_data" not in selected
 
 
 def test_the_listing_orders_and_pages_the_countrys_cards(
@@ -942,14 +1041,14 @@ def test_the_listing_orders_and_pages_the_countrys_cards(
     changed_at = STARTED_AT + timedelta(days=30)
     with owner_sessions.begin() as session:
         session.execute(
-            update(PublishedReportVersion)
-            .where(col(PublishedReportVersion.user_report_id) == page_ids[0])
-            .values(created_at=changed_at - timedelta(days=1))
+            update(PublishedReport)
+            .where(col(PublishedReport.user_report_id) == page_ids[0])
+            .values(run_published_at=changed_at - timedelta(days=1))
         )
         session.execute(
-            update(PublishedReportVersion)
-            .where(col(PublishedReportVersion.user_report_id).in_(page_ids[1:]))
-            .values(created_at=changed_at)
+            update(PublishedReport)
+            .where(col(PublishedReport.user_report_id).in_(page_ids[1:]))
+            .values(run_published_at=changed_at)
         )
 
     cards = [

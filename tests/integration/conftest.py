@@ -87,7 +87,6 @@ class ManagedV2Roles:
 
     deployment_environment: str
     runtime: str
-    stage12: str
     simulation_service: str
     modal_worker: str
 
@@ -105,7 +104,6 @@ def managed_v2_roles(disposable_v2_database_url: str) -> ManagedV2Roles:
         RUNTIME_ROLE,
         SIMULATION_SERVICE_ROLE,
         declared_privileges,
-        stage12_role,
     )
     from tests.fixtures import database_sessions
 
@@ -113,7 +111,7 @@ def managed_v2_roles(disposable_v2_database_url: str) -> ManagedV2Roles:
         os.environ.get("DEPLOYMENT_ENVIRONMENT", "").strip() or "test"
     )
     plan = database_sessions.grant_declared_v2_privileges(
-        disposable_v2_database_url, declared_privileges(deployment_environment)
+        disposable_v2_database_url, declared_privileges()
     )
     if not plan.can_apply:
         pytest.fail(
@@ -123,7 +121,6 @@ def managed_v2_roles(disposable_v2_database_url: str) -> ManagedV2Roles:
     return ManagedV2Roles(
         deployment_environment=deployment_environment,
         runtime=RUNTIME_ROLE,
-        stage12=stage12_role(deployment_environment),
         simulation_service=SIMULATION_SERVICE_ROLE,
         modal_worker=MODAL_WORKER_ROLE,
     )

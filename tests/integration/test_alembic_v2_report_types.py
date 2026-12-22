@@ -44,8 +44,6 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-    from tests.integration.conftest import ManagedV2Roles
-
 # The revision before it: saved reports' current runs.
 PREVIOUS_REVISION = "7dcd2cd14330"
 REPORT_TYPES_REVISION = "24b571d7d079"
@@ -111,7 +109,6 @@ def _stored_types(session: Session, report_ids: dict[str, UUID]) -> dict[str, st
 @pytest.fixture
 def sessions(
     v2_owner_sessions: sessionmaker[Session],
-    managed_v2_roles: ManagedV2Roles,
     disposable_v2_database_url: str,
 ) -> Iterator[sessionmaker[Session]]:
     """Yield the database owner's Session factories; leave the schema at head."""
@@ -121,7 +118,7 @@ def sessions(
         command.upgrade(alembic_v2_config(), "head")
         grant_declared_v2_privileges(
             disposable_v2_database_url,
-            declared_privileges(managed_v2_roles.deployment_environment),
+            declared_privileges(),
         )
 
 

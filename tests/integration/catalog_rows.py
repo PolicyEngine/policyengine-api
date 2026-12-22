@@ -50,7 +50,7 @@ CATALOG_COLUMNS = {
         "subtracts",
     ),
     "parameter_nodes": ("name", "label", "description"),
-    "parameters": ("name", "label", "description", "data_type", "unit"),
+    "parameters": ("name", "label", "description", "data_type", "unit", "period"),
     "regions": (
         "code",
         "label",

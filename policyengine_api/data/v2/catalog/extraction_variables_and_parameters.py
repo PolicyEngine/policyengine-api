@@ -328,6 +328,11 @@ def normalize_parameter(
             field_name=f"parameter {name} unit",
             maximum=128,
         ),
+        # None from a .py release whose parameters have no period field.
+        period=optional_text(
+            getattr(source, "period", None),
+            field_name=f"parameter {name} period",
+        ),
         values=tuple(normalized_values),
         economy=required_bool(
             getattr(source, "economy", None),

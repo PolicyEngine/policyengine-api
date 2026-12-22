@@ -37,7 +37,6 @@ from policyengine_api.data.v2.models import (
     ReportRun,
     Simulation,
     SimulationRun,
-    Stage12ComparisonReport,
     TaxBenefitModel,
     TaxBenefitModelVersion,
     User,
@@ -49,7 +48,11 @@ from tests.fixtures.database_sessions import (
     drop_registry_tables,
     schema_inspector,
 )
-from tests.fixtures.integration.alembic_v2 import alembic_v2_config, table_columns
+from tests.fixtures.integration.alembic_v2 import (
+    alembic_v2_config,
+    schema_shape,
+    table_columns,
+)
 from tests.integration.alembic_v2_previous_revision import (
     ALEMBIC_VERSION_TABLE,
     assert_revision_serves_previous_revision,
@@ -80,6 +83,20 @@ COUNTRIES_REVISION = "fb1a3e40d3d6"
 # The catalog format 2 revision, the parent of the area impact coordinate removal.
 CATALOG_FORMAT_2_REVISION = "f5c1d9b4685b"
 AREA_IMPACT_COORDINATE_REVISION = "e86f19a6c4da"
+# The comparison tables' drop, and its parent, where the tables still exist.
+COMPARISON_TABLES_DROP_PREVIOUS_REVISION = "915fb5a82eb3"
+COMPARISON_TABLES_DROP_REVISION = "ffdaf741878e"
+COMPARISON_TABLES = frozenset(
+    {"stage12_evaluation_reports", "stage12_evaluation_simulations"}
+)
+COMPARISON_ENUM_TYPES = frozenset(
+    {
+        "v2_stage12_aggregation_status",
+        "v2_stage12_evaluation_status",
+        "v2_stage12_result_comparison_status",
+        "v2_stage12_simulation_role",
+    }
+)
 AREA_IMPACT_TABLES = ("constituency_impacts", "local_authority_impacts")
 MAP_COORDINATE_COLUMNS = ("x", "y")
 
@@ -168,6 +185,15 @@ class Stage12ReportBeforeComparison(Stage12ComparisonParentBase):
 
 class Stage12AParentBase(DeclarativeBase):
     """The declarative base of tables as the Stage 12A revision's parent left them."""
+
+
+class Stage12ReportBeforeStage12A(Stage12AParentBase):
+    """A Stage 12 evaluation report's comparison status, read as text."""
+
+    __tablename__ = "stage12_evaluation_reports"
+
+    evaluation_id: Mapped[UUID] = mapped_column(primary_key=True)
+    comparison_status: Mapped[str]
 
 
 class UserBeforeStage12A(Stage12AParentBase):
@@ -445,9 +471,17 @@ def _assert_revision(sessions: sessionmaker[Session], revision: str) -> None:
 
 def _enum_type_names(sessions: sessionmaker[Session]) -> set[str]:
     """Return the name of every enum type in the database, in any schema."""
+    return set(_enum_type_labels(sessions))
+
+
+def _enum_type_labels(sessions: sessionmaker[Session]) -> dict[str, list[str]]:
+    """Return every enum type's labels, in order, by the type's name."""
     inspector = schema_inspector(sessions)
     assert isinstance(inspector, PGInspector)
-    return {enum_type["name"] for enum_type in inspector.get_enums(schema="*")}
+    return {
+        enum_type["name"]: enum_type["labels"]
+        for enum_type in inspector.get_enums(schema="*")
+    }
 
 
 def _assert_revision_without_enum_types(
@@ -519,21 +553,32 @@ def _assert_legacy_report_is_not_compared(
 ) -> None:
     with sessions() as session:
         comparison_status = session.scalars(
-            select(col(Stage12ComparisonReport.comparison_status)).where(
-                col(Stage12ComparisonReport.evaluation_id) == legacy_report_id
+            select(Stage12ReportBeforeStage12A.comparison_status).where(
+                Stage12ReportBeforeStage12A.evaluation_id == legacy_report_id
             )
         ).one()
     assert comparison_status == "not_requested"
+
+
+def _assert_comparison_tables_and_types_are_gone(
+    sessions: sessionmaker[Session],
+) -> None:
+    tables = schema_inspector(sessions).get_table_names(schema="public")
+    assert COMPARISON_TABLES.isdisjoint(tables)
+    assert not {
+        type_name
+        for type_name in _enum_type_names(sessions)
+        if type_name.startswith("v2_stage12_")
+    }
 
 
 def _assert_stage12_downgrade(sessions: sessionmaker[Session]) -> None:
     _assert_revision_without_enum_types(
         sessions, STAGE_12_PREVIOUS_REVISION, r"v2_stage12_.*"
     )
-    assert {
-        "stage12_evaluation_reports",
-        "stage12_evaluation_simulations",
-    }.isdisjoint(schema_inspector(sessions).get_table_names(schema="public"))
+    assert COMPARISON_TABLES.isdisjoint(
+        schema_inspector(sessions).get_table_names(schema="public")
+    )
 
 
 def _assert_stage11_downgrade(sessions: sessionmaker[Session]) -> None:
@@ -685,8 +730,10 @@ def test_empty_upgrade_check_base_downgrade_and_reupgrade(
         legacy_report_id = _assert_comparison_downgrade_then_store_legacy_report(
             v2_owner_sessions
         )
-        _upgrade_and_assert_head(config, v2_owner_sessions)
+        command.upgrade(config, STAGE_12A_PREVIOUS_REVISION)
         _assert_legacy_report_is_not_compared(v2_owner_sessions, legacy_report_id)
+        _upgrade_and_assert_head(config, v2_owner_sessions)
+        _assert_comparison_tables_and_types_are_gone(v2_owner_sessions)
 
         command.downgrade(config, STAGE_12_PREVIOUS_REVISION)
         _assert_stage12_downgrade(v2_owner_sessions)
@@ -787,6 +834,46 @@ def test_area_impact_coordinate_removal_changes_nothing_else(
         assert added_columns == []
     finally:
         command.upgrade(config, "head")
+
+
+def test_comparison_tables_drop_changes_nothing_else(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    """The comparison's tables and types go, and nothing else changes.
+
+    The downgrade creates both tables and all four types again, exactly as the
+    parent revision has them when it is reached from an empty database.
+    """
+    config = alembic_v2_config()
+
+    try:
+        command.downgrade(config, "base")
+        command.upgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
+        parent = schema_shape(v2_owner_sessions)
+        parent_enum_types = _enum_type_labels(v2_owner_sessions)
+        command.upgrade(config, COMPARISON_TABLES_DROP_REVISION)
+        revision = schema_shape(v2_owner_sessions)
+        revision_enum_types = _enum_type_labels(v2_owner_sessions)
+        command.downgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
+        downgraded = schema_shape(v2_owner_sessions)
+        downgraded_enum_types = _enum_type_labels(v2_owner_sessions)
+    finally:
+        command.upgrade(config, "head")
+
+    assert set(parent) >= COMPARISON_TABLES
+    assert set(parent_enum_types) >= COMPARISON_ENUM_TYPES
+    assert revision == {
+        table_name: shape
+        for table_name, shape in parent.items()
+        if table_name not in COMPARISON_TABLES
+    }
+    assert revision_enum_types == {
+        type_name: labels
+        for type_name, labels in parent_enum_types.items()
+        if type_name not in COMPARISON_ENUM_TYPES
+    }
+    assert downgraded == parent
+    assert downgraded_enum_types == parent_enum_types
 
 
 def test_upgrade_to_head_validates_the_resulting_schema_against_metadata(

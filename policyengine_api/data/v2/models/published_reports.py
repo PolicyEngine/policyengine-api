@@ -1,11 +1,12 @@
-"""Canonical SQLModel tables for saved reports published as public pages.
+"""Canonical SQLModel table for saved reports published as public pages.
 
 An author or admin publishes one of their saved reports as a public,
-read-only page, linked by the saved report's ID. The page has its own
-summary, authors, tags and content, and shows one succeeded run of the
-report: each run it has shown is a version, and the newest is the one it
-shows. A page may have a card image, which the research page's listing
-shows. API v1 writes all three tables; nothing else reads them.
+read-only page, linked by the saved report's ID and found by the slug its
+author chose. The page has its own summary, authors, tags and content, and
+shows one succeeded run of the report: each run it has shown is a version,
+and the newest is the one it shows. A page may have a card image, which the
+research page's listing shows. One row holds all of it. API v1 writes the
+table; nothing else reads it.
 """
 
 from datetime import datetime
@@ -16,12 +17,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlmodel import Field, SQLModel
 
-from policyengine_api.data.v2.models.base import (
-    IdentifiedModel,
-    sha256_digest_check,
-    utc_now,
-)
+from policyengine_api.data.v2.models.base import sha256_digest_check, utc_now
 
+# The longest slug, the last part of a page's address, a page may have.
+MAXIMUM_PUBLISHED_SLUG_LENGTH = 100
 # The longest card summary a page may have.
 MAXIMUM_PUBLISHED_SUMMARY_LENGTH = 300
 # The largest card image a page may have, in bytes: 1 MiB.
@@ -51,12 +50,32 @@ class PublishedReport(SQLModel, table=True):
     ordered list of Markdown and output-card blocks; a card left out is
     removed) are the page's own; one content serves every version.
     ``show_past_versions`` says whether readers may open earlier versions.
+
+    ``slug`` is the last part of the page's address, which no other page has,
+    and ``earlier_slugs`` the ones it had before, newest first. The database
+    doesn't compare those with other pages' slugs; the publishing service
+    does.
+
+    The page shows one run of its report: the report run ``report_run_id``
+    of an economy or household report, or the budget-window run
+    ``budget_window_run_id`` of a budget window. It moved to that run at
+    ``run_published_at``, and the run can't be deleted. ``earlier_runs``
+    lists the runs it showed before, newest first, each as ``run_id`` and
+    ``published_at``, when the page moved to it; the database doesn't keep
+    those runs.
+
+    ``image_data`` is the bytes of the page's card image, which the research
+    page's listing shows, at most 1 MiB; ``image_media_type`` is
+    ``image/png``, ``image/jpeg`` or ``image/webp``; and ``image_sha256`` is
+    the SHA-256 of the bytes in lower-case hexadecimal, which the image's
+    reads name and its response gives as its ETag. All three are null for a
+    page with no card image.
     """
 
     __tablename__ = "published_reports"
     __table_args__ = (
-        # Named here: the naming convention's name is longer than PostgreSQL's
-        # 63-character limit.
+        # The foreign keys are named here: the naming convention's names are
+        # longer than PostgreSQL's 63-character limit.
         sa.ForeignKeyConstraint(
             ["user_report_id", "report_id"],
             ["user_report_associations.id", "user_report_associations.report_id"],
@@ -64,10 +83,57 @@ class PublishedReport(SQLModel, table=True):
             ondelete="CASCADE",
             onupdate="RESTRICT",
         ),
+        sa.ForeignKeyConstraint(
+            ["report_run_id", "report_id"],
+            ["report_runs.id", "report_runs.report_id"],
+            name="fk_published_reports_report_run",
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["budget_window_run_id", "report_id"],
+            ["budget_window_runs.id", "budget_window_runs.report_id"],
+            name="fk_published_reports_budget_window_run",
+            ondelete="RESTRICT",
+        ),
+        # Both written without <> or = between conditions, as
+        # HouseholdJob's one-source check is, and for its reason: reflected,
+        # those lose their first and last parenthesis and don't parse.
+        sa.CheckConstraint(
+            "(report_run_id IS NOT NULL AND budget_window_run_id IS NULL) "
+            "OR (report_run_id IS NULL AND budget_window_run_id IS NOT NULL)",
+            name="ck_published_reports_one_run",
+        ),
+        sa.CheckConstraint(
+            "(image_media_type IS NOT NULL AND image_sha256 IS NOT NULL "
+            "AND image_data IS NOT NULL) "
+            "OR (image_media_type IS NULL AND image_sha256 IS NULL "
+            "AND image_data IS NULL)",
+            name="ck_published_reports_image_whole",
+        ),
+        sa.CheckConstraint(
+            "image_media_type IN ("
+            + ", ".join(f"'{media_type}'" for media_type in PUBLISHED_IMAGE_MEDIA_TYPES)
+            + ")",
+            name="ck_published_reports_image_media_type",
+        ),
+        sha256_digest_check("image_sha256", "ck_published_reports_image_sha256"),
+        # length() counts a bytea's or a BLOB's bytes, in PostgreSQL and SQLite.
+        sa.CheckConstraint(
+            f"length(image_data) <= {MAXIMUM_PUBLISHED_IMAGE_BYTES}",
+            name="ck_published_reports_image_size",
+        ),
     )
 
     user_report_id: UUID = Field(primary_key=True)
     report_id: UUID
+    slug: str = Field(max_length=MAXIMUM_PUBLISHED_SLUG_LENGTH, unique=True)
+    earlier_slugs: list[str] = Field(default_factory=list, sa_type=_jsonb_type())
+    report_run_id: UUID | None = Field(default=None, index=True)
+    budget_window_run_id: UUID | None = Field(default=None, index=True)
+    run_published_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
+    earlier_runs: list[dict[str, str]] = Field(
+        default_factory=list, sa_type=_jsonb_type()
+    )
     summary: str = Field(max_length=MAXIMUM_PUBLISHED_SUMMARY_LENGTH)
     author_ids: list[str] = Field(sa_type=_jsonb_type())
     tags: list[str] = Field(sa_type=_jsonb_type())
@@ -75,100 +141,11 @@ class PublishedReport(SQLModel, table=True):
     show_past_versions: bool = Field(
         default=False, sa_column_kwargs={"server_default": sa.false()}
     )
+    image_media_type: str | None = Field(default=None, max_length=16)
+    image_sha256: str | None = Field(default=None, max_length=64)
+    image_data: bytes | None = Field(default=None, sa_type=sa.LargeBinary)
     # Kept as the base models declare them, without the base's ``id``: the
     # saved report's ID is this row's.
-    created_at: datetime = Field(
-        default_factory=utc_now,
-        sa_type=sa.DateTime(timezone=True),
-        sa_column_kwargs={"server_default": sa.func.now()},
-    )
-    updated_at: datetime = Field(
-        default_factory=utc_now,
-        sa_type=sa.DateTime(timezone=True),
-        sa_column_kwargs={"server_default": sa.func.now(), "onupdate": sa.func.now()},
-    )
-
-
-class PublishedReportVersion(IdentifiedModel, table=True):
-    """One run a published report has shown; the newest is the one it shows.
-
-    A version names exactly one run: a report run of an economy or household
-    report, or a budget-window run of a budget window. Its ``created_at`` is
-    when the page moved to that run. A run a page has shown can't be
-    deleted, and a page shows each run at most once. Deleting the page
-    deletes its versions.
-    """
-
-    __tablename__ = "published_report_versions"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "(report_run_id IS NULL) <> (budget_window_run_id IS NULL)",
-            name="ck_published_report_versions_one_run",
-        ),
-        sa.UniqueConstraint("user_report_id", "report_run_id"),
-        # These two are named here: the naming convention's names are longer
-        # than PostgreSQL's 63-character limit.
-        sa.UniqueConstraint(
-            "user_report_id",
-            "budget_window_run_id",
-            name="uq_published_report_versions_user_report_window_run",
-        ),
-        sa.ForeignKeyConstraint(
-            ["budget_window_run_id"],
-            ["budget_window_runs.id"],
-            name="fk_published_report_versions_window_run_budget_window_runs",
-            ondelete="RESTRICT",
-        ),
-    )
-
-    user_report_id: UUID = Field(
-        foreign_key="published_reports.user_report_id", ondelete="CASCADE"
-    )
-    report_run_id: UUID | None = Field(
-        default=None,
-        foreign_key="report_runs.id",
-        ondelete="RESTRICT",
-        index=True,
-    )
-    budget_window_run_id: UUID | None = Field(default=None, index=True)
-
-
-class PublishedReportImage(SQLModel, table=True):
-    """A published report's card image, which the research page's listing shows.
-
-    A page has at most one, keyed by its saved report's ID, and deleting the
-    page deletes it. ``data`` is the image's bytes, at most 1 MiB;
-    ``media_type`` is ``image/png``, ``image/jpeg`` or ``image/webp``; and
-    ``sha256`` is the SHA-256 of ``data`` in lower-case hexadecimal, which
-    the image's reads name and its response gives as its ETag.
-    """
-
-    __tablename__ = "published_report_images"
-    __table_args__ = (
-        sa.CheckConstraint(
-            "media_type IN ("
-            + ", ".join(f"'{media_type}'" for media_type in PUBLISHED_IMAGE_MEDIA_TYPES)
-            + ")",
-            name="ck_published_report_images_media_type",
-        ),
-        sha256_digest_check("sha256", "ck_published_report_images_sha256"),
-        # length() counts a bytea's or a BLOB's bytes, in PostgreSQL and SQLite.
-        sa.CheckConstraint(
-            f"length(data) <= {MAXIMUM_PUBLISHED_IMAGE_BYTES}",
-            name="ck_published_report_images_size",
-        ),
-    )
-
-    user_report_id: UUID = Field(
-        primary_key=True,
-        foreign_key="published_reports.user_report_id",
-        ondelete="CASCADE",
-    )
-    media_type: str = Field(max_length=16)
-    sha256: str = Field(max_length=64)
-    data: bytes = Field(sa_type=sa.LargeBinary)
-    # Kept as the base models declare them, without the base's ``id``: the
-    # page's saved report ID is this row's.
     created_at: datetime = Field(
         default_factory=utc_now,
         sa_type=sa.DateTime(timezone=True),

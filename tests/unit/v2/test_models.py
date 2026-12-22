@@ -15,6 +15,7 @@ from sqlmodel.sql.sqltypes import AutoString
 from policyengine_api.data.v1_models import V1Base
 from policyengine_api.data.v2.models import (
     V2_METADATA,
+    V2_TABLE_NAMES,
     Country,
     DatasetVersion,
     Dynamic,
@@ -1101,38 +1102,98 @@ def test_user_invitations_hold_each_invitation_and_only_its_token_hash() -> None
     }
 
 
-def test_a_published_reports_card_image_is_kept_with_its_page() -> None:
-    """A published report has at most one card image, deleted with the page.
+def test_a_published_page_is_kept_in_one_table() -> None:
+    """``published_reports`` holds a page, its slug, its run and its card image.
 
-    It holds the image's bytes, its media type (PNG, JPEG or WebP, never SVG)
-    and the SHA-256 of the bytes in lower-case hexadecimal, and the database
-    refuses any other type, another spelling of the digest, or more than 1 MiB.
+    The slug is unique. The row names exactly one run, of its own report, and
+    that run can't be deleted; the runs and slugs it had before are lists with
+    no checks. Its card image is the image's bytes, its media type (PNG, JPEG
+    or WebP, never SVG) and the SHA-256 of the bytes in lower-case
+    hexadecimal, or three nulls, and the database refuses any other type,
+    another spelling of the digest, or more than 1 MiB.
     """
-    columns = model_columns("published_report_images")
-    stored = stored_v2_table("published_report_images")
+    columns = model_columns("published_reports")
+    stored = stored_v2_table("published_reports")
 
-    assert set(columns.keys()) == {
+    assert {
+        "published_report_versions",
+        "published_report_images",
+    }.isdisjoint(V2_TABLE_NAMES)
+    assert {column.key for column in columns if not column.nullable} == {
         "user_report_id",
-        "media_type",
-        "sha256",
-        "data",
+        "report_id",
+        "slug",
+        "earlier_slugs",
+        "run_published_at",
+        "earlier_runs",
+        "summary",
+        "author_ids",
+        "tags",
+        "content",
+        "show_past_versions",
         "created_at",
         "updated_at",
     }
-    for column in columns:
-        assert not column.nullable, column.name
-    assert isinstance(columns["data"].type, sa.LargeBinary)
-    assert columns["sha256"].type.length == 64
+    assert {column.key for column in columns if column.nullable} == {
+        "report_run_id",
+        "budget_window_run_id",
+        "image_media_type",
+        "image_sha256",
+        "image_data",
+    }
+    assert columns["slug"].type.length == 100
+    assert isinstance(columns["earlier_slugs"].type, sa.JSON)
+    assert isinstance(columns["earlier_runs"].type, sa.JSON)
+    assert isinstance(columns["image_data"].type, sa.LargeBinary)
+    assert columns["image_sha256"].type.length == 64
     assert stored.primary_key == ("user_report_id",)
-    assert stored.references_by_column == {
-        "user_report_id": ("published_reports", "CASCADE"),
+    assert stored.unique_constraints == {"uq_published_reports_slug": ("slug",)}
+    assert {
+        (key.name, key.columns, key.referred_table, key.referred_columns, key.ondelete)
+        for key in stored.foreign_keys
+    } == {
+        (
+            "fk_published_reports_user_report_report",
+            ("user_report_id", "report_id"),
+            "user_report_associations",
+            ("id", "report_id"),
+            "CASCADE",
+        ),
+        (
+            "fk_published_reports_report_run",
+            ("report_run_id", "report_id"),
+            "report_runs",
+            ("id", "report_id"),
+            "RESTRICT",
+        ),
+        (
+            "fk_published_reports_budget_window_run",
+            ("budget_window_run_id", "report_id"),
+            "budget_window_runs",
+            ("id", "report_id"),
+            "RESTRICT",
+        ),
+    }
+    assert stored.index_columns == {
+        "ix_published_reports_report_run_id": ("report_run_id",),
+        "ix_published_reports_budget_window_run_id": ("budget_window_run_id",),
     }
     assert stored.checks == {
-        "ck_published_report_images_media_type": (
-            "media_type IN ('image/png', 'image/jpeg', 'image/webp')"
+        "ck_published_reports_one_run": (
+            "(report_run_id IS NOT NULL AND budget_window_run_id IS NULL) "
+            "OR (report_run_id IS NULL AND budget_window_run_id IS NOT NULL)"
         ),
-        "ck_published_report_images_sha256": (
-            "length(sha256) = 64 AND ltrim(sha256, '0123456789abcdef') = ''"
+        "ck_published_reports_image_whole": (
+            "(image_media_type IS NOT NULL AND image_sha256 IS NOT NULL "
+            "AND image_data IS NOT NULL) "
+            "OR (image_media_type IS NULL AND image_sha256 IS NULL "
+            "AND image_data IS NULL)"
         ),
-        "ck_published_report_images_size": "length(data) <= 1048576",
+        "ck_published_reports_image_media_type": (
+            "image_media_type IN ('image/png', 'image/jpeg', 'image/webp')"
+        ),
+        "ck_published_reports_image_sha256": (
+            "length(image_sha256) = 64 AND ltrim(image_sha256, '0123456789abcdef') = ''"
+        ),
+        "ck_published_reports_image_size": "length(image_data) <= 1048576",
     }

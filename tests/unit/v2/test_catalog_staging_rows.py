@@ -14,10 +14,14 @@ from policyengine_api.data.v2.catalog.publication_staging import (
 )
 from policyengine_api.data.v2.catalog.publication_staging_base import (
     STAGING_MODELS,
+    StagedParameter,
     StagedVariable,
 )
 from policyengine_api.data.v2.catalog.records import EnumValueRecord
-from tests.fixtures.v2_catalog import normalized_catalog
+from tests.fixtures.v2_catalog import (
+    catalog_with_dynamic_parameters,
+    normalized_catalog,
+)
 
 
 def _plain(row: tuple[object, ...]) -> tuple[object, ...]:
@@ -106,6 +110,7 @@ def test_catalog_rows_project_every_record_field_in_column_order() -> None:
             record.description,
             record.data_type,
             record.unit,
+            record.period,
             record.economy,
             record.household,
             # The fixture catalog's parameters are all policy parameters.
@@ -149,6 +154,23 @@ def test_catalog_rows_project_every_record_field_in_column_order() -> None:
     ]
     assert len(rows["stage_catalog_parameter_values"]) == 2
     assert len(rows["stage_catalog_regions"]) == 3
+
+
+def test_parameters_are_staged_with_the_period_their_release_publishes() -> None:
+    periods = {}
+    for parameter_period in ("month", None):
+        country = catalog_with_dynamic_parameters(
+            parameter_period=parameter_period
+        ).country("us")
+        columns = column_names(StagedParameter)
+        rows = [
+            dict(zip(columns, row, strict=True))
+            for row in _catalog_rows(country)[StagedParameter]
+        ]
+        periods[parameter_period] = [row.get("period", "no column") for row in rows]
+
+    # One policy parameter and two model assumptions.
+    assert periods == {"month": ["month"] * 3, None: [None] * 3}
 
 
 def test_enum_values_are_staged_as_value_and_label_objects_in_order() -> None:
