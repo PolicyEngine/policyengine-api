@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from policyengine_api.data.v2.catalog import parameter_tree
 from policyengine_api.data.v2.catalog.parameter_tree import (
     ParameterTreeChildRow,
     TreeNodeSource,
@@ -629,3 +630,169 @@ def test_enum_labels_map_each_value_name_to_every_label_given_it() -> None:
         "JOINT": frozenset({"Joint"}),
         "ONE": frozenset({"1"}),
     }
+
+
+SNAP_ALLOTMENT = "gov.usda.snap.max_allotment"
+SC_CENTER_RATES = "gov.states.sc.dss.ccap.rates.center"
+UK_INCOME_TAX_RATES = "gov.hmrc.income_tax.rates.uk"
+
+
+def test_a_logical_parameter_key_follows_the_model_explorers_rule() -> None:
+    """The key is the model explorer's ``getParameterGroup`` (``policyengine-model``).
+
+    It drops the first ``[n]`` and everything after it, then trailing parts
+    that are all capitals (two characters or more) or all digits, keeping at
+    least one part.
+    """
+    logical_parameter_key = parameter_tree.logical_parameter_key
+    breakdown = f"{SNAP_ALLOTMENT}.main.CONTIGUOUS_US.1"
+    assert logical_parameter_key(breakdown) == f"{SNAP_ALLOTMENT}.main"
+    assert logical_parameter_key(f"{UK_INCOME_TAX_RATES}[1].threshold") == (
+        UK_INCOME_TAX_RATES
+    )
+    assert logical_parameter_key("gov.example.rates[0].amount.SINGLE") == (
+        "gov.example.rates"
+    )
+    assert logical_parameter_key("gov.example.rates[0]") == "gov.example.rates"
+    # A single capital is a name of its own, as is a part with a lower-case letter.
+    assert logical_parameter_key(f"{SC_CENTER_RATES}.FULL_TIME.A.UNDER_1.URBAN") == (
+        f"{SC_CENTER_RATES}.FULL_TIME.A"
+    )
+    assert logical_parameter_key(f"{SC_CENTER_RATES}.FULL_TIME.A_PLUS.AGE_1.RURAL") == (
+        SC_CENTER_RATES
+    )
+    assert logical_parameter_key("gov.example.amount.Single") == (
+        "gov.example.amount.Single"
+    )
+    assert logical_parameter_key("gov.example.amount.2A") == "gov.example.amount.2A"
+    # Only trailing parts go: capitals inside the name stay.
+    assert logical_parameter_key("gov.irs.SALT.cap") == "gov.irs.SALT.cap"
+    assert logical_parameter_key("gov.example.UK_2") == "gov.example"
+    # At least one part stays.
+    assert logical_parameter_key("gov.1") == "gov"
+    assert logical_parameter_key("ABC.DEF") == "ABC"
+    assert logical_parameter_key("gov.example.rate") == "gov.example.rate"
+
+
+def _counting_tree() -> tuple[ParameterTreeChildRow, ...]:
+    """Build a tree with a bracket schedule, breakdowns and ``.abolition`` paths.
+
+    South Carolina's child care rates are a breakdown whose ``FULL_TIME``
+    folder holds three logical parameters of its own (``FULL_TIME.A``, ``.B``
+    and ``.C``) and cases of ``center`` itself (``FULL_TIME.A_PLUS``).
+    """
+    names = [
+        f"{SC_CENTER_RATES}.FULL_TIME.A_PLUS.UNDER_1.URBAN",
+        f"{SC_CENTER_RATES}.FULL_TIME.A_PLUS.UNDER_1.RURAL",
+        f"{SC_CENTER_RATES}.FULL_TIME.A.UNDER_1.URBAN",
+        f"{SC_CENTER_RATES}.FULL_TIME.A.AGE_1.RURAL",
+        f"{SC_CENTER_RATES}.FULL_TIME.B.UNDER_1.URBAN",
+        f"{SC_CENTER_RATES}.FULL_TIME.C.UNDER_1.URBAN",
+        f"{SC_CENTER_RATES}.HALF_TIME.A_PLUS.UNDER_1.URBAN",
+        f"{SC_CENTER_RATES}.HALF_TIME.A.UNDER_1.URBAN",
+        f"{SNAP_ALLOTMENT}.main.CONTIGUOUS_US.1",
+        f"{SNAP_ALLOTMENT}.main.CONTIGUOUS_US.2",
+        f"{SNAP_ALLOTMENT}.main.AK_URBAN.1",
+        f"{SNAP_ALLOTMENT}.additional.CONTIGUOUS_US",
+        "gov.irs.income.bracket.rates[0].rate",
+        "gov.irs.income.bracket.rates[0].threshold",
+        "gov.irs.income.bracket.rates[1].rate",
+        "gov.irs.income.bracket.cap",
+        "gov.irs.credits.education.american_opportunity_credit.abolition",
+        "gov.irs.credits.education.american_opportunity_credit.amount",
+        "gov.irs.credits.education.rate_abolition",
+        "gov.abolitions.snap",
+        "gov.abolitions.ssi",
+    ]
+    return build_parameter_tree(
+        nodes=[
+            TreeNodeSource(name="gov", label=None),
+            TreeNodeSource(name="gov.empty", label="Nothing here"),
+        ],
+        parameters=[_parameter(name) for name in names],
+    )
+
+
+def test_folders_count_the_logical_parameters_at_or_below_them() -> None:
+    by_path = _rows_by_path(_counting_tree())
+
+    def count(path: str) -> int | None:
+        return by_path[path].logical_parameter_count
+
+    # center itself, FULL_TIME.A, .B, .C and HALF_TIME.A.
+    assert count(SC_CENTER_RATES) == 5
+    # As on the live page: FULL_TIME's own three, not center's cases in it.
+    assert count(f"{SC_CENTER_RATES}.FULL_TIME") == 3
+    assert count(f"{SC_CENTER_RATES}.HALF_TIME") == 1
+    assert count(f"{SC_CENTER_RATES}.FULL_TIME.A") == 1
+    assert count(f"{SNAP_ALLOTMENT}") == 2
+    assert count(f"{SNAP_ALLOTMENT}.main") == 1
+    assert count(f"{SNAP_ALLOTMENT}.additional") == 1
+    # The schedule is one logical parameter; cap is another.
+    assert count("gov.irs.income.bracket") == 2
+    assert count("gov.irs.income.bracket.rates") == 1
+    # A path containing ".abolition" isn't counted, as on the live page.
+    assert count("gov.irs.credits.education.american_opportunity_credit") == 1
+    assert count("gov.irs.credits.education") == 2
+    assert count("gov.abolitions") == 0
+    # The schedule, cap, the credit's amount and rate_abolition.
+    assert count("gov.irs") == 4
+    assert count("gov") == 11
+    assert count("gov.empty") == 0
+
+
+def test_a_folder_holding_only_parts_of_a_logical_parameter_above_it_counts_1() -> None:
+    by_path = _rows_by_path(_counting_tree())
+
+    for path in (
+        "gov.irs.income.bracket.rates[0]",
+        "gov.irs.income.bracket.rates[1]",
+        f"{SNAP_ALLOTMENT}.main.CONTIGUOUS_US",
+        f"{SNAP_ALLOTMENT}.main.AK_URBAN",
+        f"{SC_CENTER_RATES}.FULL_TIME.A_PLUS",
+        f"{SC_CENTER_RATES}.FULL_TIME.A_PLUS.UNDER_1",
+        f"{SC_CENTER_RATES}.FULL_TIME.A.UNDER_1",
+    ):
+        assert by_path[path].child_type == "node"
+        assert by_path[path].logical_parameter_count == 1, path
+
+
+def test_parameter_rows_have_no_logical_parameter_count() -> None:
+    rows = _counting_tree()
+
+    for row in rows:
+        if row.child_type == "parameter":
+            assert row.logical_parameter_count is None, row.path
+        else:
+            assert row.logical_parameter_count is not None, row.path
+
+
+def test_the_logical_count_counts_every_parameter_in_both_views() -> None:
+    """A parameter a reform can't change still counts: there is one count."""
+    rows = build_parameter_tree(
+        nodes=[],
+        parameters=[
+            _parameter("gov.tax.rate", economy=True, household=False),
+            _parameter("gov.tax.hidden", economy=False, household=False),
+            _parameter("gov.tax.amount.SINGLE", economy=False, household=False),
+            _parameter("gov.tax.amount.JOINT", economy=False, household=False),
+        ],
+    )
+    tax = _rows_by_path(rows)["gov.tax"]
+
+    assert tax.reform_child_count == 1
+    assert tax.logical_parameter_count == 3
+
+
+def test_a_dynamic_tree_counts_its_folders_logical_parameters() -> None:
+    nodes, parameters = _us_dynamic_tree_sources()
+
+    rows = build_parameter_tree(
+        nodes=nodes, parameters=parameters, is_changeable=is_dynamic_settable_parameter
+    )
+    by_path = _rows_by_path(rows)
+
+    assert by_path["simulation"].logical_parameter_count == 3
+    assert by_path["gov"].logical_parameter_count == 1
+    assert by_path["gov.simulation"].logical_parameter_count == 1
+    assert by_path["simulation.hidden"].logical_parameter_count is None

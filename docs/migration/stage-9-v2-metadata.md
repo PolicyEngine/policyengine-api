@@ -483,8 +483,9 @@ answer as their policy counterparts do:
 - **`/v2/dynamic-parameters/children`** builds the tree on each request. It
   reads the version's dynamic parameters, the stored labels of their ancestor
   nodes, and the `enum_values` of the version's enum variables, then builds
-  the rows with `parameter_tree.build_parameter_tree`, so its labels and
-  order follow the policy tree's rules (see "Parameter tree"). The enum read
+  the rows with `parameter_tree.build_parameter_tree`, so its labels, order
+  and counts of logical parameters follow the policy tree's rules (see
+  "Parameter tree"). The enum read
   is the largest: the `enum_values` of 290 variables, about 458 KB of JSON,
   for the US at policyengine-us 2.2.2, and of 42 variables, about 41 KB, for
   the UK. There is no stored tree table and no search file for this category.
@@ -535,6 +536,31 @@ parameter. These are the rules of the tree the app's newer interface builds
 from v1 metadata. Trees are written only for versions with catalog format 2,
 so every parameter in a tree has both flags.
 
+Each node row also stores `logical_parameter_count`, how many logical
+parameters are at or below it, counted as the model explorer
+(`policyengine-model`'s `getFolderContents` and `getParameterGroup`) counts
+them on a folder's card (E8 · 1a). A parameter belongs to the logical
+parameter its name gives without its first `[n]` and everything after it, and
+without trailing parts that are all capitals (two or more characters) or all
+digits, keeping at least one part: every bracket of a schedule and every case
+of a breakdown, such as `gov.usda.snap.max_allotment.main.CONTIGUOUS_US.1`,
+belong to one (`gov.usda.snap.max_allotment.main`). A node counts the logical
+parameters whose name is its path or below it; one that holds only parts of a
+logical parameter above it, such as a bracket or `CONTIGUOUS_US`, counts 1. So
+`gov.states.sc.dss.ccap.rates.center.FULL_TIME` counts 3, its own `A`, `B` and
+`C`, although it also holds cases of `center`. A parameter whose path contains
+`.abolition` isn't counted, as the explorer hides it. The count covers every
+parameter of the tree, in both views; a parameter row's is null. The dynamic
+parameter tree, built on each request, counts the same way. Each tree counts
+only its own parameters: the policy tree leaves out model assumptions and the
+dynamic tree holds only them, so `gov`, which both trees have, counts fewer
+than the explorer's `gov`, which holds every parameter. A folder counts every
+logical parameter of its subtree, whatever group the explorer shows it in:
+the explorer's UK view shows Scotland's income tax rates
+(`gov.hmrc.income_tax.rates.scotland`) with the devolved governments and
+leaves them out of the HMRC folders above them, which count them here
+(Anthony, 2026-12-22: the explorer applies its own grouping, E8 · 4).
+
 In the same transaction, the command writes the tree of each version in the
 catalog it publishes, which comes from the installed packages, when that
 version has none: the versions it publishes now, and the installed version when
@@ -549,19 +575,33 @@ allows. The evidence's `parameter_trees_written` lists each version written,
 with its model, version and row count, and publication fails if a version in
 the catalog with catalog format 2 is still without a tree when it finishes.
 
-Other stored versions get no tree. Writing one for them would derive rows from
+A tree written before `logical_parameter_count` existed has null counts. When
+a version in the catalog has a node row without a count, publication deletes
+that version's tree and writes it again from the catalog in the same
+transaction, as it writes a missing one, and lists it in
+`parameter_trees_written`; it fails if one is still without counts when it
+finishes. The catalog writer may insert and delete tree rows but not update
+them, and nothing references a tree row's ID. The first release after the
+column's revision so fills the counts of the version API v1 runs, in staging
+and then in production.
+
+Other stored versions get no tree, and keep a tree without counts as it is.
+Writing one for them would derive rows from
 what earlier releases stored, a data migration that the Alembic skill's rules
 leave to a human migration decision, so it is not done; such a version gets a
-tree only if a person decides on that migration.
+tree only if a person decides on that migration. Its folders answer with a
+null `logical_parameter_count`.
 
 `/v2/parameters/children` lists one level with one indexed read:
 `parent_path` names the node ("" for the top level), and
 `reform_changeable=true` keeps only the children a reform can change, sorted
 by label, with child counts that count only those. Without it, children are
 in path order, with a schedule's brackets in bracket order. A node carries
-its child count and its `description` from `parameter_nodes` (null when the
-country package states none), a parameter its summary, which holds its own
-description. An unknown parent path has no children. The route reads its query through the shared strict query models,
+its child count, its `logical_parameter_count` (the same in both views; null
+for a version whose tree was written without counts) and its `description`
+from `parameter_nodes` (null when the country package states none), a
+parameter its summary, which holds its own description, and a null
+`logical_parameter_count`. An unknown parent path has no children. The route reads its query through the shared strict query models,
 so unknown or repeated parameters, an unsupported country and a malformed
 `policyengine_version` return 422 (the last two returned 400 before). A
 catalog version without a tree returns 503 with a message that names the
@@ -665,7 +705,8 @@ and its `parameter_search_files` rows, and sets its
 `dynamic_parameters` rows, whose deletion would cascade to saved reforms' and
 dynamics' values, and keeps the version's model version row, parameter nodes,
 variables, regions and datasets, and every policy, dynamic and value a
-policy or dynamic owns. The evidence's `deleted_rows` counts each table. This is the one exception to the Alembic skill's rule
+policy or dynamic owns. The evidence's `deleted_rows` counts each table. This and the one-time rewrite of a tree stored without logical parameter
+counts, above, are the two exceptions to the Alembic skill's rule
 that the catalog seeder deletes no retained domain data; its scope is in
 `docs/engineering/skills/alembic-migrations.md` ("Catalog pruning").
 

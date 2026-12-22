@@ -9,8 +9,12 @@ from the catalog's own parameter and node records (``parameter_tree``), never
 from rows an earlier release stored. Only
 the stored parameters' IDs are read, by name, so tree rows reference the stored
 parameters; publication has already checked that those stored rows match the
-catalog. Writing only inserts rows for a version that has no tree; no other
-table changes.
+catalog. Writing inserts rows for a version that has no tree. A catalog
+country's version whose tree has a node row without a count of logical
+parameters, which a release from before that column wrote, has its tree
+deleted and written again the same way: the catalog writer may insert and
+delete tree rows, but not update them, and nothing references a tree row's ID.
+No other table changes.
 
 Other stored versions get no tree here: deriving their rows from what earlier
 releases stored would be a data migration, which the migration rules leave to
@@ -86,6 +90,28 @@ def _has_tree(session: Session, version_id: UUID) -> bool:
                 )
             )
         ).scalar_one()
+    )
+
+
+def _has_node_without_logical_count(session: Session, version_id: UUID) -> bool:
+    return bool(
+        session.execute(
+            sa.select(
+                sa.exists().where(
+                    col(ParameterTreeChild.tax_benefit_model_version_id) == version_id,
+                    col(ParameterTreeChild.child_type) == "node",
+                    col(ParameterTreeChild.logical_parameter_count).is_(None),
+                )
+            )
+        ).scalar_one()
+    )
+
+
+def _delete_tree(session: Session, version_id: UUID) -> None:
+    session.execute(
+        sa.delete(ParameterTreeChild).where(
+            col(ParameterTreeChild.tax_benefit_model_version_id) == version_id
+        )
     )
 
 
@@ -169,6 +195,7 @@ def _table_rows(
             "child_count": row.child_count,
             "reform_position": row.reform_position,
             "reform_child_count": row.reform_child_count,
+            "logical_parameter_count": row.logical_parameter_count,
             "parameter_id": row.parameter_id,
             "economy": row.economy,
             "household": row.household,
@@ -180,9 +207,11 @@ def write_parameter_trees(
     session: Session,
     countries: Sequence[CountryCatalog],
 ) -> tuple[tuple[str, str, int], ...]:
-    """Write the tree of each catalog country's stored version that has none.
+    """Write the tree of each catalog country's stored version that needs one.
 
-    A version stored before catalog format 2 gets none: its parameter rows
+    A version needs one when it has no tree, or when its tree has a node row
+    without a count of logical parameters: that tree is deleted first. A
+    version stored before catalog format 2 gets none: its parameter rows
     store no flags, so a tree built with the catalog's flags would not match
     them. Returns the model name, version and number of rows written for each
     version, in model name order. Runs inside publication's transaction and
@@ -191,8 +220,12 @@ def write_parameter_trees(
     written = []
     for country in countries:
         stored = _version_for_tree(session, country)
-        if stored.catalog_format is None or _has_tree(session, stored.id):
+        if stored.catalog_format is None:
             continue
+        if _has_tree(session, stored.id):
+            if not _has_node_without_logical_count(session, stored.id):
+                continue
+            _delete_tree(session, stored.id)
         rows = catalog_parameter_tree(
             country, _stored_parameter_ids(session, stored.id)
         )
@@ -209,15 +242,22 @@ def assert_parameter_trees_written(
     session: Session,
     countries: Sequence[CountryCatalog],
 ) -> None:
-    """Raise CatalogPublicationError if a catalog country's version has no tree.
+    """Raise CatalogPublicationError if a catalog country's version lacks its tree.
 
-    Versions stored before catalog format 2 are exempt: they get no tree.
+    It lacks it when it has no tree, or a node row without a count of logical
+    parameters. Versions stored before catalog format 2 are exempt: they get
+    no tree.
     """
     for country in countries:
         stored = _version_for_tree(session, country)
-        if stored.catalog_format is not None and not _has_tree(session, stored.id):
-            msg = (
-                f"the {country.country_id} catalog version "
-                f"{country.model_version.version} has no parameter tree"
-            )
+        if stored.catalog_format is None:
+            continue
+        version = (
+            f"the {country.country_id} catalog version {country.model_version.version}"
+        )
+        if not _has_tree(session, stored.id):
+            msg = f"{version} has no parameter tree"
+            raise CatalogPublicationError(msg)
+        if _has_node_without_logical_count(session, stored.id):
+            msg = f"{version} has a parameter tree without logical parameter counts"
             raise CatalogPublicationError(msg)

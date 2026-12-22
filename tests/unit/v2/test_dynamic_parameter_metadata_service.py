@@ -581,3 +581,37 @@ def test_the_tree_answers_from_a_selection_kept_from_before_pruning(
         catalog_service(
             dynamic_catalog_session
         ).dynamic_parameters.list_dynamic_parameter_children("us")
+
+
+def test_dynamic_folders_count_their_logical_parameters_in_both_views(
+    dynamic_catalog_session: Session,
+) -> None:
+    """The dynamic tree counts as the policy tree does, on each request.
+
+    ``simulation.cap`` broken down by filing status is one logical parameter,
+    and a setting a dynamic may not set still counts.
+    """
+    _add_us_dynamic_parameter(dynamic_catalog_session, "simulation.cap.SINGLE")
+    _add_us_dynamic_parameter(dynamic_catalog_session, "simulation.cap.JOINT")
+    _add_us_dynamic_parameter(
+        dynamic_catalog_session, "simulation.hidden", economy=False, household=False
+    )
+
+    top_level = _children(dynamic_catalog_session)
+    settable_top_level = _children(dynamic_catalog_session, settable=True)
+    simulation = _children(dynamic_catalog_session, "simulation")
+
+    assert [
+        (child.path, child.logical_parameter_count) for child in top_level.items
+    ] == [("gov", 1), ("simulation", 3)]
+    assert [
+        (child.path, child.logical_parameter_count)
+        for child in settable_top_level.items
+    ] == [("gov", 1), ("simulation", 3)]
+    assert [
+        (child.path, child.logical_parameter_count) for child in simulation.items
+    ] == [
+        ("simulation.cap", 1),
+        ("simulation.hidden", None),
+        (US_TAX_RATE_DELTA, None),
+    ]

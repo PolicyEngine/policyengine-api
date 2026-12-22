@@ -102,7 +102,8 @@ def build_v2_dynamic_parameter_router(
             "only the children a dynamic may set (a dynamic parameter whose "
             "economy or household flag is true, and every node above one), "
             "sorted by label, with child counts that count only those. The tree "
-            "is built on each request with the policy tree's labels and order."
+            "is built on each request with the policy tree's labels, order and "
+            "`logical_parameter_count` on each folder (null for a parameter)."
         ),
     )
     def list_dynamic_parameter_children(

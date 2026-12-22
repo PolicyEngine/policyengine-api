@@ -43,6 +43,9 @@ def _parameter_children_statement(
             col(ParameterTreeChild.label).label("label"),
             col(ParameterTreeChild.child_type).label("type"),
             child_count.label("child_count"),
+            col(ParameterTreeChild.logical_parameter_count).label(
+                "logical_parameter_count"
+            ),
             col(ParameterNode.description).label("description"),
             Parameter,
         )
@@ -83,10 +86,12 @@ def read_parameter_children(
     One read of a listing index: every child in tree order, or for a
     reform-changeable level only the children a reform can change, in label order,
     with child counts that count only those. Each row has the child's path,
-    label, type (node or parameter), child count, the description of the
-    version's parameter node at that path (None without one) and the stored
-    Parameter (None for a node); limit + 1 rows are fetched so the caller can
-    tell whether another page exists.
+    label, type (node or parameter), child count, count of logical parameters
+    (the same in both views; None for a parameter, and for a node of a tree
+    written without counts), the description of the version's parameter node
+    at that path (None without one) and the stored Parameter (None for a
+    node); limit + 1 rows are fetched so the caller can tell whether another
+    page exists.
     """
     return read_rows(
         session,
