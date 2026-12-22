@@ -30,7 +30,8 @@ def update_publication(
     """Set ``values`` on the published report, changed at ``updated_at``.
 
     A JSON column takes a new list: SQLAlchemy doesn't notice a change inside
-    the stored one.
+    the stored one. A value of None sets its column to null: an edit sends
+    one only for ``image_credit``, to remove the card image's credit.
     """
     for name, value in values.items():
         setattr(publication, name, value)
