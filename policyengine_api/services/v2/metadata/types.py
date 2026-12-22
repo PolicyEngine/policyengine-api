@@ -289,7 +289,7 @@ class MetadataParameterChild(StrictResponseModel):
     """A direct child in the parameter tree.
 
     A node has a child_count and a logical_parameter_count: how many logical
-    parameters are at or below it, as the model explorer counts them (a
+    parameters of its tree are at or below it, by the model explorer's rule (a
     schedule's brackets and a breakdown's cases are one; see
     ``policyengine_api.data.v2.catalog.parameter_tree``). The latter is the
     same in both views, and null for a node of a version whose stored tree was

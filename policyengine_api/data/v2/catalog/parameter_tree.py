@@ -50,7 +50,11 @@ in capitals, such as ``CONTIGUOUS_US``, or in digits). A node counts the
 logical parameters that it is or that are below it; one that holds only parts
 of a logical parameter above it, such as a bracket, counts 1. A parameter
 whose path contains ``.abolition`` isn't counted, as the explorer hides it.
-The count covers every parameter of the tree, in both views.
+The count covers every parameter of the tree, in both views, and only those:
+the policy tree leaves out model assumptions and the dynamic tree holds only
+them, so ``gov``, which both trees have, counts fewer than the explorer's
+``gov``, which holds every parameter. Every other folder counts what the
+explorer counts for it.
 """
 
 from __future__ import annotations

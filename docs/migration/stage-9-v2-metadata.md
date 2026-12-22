@@ -551,7 +551,11 @@ logical parameter above it, such as a bracket or `CONTIGUOUS_US`, counts 1. So
 `C`, although it also holds cases of `center`. A parameter whose path contains
 `.abolition` isn't counted, as the explorer hides it. The count covers every
 parameter of the tree, in both views; a parameter row's is null. The dynamic
-parameter tree, built on each request, counts the same way.
+parameter tree, built on each request, counts the same way. Each tree counts
+only its own parameters: the policy tree leaves out model assumptions and the
+dynamic tree holds only them, so `gov`, which both trees have, counts fewer
+than the explorer's `gov`, which holds every parameter. Every other folder
+counts what the explorer counts for it.
 
 In the same transaction, the command writes the tree of each version in the
 catalog it publishes, which comes from the installed packages, when that

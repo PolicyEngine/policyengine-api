@@ -8,8 +8,8 @@ Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id d3
 The operations are exactly as generated, on e68f33aa9851.
 
 Adds the nullable parameter_tree_children.logical_parameter_count: on a
-folder's row, how many logical parameters are at or below it, counted as the
-model explorer counts them (policyengine_api.data.v2.catalog.parameter_tree).
+folder's row, how many logical parameters are at or below it, counted by the
+model explorer's rule (policyengine_api.data.v2.catalog.parameter_tree).
 Catalog publication writes it with each version's tree, and deletes and
 writes again the tree of the installed version whose folder rows have none;
 every other version stored before keeps null. The revision writes no row.

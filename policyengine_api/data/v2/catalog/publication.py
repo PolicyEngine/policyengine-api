@@ -139,11 +139,12 @@ def publish_catalog(
     """Publish one complete catalog atomically and return non-secret evidence.
 
     A catalog version that is already stored is compared with the staged one
-    and left as it is, apart from three exceptions: it keeps the regions it
-    was published with, it takes the staged time periods
-    (``metadata_time_periods``), the years API v1 offers for it, and a
-    parameter tree that an earlier release wrote without each folder's count
-    of logical parameters is deleted and written again with them.
+    and left as it is, apart from three exceptions: (1) it keeps the regions
+    it was published with; (2) it takes the staged time periods
+    (``metadata_time_periods``), the years API v1 offers for it; and (3) when
+    it is a catalog version whose parameter tree an earlier release wrote
+    without each folder's count of logical parameters, that tree is deleted
+    and written again with them.
     In the same transaction it writes the parameter tree and the parameter
     search file of each version in the catalog that has none, built from the
     catalog: the versions it publishes, and the installed version when an

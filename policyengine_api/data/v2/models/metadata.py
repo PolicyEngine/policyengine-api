@@ -616,7 +616,7 @@ class ParameterTreeChild(IdentifiedModel, table=True):
     that hold only them have no rows. ``position`` orders all children of a
     parent; ``reform_position`` orders only those a reform can change and is
     null for the others. Node rows count their direct children, and the
-    logical parameters at or below them as the model explorer counts them
+    logical parameters at or below them by the model explorer's rule
     (``parameter_tree``); that count is null on rows written before it.
     Parameter rows reference their parameter and copy its flags.
     """
