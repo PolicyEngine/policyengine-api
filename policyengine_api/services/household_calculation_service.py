@@ -143,6 +143,27 @@ def get_household_year(household: dict) -> int | str:
     return household_year
 
 
+# Variables a country model takes for one calendar month only: it refuses any
+# other period, even with None, which asks for a calculation. These are
+# policyengine-uk's Universal Credit reclaim variables (from 3.12.0; its
+# ``utils.uc_reclaim.RECLAIM_VARIABLES``). A household's year can't name them,
+# so a full calculation leaves them out, as before they existed. The
+# simulation service's ``add_missing_variables`` leaves out the same set.
+MONTH_ONLY_VARIABLES = frozenset(
+    {
+        "uc_first_reclaim_pre_benefit_cap",
+        "uc_first_reclaim_supported",
+        "uc_first_reclaim_surplus",
+        "uc_reclaim_earnings",
+        "uc_reclaim_maximum_amount",
+        "uc_reclaim_minimum_income_floor",
+        "uc_reclaim_stage",
+        "uc_reclaim_unearned_income",
+        "uc_reclaim_work_allowance",
+    }
+)
+
+
 def add_yearly_variables(
     household: dict,
     country_id: str,
@@ -151,9 +172,10 @@ def add_yearly_variables(
     """Add every yearly, monthly and eternal variable the household's entities lack.
 
     Input variables get their default value and computed variables get None, which
-    asks the model to calculate them, for the household's year. The household is
-    changed in place and returned; a group or entity that is not an object is
-    left for the input checks to refuse.
+    asks the model to calculate them, for the household's year. Variables the
+    model takes for one month only (``MONTH_ONLY_VARIABLES``) are left out. The
+    household is changed in place and returned; a group or entity that is not an
+    object is left for the input checks to refuse.
     """
     if countries is None:
         from policyengine_api.country import (  # noqa: PLC0415  # country imports this module and loads every country model
@@ -167,7 +189,10 @@ def add_yearly_variables(
     household_year = get_household_year(household)
 
     for variable in variables.values():
-        if variable["definitionPeriod"] not in ("year", "month", "eternity"):
+        if (
+            variable["definitionPeriod"] not in ("year", "month", "eternity")
+            or variable["name"] in MONTH_ONLY_VARIABLES
+        ):
             continue
         entity_group = household.get(entities[variable["entity"]]["plural"], {})
         if not isinstance(entity_group, dict):
