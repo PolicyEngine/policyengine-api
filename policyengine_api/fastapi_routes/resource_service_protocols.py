@@ -355,12 +355,14 @@ class V2StoredReportResourceService(Protocol):
         country without household calculations, ``HouseholdNotFoundError``
         for a household the country does not store,
         ``HouseholdCalculationYearError`` for one with no default year,
-        ``PolicyNotFoundError`` or ``DynamicNotFoundError`` for a policy or
-        dynamic the country does not store, ``PolicyParametersMissingError``
-        (``DynamicParametersMissingError`` for a dynamic) for one setting
-        parameters the running catalog lacks, ``SubmissionStorageError`` when the
-        database or its catalog cannot be read for those checks, the
-        simulation service's errors, ``ReportRunNotRecordedError`` when the
+        ``HouseholdCalculationInputError`` for one with a number given as text
+        that isn't one, ``PolicyNotFoundError`` or ``DynamicNotFoundError``
+        for a policy or dynamic the country does not store,
+        ``PolicyParametersMissingError`` (``DynamicParametersMissingError`` for
+        a dynamic) for one setting parameters the running catalog lacks,
+        ``SubmissionStorageError`` when the database or its catalog cannot be
+        read for those checks, the simulation service's errors,
+        ``ReportRunNotRecordedError`` when the
         request could not be recorded, and ``CreatedReportUnreadableError``
         when the report it created cannot be read back.
         """

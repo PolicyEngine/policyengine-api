@@ -20,7 +20,9 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
     from uuid import UUID
 
-    from policyengine_core.taxbenefitsystems import TaxBenefitSystem
+    from policyengine_core.taxbenefitsystems import (  # type: ignore[import-untyped]  # policyengine_core ships no type information
+        TaxBenefitSystem,
+    )
     from pydantic import JsonValue
 
     from policyengine_api.services.v2.countries.types import CountryRead
@@ -201,30 +203,23 @@ def require_inline_household_values(
                 raise HouseholdCalculationInputError(msg)
 
 
-def _country_model(country_id: str) -> TaxBenefitSystem:
-    """Return the installed model, which a household's values must suit."""
-    from policyengine_api.country import (  # noqa: PLC0415  # importing country loads every country model; only a calculation needs one here
-        COUNTRIES,
-    )
-
-    return COUNTRIES[country_id].tax_benefit_system
-
-
-def require_number_inputs(country_id: str, household: dict[str, JsonValue]) -> None:
+def require_number_inputs(
+    household: dict[str, JsonValue], model: TaxBenefitSystem
+) -> None:
     """Raise HouseholdCalculationInputError for text where a number belongs.
 
     ``household`` is a ``/calculate`` situation. Text passes when it writes one
-    number, or is the value of a variable that takes text in the installed
-    country model; the first other one is named.
+    number, or is the value of a variable that takes text in the country's
+    installed ``model``; the first other one is named.
     """
-    _refuse_first(find_refused_texts(household, _country_model(country_id)))
+    _refuse_first(find_refused_texts(household, model))
 
 
 def require_stored_number_inputs(
-    country_id: str, household_data: Mapping[str, Any]
+    household_data: Mapping[str, Any], model: TaxBenefitSystem
 ) -> None:
     """Check a stored household's values as ``require_number_inputs`` does."""
-    _refuse_first(find_refused_stored_texts(household_data, _country_model(country_id)))
+    _refuse_first(find_refused_stored_texts(household_data, model))
 
 
 def _refuse_first(refused: list[UnreadableNumberInput]) -> None:

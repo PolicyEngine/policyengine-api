@@ -17,6 +17,7 @@ from policyengine_api.services.v2.household_calculations.types import (
 )
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationInputError,
     HouseholdCalculationYearError,
 )
 from policyengine_api.services.v2.households.validators import (
@@ -256,6 +257,14 @@ def test_a_household_report_naming_another_country_is_refused_with_400() -> None
             ),
             422,
             id="household-without-default-year",
+        ),
+        pytest.param(
+            HouseholdCalculationInputError(
+                "Value at `household.people.person-1.age.2026` must be a number, "
+                "but it is text."
+            ),
+            422,
+            id="household-with-text-for-a-number",
         ),
     ],
 )

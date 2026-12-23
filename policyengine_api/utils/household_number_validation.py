@@ -16,13 +16,14 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from policyengine_core.errors import SituationParsingError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from policyengine_core.taxbenefitsystems import TaxBenefitSystem
 
 NUMBER_REQUIREMENT = "a number"
@@ -42,21 +43,38 @@ _TEXT_VALUE_TYPES = frozenset({"Enum", "str", "date", "bool"})
 
 # The keys and list positions that lead to a value.
 Path = tuple[str, ...]
-# Reads the text a variable has at a path, returning what replaces it.
-TextReader = Callable[[str, str, Path], object]
+
+
+class HouseholdReader(Protocol):
+    """What to do with the texts in a household."""
+
+    def read_text(self, name: str, text: str, path: Path) -> object:
+        """Read a variable's text, returning what replaces it."""
+        ...
+
+    def refuse_shape(self, path: Path, requirement: str) -> None:
+        """Take note of text where the household needs an object or a list."""
+        ...
 
 
 @dataclass(frozen=True)
 class UnreadableNumberInput:
-    """One household value that must be a number and is other text."""
+    """One household value that is text where it can't be.
+
+    ``requirement`` is what the value must be: a number, unless the text stands
+    where the household needs an object or a list.
+    """
 
     name: str
     path: str
+    requirement: str = NUMBER_REQUIREMENT
 
     @property
     def message(self) -> str:
         """A one-sentence, user-facing description of the problem and where it is."""
-        return f"Value at `{self.path}` must be {NUMBER_REQUIREMENT}, but it is text."
+        if self.requirement == NUMBER_REQUIREMENT:
+            return f"Value at `{self.path}` must be a number, but it is text."
+        return f"Value at `{self.path}` must be {self.requirement}."
 
     def to_dict(self) -> dict:
         """Return the JSON error entry, with the keys of an unrecognized input's."""
@@ -135,25 +153,15 @@ def find_unreadable_numbers(
     """Return each value of a number variable that is text and not one number.
 
     Names the model lacks are left to ``find_unrecognized_household_inputs``,
-    and axes to ``find_invalid_axes``.
+    axes to ``find_invalid_axes``, and records that aren't objects to
+    ``read_number_inputs``.
     """
     if not isinstance(household, dict):
         return []
     names = HouseholdNames.from_metadata(metadata)
-    unreadable: list[UnreadableNumberInput] = []
-
-    def report(name: str, text: str, path: Path) -> object:
-        if (
-            names.value_types.get(name) in _NUMBER_VALUE_TYPES
-            and parse_number_text(text) is None
-        ):
-            unreadable.append(
-                UnreadableNumberInput(name=name, path=".".join(("household", *path)))
-            )
-        return text
-
-    _replace_number_texts(household, names, report)
-    return unreadable
+    unreadable = _UnreadableNumbers(names)
+    _replace_number_texts(household, names, unreadable)
+    return unreadable.inputs
 
 
 def find_refused_texts(
@@ -161,9 +169,7 @@ def find_refused_texts(
 ) -> list[UnreadableNumberInput]:
     """Return each text ``read_number_inputs`` would refuse, changing nothing."""
     refused = _RefusedTexts()
-    _replace_number_texts(
-        household, HouseholdNames.from_system(system), refused.read_text
-    )
+    _replace_number_texts(household, HouseholdNames.from_system(system), refused)
     return refused.inputs
 
 
@@ -182,17 +188,38 @@ def find_refused_stored_texts(
         if collection == _STORED_SPM_KEY:
             continue
         if not isinstance(records, list):
-            _replace_texts("", records, refused.read_text, (collection,))
+            _check_shape(records, "a list", refused, (collection,))
             continue
         for record in records:
             _replace_record_texts(
                 record["values"],
                 frozenset(),
                 names,
-                refused.read_text,
+                refused,
                 (collection, str(record["id"])),
             )
     return refused.inputs
+
+
+class _UnreadableNumbers:
+    """Collects each text a number variable has that does not write one number."""
+
+    def __init__(self, names: HouseholdNames) -> None:
+        self.names = names
+        self.inputs: list[UnreadableNumberInput] = []
+
+    def read_text(self, name: str, text: str, path: Path) -> object:
+        if (
+            self.names.value_types.get(name) in _NUMBER_VALUE_TYPES
+            and parse_number_text(text) is None
+        ):
+            self.inputs.append(
+                UnreadableNumberInput(name=name, path=_household_path(path))
+            )
+        return text
+
+    def refuse_shape(self, path: Path, requirement: str) -> None:
+        """Leave it to the engine's own reading, which refuses the household."""
 
 
 class _RefusedTexts:
@@ -204,9 +231,34 @@ class _RefusedTexts:
     def read_text(self, name: str, text: str, path: Path) -> object:
         if parse_number_text(text) is None:
             self.inputs.append(
-                UnreadableNumberInput(name=name, path=".".join(("household", *path)))
+                UnreadableNumberInput(name=name, path=_household_path(path))
             )
         return text
+
+    def refuse_shape(self, path: Path, requirement: str) -> None:
+        self.inputs.append(
+            UnreadableNumberInput(
+                name="", path=_household_path(path), requirement=requirement
+            )
+        )
+
+
+class _NumberReader:
+    """Reads each text as the number it writes, refusing any other."""
+
+    def read_text(self, name: str, text: str, path: Path) -> int | float:  # noqa: ARG002  # HouseholdReader's signature
+        number = parse_number_text(text)
+        if number is None:
+            message = f"Expected {NUMBER_REQUIREMENT}, not text."
+            raise SituationParsingError(path, message)
+        return number
+
+    def refuse_shape(self, path: Path, requirement: str) -> NoReturn:
+        raise SituationParsingError(path, f"Expected {requirement}.")
+
+
+def _household_path(path: Path) -> str:
+    return ".".join(("household", *path))
 
 
 def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
@@ -218,21 +270,14 @@ def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
     name and its period.
     """
     return _replace_number_texts(
-        household, HouseholdNames.from_system(system), _read_number
+        household, HouseholdNames.from_system(system), _NumberReader()
     )
 
 
-def _read_number(name: str, text: str, path: Path) -> int | float:  # noqa: ARG001  # TextReader's signature
-    number = parse_number_text(text)
-    if number is None:
-        raise SituationParsingError(path, f"Expected {NUMBER_REQUIREMENT}, not text.")
-    return number
-
-
 def _replace_number_texts(
-    household: dict, names: HouseholdNames, read_text: TextReader
+    household: dict, names: HouseholdNames, reader: HouseholdReader
 ) -> dict:
-    """Return a copy with ``read_text``'s result for each text no variable takes.
+    """Return a copy with the ``reader``'s result for each text no variable takes.
 
     The keys are read as policyengine-core reads them: ``axes``, an entity's
     plural holding named records, an entity's singular holding one record, or
@@ -242,26 +287,29 @@ def _replace_number_texts(
     for key, value in household.items():
         path = (key,)
         if key == _AXES_KEY:
-            _check_axis_texts(value, read_text, path)
+            _check_axis_texts(value, reader, path)
             result[key] = value
-        elif key in names.roles_by_plural and isinstance(value, dict):
+        elif key in names.roles_by_plural and not isinstance(value, dict):
+            _check_shape(value, "an object", reader, path)
+            result[key] = value
+        elif key in names.roles_by_plural:
             roles = names.roles_by_plural[key]
             result[key] = {
                 entity_id: _replace_record_texts(
-                    record, roles, names, read_text, (*path, entity_id)
+                    record, roles, names, reader, (*path, entity_id)
                 )
                 for entity_id, record in value.items()
             }
         elif key in names.roles_by_singular:
             result[key] = _replace_record_texts(
-                value, names.roles_by_singular[key], names, read_text, path
+                value, names.roles_by_singular[key], names, reader, path
             )
         else:
-            result[key] = _replace_variable_texts(key, value, names, read_text, path)
+            result[key] = _replace_variable_texts(key, value, names, reader, path)
     return result
 
 
-def _check_axis_texts(value: object, read_text: TextReader, path: Path) -> None:
+def _check_axis_texts(value: object, reader: HouseholdReader, path: Path) -> None:
     """Read every text in the axes but each axis's variable name and period.
 
     What it reads is not replaced: ``find_invalid_axes`` says which fields must
@@ -270,60 +318,79 @@ def _check_axis_texts(value: object, read_text: TextReader, path: Path) -> None:
     if isinstance(value, dict):
         for field, item in value.items():
             if field not in _AXIS_TEXT_FIELDS or not isinstance(item, str):
-                _check_axis_texts(item, read_text, (*path, str(field)))
+                _check_axis_texts(item, reader, (*path, str(field)))
     elif isinstance(value, list):
         for index, item in enumerate(value):
-            _check_axis_texts(item, read_text, (*path, str(index)))
+            _check_axis_texts(item, reader, (*path, str(index)))
     elif isinstance(value, str):
         # An axis field's name is not a variable's, even when it matches one.
-        read_text("", value, path)
+        reader.read_text("", value, path)
 
 
 def _replace_record_texts(
     record: object,
     roles: frozenset[str],
     names: HouseholdNames,
-    read_text: TextReader,
+    reader: HouseholdReader,
     path: Path,
 ) -> object:
     """Read one entity's variables, leaving its membership lists alone."""
     if not isinstance(record, dict):
-        # The record's name is not a variable's, even when it matches one.
-        return _replace_texts("", record, read_text, path)
+        _check_shape(record, "an object", reader, path)
+        return record
     return {
         name: value
         if name in roles
-        else _replace_variable_texts(name, value, names, read_text, (*path, name))
+        else _replace_variable_texts(name, value, names, reader, (*path, name))
         for name, value in record.items()
     }
+
+
+def _check_shape(
+    value: object, requirement: str, reader: HouseholdReader, path: Path
+) -> None:
+    """Refuse text where the household needs an object or a list.
+
+    The engine refuses any other value that isn't one.
+    """
+    if _holds_text(value):
+        reader.refuse_shape(path, requirement)
+
+
+def _holds_text(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_holds_text(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_holds_text(item) for item in value)
+    return isinstance(value, str)
 
 
 def _replace_variable_texts(
     name: str,
     value: object,
     names: HouseholdNames,
-    read_text: TextReader,
+    reader: HouseholdReader,
     path: Path,
 ) -> object:
     if names.takes_text(name):
         return value
-    return _replace_texts(name, value, read_text, path)
+    return _replace_texts(name, value, reader, path)
 
 
 def _replace_texts(
-    name: str, value: object, read_text: TextReader, path: Path
+    name: str, value: object, reader: HouseholdReader, path: Path
 ) -> object:
     """Read every text in a value, by period and in lists."""
     if isinstance(value, str):
-        return read_text(name, value, path)
+        return reader.read_text(name, value, path)
     if isinstance(value, dict):
         return {
-            key: _replace_texts(name, item, read_text, (*path, str(key)))
+            key: _replace_texts(name, item, reader, (*path, str(key)))
             for key, item in value.items()
         }
     if isinstance(value, list):
         return [
-            _replace_texts(name, item, read_text, (*path, str(index)))
+            _replace_texts(name, item, reader, (*path, str(index)))
             for index, item in enumerate(value)
         ]
     return value

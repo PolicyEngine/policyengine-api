@@ -5,8 +5,8 @@ country's ``countries`` row allows household calculations (a household-only
 country does), that the stored household and policy exist in that country,
 through the same services as ``/v2/households`` and ``/v2/policies`` (so one
 of another country, or none, is not found), that the household has a
-default year and no text where a number belongs, and that the policy sets no
-parameter the running catalog version lacks. A
+default year and no number given as text that isn't one, and that the policy
+sets no parameter the running catalog version lacks. A
 dynamic the calculation names is then checked as an economy simulation's
 is, by ``simulation_service.services.require_runnable_dynamics`` through the
 same service as ``/v2/dynamics``: stored in the country, and setting no
@@ -25,7 +25,7 @@ is checked instead as the inline form requires: one plain value per
 variable, or values by month of the request's year (no other periods), no
 axes inside the household, and no axis in a period other than the year.
 Then the country must allow household calculations, no number may be given
-as other text, and the running catalog version must have every parameter
+as text that isn't one, and the running catalog version must have every parameter
 the values set, as a policy or a
 dynamic parameter: ``/calculate``
 accepts the model's assumptions in a policy, and the inline form names no
@@ -163,8 +163,8 @@ class V2HouseholdCalculationService:
         HouseholdCalculationVariablesUnknownError, in that order, before
         anything is sent. For a household given in the request, raise
         HouseholdCalculationInputError, HouseholdCalculationCountryError
-        (HouseholdCalculationInputError again for text where a number
-        belongs), InlinePolicyParametersMissingError or
+        (HouseholdCalculationInputError again for a number
+        given as text that isn't one), InlinePolicyParametersMissingError or
         HouseholdCalculationVariablesUnknownError, in that order. Raise
         HouseholdCalculationStorageError when the database cannot be read,
         and the simulation service's errors when it refuses the calculation.
@@ -177,13 +177,20 @@ class V2HouseholdCalculationService:
         self, calculation: InlineHouseholdCalculationInput
     ) -> HouseholdCalculationSubmitted:
         """Check a household given in the request, then send it."""
+        # Imported here, as in _submit_stored_calculation.
+        from policyengine_api.services.v2.simulation_service.services import (
+            installed_country_model,
+        )
+
         require_inline_household_values(calculation.household, year=calculation.year)
         require_axes_in_year(calculation.axes, year=calculation.year)
         country_id = calculation.country_id
         sources = self._sources
         with _storage_failures():
             require_household_country(sources.countries.list_countries(), country_id)
-        require_number_inputs(country_id, calculation.household)
+        require_number_inputs(
+            calculation.household, installed_country_model(country_id)
+        )
         with _storage_failures():
             missing_parameters = (
                 sources.policies.parameters_missing_from_running_catalog(
@@ -207,6 +214,7 @@ class V2HouseholdCalculationService:
         # Imported here: ruff's banned-module-level-imports lists every v2
         # services module, so each loads only when a request uses it.
         from policyengine_api.services.v2.simulation_service.services import (
+            installed_country_model,
             require_runnable_dynamics,
         )
 
@@ -225,7 +233,9 @@ class V2HouseholdCalculationService:
                 )
             )
         year = require_default_year(household.default_year)
-        require_stored_number_inputs(country_id, household.household_data)
+        require_stored_number_inputs(
+            household.household_data, installed_country_model(country_id)
+        )
         if policy is not None:
             require_policy_parameters_present(policy.id, policy.missing_parameters)
         with _storage_failures():

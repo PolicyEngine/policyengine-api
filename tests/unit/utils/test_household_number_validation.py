@@ -213,6 +213,46 @@ def test__find_refused_texts__names_each_text_the_model_does_not_take():
     assert find_refused_texts(HOUSEHOLD, SYSTEM) == []
 
 
+@pytest.mark.parametrize("record", ["abc", "12", ["abc"], [{"income": "abc"}]])
+@pytest.mark.parametrize(
+    ("household", "path"),
+    [
+        # A person may share a variable's name; their record is no number.
+        (lambda record: {"people": {"age": record}}, ("people", "age")),
+        (lambda record: {"people": record}, ("people",)),
+        (lambda record: {"person": record}, ("person",)),
+    ],
+)
+def test__text_in_place_of_a_record__must_be_an_object(household, path, record):
+    given = household(record)
+
+    refused = find_refused_texts(given, SYSTEM)
+
+    where = ".".join(("household", *path))
+    assert [text.message for text in refused] == [
+        f"Value at `{where}` must be an object."
+    ]
+    with pytest.raises(SituationParsingError, match="Expected an object") as error:
+        read_number_inputs(given, SYSTEM)
+    assert "number" not in str(error.value)
+    assert find_unreadable_numbers(given, METADATA) == []
+
+
+@pytest.mark.parametrize("value", [None, 5, [5]])
+def test__a_record_without_text__is_left_to_the_engine(value):
+    for given in ({"people": {"you": value}}, {"people": value}, {"person": value}):
+        assert read_number_inputs(given, SYSTEM) == given
+        assert find_refused_texts(given, SYSTEM) == []
+
+
+def test__find_refused_stored_texts__says_a_collection_must_be_a_list():
+    refused = find_refused_stored_texts({"people": "abc"}, SYSTEM)
+
+    assert [text.message for text in refused] == [
+        "Value at `household.people` must be a list."
+    ]
+
+
 def test__find_refused_stored_texts__reads_a_stored_households_records():
     stored = {
         "spm": {"scenario": "baseline"},
