@@ -461,6 +461,8 @@ def get_household_under_policy(
             household_id=household_id,
             policy_id=policy_id,
         )
+    except SituationParsingError as error:
+        return _calculation_error_response(error)
     except Exception as error:
         response = _spm_error_response(error)
         if response is not None:

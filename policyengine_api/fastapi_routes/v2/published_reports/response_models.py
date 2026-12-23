@@ -116,7 +116,10 @@ class PublicationItem(StrictPublishedReportAPIModel):
     slug, the last part of its address. The newest version is the one the page
     shows. ``published_at`` is when it was first published, and ``updated_at``
     when any of it last changed, its card image included. ``image`` names the
-    card image, or is null when the page has none.
+    card image, or is null when the page has none. ``image_credit`` credits the
+    card image, one line of plain text the page shows only while it has the
+    image, or is null; with ``hide_header_image``, the image shows only on the
+    research page's card, not at the top of the page.
     """
 
     user_report_id: UUID
@@ -131,6 +134,8 @@ class PublicationItem(StrictPublishedReportAPIModel):
     published_at: datetime
     updated_at: datetime
     image: PublishedImageItem | None
+    image_credit: str | None
+    hide_header_image: bool
 
     @classmethod
     def from_read(cls, read: PublicationRead) -> PublicationItem:
@@ -156,7 +161,10 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
     ``GET /v2/reports/{id}?run_id=`` answers it, labelled with the title.
     ``versions`` lists the versions a reader may open, newest first: every
     version while ``show_past_versions``, else only the newest. ``image`` names
-    the page's card image, or is null when it has none.
+    the page's card image, or is null when it has none. ``image_credit`` credits
+    the card image, one line of plain text to show only while the page has the
+    image, or is null; with ``hide_header_image``, show the image only on the
+    research page's card, not at the top of the page.
     """
 
     id: UUID
@@ -178,6 +186,8 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
         Field(discriminator="kind"),
     ]
     image: PublishedImageItem | None
+    image_credit: str | None
+    hide_header_image: bool
 
     @classmethod
     def from_read(cls, read: PublishedReportRead) -> PublishedReportItem:
@@ -209,6 +219,8 @@ class PublishedReportItem(StrictPublishedReportAPIModel):
                     if read.image is None
                     else PublishedImageItem.model_validate(read.image)
                 ),
+                "image_credit": read.image_credit,
+                "hide_header_image": read.hide_header_image,
             }
         )
 

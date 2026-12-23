@@ -126,7 +126,8 @@ def dynamic_parameter_children(
     Without ``settable``, every child in tree order (path order, with a
     schedule's brackets in bracket order); with it, only the children a
     dynamic may set, in label order, with child counts that count only those.
-    A parameter leaf carries the same summary as the parameter routes.
+    A node's count of logical parameters is the same in both views. A
+    parameter leaf carries the same summary as the parameter routes.
     """
     siblings = [row for row in tree_rows if row.parent_path == level.parent_path]
     if level.settable:
@@ -145,6 +146,7 @@ def dynamic_parameter_children(
             description=None,
             type=row.child_type,
             child_count=(row.reform_child_count if level.settable else row.child_count),
+            logical_parameter_count=row.logical_parameter_count,
             parameter=(
                 None
                 if row.parameter_id is None

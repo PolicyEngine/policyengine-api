@@ -22,6 +22,7 @@ from policyengine_api.services.v2.dynamics.validators import (
 )
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationInputError,
     HouseholdCalculationYearError,
 )
 from policyengine_api.services.v2.households.types import HouseholdRead
@@ -84,6 +85,7 @@ class StoredHouseholds:
     """
 
     error: Exception | None = None
+    age: object = 40
     asked: list[tuple[str, UUID]] = field(default_factory=list)
 
     def get_household(self, *, country_id: str, household_id: UUID) -> HouseholdRead:
@@ -97,7 +99,9 @@ class StoredHouseholds:
             id=household_id,
             country_id=country_id,
             default_year=None if household_id == UNDATED_HOUSEHOLD_ID else 2026,
-            household_data={"people": {"you": {"age": {"2026": 40}}}},
+            household_data={
+                "people": [{"id": "person-1", "values": {"age": {"2026": self.age}}}]
+            },
             created_at=STORED_AT,
             updated_at=STORED_AT,
         )
@@ -512,3 +516,12 @@ def test_a_household_report_needs_its_household_and_baseline(
 
     with pytest.raises(ValidationError):
         HouseholdReportCreationInput.model_validate(values)
+
+
+def test_a_report_of_a_household_with_text_for_a_number_is_refused() -> None:
+    households = StoredHouseholds(age="abc")
+
+    with pytest.raises(HouseholdCalculationInputError, match="must be a number"):
+        household_submissions(
+            unconfigured_client, households=households
+        ).submit_household_report(household_report_input())

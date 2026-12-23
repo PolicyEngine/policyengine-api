@@ -7,10 +7,12 @@ its owner's account, refuses to repoint a published saved report to another
 report, refuses two pages with one slug, and keeps the run a page shows,
 which is one of its own report's. A page's card image is on its row, and the
 database refuses an image that isn't a PNG, JPEG or WebP of at most 1 MiB
-with its SHA-256. The revisions themselves are tested in
-``test_alembic_v2_published_reports``,
-``test_alembic_v2_published_report_images`` and
-``test_alembic_v2_published_reports_one_table``.
+with its SHA-256, and stores the picture's credit, of at most 300
+characters, and whether it shows only on the research page's card. The
+revisions themselves are tested in ``test_alembic_v2_published_reports``,
+``test_alembic_v2_published_report_images``,
+``test_alembic_v2_published_reports_one_table`` and
+``test_alembic_v2_published_report_image_credits``.
 """
 
 from __future__ import annotations
@@ -324,6 +326,52 @@ def test_an_author_publishes_moves_and_withdraws_a_page(
         published["run_id"],
     ]
     assert _page_count(owner_sessions, user_report_id) == 0
+
+
+def test_an_author_credits_the_picture_and_removes_the_credit(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    published: dict[str, Any],
+) -> None:
+    """The credit counts characters, not bytes: 300 of two bytes each fit."""
+    service = _service(runtime_sessions)
+    principal = published["principal"]
+    user_report_id = published["user_report_id"]
+    longest_credit = "é" * 300
+
+    unset = service.get_published_report(country_id="us", user_report_id=user_report_id)
+    service.update_publication(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        publication_input=PublicationUpdateInput(
+            image_credit=longest_credit, hide_header_image=True
+        ),
+    )
+    owner_read = service.get_publication(
+        principal=principal, country_id="us", user_report_id=user_report_id
+    )
+    page = service.get_published_report(country_id="us", user_report_id=user_report_id)
+    removed = service.update_publication(
+        principal=principal,
+        country_id="us",
+        user_report_id=user_report_id,
+        publication_input=PublicationUpdateInput.model_validate({"image_credit": None}),
+    )
+
+    assert (unset.image_credit, unset.hide_header_image) == (None, False)
+    for read in (owner_read, page):
+        assert read.image_credit == longest_credit
+        assert read.hide_header_image is True
+    assert (removed.image_credit, removed.hide_header_image) == (None, True)
+    with owner_sessions() as session:
+        stored = session.execute(
+            select(
+                col(PublishedReport.image_credit),
+                col(PublishedReport.hide_header_image),
+            ).where(col(PublishedReport.user_report_id) == user_report_id)
+        ).one()
+    assert tuple(stored) == (None, True)
 
 
 def test_deleting_the_saved_report_deletes_its_page(

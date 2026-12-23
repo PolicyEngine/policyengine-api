@@ -204,3 +204,28 @@ def test_a_missing_parameter_tree_is_not_cached() -> None:
     assert "etag" not in response.headers
     assert "cache-control" not in response.headers
     assert "origin" not in vary_values(response)
+
+
+@pytest.mark.parametrize(
+    "route", ["/v2/parameters/children", "/v2/dynamic-parameters/children"]
+)
+def test_children_routes_give_each_child_its_logical_parameter_count(
+    route: str,
+) -> None:
+    """Each child has ``logical_parameter_count``.
+
+    It is a whole number on a folder and null on a parameter, which is the
+    fixture's one child.
+    """
+    results, _ids = resource_results()
+    client = metadata_route_client(lambda: ResourceReader(results))
+
+    items = client.get(route, params={"country_id": "us"}).json()["result"]["items"]
+    schema = client.get("/v2/openapi.json").json()
+
+    assert [item.get("logical_parameter_count", "absent") for item in items] == [None]
+    child = schema["components"]["schemas"]["MetadataParameterChild"]
+    assert child["properties"].get("logical_parameter_count") == {
+        "anyOf": [{"type": "integer"}, {"type": "null"}],
+        "title": "Logical Parameter Count",
+    }

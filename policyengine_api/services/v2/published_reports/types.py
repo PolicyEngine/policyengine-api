@@ -10,7 +10,9 @@ location tags. A slug, an author and a tag are each lower-case words joined
 by hyphens, checked for form only. The content is an ordered list of
 Markdown blocks and output-card blocks; a card is named by a key app v3
 defines, has the width, caption and side text its author gave it, and is
-removed when it is left out.
+removed when it is left out. The page's card image may have a credit, one
+line of plain text, and its author may show the image only on the research
+page's card, not at the top of the page.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from pydantic import (
 )
 
 from policyengine_api.data.v2.models.published_reports import (
+    MAXIMUM_PUBLISHED_IMAGE_CREDIT_LENGTH,
     MAXIMUM_PUBLISHED_SUMMARY_LENGTH,
     PublishedImageMediaType,
 )
@@ -77,9 +80,9 @@ def _without_nul(text: str) -> str:
 
 
 def _on_one_line(text: str) -> str:
-    """Refuse a line break of any kind: a caption is one line of Markdown."""
+    """Refuse a line break of any kind: a caption or a credit is one line."""
     if text.splitlines() != [text]:
-        msg = "A caption can't hold a line break"
+        msg = "This text is one line, so it can't hold a line break"
         raise ValueError(msg)
     return text
 
@@ -96,6 +99,14 @@ PublishedSummary = Annotated[
     str,
     StringConstraints(min_length=1, max_length=MAXIMUM_PUBLISHED_SUMMARY_LENGTH),
     AfterValidator(_without_nul),
+]
+# A card image's credit: one line of plain text, checked as a card's caption is.
+PublishedImageCredit = Annotated[
+    str,
+    StringConstraints(min_length=1, max_length=MAXIMUM_PUBLISHED_IMAGE_CREDIT_LENGTH),
+    AfterValidator(_without_nul),
+    AfterValidator(_on_one_line),
+    AfterValidator(_not_blank),
 ]
 AuthorIds = Annotated[
     list[WebsiteId], Field(min_length=1, max_length=MAXIMUM_PUBLISHED_AUTHORS)
@@ -200,7 +211,12 @@ def require_distinct(
 
 
 class PublicationFields(StrictPublicationModel):
-    """What a published report shows beside its run, and its slug."""
+    """What a published report shows beside its run, and its slug.
+
+    ``image_credit`` credits the page's card image, or is None for none.
+    ``hide_header_image`` shows the card image only on the research page's
+    card, not at the top of the page.
+    """
 
     slug: PublishedSlug
     summary: PublishedSummary
@@ -208,6 +224,8 @@ class PublicationFields(StrictPublicationModel):
     tags: Tags = Field(default_factory=list)
     content: Content = Field(default_factory=list)
     show_past_versions: StrictBool = False
+    image_credit: PublishedImageCredit | None = None
+    hide_header_image: StrictBool = False
 
     @model_validator(mode="after")
     def _distinct(self) -> PublicationFields:
@@ -227,22 +245,32 @@ class PublicationCreateInput(PublicationFields):
     run_id: ResourceId
 
 
+# The one field an edit may send as null: null removes the card image's credit.
+# Every other field has a value a page must have.
+FIELDS_AN_EDIT_MAY_CLEAR = frozenset({"image_credit"})
+
+
 def _edit_schema(schema: dict[str, Any]) -> None:
     """Show an edit's schema as the edit is checked.
 
     An edit sends at least one field, and may leave a field out but never
     send it as null, so each field shows its type alone, without the null
-    alternative and null default its ``| None`` gives.
+    alternative and null default its ``| None`` gives. A field an edit may
+    clear keeps its null alternative. No field shows a default: one left out
+    stays as it is.
     """
     schema["minProperties"] = 1
     for name, field in schema.get("properties", {}).items():
+        shown = {key: value for key, value in field.items() if key != "default"}
+        if name in FIELDS_AN_EDIT_MAY_CLEAR:
+            schema["properties"][name] = shown
+            continue
         alternatives = [
             alternative
             for alternative in field.get("anyOf", [])
             if alternative != {"type": "null"}
         ]
-        shown = {key: value for key, value in field.items() if key != "anyOf"}
-        shown.pop("default", None)
+        shown.pop("anyOf", None)
         if len(alternatives) == 1:
             shown.update(alternatives[0])
         elif alternatives:
@@ -253,7 +281,8 @@ def _edit_schema(schema: dict[str, Any]) -> None:
 class PublicationUpdateInput(StrictPublicationModel):
     """The fields of a published report an edit sends; the others stay.
 
-    An edit sends at least one of them, and none as null.
+    An edit sends at least one of them, and none as null but ``image_credit``,
+    which null removes.
     """
 
     model_config = ConfigDict(extra="forbid", json_schema_extra=_edit_schema)
@@ -264,6 +293,8 @@ class PublicationUpdateInput(StrictPublicationModel):
     tags: Tags | None = None
     content: Content | None = None
     show_past_versions: StrictBool | None = None
+    image_credit: PublishedImageCredit | None = None
+    hide_header_image: StrictBool | None = None
 
     @model_validator(mode="after")
     def _checked(self) -> PublicationUpdateInput:
@@ -271,7 +302,9 @@ class PublicationUpdateInput(StrictPublicationModel):
             msg = "An edit sends at least one field"
             raise ValueError(msg)
         cleared = sorted(
-            name for name in self.model_fields_set if getattr(self, name) is None
+            name
+            for name in self.model_fields_set - FIELDS_AN_EDIT_MAY_CLEAR
+            if getattr(self, name) is None
         )
         if cleared:
             msg = f"{', '.join(cleared)} cannot be null"
@@ -391,7 +424,9 @@ class PublicationRead:
     ``slug`` is its current one, the last part of its address.
     ``published_at`` is when it was first published, and ``updated_at`` when
     any of it last changed, its card image included. ``image`` names the
-    card image, or is None when the page has none.
+    card image, or is None when the page has none. ``image_credit`` credits
+    the card image, or is None; ``hide_header_image`` says whether the image
+    shows only on the research page's card.
     """
 
     user_report_id: UUID
@@ -406,6 +441,8 @@ class PublicationRead:
     published_at: datetime
     updated_at: datetime
     image: PublishedImageSummary | None
+    image_credit: str | None
+    hide_header_image: bool
 
 
 @dataclass(frozen=True)
@@ -439,7 +476,8 @@ class PublishedReportRead:
     and ``report`` the report with that version's run, labelled with the title.
     ``versions`` lists the versions a reader may open, newest first: every version while
     the author shows past versions, else only the newest. ``image`` names the page's
-    card image, or is None when it has none.
+    card image, or is None when it has none; ``image_credit`` credits it, or is None,
+    and ``hide_header_image`` says whether it shows only on the research page's card.
     """
 
     id: UUID
@@ -458,6 +496,8 @@ class PublishedReportRead:
     updated_at: datetime
     report: StoredReportRead
     image: PublishedImageSummary | None
+    image_credit: str | None
+    hide_header_image: bool
 
 
 @dataclass(frozen=True)

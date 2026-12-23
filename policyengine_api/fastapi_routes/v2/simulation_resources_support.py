@@ -26,6 +26,7 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
 from policyengine_api.services.v2.dynamics.validators import DynamicNotFoundError
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationInputError,
     HouseholdCalculationVariablesUnknownError,
     HouseholdCalculationYearError,
 )
@@ -60,6 +61,7 @@ SUBMISSION_REFUSALS: tuple[type[Exception], ...] = (
     EconomyCalculationsUnsupportedError,
     HouseholdCalculationCountryError,
     HouseholdCalculationYearError,
+    HouseholdCalculationInputError,
     SimulationServiceInvalidRequestError,
 )
 # How the simulation service's answers and the submission checks are answered.
@@ -81,6 +83,7 @@ SUBMISSION_ERROR_MAPPINGS = (
             EconomyCalculationsUnsupportedError,
             HouseholdCalculationCountryError,
             HouseholdCalculationYearError,
+            HouseholdCalculationInputError,
             SimulationServiceInvalidRequestError,
         ),
         422,

@@ -349,6 +349,7 @@ def metadata_parameter_children(rows: list[Any]) -> list[MetadataParameterChild]
             description=row.description if row.type == "node" else None,
             type=row.type,
             child_count=row.child_count,
+            logical_parameter_count=row.logical_parameter_count,
             parameter=(
                 metadata_parameter(row.Parameter) if row.type == "parameter" else None
             ),

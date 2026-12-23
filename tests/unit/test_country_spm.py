@@ -85,7 +85,23 @@ STAND_IN_METADATA = {
 }
 # An axes request expands every recognized variable, so a stub system must name
 # the ones these households carry; anything else (entity membership) is skipped.
-HOUSEHOLD_VARIABLES = frozenset(STAND_IN_METADATA["variables"])
+HOUSEHOLD_VARIABLES = {
+    name: SimpleNamespace(
+        value_type=str if variable["defaultValue"] in ("CA", "") else float
+    )
+    for name, variable in STAND_IN_METADATA["variables"].items()
+}
+HOUSEHOLD_ENTITIES = [
+    SimpleNamespace(
+        key=key,
+        plural=entity["plural"],
+        roles=[
+            SimpleNamespace(key=role_key, plural=role["plural"])
+            for role_key, role in entity["roles"].items()
+        ],
+    )
+    for key, entity in STAND_IN_METADATA["entities"].items()
+]
 
 
 def requested_household(variable="spm_unit_spm_threshold", *, axes=False, year="2024"):
@@ -268,7 +284,7 @@ def test_country_passes_resolved_spm_and_uses_the_simulations_private_system(
     country = PolicyEngineCountry.__new__(PolicyEngineCountry)
     country.country_id = "us"
     country.country_package = SimpleNamespace(Simulation=Simulation)
-    country.tax_benefit_system = object()
+    country.tax_benefit_system = SimpleNamespace(variables={}, entities=[])
     simulation, system = country._create_simulation({}, None, spm=selection)
     assert simulation.spm_config == selection
     assert system is simulation.tax_benefit_system
@@ -337,6 +353,7 @@ def _country_calculating(calculate, *, spm_years=()):
     system = SimpleNamespace(
         get_variable=lambda _name: SimpleNamespace(value_type=float),
         variables=HOUSEHOLD_VARIABLES,
+        entities=HOUSEHOLD_ENTITIES,
     )
 
     class StandInSimulation:

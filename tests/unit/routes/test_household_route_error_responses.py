@@ -84,6 +84,15 @@ def client_with_error_handlers():
             {"status": "error", "message": "Policy #4 not found."},
         ),
         (InvalidHouseholdInputsError([INVALID_INPUT]), 400, INVALID_INPUTS_BODY),
+        (
+            PARSING_ERROR,
+            400,
+            {
+                "status": "error",
+                "message": f"Invalid household payload: {PARSING_ERROR}",
+                "result": None,
+            },
+        ),
         (SPM_ERROR, 400, SPM_BODY),
         (
             RuntimeError("engine exploded"),

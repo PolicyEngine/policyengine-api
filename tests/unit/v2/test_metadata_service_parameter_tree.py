@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from uuid import uuid4
 
 import pytest
@@ -58,20 +59,11 @@ def _write_parameter_tree(session: Session, model_version_id) -> None:
             for parameter in parameters
         ],
     )
+    columns = set(ParameterTreeChild.model_fields)
     session.add_all(
         ParameterTreeChild(
             tax_benefit_model_version_id=model_version_id,
-            parent_path=row.parent_path,
-            path=row.path,
-            position=row.position,
-            label=row.label,
-            child_type=row.child_type,
-            child_count=row.child_count,
-            reform_position=row.reform_position,
-            reform_child_count=row.reform_child_count,
-            parameter_id=row.parameter_id,
-            economy=row.economy,
-            household=row.household,
+            **{name: value for name, value in asdict(row).items() if name in columns},
         )
         for row in rows
     )
@@ -359,3 +351,42 @@ def test_parameter_tree_leaves_carry_the_same_summary_as_parameter_pages(
 
     assert leaf.parameter == page_item
     assert (leaf.parameter.economy, leaf.parameter.household) == (True, False)
+
+
+def test_folders_carry_their_logical_parameter_count_in_both_views(
+    catalog_session: Session,
+) -> None:
+    """A folder answers with the count stored on its row; a parameter with null.
+
+    ``gov.example.amount`` is one logical parameter broken down by filing
+    status, so ``gov.example`` counts it once beside ``gov.example.rate``.
+    """
+    model_version = stored_model_version(catalog_session, "policyengine-us")
+    _add_parameters(
+        catalog_session,
+        model_version,
+        [
+            ("gov.example.amount.SINGLE", "Amount (single)", True, True),
+            ("gov.example.amount.JOINT", "Amount (joint)", False, False),
+        ],
+    )
+    catalog_session.commit()
+    _write_parameter_tree(catalog_session, model_version.id)
+    service = catalog_service(catalog_session)
+
+    government = service.list_parameter_children("us", level=_level("gov"))
+    reform_government = service.list_parameter_children(
+        "us", level=_level("gov", reform_changeable=True)
+    )
+    example = service.list_parameter_children("us", level=_level("gov.example"))
+
+    assert [(item.path, item.logical_parameter_count) for item in government.items] == [
+        ("gov.example", 2)
+    ]
+    assert [
+        (item.path, item.logical_parameter_count) for item in reform_government.items
+    ] == [("gov.example", 2)]
+    assert [(item.path, item.logical_parameter_count) for item in example.items] == [
+        ("gov.example.amount", 1),
+        ("gov.example.rate", None),
+    ]

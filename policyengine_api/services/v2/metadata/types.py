@@ -288,10 +288,16 @@ class MetadataModelVersionDetail(MetadataModelVersion):
 class MetadataParameterChild(StrictResponseModel):
     """A direct child in the parameter tree.
 
-    A node has a child_count; a parameter leaf carries the parameter's summary,
-    which holds its description. description is a node's of the policy parameter
-    tree, null when the country package states none; it is null for every
-    parameter leaf and in the dynamic parameter tree.
+    A node has a child_count and a logical_parameter_count: how many logical
+    parameters of its tree are at or below it, by the model explorer's rule (a
+    schedule's brackets and a breakdown's cases are one; see
+    ``policyengine_api.data.v2.catalog.parameter_tree``), whichever group the
+    explorer shows them in. The latter is the same in both views, and null for
+    a node of a version whose stored tree was written without counts. A
+    parameter leaf carries the parameter's summary, which holds its
+    description, and null counts. description is a node's of
+    the policy parameter tree, null when the country package states none; it
+    is null for every parameter leaf and in the dynamic parameter tree.
     """
 
     path: str
@@ -299,6 +305,7 @@ class MetadataParameterChild(StrictResponseModel):
     description: str | None
     type: Literal["node", "parameter"]
     child_count: int | None = None
+    logical_parameter_count: int | None = None
     parameter: MetadataParameterSummary | None = None
 
 

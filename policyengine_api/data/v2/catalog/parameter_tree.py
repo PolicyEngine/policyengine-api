@@ -41,6 +41,23 @@ and the stored labels of their ancestor nodes, with
 parameter whose economy or household flag is set, with no path requirement
 (C1 · 46, Q5). Its rows' ``reform_*`` fields then describe the parameters a
 dynamic may set.
+
+Each node row also counts the logical parameters at or below it, as the
+model explorer (``policyengine-model``) counts them on a folder's card:
+``logical_parameter_key`` gives each parameter its logical parameter, which
+holds every bracket of a schedule and every case of a breakdown (a name part
+in capitals, such as ``CONTIGUOUS_US``, or in digits). A node counts the
+logical parameters that it is or that are below it; one that holds only parts
+of a logical parameter above it, such as a bracket, counts 1. A parameter
+whose path contains ``.abolition`` isn't counted, as the explorer hides it.
+The count covers every parameter of the tree, in both views, and only those:
+the policy tree leaves out model assumptions and the dynamic tree holds only
+them, so ``gov``, which both trees have, counts fewer than the explorer's
+``gov``, which holds every parameter. A folder counts every logical
+parameter of its subtree, whatever group the explorer shows it in: the
+explorer's UK view shows Scotland's income tax rates
+(``gov.hmrc.income_tax.rates.scotland``) with the devolved governments and
+leaves them out of the HMRC folders above them, which count them here.
 """
 
 from __future__ import annotations
@@ -60,6 +77,11 @@ REFORM_EXCLUDED_PATH_PARTS = ("taxsim", "gov.abolitions", "pycache")
 _BRACKET_INDEX = re.compile(r"\[(\d+)\]$")
 _NAME_PARTS = re.compile(r"[.\[]")
 _BRACKET_FIELD = re.compile(r"^(?P<schedule>.+)\[(?P<index>\d+)\]\.(?P<field>\w+)$")
+# The model explorer's getParameterGroup, in JavaScript's ASCII classes: the
+# first bracket and everything after it, then a trailing case of a breakdown.
+_FROM_FIRST_BRACKET = re.compile(r"\[[0-9]+\].*")
+_BREAKDOWN_CASE = re.compile(r"[A-Z][A-Z_0-9]+|[0-9]+")
+LOGICAL_COUNT_EXCLUDED_PATH_PART = ".abolition"
 
 ChildType = Literal["node", "parameter"]
 
@@ -89,8 +111,9 @@ class ParameterTreeChildRow:
 
     ``position`` orders the children of one parent; ``reform_position`` orders
     only those a reform can change and is None for the others. Node rows carry
-    their direct child counts (all children, and those a reform can change);
-    parameter rows carry the parameter's ID and flags instead.
+    their direct child counts (all children, and those a reform can change)
+    and their count of logical parameters; parameter rows carry the
+    parameter's ID and flags instead.
     """
 
     parent_path: str
@@ -102,6 +125,7 @@ class ParameterTreeChildRow:
     reform_changeable: bool
     reform_position: int | None
     reform_child_count: int | None
+    logical_parameter_count: int | None
     parameter_id: UUID | None
     economy: bool | None
     household: bool | None
@@ -111,6 +135,23 @@ def parent_path(path: str) -> str:
     """Return the path of a node's or parameter's parent, or "" at the top."""
     delimiter_index = max(path.rfind("."), path.rfind("["))
     return path[:delimiter_index] if delimiter_index > 0 else ""
+
+
+def logical_parameter_key(name: str) -> str:
+    """Return the logical parameter a parameter belongs to, as the explorer names it.
+
+    It is ``getParameterGroup`` of ``policyengine-model``'s model explorer:
+    the name without its first ``[n]`` and everything after it, then without
+    trailing parts that are all capitals (two or more characters, such as
+    ``CONTIGUOUS_US``) or all digits, keeping at least one part.
+    ``gov.usda.snap.max_allotment.main.CONTIGUOUS_US.1`` belongs to
+    ``gov.usda.snap.max_allotment.main``, and a bracket's ``rate`` to its
+    schedule.
+    """
+    parts = _FROM_FIRST_BRACKET.sub("", name, count=1).split(".")
+    while len(parts) > 1 and _BREAKDOWN_CASE.fullmatch(parts[-1]):
+        parts.pop()
+    return ".".join(parts)
 
 
 def bracket_index(path: str) -> int | None:
@@ -316,6 +357,7 @@ class _TreeIndex:
     labels: dict[str, str]
     changeable: frozenset[str]
     parameters_by_path: dict[str, TreeParameterSource]
+    logical_parameter_counts: dict[str, int]
 
     def row(
         self, path: str, *, parent: str, position: int, reform_position: int | None
@@ -337,6 +379,9 @@ class _TreeIndex:
                 if leaf is None
                 else None
             ),
+            logical_parameter_count=(
+                self.logical_parameter_counts.get(path, 0) if leaf is None else None
+            ),
             parameter_id=None if leaf is None else leaf.id,
             economy=None if leaf is None else leaf.economy,
             household=None if leaf is None else leaf.household,
@@ -352,6 +397,31 @@ def _stored_label(
         return stored_labels[path]
     parameter = parameters_by_path.get(path)
     return None if parameter is None else parameter.label
+
+
+def _logical_parameter_counts(
+    parameters: Iterable[TreeParameterSource],
+) -> dict[str, int]:
+    """Return each path's count of logical parameters at or below it.
+
+    A parameter adds its logical parameter to the path that names it and to
+    every path above that one. A path that holds a counted parameter but
+    no logical parameter of its own or below it, such as a bracket, counts 1.
+    Paths with no counted parameter are left out.
+    """
+    keys_by_path: defaultdict[str, set[str]] = defaultdict(set)
+    holding: set[str] = set()
+    for parameter in parameters:
+        if LOGICAL_COUNT_EXCLUDED_PATH_PART in parameter.name:
+            continue
+        key = logical_parameter_key(parameter.name)
+        holding.update(_ancestors(parameter.name))
+        for path in (key, *_ancestors(key)):
+            keys_by_path[path].add(key)
+    counts = {path: len(keys) for path, keys in keys_by_path.items()}
+    for path in holding:
+        counts.setdefault(path, 1)
+    return counts
 
 
 def build_parameter_tree(
@@ -401,6 +471,7 @@ def build_parameter_tree(
         },
         changeable=frozenset(changeable),
         parameters_by_path=parameters_by_path,
+        logical_parameter_counts=_logical_parameter_counts(parameters_by_path.values()),
     )
     rows: list[ParameterTreeChildRow] = []
     for parent in sorted(index.children, key=lambda path: (path.count("."), path)):

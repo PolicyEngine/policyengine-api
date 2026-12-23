@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.78.0"
+version = "5.82.1"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -97,6 +97,7 @@ dev = [
     # pr.yml's diff-coverage job runs it (api.quality.diff-coverage). 11.0 is
     # newer than two weeks; moving to it is its own change.
     "diff-cover>=10.6,<11",
+    "hypothesis>=6.100",
     "mypy>=1.15,<2",
     "pytest",
     "pytest-snapshot",

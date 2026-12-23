@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -11,16 +11,26 @@ from policyengine_api.services.v2.household_calculations.types import (
     StoredExecutionFailure,
     StoredExecutionResult,
 )
+from policyengine_api.utils.household_number_validation import (
+    find_refused_stored_texts,
+    find_refused_texts,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
     from uuid import UUID
 
+    from policyengine_core.taxbenefitsystems import (  # type: ignore[import-untyped]  # policyengine_core ships no type information
+        TaxBenefitSystem,
+    )
     from pydantic import JsonValue
 
     from policyengine_api.services.v2.countries.types import CountryRead
     from policyengine_api.services.v2.household_calculations.types import (
         HouseholdCalculationAxis,
+    )
+    from policyengine_api.utils.household_number_validation import (
+        UnreadableNumberInput,
     )
 
 # The key under which a /calculate situation lists the groups' members; its
@@ -47,7 +57,8 @@ class HouseholdCalculationInputError(ValueError):
 
     It gives a variable something other than one plain value or plain
     values by month of the calculation's year, holds its axes inside the
-    household, or has an axis in a period other than that year.
+    household, or has an axis in a period other than that year. Also raised
+    for any household, given or stored, with other text for a number.
     """
 
 
@@ -190,6 +201,30 @@ def require_inline_household_values(
                     f"{year}-01."
                 )
                 raise HouseholdCalculationInputError(msg)
+
+
+def require_number_inputs(
+    household: dict[str, JsonValue], model: TaxBenefitSystem
+) -> None:
+    """Raise HouseholdCalculationInputError for text where a number belongs.
+
+    ``household`` is a ``/calculate`` situation. Text passes when it writes one
+    number, or is the value of a variable that takes text in the country's
+    installed ``model``; the first other one is named.
+    """
+    _refuse_first(find_refused_texts(household, model))
+
+
+def require_stored_number_inputs(
+    household_data: Mapping[str, Any], model: TaxBenefitSystem
+) -> None:
+    """Check a stored household's values as ``require_number_inputs`` does."""
+    _refuse_first(find_refused_stored_texts(household_data, model))
+
+
+def _refuse_first(refused: list[UnreadableNumberInput]) -> None:
+    if refused:
+        raise HouseholdCalculationInputError(refused[0].message)
 
 
 def require_inline_policy_parameters_present(

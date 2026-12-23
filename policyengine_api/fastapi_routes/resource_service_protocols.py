@@ -35,7 +35,6 @@ if TYPE_CHECKING:
         HouseholdRunCalculationsRead,
     )
     from policyengine_api.services.v2.households.types import (
-        HouseholdPage,
         HouseholdRead,
         NativeHouseholdCreation,
         NativeHouseholdCreationInput,
@@ -195,17 +194,6 @@ class V2HouseholdResourceService(Protocol):
         """
         ...
 
-    def list_households(
-        self,
-        *,
-        country_id: str,
-        default_year: int | None,
-        offset: int,
-        limit: int,
-    ) -> HouseholdPage:
-        """Return a page of the country's households, optionally of one default year."""
-        ...
-
 
 class V2HouseholdCalculationResourceService(Protocol):
     """Route-independent household calculation operations for one request."""
@@ -221,7 +209,8 @@ class V2HouseholdCalculationResourceService(Protocol):
         stored in that country, ``HouseholdCalculationYearError`` for a
         household without a default year, ``HouseholdCalculationInputError``
         for a household given in the request that breaks a rule of that
-        form, ``PolicyParametersMissingError``
+        form, or any household with other text for a number,
+        ``PolicyParametersMissingError``
         (``DynamicParametersMissingError`` for a dynamic,
         ``InlinePolicyParametersMissingError`` for parameter values given in
         the request) for one setting parameters the running catalog version
@@ -366,12 +355,14 @@ class V2StoredReportResourceService(Protocol):
         country without household calculations, ``HouseholdNotFoundError``
         for a household the country does not store,
         ``HouseholdCalculationYearError`` for one with no default year,
-        ``PolicyNotFoundError`` or ``DynamicNotFoundError`` for a policy or
-        dynamic the country does not store, ``PolicyParametersMissingError``
-        (``DynamicParametersMissingError`` for a dynamic) for one setting
-        parameters the running catalog lacks, ``SubmissionStorageError`` when the
-        database or its catalog cannot be read for those checks, the
-        simulation service's errors, ``ReportRunNotRecordedError`` when the
+        ``HouseholdCalculationInputError`` for one with a number given as text
+        that isn't one, ``PolicyNotFoundError`` or ``DynamicNotFoundError``
+        for a policy or dynamic the country does not store,
+        ``PolicyParametersMissingError`` (``DynamicParametersMissingError`` for
+        a dynamic) for one setting parameters the running catalog lacks,
+        ``SubmissionStorageError`` when the database or its catalog cannot be
+        read for those checks, the simulation service's errors,
+        ``ReportRunNotRecordedError`` when the
         request could not be recorded, and ``CreatedReportUnreadableError``
         when the report it created cannot be read back.
         """

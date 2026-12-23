@@ -13,7 +13,6 @@ HUGGING_FACE_UK_DATA_MODEL_URL = (
 HUGGING_FACE_REPOSITORY_API_URL = "https://huggingface.co/api"
 HUGGING_FACE_REPOSITORY_TYPE_PATHS = {"model": "models", "dataset": "datasets"}
 EXPECTED_HUGGING_FACE_TOKEN_NAME = "pe-uk-private-hf-read-token"
-GITHUB_API_URL = "https://api.github.com/user"
 
 
 def do_not_run_in_debug():
@@ -120,35 +119,4 @@ class TestEnvironmentVariables:
         }
         assert dataset_path in dataset_files, (
             f"{repository_id} at revision {dataset_revision} has no {dataset_path}"
-        )
-
-    @pytest.mark.skipif(
-        do_not_run_in_debug(),
-        reason="Skipping in debug mode",
-    )
-    def test_github_microdata_auth_token(self):
-        """Check POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN with the GitHub user API."""
-        token = os.getenv("POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN")
-        assert token is not None, "POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN is not set"
-
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
-
-        token_validation_response = requests.get(
-            GITHUB_API_URL,
-            headers=headers,
-            timeout=5,
-        )
-
-        assert token_validation_response.status_code == 200, (
-            "Invalid POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN: "
-            f"{token_validation_response.text}"
-        )
-
-        token_user_details = token_validation_response.json()
-        assert "login" in token_user_details, (
-            "Token is valid but did not return expected user details"
         )

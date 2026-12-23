@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -21,9 +22,11 @@ from policyengine_api.services.v2.household_calculations.services import (
 )
 from policyengine_api.services.v2.household_calculations.types import (
     HouseholdCalculationSources,
+    InlineHouseholdCalculationInput,
 )
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
+    HouseholdCalculationInputError,
     HouseholdCalculationStorageError,
     HouseholdCalculationYearError,
 )
@@ -343,5 +346,64 @@ def test_an_unreadable_database_while_checking_is_a_storage_error(services) -> N
 def test_an_unreadable_database_while_reading_is_a_storage_error(services) -> None:
     with pytest.raises(HouseholdCalculationStorageError):
         services.service(UnreadableDatabase()).get_calculation(JOB_ID)
+
+    assert services.simulation_requests == 0
+
+
+def _household_of_records(income: object, state: object = "CA"):
+    """Return the stored household with records as ``/v2/households`` stores them."""
+    return replace(
+        household_read(),
+        household_data={
+            "people": [
+                {
+                    "id": "person-1",
+                    "values": {"employment_income": {"2026": income}},
+                    "memberships": {"household": "household-1"},
+                }
+            ],
+            "household": [
+                {"id": "household-1", "values": {"state_name": {"2026": state}}}
+            ],
+        },
+    )
+
+
+def _inline_calculation(income: object) -> InlineHouseholdCalculationInput:
+    return InlineHouseholdCalculationInput(
+        country_id="us",
+        year=2026,
+        household={
+            "people": {"you": {"employment_income": income}},
+            "households": {"home": {"members": ["you"], "state_name": "CA"}},
+        },
+    )
+
+
+@pytest.mark.parametrize("income", [1200, "1200", None])
+def test_a_stored_household_with_readable_numbers_is_sent(services, income) -> None:
+    services.households.households[("us", HOUSEHOLD_ID)] = _household_of_records(income)
+
+    services.service().submit_calculation(calculation_input())
+
+    assert len(services.simulation.submissions) == 1
+
+
+def test_a_stored_household_with_text_for_a_number_is_refused(services) -> None:
+    services.households.households[("us", HOUSEHOLD_ID)] = _household_of_records("abc")
+
+    with pytest.raises(HouseholdCalculationInputError, match="must be a number") as err:
+        services.service().submit_calculation(calculation_input())
+
+    assert "household.people.person-1.employment_income.2026" in str(err.value)
+    assert services.simulation_requests == 0
+
+
+@pytest.mark.parametrize("income", ["abc", {"2026-01": 1, "2026-02": "abc"}, ["abc"]])
+def test_an_inline_household_with_text_for_a_number_is_refused(
+    services, income
+) -> None:
+    with pytest.raises(HouseholdCalculationInputError, match="must be a number"):
+        services.service().submit_calculation(_inline_calculation(income))
 
     assert services.simulation_requests == 0

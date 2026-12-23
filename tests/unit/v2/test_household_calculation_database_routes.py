@@ -989,3 +989,21 @@ def test_an_inline_policy_whose_catalog_cannot_be_queried_answers_503(
         "message": "V2 household calculation storage is unavailable",
     }
     assert simulation.submissions == []
+
+
+def test_an_inline_household_with_text_for_a_number_is_refused(
+    client, stored, simulation
+) -> None:
+    household = {"people": {"you": {"age": 40, "employment_income": "12 apples"}}}
+
+    response = client.post(CALCULATIONS, json=_inline_body(household=household))
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "status": "error",
+        "message": (
+            "Value at `household.people.you.employment_income` must be a number, "
+            "but it is text."
+        ),
+    }
+    assert simulation.submissions == []

@@ -1,3 +1,45 @@
+## [5.82.1] - 2026-12-23
+
+### Fixed
+
+- Household calculations report a clear input error when a number input is given text that isn't a number.
+
+
+## [5.82.0] - 2026-12-22
+
+### Removed
+
+- Removed `GET /v2/households`, which listed stored households without a credential. Creating a household and reading one by ID are unchanged.
+
+
+## [5.81.0] - 2026-12-22
+
+### Added
+
+- API v2's `GET /v2/parameters/children` and `GET /v2/dynamic-parameters/children` now give each folder its `logical_parameter_count`: how many logical parameters are at or below it, counted by the model explorer's rule, where a schedule's brackets and a breakdown's cases count once and `.abolition` parameters don't count (null on a parameter). Each tree counts only its own parameters, so `gov` counts fewer than the explorer's, which also holds model assumptions. A folder counts every logical parameter below it, whichever group the explorer shows it in: the UK's HMRC folders above Scotland's income tax rates count them, although the explorer shows them with the devolved governments. Catalog publication stores the count with each version's parameter tree, and writes again the tree of the version API v1 runs when it was stored without counts.
+
+
+## [5.80.0] - 2026-12-22
+
+### Added
+
+- API v2's published reports take and give `image_credit`, a credit for the page's card image, and `hide_header_image`, which shows that image only on the research page's card. An edit removes the credit by sending `image_credit` as null.
+
+
+## [5.79.0] - 2026-12-22
+
+### Removed
+
+- Deployments no longer use the `POLICYENGINE_GITHUB_MICRODATA_AUTH_TOKEN` GitHub token, which the API's datasets don't need: CI stops checking it, and the Cloud Run deploy stops copying it into Secret Manager and setting it on new revisions.
+
+
+## [5.78.1] - 2026-12-22
+
+### Changed
+
+- API v1 reads a stored US report's tax figure from the budget row household_tax_and_federal_employer_payroll_tax, the name the simulation service will give it once it counts federal employer payroll tax, and still from household_tax for reports stored before.
+
+
 ## [5.78.0] - 2026-12-21
 
 ### Added

@@ -95,8 +95,10 @@ class PublicationEvidence:
         tuple[str, str, tuple[int, ...], tuple[int, ...]], ...
     ] = ()
     # The catalog's versions whose parameter tree this publication wrote:
-    # model, version and tree rows. Empty when none needed one: each already
-    # has its tree, or was stored before catalog format 2 and gets none.
+    # model, version and tree rows. A tree an earlier release wrote without
+    # each folder's count of logical parameters is written again and listed.
+    # Empty when none needed one: each already has its tree with counts, or
+    # was stored before catalog format 2 and gets none.
     parameter_trees_written: tuple[tuple[str, str, int], ...] = ()
     # Published catalog versions whose parameter search file publication wrote:
     # model, version, and the file's uncompressed and compressed sizes in bytes.

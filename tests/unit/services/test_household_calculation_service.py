@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -20,9 +21,13 @@ from policyengine_api.runtime_cache.household_calculations import (
 )
 from policyengine_api.services.household_calculation_service import (
     CalculationResult,
+    HouseholdCalculationOptions,
     HouseholdCalculationService,
     HouseholdNotFoundError,
+    InvalidHouseholdInputsError,
     PolicyNotFoundError,
+    add_yearly_variables,
+    get_household_year,
 )
 from tests.fixtures.spm import INSTALLED_SPM_SELECTION, household_result_fields
 
@@ -398,3 +403,65 @@ def test_failed_cache_write_does_not_invalidate_successful_calculation(
     result = service.calculate_stored_household("us", 1, 2)
     assert result.household == {"people": {"you": {}}}
     assert result.cached is False
+
+
+@pytest.mark.parametrize("age", ["abc", ["abc"], 40, None, {}])
+def test_an_age_without_periods_names_no_year(age):
+    household = {"people": {"you": {"age": age}}}
+
+    assert get_household_year(household) == get_household_year({})
+
+
+def test_the_first_period_of_an_age_is_the_household_year():
+    assert get_household_year({"people": {"you": {"age": {"2027": 40}}}}) == "2027"
+
+
+@pytest.mark.parametrize(
+    "household",
+    [
+        {"people": {"you": {"age": "abc"}}},
+        {"people": {"you": {"age": ["abc"]}}},
+        {"people": {"you": "abc"}},
+        {"people": "abc"},
+    ],
+)
+def test_adding_missing_variables_leaves_malformed_inputs_for_the_checks(household):
+    given = deepcopy(household)
+
+    add_yearly_variables(household, "us")
+
+    you = household["people"]["you"] if isinstance(household["people"], dict) else None
+    if isinstance(you, dict):
+        assert you["age"] == given["people"]["you"]["age"]
+    else:
+        assert household == given
+
+
+@pytest.mark.parametrize("age", ["abc", ["abc"]])
+def test_text_for_an_age_is_an_input_error_when_adding_variables(age):
+    service = HouseholdCalculationService(cache=_cache())
+
+    with pytest.raises(InvalidHouseholdInputsError) as error:
+        service.prepare_household_calculation(
+            "us",
+            {"people": {"you": {"age": age}}},
+            {},
+            options=HouseholdCalculationOptions(add_missing=True),
+        )
+
+    assert [invalid.name for invalid in error.value.invalid_inputs] == ["age"]
+
+
+@pytest.mark.parametrize("age", ["abc", ["abc"]])
+def test_text_for_an_age_in_a_stored_household_is_an_input_error(
+    orm_session_factory, age
+):
+    _seed_inputs(orm_session_factory)
+    with orm_session_factory.begin() as session:
+        session.get(Household, 1).household_json = {"people": {"you": {"age": age}}}
+    service = HouseholdCalculationService(
+        primary_session_factory=orm_session_factory, cache=_cache()
+    )
+
+    with pytest.raises(InvalidHouseholdInputsError):
+        service.calculate_stored_household("us", 1, 2)

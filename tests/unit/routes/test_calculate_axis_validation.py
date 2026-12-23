@@ -13,6 +13,7 @@ from unittest.mock import Mock
 
 import pytest
 from flask import Flask
+from policyengine_core.errors import SituationParsingError
 
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.v1_models import Household, Policy
@@ -36,11 +37,12 @@ if TYPE_CHECKING:
     from flask.testing import FlaskClient
 
 CALCULATION_ROUTES = ("/us/calculate", "/us/calculate-full")
-# What policyengine-core raises while it expands axes it cannot use.
+# What the input checks or policyengine-core raise for axes core cannot expand.
 CORE_EXPANSION_ERRORS = (
     AttributeError,
     IndexError,
     KeyError,
+    SituationParsingError,
     TypeError,
     ValueError,
     ZeroDivisionError,

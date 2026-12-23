@@ -231,8 +231,10 @@ EXPLICIT_VERSION_MAX_AGE_SECONDS = 86_400
 
 Of what a response serves, a published catalog version changes only when a
 release's publication replaces its time-period options (no response serves
-``catalog_last_published_at`` or ``catalog_values_pruned_at``), so such a
-response stays valid until then or until its code's response format changes;
+``catalog_last_published_at`` or ``catalog_values_pruned_at``), or, once,
+writes again its parameter tree that an earlier release stored without each
+folder's ``logical_parameter_count``. So such a response stays valid until
+then or until its code's response format changes;
 the ETag lets a client revalidate it cheaply after that. Catalog pruning
 deletes a version's current-law values, which publishing it again restores
 identically, and the 404 answered for a pruned version (503 for the running

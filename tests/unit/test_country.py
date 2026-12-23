@@ -720,7 +720,7 @@ class TestSimulationCompatibility:
 
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
         country.country_package = SimpleNamespace(Simulation=LegacySimulation)
-        country.tax_benefit_system = object()
+        country.tax_benefit_system = SimpleNamespace(variables={}, entities=[])
 
         simulation, system = country._create_simulation(
             {"households": {"household": {}}},
@@ -742,7 +742,7 @@ class TestSimulationCompatibility:
 
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
         country.country_package = SimpleNamespace(Simulation=ModernSimulation)
-        country.tax_benefit_system = object()
+        country.tax_benefit_system = SimpleNamespace(variables={}, entities=[])
 
         simulation, system = country._create_simulation(
             {"households": {"household": {}}},

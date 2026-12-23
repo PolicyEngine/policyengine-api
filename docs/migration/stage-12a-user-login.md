@@ -639,9 +639,9 @@ takes `country_id`.
 
 | Route | Who | What it does |
 | --- | --- | --- |
-| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `slug`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`. 201. |
+| `POST /v2/user-reports/{id}/publication` | The owner, author or admin (403 below author) | Publishes: `run_id`, `slug`, `summary`, `author_ids`, `tags`, `content`, `show_past_versions`, `image_credit`, `hide_header_image`. 201. |
 | `GET /v2/user-reports/{id}/publication` | The owner, any type | The page with every version, newest first. |
-| `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null. |
+| `PATCH /v2/user-reports/{id}/publication` | The owner, author or admin | Sets the fields sent; none may be null but `image_credit`, which null removes. |
 | `POST /v2/user-reports/{id}/publication/versions` | The owner, author or admin | Moves the page to another succeeded run of its report, as a new version. 201. |
 | `DELETE /v2/user-reports/{id}/publication` | The owner, any type | Withdraws the page, deleting its row. 204. |
 | `GET /v2/published-reports` | Anyone, no credential | The country's published reports as the research page's cards, a page at a time (`offset`, `limit`; D6 · 2), or with `slug` the one that has or had it. |
@@ -694,9 +694,11 @@ takes `country_id`.
   be read.
 - **Refusals:** a saved report is published once (409). One that names only
   a v1 report output, or has no name (the page's title) or only blanks,
-  can't be published (409). An edit sends at least one field, none as null.
+  can't be published (409). An edit sends at least one field, none as null
+  but `image_credit`.
 - **The public read** answers the page's title (the saved report's name),
-  summary, author IDs, tags and content; the saved report's source note,
+  summary, author IDs, tags and content; its card image's credit and
+  `hide_header_image`; the saved report's source note,
   validation, budget window and the name of the reform it was compared with;
   the version read and the versions a reader may open, each
   with its run's versions and when the page moved to it; and the report
@@ -738,6 +740,16 @@ takes `country_id`.
   from treating it as anything but an image. Images are sent without gzip,
   since PNG, JPEG and WebP are compressed already; replacing or removing an
   image doesn't read the stored bytes either, and no read of a page does.
+- **The card image's credit and placement** (E9 · 2a), as a research post's
+  `imageCredit` and `hideHeaderImage`: `image_credit` is one line of plain
+  text, 1 to 300 characters and not only blanks, or null for none; an edit
+  removes it by sending null, the one field an edit may send as null. A page
+  shows it only while it has a card image, and it stays when the image is
+  removed. With `hide_header_image`, false unless sent, the card image shows
+  only on the research page's card, not at the top of the page. The owner's
+  read and the public read give both; the listing's cards give neither.
+  Every page stored before revision `05a689b9d2c7` reads a null credit and
+  false.
 - **Locks:** a publish and the saved report's PATCH lock the saved report's
   row, and a page's edit, move and withdrawal, and its card image's upload
   and removal, lock the page's, so each waits for another write of the same
