@@ -11,4 +11,4 @@ class UserDynamicCreateRequest(UserDynamicCreateFields):
 
 
 class UserDynamicPatchRequest(UserDynamicUpdateInput):
-    """Explicitly supplied fields to rename or repoint a saved dynamic."""
+    """Explicitly supplied fields to rename, repoint or archive a saved dynamic."""

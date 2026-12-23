@@ -74,27 +74,35 @@ class UserHouseholdUpdateInput(StrictUserHouseholdInput):
     and takes ``household_id`` from that household's v2 copy, or clears it when
     there is none. Supplied together, both are stored, and ``household_id`` must
     be that v2 copy when one exists. Neither reference can be set to null.
+    ``archived`` true takes the household out of the owner's lists in app v3
+    and false brings it back; it cannot be set to null.
     """
 
     household_id: ResourceId | None = None
     legacy_household_id: LegacyRecordId | None = None
     name: AssociationName | None = None
     description: AssociationDescription | None = None
+    archived: bool | None = None
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserHouseholdUpdateInput:
-        """Require a supplied field, and reject an explicit null household reference."""
-        mutable_fields = {*USER_HOUSEHOLD_REFERENCE_FIELDS, "name", "description"}
+        """Require a supplied field, and reject an explicit null reference or flag."""
+        mutable_fields = {
+            *USER_HOUSEHOLD_REFERENCE_FIELDS,
+            "name",
+            "description",
+            "archived",
+        }
         supplied = self.model_fields_set.intersection(mutable_fields)
         if not supplied:
             msg = (
-                "At least one of household_id, legacy_household_id, name, or "
-                "description must be supplied"
+                "At least one of household_id, legacy_household_id, name, "
+                "description, or archived must be supplied"
             )
             raise ValueError(msg)
-        for reference_field in sorted(USER_HOUSEHOLD_REFERENCE_FIELDS):
-            if reference_field in supplied and getattr(self, reference_field) is None:
-                msg = f"{reference_field} must not be null"
+        for non_null_field in sorted({*USER_HOUSEHOLD_REFERENCE_FIELDS, "archived"}):
+            if non_null_field in supplied and getattr(self, non_null_field) is None:
+                msg = f"{non_null_field} must not be null"
                 raise ValueError(msg)
         return self
 
@@ -123,6 +131,7 @@ class UserHouseholdRead:
     legacy_household_id: int | None
     name: str | None
     description: str | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

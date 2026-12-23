@@ -144,12 +144,17 @@ class PublicationItem(StrictPublishedReportAPIModel):
 
 
 class PublishedSavedReportItem(StrictPublishedReportAPIModel):
-    """The saved report's presentation: as a shared report shows it, without IDs."""
+    """The saved report's presentation: as a shared report shows it, without IDs.
+
+    ``archived`` is the shared read's: true when the owner took the saved
+    report out of their lists in app v3.
+    """
 
     source_note: str | None
     validation: ReportValidationItem | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformItem | None
+    archived: bool
 
 
 class PublishedReportItem(StrictPublishedReportAPIModel):

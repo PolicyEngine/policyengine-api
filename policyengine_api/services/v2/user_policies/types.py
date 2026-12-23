@@ -94,7 +94,9 @@ class UserPolicyUpdateInput(StrictAssociationInput):
     alone points the association at another v1 policy and takes ``policy_id`` from
     that policy's v2 copy, or clears it when there is none. Supplied together,
     both are stored, and ``policy_id`` must be that v2 copy when one exists.
-    Neither reference can be set to null.
+    Neither reference can be set to null. ``archived`` true takes the policy
+    out of the owner's lists in app v3 and false brings it back; it cannot be
+    set to null.
     """
 
     policy_id: ResourceId | None = None
@@ -103,10 +105,11 @@ class UserPolicyUpdateInput(StrictAssociationInput):
     description: AssociationDescription | None = None
     baseline: UserPolicyBaseline | None = None
     provenance: PolicyProvenance | None = None
+    archived: bool | None = None
 
     @model_validator(mode="after")
     def require_supplied_field(self) -> UserPolicyUpdateInput:
-        """Require a supplied field, and reject an explicit null policy reference."""
+        """Require a supplied field, and reject an explicit null reference or flag."""
         supplied = self.model_fields_set.intersection(
             {
                 *USER_POLICY_REFERENCE_FIELDS,
@@ -114,17 +117,18 @@ class UserPolicyUpdateInput(StrictAssociationInput):
                 "description",
                 "baseline",
                 "provenance",
+                "archived",
             }
         )
         if not supplied:
             msg = (
                 "At least one of policy_id, legacy_policy_id, name, description, "
-                "baseline, or provenance must be supplied"
+                "baseline, provenance, or archived must be supplied"
             )
             raise ValueError(msg)
-        for reference_field in sorted(USER_POLICY_REFERENCE_FIELDS):
-            if reference_field in supplied and getattr(self, reference_field) is None:
-                msg = f"{reference_field} must not be null"
+        for non_null_field in sorted({*USER_POLICY_REFERENCE_FIELDS, "archived"}):
+            if non_null_field in supplied and getattr(self, non_null_field) is None:
+                msg = f"{non_null_field} must not be null"
                 raise ValueError(msg)
         return self
 
@@ -188,6 +192,7 @@ class UserPolicyRead:
     description: str | None
     baseline: str | None
     provenance: dict[str, Any] | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

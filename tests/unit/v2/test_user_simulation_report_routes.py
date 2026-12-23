@@ -132,6 +132,7 @@ def _report_read() -> UserReportRead:
         current_run_id=None,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        archived=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT + timedelta(seconds=1),
     )

@@ -158,6 +158,10 @@ def build_v2_user_household_router(
         "/user-households",
         response_model=UserHouseholdPageResponse,
         summary="List the current user's saved households",
+        description=(
+            "Archived saved households are listed too; each item's archived says "
+            "whether the user archived it."
+        ),
     )
     def get_user_households(
         query: UserHouseholdCollectionQueryDependency,
@@ -208,7 +212,10 @@ def build_v2_user_household_router(
             "alone points the row at that v2 household, which must exist in the "
             "same country, and clears legacy_household_id. Supplied together, both "
             "are stored, and household_id must be the copy of legacy_household_id "
-            "when one exists. An update naming another household moves the "
+            "when one exists. archived true takes the saved household out of the "
+            "user's lists in app v3 and false brings it back; the row, its "
+            "household and its links stay, and archived can't be null. "
+            "An update naming another household moves the "
             "user-household association's links "
             "(/v2/user-reports/{user_report_id}/households): each comes to name a "
             "new household report of that household, or of its copy into the "

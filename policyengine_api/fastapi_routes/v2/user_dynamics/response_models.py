@@ -30,6 +30,9 @@ class UserDynamicItem(StrictUserDynamicAPIModel):
     """A dynamic saved by a v2 user, with the user's name and description for it.
 
     Unlike dynamics, saved dynamics can be renamed, repointed or deleted.
+    ``archived`` is true when the user took the dynamic out of their lists in
+    app v3; the saved dynamic and the dynamic stay, and every saved dynamic
+    starts false.
     """
 
     id: UUID
@@ -38,6 +41,7 @@ class UserDynamicItem(StrictUserDynamicAPIModel):
     dynamic_id: UUID
     name: str | None
     description: str | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

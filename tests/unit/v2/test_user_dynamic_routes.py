@@ -49,6 +49,7 @@ def _saved_dynamic_read(**changes: Any) -> UserDynamicRead:
         "dynamic_id": DYNAMIC_ID,
         "name": "CBO labour supply responses",
         "description": "Income and substitution elasticities",
+        "archived": False,
         "created_at": CREATED_AT,
         "updated_at": CREATED_AT + timedelta(seconds=1),
     }

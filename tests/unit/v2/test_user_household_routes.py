@@ -46,6 +46,7 @@ def _association_read(**changes) -> UserHouseholdRead:
         "legacy_household_id": 123,
         "name": "Family",
         "description": None,
+        "archived": False,
         "created_at": CREATED_AT,
         "updated_at": CREATED_AT + timedelta(seconds=1),
     }

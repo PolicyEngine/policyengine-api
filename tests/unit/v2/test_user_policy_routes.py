@@ -50,6 +50,7 @@ def _association_read(**changes) -> UserPolicyRead:
         "description": "Personal note",
         "baseline": "current-law",
         "provenance": PROVENANCE,
+        "archived": False,
         "created_at": CREATED_AT,
         "updated_at": CREATED_AT + timedelta(seconds=1),
     }

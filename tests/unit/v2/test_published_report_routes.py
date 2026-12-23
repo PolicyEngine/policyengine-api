@@ -170,6 +170,7 @@ def _published_report() -> PublishedReportRead:
             validation=None,
             budget_window_years=None,
             baseline_reform=SharedBaselineReformRead(name="Plan A"),
+            archived=True,
         ),
         version=_version(),
         versions=(_version(),),

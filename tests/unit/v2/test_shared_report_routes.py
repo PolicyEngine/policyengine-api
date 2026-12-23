@@ -59,6 +59,7 @@ def _shared_report_read() -> SharedUserReportRead:
         last_run_at=LAST_RUN_AT,
         current_run_id=None,
         owner_chooses_run=False,
+        archived=True,
         created_at=CREATED_AT,
         updated_at=CREATED_AT + timedelta(seconds=1),
         households=(),

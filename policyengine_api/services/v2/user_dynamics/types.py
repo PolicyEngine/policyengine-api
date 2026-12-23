@@ -47,21 +47,34 @@ class UserDynamicUpdateInput(StrictUserDynamicInput):
 
     At least one field must be supplied. ``dynamic_id`` points the saved
     dynamic at another dynamic in its country, and can't be set to null.
+    ``archived`` true takes the dynamic out of the owner's lists in app v3 and
+    false brings it back; it can't be set to null either.
     """
 
     dynamic_id: ResourceId | None = None
     name: AssociationName | None = None
     description: AssociationDescription | None = None
+    archived: bool | None = None
 
     @model_validator(mode="after")
     def require_supplied_field(self) -> UserDynamicUpdateInput:
-        """Require a supplied field, and reject an explicit null ``dynamic_id``."""
-        if not self.model_fields_set & {"dynamic_id", "name", "description"}:
-            msg = "At least one of dynamic_id, name, or description must be supplied"
+        """Require a supplied field, and reject an explicit null id or flag."""
+        supplied = self.model_fields_set & {
+            "dynamic_id",
+            "name",
+            "description",
+            "archived",
+        }
+        if not supplied:
+            msg = (
+                "At least one of dynamic_id, name, description, or archived must "
+                "be supplied"
+            )
             raise ValueError(msg)
-        if "dynamic_id" in self.model_fields_set and self.dynamic_id is None:
-            msg = "dynamic_id must not be null"
-            raise ValueError(msg)
+        for non_null_field in ("archived", "dynamic_id"):
+            if non_null_field in supplied and getattr(self, non_null_field) is None:
+                msg = f"{non_null_field} must not be null"
+                raise ValueError(msg)
         return self
 
 
@@ -75,6 +88,7 @@ class UserDynamicRead:
     dynamic_id: UUID
     name: str | None
     description: str | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

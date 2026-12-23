@@ -146,7 +146,8 @@ def build_v2_user_dynamic_router(
         summary="List the current user's saved dynamics",
         description=(
             "Oldest first. dynamic_id keeps only the saved dynamics that name "
-            "that dynamic."
+            "that dynamic. Archived saved dynamics are listed too; each item's "
+            "archived says whether the user archived it."
         ),
     )
     def get_user_dynamics(
@@ -168,10 +169,13 @@ def build_v2_user_dynamic_router(
     @router.patch(
         "/user-dynamics/{association_id}",
         response_model=UserDynamicDetailResponse,
-        summary="Rename or repoint one of the current user's saved dynamics",
+        summary="Rename, repoint or archive one of the current user's saved dynamics",
         description=(
             "The row keeps its id, owner and creation time. dynamic_id points it "
-            "at another dynamic stored in the same country, and can't be null."
+            "at another dynamic stored in the same country, and can't be null. "
+            "archived true takes the saved dynamic out of the user's lists in app "
+            "v3 and false brings it back; the row and its dynamic stay, and "
+            "archived can't be null."
         ),
     )
     def patch_user_dynamic_route(

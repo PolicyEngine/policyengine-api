@@ -71,6 +71,7 @@ def user_report_read(association: UserReportAssociation) -> UserReportRead:
         current_run_id=current_run_id(association),
         owner_chooses_run=association.owner_chooses_run,
         copied_from_user_report_id=association.copied_from_user_report_id,
+        archived=association.archived,
         created_at=association.created_at,
         updated_at=association.updated_at,
     )
@@ -125,6 +126,7 @@ def shared_user_report_read(
         last_run_at=association.last_run_at,
         current_run_id=current_run_id(association),
         owner_chooses_run=association.owner_chooses_run,
+        archived=association.archived,
         created_at=association.created_at,
         updated_at=association.updated_at,
         households=households,

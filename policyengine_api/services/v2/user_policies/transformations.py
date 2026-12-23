@@ -34,6 +34,7 @@ def user_policy_read(association: UserPolicy) -> UserPolicyRead:
         description=association.description,
         baseline=association.baseline,
         provenance=association.provenance,
+        archived=association.archived,
         created_at=association.created_at,
         updated_at=association.updated_at,
     )

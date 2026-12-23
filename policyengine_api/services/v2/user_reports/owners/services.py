@@ -5,7 +5,8 @@ created, by its ``TeamReportPrincipal``: user-report associations with no
 user, which a server holding the team-report permission writes through the
 same service functions. A team report names a detailed-save report or a v1
 report output, as a user's association does, and links to no user-policy
-association. No user requests its runs, so API v1 sets its ``last_run_at``.
+association. No user requests its runs, so API v1 sets its ``last_run_at``,
+and no user's lists show it, so it is never archived.
 
 A new association's ``owner_chooses_run`` is true when its runs change only
 when its owner chooses: a team report, an author's or admin's association,
@@ -33,6 +34,7 @@ from policyengine_api.services.v2.user_reports.database_connectors.reads import 
 )
 from policyengine_api.services.v2.user_reports.types import UserReportCreator
 from policyengine_api.services.v2.user_reports.validators import (
+    TEAM_REPORT_ARCHIVE_MESSAGE,
     TEAM_REPORT_POLICY_LINK_MESSAGE,
     TeamReportReferenceError,
     require_copy_names_source_report,
@@ -53,6 +55,7 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.user_reports.types import (
         UserReportCreateFields,
+        UserReportUpdateInput,
     )
 
 
@@ -133,6 +136,21 @@ def resolve_reader_owner_in_session(
         session, principal, country_id=country_id
     )
     return None if user is None else user.user_id
+
+
+def refuse_team_report_archive(
+    *, owner: UserReportOwner, association_input: UserReportUpdateInput
+) -> None:
+    """Raise TeamReportReferenceError when an update of a team report sets ``archived``.
+
+    A team report has no owner, so nobody's lists in app v3 show it, and its
+    ``archived`` stays false; a user's update may set it either way.
+    """
+    if (
+        isinstance(owner, TeamReportPrincipal)
+        and "archived" in association_input.model_fields_set
+    ):
+        raise TeamReportReferenceError(TEAM_REPORT_ARCHIVE_MESSAGE)
 
 
 def validate_linked_user_policy(
