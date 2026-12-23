@@ -117,7 +117,9 @@ def test_a_null_period_is_the_default_period_in_a_grid_or_a_single_group() -> No
 
 
 @pytest.mark.parametrize("period", ["", 0, False])
-def test_another_empty_period_is_refused_in_a_grid_too(period: object) -> None:
+def test_a_period_other_than_null_must_be_a_period_in_any_axis_group(
+    period: object,
+) -> None:
     grid = [[income_axis(period=period)], [income_axis(count=2)]]
 
     assert [error.field for error in find_invalid_axes(grid)] == ["period"]
