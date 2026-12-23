@@ -20,10 +20,11 @@ A household report is checked the same way, except that its country's row
 must allow household calculations instead (a household-only country passes),
 and the household it names must be stored in the country, through the same
 service as ``/v2/households``, with a default year, which the report
-calculates; the household is checked before the policies, and the policies
-before the dynamics. Last, every variable the report lists must be a
-variable of the running catalog version, unless that version has no
-published catalog for the country. These are the checks
+calculates, and no text where a number belongs; the household is checked
+before the policies, and the policies before the dynamics. Last, every
+variable the report lists must be a variable of the running catalog version,
+unless that version has no published catalog for the country. These are the
+checks
 ``/v2/household-calculations`` makes, with the same errors.
 
 Running a stored report again (``POST /reports/{report_id}/runs``) checks
@@ -61,6 +62,7 @@ from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationStorageError,
     require_default_year,
     require_household_country,
+    require_stored_number_inputs,
 )
 from policyengine_api.services.v2.policies.validators import (
     require_policy_parameters_present,
@@ -275,7 +277,8 @@ class SimulationSubmissionService:
         Raise HouseholdCalculationCountryError unless the country's row
         allows household calculations, then HouseholdNotFoundError for a
         household the country does not store, then
-        HouseholdCalculationYearError for one with no default year, then the
+        HouseholdCalculationYearError for one with no default year, then
+        HouseholdCalculationInputError for one with text for a number, then the
         policy checks' errors, then the dynamic checks' errors (in each, the
         baseline's first, and only the baseline's for a report of the
         baseline alone), then HouseholdCalculationVariablesUnknownError
@@ -291,6 +294,7 @@ class SimulationSubmissionService:
                 country_id=country_id, household_id=report.household_id
             )
         require_default_year(household.default_year)
+        require_stored_number_inputs(country_id, household.household_data)
         sides = [report.baseline]
         if report.reform is not None:
             sides.append(report.reform)

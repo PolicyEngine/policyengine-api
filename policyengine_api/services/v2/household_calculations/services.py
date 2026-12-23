@@ -5,8 +5,8 @@ country's ``countries`` row allows household calculations (a household-only
 country does), that the stored household and policy exist in that country,
 through the same services as ``/v2/households`` and ``/v2/policies`` (so one
 of another country, or none, is not found), that the household has a
-default year, and that the policy sets no parameter the running catalog
-version lacks. A
+default year and no text where a number belongs, and that the policy sets no
+parameter the running catalog version lacks. A
 dynamic the calculation names is then checked as an economy simulation's
 is, by ``simulation_service.services.require_runnable_dynamics`` through the
 same service as ``/v2/dynamics``: stored in the country, and setting no
@@ -24,8 +24,9 @@ A household given in the request, with the parameter values given with it,
 is checked instead as the inline form requires: one plain value per
 variable, or values by month of the request's year (no other periods), no
 axes inside the household, and no axis in a period other than the year.
-Then the country must allow household calculations, and the running
-catalog version must have every parameter the values set, as a policy or a
+Then the country must allow household calculations, no number may be given
+as other text, and the running catalog version must have every parameter
+the values set, as a policy or a
 dynamic parameter: ``/calculate``
 accepts the model's assumptions in a policy, and the inline form names no
 dynamic. The variables it lists are then checked as for a stored
@@ -69,6 +70,8 @@ from policyengine_api.services.v2.household_calculations.validators import (
     require_inline_household_values,
     require_inline_policy_parameters_present,
     require_known_variables,
+    require_number_inputs,
+    require_stored_number_inputs,
     stored_household_outcome,
 )
 from policyengine_api.services.v2.metadata.database_connectors.reads import (
@@ -154,12 +157,14 @@ class V2HouseholdCalculationService:
 
         For a stored household, raise HouseholdCalculationCountryError,
         HouseholdNotFoundError, PolicyNotFoundError,
-        HouseholdCalculationYearError, PolicyParametersMissingError,
-        DynamicNotFoundError, DynamicParametersMissingError or
+        HouseholdCalculationYearError, HouseholdCalculationInputError,
+        PolicyParametersMissingError, DynamicNotFoundError,
+        DynamicParametersMissingError or
         HouseholdCalculationVariablesUnknownError, in that order, before
         anything is sent. For a household given in the request, raise
-        HouseholdCalculationInputError, HouseholdCalculationCountryError,
-        InlinePolicyParametersMissingError or
+        HouseholdCalculationInputError, HouseholdCalculationCountryError
+        (HouseholdCalculationInputError again for text where a number
+        belongs), InlinePolicyParametersMissingError or
         HouseholdCalculationVariablesUnknownError, in that order. Raise
         HouseholdCalculationStorageError when the database cannot be read,
         and the simulation service's errors when it refuses the calculation.
@@ -178,6 +183,8 @@ class V2HouseholdCalculationService:
         sources = self._sources
         with _storage_failures():
             require_household_country(sources.countries.list_countries(), country_id)
+        require_number_inputs(country_id, calculation.household)
+        with _storage_failures():
             missing_parameters = (
                 sources.policies.parameters_missing_from_running_catalog(
                     country_id=country_id,
@@ -218,6 +225,7 @@ class V2HouseholdCalculationService:
                 )
             )
         year = require_default_year(household.default_year)
+        require_stored_number_inputs(country_id, household.household_data)
         if policy is not None:
             require_policy_parameters_present(policy.id, policy.missing_parameters)
         with _storage_failures():

@@ -209,7 +209,8 @@ class V2HouseholdCalculationResourceService(Protocol):
         stored in that country, ``HouseholdCalculationYearError`` for a
         household without a default year, ``HouseholdCalculationInputError``
         for a household given in the request that breaks a rule of that
-        form, ``PolicyParametersMissingError``
+        form, or any household with other text for a number,
+        ``PolicyParametersMissingError``
         (``DynamicParametersMissingError`` for a dynamic,
         ``InlinePolicyParametersMissingError`` for parameter values given in
         the request) for one setting parameters the running catalog version

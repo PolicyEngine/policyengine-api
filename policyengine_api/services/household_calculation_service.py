@@ -134,11 +134,12 @@ def get_household_year(household: dict) -> int | str:
     This is the period used when filling in missing yearly variables.
     """
     household_year: int | str = date.today().year  # noqa: DTZ011  # the default period is the host's local calendar year
-    household_age_list = list(
-        household.get("people", {}).get("you", {}).get("age", {}).keys()
-    )
-    if household_age_list:
-        household_year = household_age_list[0]
+    ages: object = household
+    for key in ("people", "you", "age"):
+        ages = ages.get(key) if isinstance(ages, dict) else None
+    # An age given without periods names no year.
+    if isinstance(ages, dict) and ages:
+        household_year = next(iter(ages))
     return household_year
 
 
@@ -151,7 +152,8 @@ def add_yearly_variables(
 
     Input variables get their default value and computed variables get None, which
     asks the model to calculate them, for the household's year. The household is
-    changed in place and returned.
+    changed in place and returned; a group or entity that is not an object is
+    left for the input checks to refuse.
     """
     if countries is None:
         from policyengine_api.country import (  # noqa: PLC0415  # country imports this module and loads every country model
@@ -167,9 +169,11 @@ def add_yearly_variables(
     for variable in variables.values():
         if variable["definitionPeriod"] not in ("year", "month", "eternity"):
             continue
-        entity_plural = entities[variable["entity"]]["plural"]
-        for entity in household.get(entity_plural, {}).values():
-            if variable["name"] not in entity:
+        entity_group = household.get(entities[variable["entity"]]["plural"], {})
+        if not isinstance(entity_group, dict):
+            continue
+        for entity in entity_group.values():
+            if isinstance(entity, dict) and variable["name"] not in entity:
                 entity[variable["name"]] = {
                     household_year: (
                         variable["defaultValue"]

@@ -5,10 +5,11 @@ that is exactly one written number, such as ``"1200"`` or ``"-1.5e3"``, and the
 two infinities as this API writes them. Any other text is an input error.
 Enum, string, date and boolean variables keep the text they are given.
 
-``find_unreadable_numbers`` reports the problems before a calculation is
-accepted. ``read_number_inputs`` applies the same rule to the household the
-country model receives, whichever route it came from, and replaces number text
-with the number it writes.
+``find_unreadable_numbers`` reports the problems in a household to the caller.
+``read_number_inputs`` applies the same rule to the household the country model
+receives, whichever route it came from, and replaces number text with the
+number it writes. ``find_refused_texts`` and ``find_refused_stored_texts``
+apply it to the households another service calculates.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
 NUMBER_REQUIREMENT = "a number"
 
 _AXES_KEY = "axes"
+# The key under which a stored v2 household holds its SPM selection.
+_STORED_SPM_KEY = "spm"
 _LONGEST_NUMBER_TEXT = 64
 _INTEGER_TEXT = re.compile(r"[+-]?[0-9]+")
 _NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
@@ -151,6 +154,59 @@ def find_unreadable_numbers(
     return unreadable
 
 
+def find_refused_texts(
+    household: dict, system: TaxBenefitSystem
+) -> list[UnreadableNumberInput]:
+    """Return each text ``read_number_inputs`` would refuse, changing nothing."""
+    refused = _RefusedTexts()
+    _replace_number_texts(
+        household, HouseholdNames.from_system(system), refused.read_text
+    )
+    return refused.inputs
+
+
+def find_refused_stored_texts(
+    household_data: Mapping[str, Any], system: TaxBenefitSystem
+) -> list[UnreadableNumberInput]:
+    """Return each text a stored v2 household may not hold.
+
+    Each collection is a list of records, with an ``id`` and its variables
+    under ``values``; no other text is expected in one. The SPM selection
+    holds no variable.
+    """
+    names = HouseholdNames.from_system(system)
+    refused = _RefusedTexts()
+    for collection, records in household_data.items():
+        if collection == _STORED_SPM_KEY:
+            continue
+        if not isinstance(records, list):
+            _replace_texts("", records, refused.read_text, (collection,))
+            continue
+        for record in records:
+            _replace_record_texts(
+                record["values"],
+                frozenset(),
+                names,
+                refused.read_text,
+                (collection, str(record["id"])),
+            )
+    return refused.inputs
+
+
+class _RefusedTexts:
+    """Collects each text that does not write one number."""
+
+    def __init__(self) -> None:
+        self.inputs: list[UnreadableNumberInput] = []
+
+    def read_text(self, name: str, text: str, path: Path) -> object:
+        if parse_number_text(text) is None:
+            self.inputs.append(
+                UnreadableNumberInput(name=name, path=".".join(("household", *path)))
+            )
+        return text
+
+
 def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
     """Return the household with every number input as a number.
 
@@ -211,7 +267,8 @@ def _replace_record_texts(
 ) -> object:
     """Read one entity's variables, leaving its membership lists alone."""
     if not isinstance(record, dict):
-        return _replace_texts(path[-1], record, read_text, path)
+        # The record's name is not a variable's, even when it matches one.
+        return _replace_texts("", record, read_text, path)
     return {
         name: value
         if name in roles

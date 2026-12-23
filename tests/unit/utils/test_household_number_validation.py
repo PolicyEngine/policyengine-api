@@ -12,6 +12,8 @@ from policyengine_core.model_api import Enum
 from policyengine_api.country import COUNTRIES, PolicyEngineCountry
 from policyengine_api.services.household_calculation_service import add_yearly_variables
 from policyengine_api.utils.household_number_validation import (
+    find_refused_stored_texts,
+    find_refused_texts,
     find_unreadable_numbers,
     parse_number_text,
     read_number_inputs,
@@ -189,6 +191,52 @@ def test__find_unreadable_numbers__says_where_each_one_is():
         },
     ]
     assert find_invalid_inputs(household, {}, METADATA) == errors
+
+
+def test__find_unreadable_numbers__leaves_an_entity_that_is_not_an_object():
+    """A person may share a variable's name; their record is no number."""
+    assert find_unreadable_numbers({"people": {"age": "abc"}}, METADATA) == []
+
+
+def test__find_refused_texts__names_each_text_the_model_does_not_take():
+    household = {
+        "people": {"you": {"income": "abc", "age": "40", "unknown": "abc"}},
+        "households": {"home": {"members": ["you"], "state": {"2026-01": "CA"}}},
+    }
+
+    refused = find_refused_texts(household, SYSTEM)
+
+    assert [text.path for text in refused] == [
+        "household.people.you.income",
+        "household.people.you.unknown",
+    ]
+    assert find_refused_texts(HOUSEHOLD, SYSTEM) == []
+
+
+def test__find_refused_stored_texts__reads_a_stored_households_records():
+    stored = {
+        "spm": {"scenario": "baseline"},
+        "people": [
+            {
+                "id": "person-1",
+                "source_name": "Ana",
+                "values": {"age": {"2026": 40}, "income": {"2026": "1200"}},
+                "memberships": {"household": "household-1"},
+            }
+        ],
+        "household": [
+            {"id": "household-1", "values": {"state": {"2026": "CA"}}},
+        ],
+    }
+    assert find_refused_stored_texts(stored, SYSTEM) == []
+
+    stored["people"][0]["values"]["income"]["2027"] = "abc"
+    stored["household"][0]["values"]["unknown"] = ["abc"]
+
+    assert [text.path for text in find_refused_stored_texts(stored, SYSTEM)] == [
+        "household.people.person-1.income.2027",
+        "household.household.household-1.unknown.0",
+    ]
 
 
 def test__find_unreadable_numbers__accepts_a_readable_household():
