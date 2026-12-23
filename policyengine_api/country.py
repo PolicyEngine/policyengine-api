@@ -47,6 +47,7 @@ from policyengine_api.spm import (
 )
 from policyengine_api.utils import get_safe_json
 from policyengine_api.utils.get_current_law import get_current_law_policy_id
+from policyengine_api.utils.household_number_validation import read_number_inputs
 from policyengine_api.utils.household_policy_validation import (
     conversion_type,
     convert_reform_value,
@@ -563,6 +564,7 @@ class PolicyEngineCountry:
             normalized_reform = self._normalize_reform_values(reform, system)
         else:
             system = self.tax_benefit_system
+        household = read_number_inputs(household, system)
 
         if self._simulation_accepts_tax_benefit_system():
             if normalized_reform:
