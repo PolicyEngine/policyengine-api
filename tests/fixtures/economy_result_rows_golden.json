@@ -2,7 +2,7 @@
   "generated_by": "scripts/generate_economy_result_golden.py",
   "writer": {
     "repository": "PolicyEngine/policyengine-sim-api",
-    "commit": "91868365b383720c0758b5f4051e6a1b97010481",
+    "commit": "4668a1912726f5d63db1b0f80f2f4656f408b70f",
     "path": "libs/policyengine-simulation-persistence/src/policyengine_simulation_persistence/worker_stores/report_run_results.py",
     "last_changed_in": "46ccd3c11ac6a825f2b87ca131a93f39ea62b952"
   },
