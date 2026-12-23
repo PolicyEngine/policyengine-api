@@ -1,9 +1,10 @@
 """Check that a household's number inputs are numbers.
 
 A number variable takes a JSON number, a boolean or null. It also takes text
-that is exactly one written number, such as ``"1200"`` or ``"-1.5e3"``, and the
-two infinities as this API writes them. Any other text is an input error.
-Enum, string, date and boolean variables keep the text they are given.
+that is exactly one written number of at most 100 characters, such as
+``"1200"`` or ``"-1.5e3"``, and the two infinities as this API writes them.
+Any other text is an input error. Enum, string, date and boolean variables keep
+the text they are given.
 
 ``find_unreadable_numbers`` reports the problems in a household to the caller.
 ``read_number_inputs`` applies the same rule to the household the country model
@@ -33,7 +34,7 @@ _AXES_KEY = "axes"
 _AXIS_TEXT_FIELDS = frozenset({"name", "period"})
 # The key under which a stored v2 household holds its SPM selection.
 _STORED_SPM_KEY = "spm"
-_LONGEST_NUMBER_TEXT = 64
+_LONGEST_NUMBER_TEXT = 100
 _INTEGER_TEXT = re.compile(r"[+-]?[0-9]+")
 _NUMBER_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _WRITTEN_INFINITIES = {"Infinity": math.inf, "-Infinity": -math.inf}
@@ -43,6 +44,20 @@ _TEXT_VALUE_TYPES = frozenset({"Enum", "str", "date", "bool"})
 
 # The keys and list positions that lead to a value.
 Path = tuple[str, ...]
+
+
+class NumberInputError(SituationParsingError):
+    """A household value is text where it can't be.
+
+    policyengine-core's error reads a key that is all digits, such as a year,
+    as a list position. This one names where the value is as it was given.
+    """
+
+    def __init__(self, path: Path, message: str) -> None:
+        """Say what is wrong with the value at ``path``."""
+        self.error = {".".join(path): message}
+        self.code = None
+        Exception.__init__(self, str(self.error))
 
 
 class HouseholdReader(Protocol):
@@ -250,11 +265,11 @@ class _NumberReader:
         number = parse_number_text(text)
         if number is None:
             message = f"Expected {NUMBER_REQUIREMENT}, not text."
-            raise SituationParsingError(path, message)
+            raise NumberInputError(path, message)
         return number
 
     def refuse_shape(self, path: Path, requirement: str) -> NoReturn:
-        raise SituationParsingError(path, f"Expected {requirement}.")
+        raise NumberInputError(path, f"Expected {requirement}.")
 
 
 def _household_path(path: Path) -> str:
@@ -265,7 +280,7 @@ def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
     """Return the household with every number input as a number.
 
     ``household`` is not changed. Text is refused under every name not known to
-    take it, one the model lacks included, and the ``SituationParsingError``
+    take it, one the model lacks included, and the ``NumberInputError``
     raised says where it is. So is text in an axis, other than its variable's
     name and its period.
     """

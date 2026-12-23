@@ -95,7 +95,7 @@ def test__parse_number_text__reads_one_written_number(text, number):
         "1e999",
         "1200\n",
         "\u0661\u0662",
-        "1" * 65,
+        "1" * 101,
     ],
 )
 def test__parse_number_text__refuses_other_text(text):
@@ -161,6 +161,17 @@ def test__read_number_inputs__refuses_text_wherever_it_is(household):
     with pytest.raises(SituationParsingError) as error:
         read_number_inputs(household, SYSTEM)
     assert "abc" not in str(error.value)
+
+
+def test__read_number_inputs__names_a_period_as_it_was_given():
+    household = {"people": {"you": {"income": {"2026": "abc"}}}}
+
+    with pytest.raises(SituationParsingError) as error:
+        read_number_inputs(household, SYSTEM)
+
+    assert str(error.value) == str(
+        {"people.you.income.2026": "Expected a number, not text."}
+    )
 
 
 def test__find_unreadable_numbers__says_where_each_one_is():
