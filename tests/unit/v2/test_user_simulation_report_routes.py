@@ -363,6 +363,68 @@ def test_report_patch_accepts_only_contract_fields() -> None:
     }
 
 
+def test_report_patch_archives_a_saved_report_and_brings_it_back() -> None:
+    """``archived`` reaches the service on its own, and the answer gives it."""
+    reports = RecordingService(
+        lambda _name, kwargs: replace(
+            _report_read(), archived=kwargs["association_input"].archived
+        )
+    )
+    client, flask_calls = user_route_client(
+        v2_user_report_service_factory=lambda: reports
+    )
+
+    responses = [
+        client.patch(
+            f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (True, False)
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert [
+        response.json()["result"]["item"]["archived"] for response in responses
+    ] == [
+        True,
+        False,
+    ]
+    assert [
+        (name, kwargs["association_input"].model_fields_set)
+        for name, kwargs in reports.calls
+    ] == [("patch_user_report", {"archived"})] * 2
+    assert flask_calls["count"] == 0
+
+
+def test_report_patch_refuses_a_null_archived() -> None:
+    """``archived`` is true or false: null is refused before the service runs."""
+    client, _simulations, reports = _clients()
+
+    refused, accepted = (
+        client.patch(
+            f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (None, False)
+    )
+
+    assert (refused.status_code, accepted.status_code) == (422, 200)
+    assert [name for name, _kwargs in reports.calls] == ["patch_user_report"]
+
+
+def test_report_create_refuses_archived() -> None:
+    """A saved report is created not archived: the create body has no ``archived``."""
+    client, _simulations, reports = _clients()
+
+    response = client.post(
+        "/v2/user-reports?country_id=us",
+        json={"country_id": "us", "legacy_report_id": 615, "archived": True},
+    )
+
+    assert response.status_code == 422
+    assert reports.calls == []
+
+
 def test_report_validation_echoes_stored_keys_with_contract_nulls() -> None:
     sparse_validation = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
     reports = RecordingService(

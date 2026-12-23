@@ -335,6 +335,18 @@ def _assert_saved_resource_lifecycle(
     assert patched.json()["result"]["item"]["description"] == (
         "Renamed by the live probe"
     )
+    # User-simulation associations can't be archived; the other kinds can, and
+    # brought back.
+    if resource != "user-simulations":
+        for archived in (True, False):
+            archiving = api_client.patch(
+                detail_path,
+                params=params,
+                headers=headers,
+                json={"archived": archived},
+            )
+            assert archiving.status_code == 200, (resource, archiving.text[:500])
+            assert archiving.json()["result"]["item"]["archived"] is archived
     deleted = api_client.delete(detail_path, params=params, headers=headers)
     assert deleted.status_code == 204, (resource, deleted.text[:500])
     absent = api_client.get(detail_path, params=params, headers=headers)

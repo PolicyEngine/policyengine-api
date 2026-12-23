@@ -111,6 +111,7 @@ def test_create_returns_complete_contract_owned_by_the_session_user() -> None:
                 "description": "Personal note",
                 "baseline": "current-law",
                 "provenance": PROVENANCE,
+                "archived": False,
                 "created_at": "2026-01-01T00:00:00Z",
                 "updated_at": "2026-01-01T00:00:01Z",
             }
@@ -282,6 +283,62 @@ def test_patch_repoints_to_a_v2_policy_reference() -> None:
     assert association_input.policy_id == POLICY_ID
     assert association_input.model_fields_set == {"policy_id"}
     assert flask_calls["count"] == 0
+
+
+def test_patch_archives_a_saved_policy_and_brings_it_back() -> None:
+    """``archived`` reaches the service on its own, and the answer gives it."""
+
+    def answer(name: str, kwargs: dict):
+        return _association_read(archived=kwargs["association_input"].archived)
+
+    client, service, flask_calls = _client(RecordingService(answer))
+
+    responses = [
+        client.patch(
+            f"/v2/user-policies/{ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (True, False)
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert [
+        response.json()["result"]["item"]["archived"] for response in responses
+    ] == [
+        True,
+        False,
+    ]
+    assert [
+        (name, kwargs["association_input"].model_fields_set)
+        for name, kwargs in service.calls
+    ] == [("patch_user_policy", {"archived"})] * 2
+    assert flask_calls["count"] == 0
+
+
+def test_patch_refuses_a_null_archived() -> None:
+    """``archived`` is true or false: null is refused before the service runs."""
+    client, service, _flask_calls = _client()
+
+    refused, accepted = (
+        client.patch(
+            f"/v2/user-policies/{ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (None, False)
+    )
+
+    assert (refused.status_code, accepted.status_code) == (422, 200)
+    assert [name for name, _kwargs in service.calls] == ["patch_user_policy"]
+
+
+def test_create_refuses_archived() -> None:
+    """A saved policy is created not archived: the create body has no ``archived``."""
+    client, service, _flask_calls = _client()
+
+    response = client.post("/v2/user-policies?country_id=us", json=_body(archived=True))
+
+    assert response.status_code == 422
+    assert service.calls == []
 
 
 def test_delete_returns_no_content_for_the_session_user() -> None:

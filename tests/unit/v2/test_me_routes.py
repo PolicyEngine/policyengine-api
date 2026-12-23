@@ -341,6 +341,11 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
     assert body["reports"][0]["provisions"] == [
         {"path": long_text, "growth": "current_law"}
     ]
+    # The export says whether the owner archived each item.
+    assert [body[kind][0].get("archived") for kind in ("policies", "reports")] == [
+        True,
+        False,
+    ]
 
 
 def test_export_answers_the_current_run_of_each_saved_report() -> None:

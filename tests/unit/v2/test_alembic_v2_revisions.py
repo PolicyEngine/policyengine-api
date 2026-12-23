@@ -150,16 +150,22 @@ PARAMETER_PERIOD_REVISION = "e68f33aa9851"
 PUBLISHED_REPORT_IMAGE_CREDITS_REVISION = "05a689b9d2c7"
 # The logical parameter count revision, on the published reports' picture
 # credits revision: each folder of a version's parameter tree stores how many
-# logical parameters are at or below it.
+# logical parameters are at or below it. It is the parent of the revision
+# recording whether users archived their associations.
 LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
+# The archived user associations revision, on the logical parameter count
+# revision: each user-report, user-policy, user-household and user-dynamic
+# association records whether its owner archived it.
+USER_ASSOCIATION_ARCHIVE_REVISION = "0aa7606b7d00"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == LOGICAL_PARAMETER_COUNT_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == USER_ASSOCIATION_ARCHIVE_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        USER_ASSOCIATION_ARCHIVE_REVISION,
         LOGICAL_PARAMETER_COUNT_REVISION,
         PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
         PARAMETER_PERIOD_REVISION,

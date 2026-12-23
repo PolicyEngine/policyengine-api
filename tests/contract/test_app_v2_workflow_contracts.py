@@ -161,6 +161,19 @@ def test_shared_reports_are_read_without_a_credential() -> None:
     } & set(shared_reads[0].stable_response_fields)
 
 
+def test_shared_reads_record_whether_the_report_is_archived() -> None:
+    """Every reader of a report's link reads whether its owner archived it."""
+    shared_reads = [
+        request
+        for request in APP_V2_ROUTE_CONTRACTS
+        if request.path.startswith("/v2/shared-reports/")
+    ]
+
+    assert shared_reads
+    for request in shared_reads:
+        assert "result.item.archived" in request.stable_response_fields
+
+
 def test_user_report_household_links_record_both_credentials() -> None:
     """A user-report association's household links, read and written by their owner.
 

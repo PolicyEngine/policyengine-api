@@ -569,6 +569,7 @@ def test_anyone_reads_a_published_report_without_its_owner() -> None:
                     "validation": None,
                     "budget_window_years": None,
                     "baseline_reform": {"name": "Plan A"},
+                    "archived": True,
                 },
                 "version": EXPECTED_VERSION,
                 "versions": [EXPECTED_VERSION],

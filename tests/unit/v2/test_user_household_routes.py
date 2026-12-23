@@ -95,6 +95,7 @@ def test_create_returns_complete_contract_owned_by_the_session_user() -> None:
         "legacy_household_id": 123,
         "name": "Family",
         "description": None,
+        "archived": False,
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-01T00:00:01Z",
     }
@@ -194,6 +195,69 @@ def test_patch_repoints_to_a_v2_household_reference() -> None:
     assert association_input.household_id == HOUSEHOLD_ID
     assert association_input.model_fields_set == {"household_id"}
     assert flask_calls["count"] == 0
+
+
+def test_patch_archives_a_saved_household_and_brings_it_back() -> None:
+    """``archived`` reaches the service alone, without repointing."""
+
+    def answer(name: str, kwargs: dict):
+        return _association_read(archived=kwargs["association_input"].archived)
+
+    client, service, flask_calls = _client(RecordingService(answer))
+
+    responses = [
+        client.patch(
+            f"/v2/user-households/{ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (True, False)
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert [
+        response.json()["result"]["item"]["archived"] for response in responses
+    ] == [
+        True,
+        False,
+    ]
+    assert [
+        (
+            name,
+            kwargs["association_input"].model_fields_set,
+            kwargs["association_input"].repoints,
+        )
+        for name, kwargs in service.calls
+    ] == [("patch_user_household", {"archived"}, False)] * 2
+    assert flask_calls["count"] == 0
+
+
+def test_patch_refuses_a_null_archived() -> None:
+    """``archived`` is true or false: null is refused before the service runs."""
+    client, service, _flask_calls = _client()
+
+    refused, accepted = (
+        client.patch(
+            f"/v2/user-households/{ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (None, False)
+    )
+
+    assert (refused.status_code, accepted.status_code) == (422, 200)
+    assert [name for name, _kwargs in service.calls] == ["patch_user_household"]
+
+
+def test_create_refuses_archived() -> None:
+    """A saved household is created not archived: ``archived`` is refused."""
+    client, service, _flask_calls = _client()
+
+    response = client.post(
+        "/v2/user-households?country_id=us",
+        json={"country_id": "us", "household_id": str(HOUSEHOLD_ID), "archived": True},
+    )
+
+    assert response.status_code == 422
+    assert service.calls == []
 
 
 @pytest.mark.parametrize(
