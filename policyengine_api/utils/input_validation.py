@@ -4,6 +4,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from policyengine_api.utils.axis_validation import InvalidAxisInput, find_invalid_axes
+from policyengine_api.utils.household_number_validation import (
+    UnreadableNumberInput,
+    find_unreadable_numbers,
+)
 from policyengine_api.utils.household_policy_validation import UnreadablePolicyInput
 
 
@@ -57,7 +61,9 @@ class UnrecognizedInput:
 
 
 # A calculate payload problem reported in an invalid-input response.
-InvalidInput = UnrecognizedInput | InvalidAxisInput | UnreadablePolicyInput
+InvalidInput = (
+    UnrecognizedInput | InvalidAxisInput | UnreadableNumberInput | UnreadablePolicyInput
+)
 
 
 def find_invalid_inputs(
@@ -68,12 +74,14 @@ def find_invalid_inputs(
     """Return the calculate payload problems to report before simulation creation.
 
     These are the parts of the household's axes that policyengine-core cannot
-    expand, then the names the country package cannot resolve.
+    expand, then the names the country package cannot resolve, then the number
+    variables given text that isn't a number.
     """
     axes = household.get("axes") if isinstance(household, dict) else None
     return [
         *find_invalid_axes(axes),
         *find_unrecognized_inputs(household, policy, metadata),
+        *find_unreadable_numbers(household, metadata),
     ]
 
 
