@@ -129,7 +129,6 @@ def _find_invalid_axis_group(
                 axis_path,
                 reads_count=axis_index == 0,
                 reads_max=reads_max,
-                is_grid=is_grid,
             )
         )
     return errors
@@ -141,7 +140,6 @@ def _find_invalid_axis_fields(
     *,
     reads_count: bool,
     reads_max: bool,
-    is_grid: bool,
 ) -> list[InvalidAxisInput]:
     """Check the fields policyengine-core reads from one axis.
 
@@ -172,8 +170,8 @@ def _find_invalid_axis_fields(
         checked_fields.append(
             (
                 "period",
-                _is_period(axis["period"], is_grid=is_grid),
-                "a period such as 2026 or 2026-01",
+                _is_period(axis["period"]),
+                "a period such as 2026 or 2026-01, or null",
             )
         )
     if "index" in axis:
@@ -207,13 +205,14 @@ def _is_finite_number(value: object) -> bool:
     return isinstance(value, int | float) and math.isfinite(value)
 
 
-def _is_period(value: object, *, is_grid: bool) -> bool:
+def _is_period(value: object) -> bool:
     """Whether policyengine-core can read ``value`` as an axis period.
 
-    In a grid, policyengine-core uses the default period in place of any falsy
-    value, null included. A single axis group uses the value as given.
+    policyengine-core uses the default period in place of null, in a grid or a
+    single axis group (from 3.49.22; before, in a grid only, and in place of any
+    falsy value). Any other value must be a period.
     """
-    if is_grid and not value:
+    if value is None:
         return True
     try:
         periods.period(str(value))
