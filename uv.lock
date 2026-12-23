@@ -3069,7 +3069,7 @@ models = [
 
 [[package]]
 name = "policyengine-api"
-version = "5.82.1"
+version = "5.82.2"
 source = { editable = "." }
 dependencies = [
     { name = "a2wsgi" },
