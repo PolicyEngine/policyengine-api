@@ -338,7 +338,7 @@ def test__axis_text__is_a_number_but_for_its_name_and_period(field):
     given = {"axes": [[axis | {field: "3"}]]}
 
     assert read_number_inputs(given, SYSTEM) == given
-    for refused in ("abc", ["abc"], {"2026": "abc"}):
+    for refused in ("abc", ["abc"], {"2026": "abc"}, [{"name": "abc"}]):
         with pytest.raises(SituationParsingError) as error:
             read_number_inputs({"axes": [[axis | {field: refused}]]}, SYSTEM)
         assert "abc" not in str(error.value)

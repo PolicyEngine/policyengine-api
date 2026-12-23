@@ -318,12 +318,12 @@ def _check_axis_texts(value: object, reader: HouseholdReader, path: Path) -> Non
     if isinstance(value, dict):
         for field, item in value.items():
             if field not in _AXIS_TEXT_FIELDS or not isinstance(item, str):
-                _check_axis_texts(item, reader, (*path, str(field)))
+                # An axis field's name is not a variable's, even when it matches one.
+                _replace_texts("", item, reader, (*path, str(field)))
     elif isinstance(value, list):
         for index, item in enumerate(value):
             _check_axis_texts(item, reader, (*path, str(index)))
     elif isinstance(value, str):
-        # An axis field's name is not a variable's, even when it matches one.
         reader.read_text("", value, path)
 
 
