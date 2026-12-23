@@ -109,11 +109,18 @@ def test_axes_that_are_a_boolean_are_described_as_json() -> None:
     )
 
 
-@pytest.mark.parametrize("period", [None, "", 0])
-def test_a_grid_reads_a_falsy_period_as_the_default_period(period: object) -> None:
-    grid = [[income_axis(period=period)], [income_axis(count=2)]]
+def test_a_null_period_is_the_default_period_in_a_grid_or_a_single_group() -> None:
+    grid = [[income_axis(period=None)], [income_axis(count=2)]]
 
     assert find_invalid_axes(grid) == []
+    assert find_invalid_axes([grid[0]]) == []
+
+
+@pytest.mark.parametrize("period", ["", 0, False])
+def test_another_empty_period_is_refused_in_a_grid_too(period: object) -> None:
+    grid = [[income_axis(period=period)], [income_axis(count=2)]]
+
+    assert [error.field for error in find_invalid_axes(grid)] == ["period"]
     assert [error.field for error in find_invalid_axes([grid[0]])] == ["period"]
 
 
