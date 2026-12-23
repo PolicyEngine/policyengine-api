@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 NUMBER_REQUIREMENT = "a number"
 
 _AXES_KEY = "axes"
+# The axis fields that hold text: a variable's name and a period.
+_AXIS_TEXT_FIELDS = frozenset({"name", "period"})
 # The key under which a stored v2 household holds its SPM selection.
 _STORED_SPM_KEY = "spm"
 _LONGEST_NUMBER_TEXT = 64
@@ -212,8 +214,8 @@ def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
 
     ``household`` is not changed. Text is refused under every name not known to
     take it, one the model lacks included, and the ``SituationParsingError``
-    raised says where it is. Axes are left as given: policyengine-core sets
-    their values in number arrays.
+    raised says where it is. So is text in an axis, other than its variable's
+    name and its period.
     """
     return _replace_number_texts(
         household, HouseholdNames.from_system(system), _read_number
@@ -240,6 +242,7 @@ def _replace_number_texts(
     for key, value in household.items():
         path = (key,)
         if key == _AXES_KEY:
+            _check_axis_texts(value, read_text, path)
             result[key] = value
         elif key in names.roles_by_plural and isinstance(value, dict):
             roles = names.roles_by_plural[key]
@@ -256,6 +259,24 @@ def _replace_number_texts(
         else:
             result[key] = _replace_variable_texts(key, value, names, read_text, path)
     return result
+
+
+def _check_axis_texts(value: object, read_text: TextReader, path: Path) -> None:
+    """Read every text in the axes but each axis's variable name and period.
+
+    What it reads is not replaced: ``find_invalid_axes`` says which fields must
+    be JSON numbers.
+    """
+    if isinstance(value, dict):
+        for field, item in value.items():
+            if field not in _AXIS_TEXT_FIELDS or not isinstance(item, str):
+                _check_axis_texts(item, read_text, (*path, str(field)))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_axis_texts(item, read_text, (*path, str(index)))
+    elif isinstance(value, str):
+        # An axis field's name is not a variable's, even when it matches one.
+        read_text("", value, path)
 
 
 def _replace_record_texts(

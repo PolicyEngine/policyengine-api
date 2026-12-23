@@ -289,3 +289,16 @@ def test__country_defaults_are_readable(country_id):
 
     assert find_unreadable_numbers(household, country.metadata) == []
     assert read_number_inputs(household, country.tax_benefit_system) == household
+
+
+@pytest.mark.parametrize("field", ["min", "max", "count", "index", "other"])
+def test__axis_text__is_a_number_but_for_its_name_and_period(field):
+    axis = {"name": "income", "period": "2026", "min": 0, "max": 9, "count": 2}
+
+    given = {"axes": [[axis | {field: "3"}]]}
+
+    assert read_number_inputs(given, SYSTEM) == given
+    for refused in ("abc", ["abc"], {"2026": "abc"}):
+        with pytest.raises(SituationParsingError) as error:
+            read_number_inputs({"axes": [[axis | {field: refused}]]}, SYSTEM)
+        assert "abc" not in str(error.value)
