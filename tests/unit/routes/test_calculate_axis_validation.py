@@ -182,11 +182,19 @@ REJECTED_AXES = [
         "name",
         id="list name",
     ),
+    # policyengine-core uses the default period in place of null only; any other
+    # value, in a grid too, must be a period.
     pytest.param(
-        [[salary_axis(period=None)]],
-        "household.axes[0][0]",
+        [[salary_axis()], [rent_axis(period="")]],
+        "household.axes[1][0]",
         "period",
-        id="null period in a single axis group",
+        id="empty period in a grid",
+    ),
+    pytest.param(
+        [[salary_axis()], [rent_axis(period=0)]],
+        "household.axes[1][0]",
+        "period",
+        id="zero period in a grid",
     ),
     pytest.param(
         [[salary_axis(period="January")]],
@@ -272,10 +280,14 @@ ACCEPTED_AXES = [
         [[salary_axis()], [without(rent_axis(count=1), "max")]],
         id="grid axis group of one point without max",
     ),
-    # In a grid, a null period means the default period.
+    # A null period means the default period, in a grid or a single axis group.
     pytest.param(
         [[salary_axis()], [rent_axis(period=None)]],
         id="null period in a grid",
+    ),
+    pytest.param(
+        [[salary_axis(period=None)]],
+        id="null period in a single axis group",
     ),
     pytest.param([[without(salary_axis(), "period")]], id="default period"),
     pytest.param([[salary_axis(index=None)]], id="null index"),
