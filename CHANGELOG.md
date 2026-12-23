@@ -1,3 +1,10 @@
+## [5.82.1] - 2026-12-23
+
+### Fixed
+
+- Household calculations report a clear input error when a number input is given text that isn't a number.
+
+
 ## [5.82.0] - 2026-12-22
 
 ### Removed
