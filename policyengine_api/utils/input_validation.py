@@ -9,6 +9,10 @@ from policyengine_api.utils.household_number_validation import (
     find_unreadable_numbers,
 )
 from policyengine_api.utils.household_policy_validation import UnreadablePolicyInput
+from policyengine_api.utils.month_only_variables import (
+    MonthOnlyPeriodInput,
+    find_month_only_period_inputs,
+)
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,11 @@ class UnrecognizedInput:
 
 # A calculate payload problem reported in an invalid-input response.
 InvalidInput = (
-    UnrecognizedInput | InvalidAxisInput | UnreadableNumberInput | UnreadablePolicyInput
+    UnrecognizedInput
+    | InvalidAxisInput
+    | UnreadableNumberInput
+    | UnreadablePolicyInput
+    | MonthOnlyPeriodInput
 )
 
 
@@ -75,13 +83,15 @@ def find_invalid_inputs(
 
     These are the parts of the household's axes that policyengine-core cannot
     expand, then the names the country package cannot resolve, then the number
-    variables given text that isn't a number.
+    variables given text that isn't a number, then the values of month-only
+    variables given for anything but one calendar month.
     """
     axes = household.get("axes") if isinstance(household, dict) else None
     return [
         *find_invalid_axes(axes),
         *find_unrecognized_inputs(household, policy, metadata),
         *find_unreadable_numbers(household, metadata),
+        *find_month_only_period_inputs(household),
     ]
 
 

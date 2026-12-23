@@ -5,8 +5,15 @@ vary together, and two or more groups form a grid. Each axis is an object naming
 a variable, with ``min``, ``max``, ``count`` and optional ``period`` and ``index``
 fields. ``SimulationBuilder.expand_axes`` raises an arbitrary exception for any
 other shape, which a calculation route would report as a 500. These checks read
-the same fields under the same conditions, so every shape policyengine-core
-expands passes and every shape it cannot expand is reported as an input error.
+the same fields under the same conditions (policyengine-core 3.49.22), so the
+shapes they check are refused exactly when policyengine-core cannot expand them.
+
+Not checked, so still a 500 from the model: two axes on the same variable,
+period and index (refused from policyengine-core 3.49.22; earlier, the later
+axis replaced the earlier one), a day period such as 2026-01-15 for a monthly
+variable, and an index past the number of people or groups. A one-point axis
+in a single axis group must still give ``max``, although policyengine-core
+3.49.22 uses ``min`` in its place.
 """
 
 from __future__ import annotations
@@ -16,6 +23,12 @@ import math
 from dataclasses import dataclass
 
 from policyengine_core import periods
+
+from policyengine_api.utils.month_only_variables import (
+    MONTH_ONLY_VARIABLES,
+    MONTH_REQUIREMENT,
+    is_one_calendar_month,
+)
 
 # Marks an axis field that the request leaves out.
 _MISSING = object()
@@ -69,7 +82,9 @@ def find_invalid_axes(axes: object) -> list[InvalidAxisInput]:
     it reads the count of each axis group's first axis only, and the name, min
     and max of every axis, along with its period and index when they are given.
     In a grid, an axis group of one point sets each of its axes to its min, so
-    max is not read there. Fields policyengine-core never reads are not checked.
+    max is not checked there. An axis on a variable the model takes for one
+    calendar month only (``MONTH_ONLY_VARIABLES``) must give such a month as its
+    period. Fields policyengine-core never reads are not checked.
     """
     if not axes:
         return []
@@ -166,7 +181,17 @@ def _find_invalid_axis_fields(
         (field, _is_finite_number(axis.get(field, _MISSING)), "a finite number")
         for field in measured_fields
     )
-    if "period" in axis:
+    if variable_name in MONTH_ONLY_VARIABLES:
+        # The model refuses these over any other period, the default one (a
+        # year) included, so the period must be given.
+        checked_fields.append(
+            (
+                "period",
+                is_one_calendar_month(axis.get("period", _MISSING)),
+                MONTH_REQUIREMENT,
+            )
+        )
+    elif "period" in axis:
         checked_fields.append(
             (
                 "period",

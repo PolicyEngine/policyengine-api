@@ -36,6 +36,7 @@ from policyengine_api.utils.household_policy_validation import (
     find_unreadable_policy_inputs,
 )
 from policyengine_api.utils.input_validation import find_invalid_inputs
+from policyengine_api.utils.month_only_variables import MONTH_ONLY_VARIABLES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -141,27 +142,6 @@ def get_household_year(household: dict) -> int | str:
     if isinstance(ages, dict) and ages:
         household_year = next(iter(ages))
     return household_year
-
-
-# Variables a country model takes for one calendar month only: it refuses any
-# other period, even with None, which asks for a calculation. These are
-# policyengine-uk's Universal Credit reclaim variables (from 3.12.0; its
-# ``utils.uc_reclaim.RECLAIM_VARIABLES``). A household's year can't name them,
-# so a full calculation leaves them out, as before they existed. The
-# simulation service's ``add_missing_variables`` leaves out the same set.
-MONTH_ONLY_VARIABLES = frozenset(
-    {
-        "uc_first_reclaim_pre_benefit_cap",
-        "uc_first_reclaim_supported",
-        "uc_first_reclaim_surplus",
-        "uc_reclaim_earnings",
-        "uc_reclaim_maximum_amount",
-        "uc_reclaim_minimum_income_floor",
-        "uc_reclaim_stage",
-        "uc_reclaim_unearned_income",
-        "uc_reclaim_work_allowance",
-    }
-)
 
 
 def add_yearly_variables(
