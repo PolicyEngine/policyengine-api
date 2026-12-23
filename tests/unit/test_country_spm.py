@@ -31,6 +31,7 @@ from policyengine_api.services.household_calculation_service import (
     HouseholdCalculationService,
 )
 from policyengine_api.services.household_service import HouseholdService
+from tests.fixtures.stand_in_model import stand_in_variable
 
 AXIS_POINTS = 2
 SPM_INPUT_MESSAGE = "Missing or unavailable explicit SPM input"
@@ -86,8 +87,8 @@ STAND_IN_METADATA = {
 # An axes request expands every recognized variable, so a stub system must name
 # the ones these households carry; anything else (entity membership) is skipped.
 HOUSEHOLD_VARIABLES = {
-    name: SimpleNamespace(
-        value_type=str if variable["defaultValue"] in ("CA", "") else float
+    name: stand_in_variable(
+        str if variable["defaultValue"] in ("CA", "") else float, name=name
     )
     for name, variable in STAND_IN_METADATA["variables"].items()
 }
@@ -139,7 +140,9 @@ def _country_raising(monkeypatch, error):
         ),
     )
     system = SimpleNamespace(
-        get_variable=lambda _name: object(), variables=HOUSEHOLD_VARIABLES
+        get_variable=lambda _name: stand_in_variable(),
+        variables=HOUSEHOLD_VARIABLES,
+        entities=HOUSEHOLD_ENTITIES,
     )
     country = PolicyEngineCountry.__new__(PolicyEngineCountry)
     monkeypatch.setattr(
@@ -230,7 +233,9 @@ def test_an_inherited_measurement_still_returns_the_rest_of_the_calculation(
         get_population=lambda _entity: SimpleNamespace(get_index=lambda _entity_id: 0),
     )
     system = SimpleNamespace(
-        get_variable=lambda _name: SimpleNamespace(value_type=float)
+        get_variable=lambda _name: stand_in_variable(),
+        variables=HOUSEHOLD_VARIABLES,
+        entities=HOUSEHOLD_ENTITIES,
     )
     country = PolicyEngineCountry.__new__(PolicyEngineCountry)
     monkeypatch.setattr(
@@ -315,7 +320,9 @@ def test_tax_only_result_reads_provenance_without_calculating_spm(monkeypatch):
         spm_provenance=lambda: receipt,
     )
     system = SimpleNamespace(
-        get_variable=lambda _name: SimpleNamespace(value_type=float)
+        get_variable=lambda _name: stand_in_variable(),
+        variables=HOUSEHOLD_VARIABLES,
+        entities=HOUSEHOLD_ENTITIES,
     )
     country = PolicyEngineCountry.__new__(PolicyEngineCountry)
     monkeypatch.setattr(
@@ -351,7 +358,7 @@ def _country_calculating(calculate, *, spm_years=()):
     """
     selections = []
     system = SimpleNamespace(
-        get_variable=lambda _name: SimpleNamespace(value_type=float),
+        get_variable=lambda _name: stand_in_variable(),
         variables=HOUSEHOLD_VARIABLES,
         entities=HOUSEHOLD_ENTITIES,
     )
@@ -778,7 +785,9 @@ def test_uncertifiable_country_receipt_does_not_become_an_internal_failure(monke
         spm_provenance=dict,
     )
     system = SimpleNamespace(
-        get_variable=lambda _name: SimpleNamespace(value_type=float)
+        get_variable=lambda _name: stand_in_variable(),
+        variables=HOUSEHOLD_VARIABLES,
+        entities=HOUSEHOLD_ENTITIES,
     )
     country = PolicyEngineCountry.__new__(PolicyEngineCountry)
     monkeypatch.setattr(
