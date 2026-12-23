@@ -124,6 +124,46 @@ def test_another_empty_period_is_refused_in_a_grid_too(period: object) -> None:
     assert [error.field for error in find_invalid_axes([grid[0]])] == ["period"]
 
 
+def reclaim_axis(**fields: object) -> dict:
+    """Return an axis over a variable taken for one calendar month only."""
+    return {**income_axis(name="uc_reclaim_earnings", period="2026-01"), **fields}
+
+
+@pytest.mark.parametrize(
+    ("axis", "received"),
+    [
+        (
+            {key: value for key, value in reclaim_axis().items() if key != "period"},
+            "missing",
+        ),
+        (reclaim_axis(period=None), "null"),
+        (reclaim_axis(period="2026"), '"2026"'),
+        (reclaim_axis(period="2026-01-15"), '"2026-01-15"'),
+        (reclaim_axis(period=2026), "2026"),
+    ],
+)
+def test_an_axis_on_a_month_only_variable_needs_one_calendar_month(
+    axis: dict, received: str
+) -> None:
+    """policyengine-uk refuses a reclaim axis over any other period.
+
+    That includes the default period, which is a year.
+    """
+    [error] = find_invalid_axes([[axis]])
+
+    assert (error.field, error.received) == ("period", received)
+    assert error.message == (
+        "Household axis `household.axes[0][0]` (`uc_reclaim_earnings`) needs "
+        "`period` to be one calendar month written as YYYY-MM, such as 2026-01, "
+        f"but it is {received}."
+    )
+
+
+def test_an_axis_on_a_month_only_variable_over_one_calendar_month_is_accepted() -> None:
+    assert find_invalid_axes([[reclaim_axis()]]) == []
+    assert find_invalid_axes([[income_axis()], [reclaim_axis(count=2)]]) == []
+
+
 def test_axis_problems_precede_unrecognized_names_in_one_message() -> None:
     household = {
         "people": {"you": {"employment_incomee": {"2026": 1}}},
