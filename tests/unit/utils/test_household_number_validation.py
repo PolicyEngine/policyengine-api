@@ -342,8 +342,21 @@ def test__country_defaults_are_readable(country_id):
     assert read_number_inputs(household, country.tax_benefit_system) == household
 
 
-@pytest.mark.parametrize("field", ["min", "max", "count", "index", "other"])
-def test__axis_text__is_a_number_but_for_its_name_and_period(field):
+@pytest.mark.parametrize(
+    "value", ["person", "Earnings ($)", "3", 3, None, ["abc"], {"a": "abc"}]
+)
+def test__an_axis_field_the_engine_does_not_read__is_left_alone(value):
+    axis = {"name": "income", "min": 0, "max": 9, "count": 2, "target": value}
+    household = {"axes": [[axis]]}
+    given = copy.deepcopy(household)
+
+    assert read_number_inputs(household, SYSTEM) == given
+    assert household == given
+    assert find_refused_texts(household, SYSTEM) == []
+
+
+@pytest.mark.parametrize("field", ["min", "max", "count", "index"])
+def test__text_in_an_axis_number_field__must_write_a_number(field):
     axis = {"name": "income", "period": "2026", "min": 0, "max": 9, "count": 2}
 
     given = {"axes": [[axis | {field: "3"}]]}

@@ -32,6 +32,9 @@ NUMBER_REQUIREMENT = "a number"
 _AXES_KEY = "axes"
 # The axis fields that hold text: a variable's name and a period.
 _AXIS_TEXT_FIELDS = frozenset({"name", "period"})
+# The axis fields that hold numbers. policyengine-core reads no other field, so
+# any other is left as it was given.
+_AXIS_NUMBER_FIELDS = frozenset({"min", "max", "count", "index"})
 # The key under which a stored v2 household holds its SPM selection.
 _STORED_SPM_KEY = "spm"
 _LONGEST_NUMBER_TEXT = 100
@@ -281,8 +284,8 @@ def read_number_inputs(household: dict, system: TaxBenefitSystem) -> dict:
 
     ``household`` is not changed. Text is refused under every name not known to
     take it, one the model lacks included, and the ``NumberInputError``
-    raised says where it is. So is text in an axis, other than its variable's
-    name and its period.
+    raised says where it is. So is text in an axis's number fields
+    that isn't a number.
     """
     return _replace_number_texts(
         household, HouseholdNames.from_system(system), _NumberReader()
@@ -325,14 +328,16 @@ def _replace_number_texts(
 
 
 def _check_axis_texts(value: object, reader: HouseholdReader, path: Path) -> None:
-    """Read every text in the axes but each axis's variable name and period.
+    """Read the text in each axis's number fields, leaving names and periods.
 
     What it reads is not replaced: ``find_invalid_axes`` says which fields must
     be JSON numbers.
     """
     if isinstance(value, dict):
         for field, item in value.items():
-            if field not in _AXIS_TEXT_FIELDS or not isinstance(item, str):
+            if field in _AXIS_NUMBER_FIELDS or (
+                field in _AXIS_TEXT_FIELDS and not isinstance(item, str)
+            ):
                 # An axis field's name is not a variable's, even when it matches one.
                 _replace_texts("", item, reader, (*path, str(field)))
     elif isinstance(value, list):
