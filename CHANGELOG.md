@@ -1,3 +1,15 @@
+## [5.83.0] - 2026-12-24
+
+### Changed
+
+- SQLAlchemy's statement errors from the API v1 application's database engine no longer list the values sent with the statement.
+- `output` and `error_message` are now null in the API v1 simulation and report answers (`GET /{country}/simulation/{id}`, `POST` and `PATCH /{country}/simulation`, and the same for `/{country}/report`) when the simulation, or a simulation the report names, is for a household. Geography simulations and society-wide reports still return theirs. When a simulation the report names no longer exists, the report returns these fields only if its stored kind is an economy one and every simulation still present is a geography's. The household mirror event command no longer prints `destination_household_id`.
+
+### Removed
+
+- `POST /v2/user-households` and `PATCH /v2/user-households/{association_id}` name a household only by its v2 `household_id`, and answer 422 to a body with `legacy_household_id`. Households already saved with a `legacy_household_id` are still returned with it, and can be listed by it, renamed, pointed at another `household_id` and deleted.
+
+
 ## [5.82.2] - 2026-12-23
 
 ### Fixed

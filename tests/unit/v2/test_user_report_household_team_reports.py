@@ -114,8 +114,7 @@ def team_store() -> Iterator[LinkStore]:
                 reports=creator,
             ),
             user_households=V2UserHouseholdService(
-                UserHouseholdDatabaseSession(store.sessions),
-                default_legacy_references(),
+                UserHouseholdDatabaseSession(store.sessions)
             ),
             households=households,
         )

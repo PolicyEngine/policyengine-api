@@ -57,11 +57,6 @@ def owned_user_household_input(
     fields: UserHouseholdCreateFields,
     *,
     user_id: UUID,
-    household_id: UUID | None,
 ) -> UserHouseholdCreationInput:
-    """Add the session's owner and the resolved v2 household to the caller's fields."""
-    return UserHouseholdCreationInput(
-        **fields.model_dump(exclude={"household_id"}),
-        user_id=user_id,
-        household_id=household_id,
-    )
+    """Add the session's owner to the caller's fields."""
+    return UserHouseholdCreationInput(**fields.model_dump(), user_id=user_id)

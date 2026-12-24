@@ -86,6 +86,7 @@ from tests.unit.v2.user_service_support import (
     BOB,
     SIGNED_OUT_BROWSER,
     default_legacy_references,
+    store_v1_household_number,
     v2_store,
 )
 
@@ -288,8 +289,7 @@ def link_store() -> Iterator[LinkStore]:
                 UserReportDatabaseSession(store.sessions), default_legacy_references()
             ),
             user_households=V2UserHouseholdService(
-                UserHouseholdDatabaseSession(store.sessions),
-                default_legacy_references(),
+                UserHouseholdDatabaseSession(store.sessions)
             ),
             households=households,
         )
@@ -322,14 +322,21 @@ def user_household(
     principal: AccountPrincipal = ALICE,
 ) -> UUID:
     """Store the principal's user-household association; None names a v1 household."""
-    fields = (
-        UserHouseholdCreateFields(country_id="us", legacy_household_id=10)
-        if household_id is None
-        else UserHouseholdCreateFields(country_id="us", household_id=household_id)
-    )
-    return link_store.user_households.create_user_household(
-        principal=principal, association_input=fields
+    association_id = link_store.user_households.create_user_household(
+        principal=principal,
+        association_input=UserHouseholdCreateFields(
+            country_id="us",
+            household_id=household_id or link_store.store.household_id,
+        ),
     ).id
+    if household_id is None:
+        store_v1_household_number(
+            link_store.sessions,
+            association_id,
+            legacy_household_id=10,
+            household_id=None,
+        )
+    return association_id
 
 
 def user_report(

@@ -337,7 +337,12 @@ def test_report_patch_rejects_legacy_spm_output_before_persistence(
 
 
 def test_simulation_v1_routes_keep_json_fields_as_strings(orm_session_factory):
-    simulation_id = create_simulation(orm_session_factory, policy_id=49)
+    simulation_id = create_simulation(
+        orm_session_factory,
+        population_id="us",
+        policy_id=49,
+        population_type="geography",
+    )
     output = {"result": "ok", "values": [1, 2, 3]}
 
     patched = create_test_client().patch(

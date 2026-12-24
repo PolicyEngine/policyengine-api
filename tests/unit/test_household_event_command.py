@@ -112,8 +112,9 @@ def test_command_processes_one_explicit_pending_event_and_records_success(
 
     assert status == 0
     process.assert_called_once_with("us", 42, require_pending=True)
-    assert '"destination_household_id": "00000000-0000-0000-0000-000000000010"' in (
-        capsys.readouterr().out
+    assert capsys.readouterr().out == (
+        '{"country_id": "us", "environment": "staging", "household_created": true, '
+        '"legacy_household_id": 42, "mapping_created": true, "outcome": "ok"}\n'
     )
     audit.assert_called_once()
     audit_fields = audit.call_args.args[0]
@@ -257,10 +258,8 @@ def test_success_audit_record_lists_every_field(
         severity="INFO",
     )
     assert capsys.readouterr().out == (
-        '{"country_id": "us", "destination_household_id": '
-        '"00000000-0000-0000-0000-000000000012", "environment": "staging", '
-        '"household_created": true, "legacy_household_id": 42, '
-        '"mapping_created": false, "outcome": "ok"}\n'
+        '{"country_id": "us", "environment": "staging", "household_created": true, '
+        '"legacy_household_id": 42, "mapping_created": false, "outcome": "ok"}\n'
     )
 
 

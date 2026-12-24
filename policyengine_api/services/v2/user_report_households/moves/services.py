@@ -46,7 +46,6 @@ from policyengine_api.services.v2.user_report_households.moves.types import (
     ReportLinkMoves,
 )
 from policyengine_api.services.v2.user_report_households.moves.validators import (
-    require_household_for_links,
     require_link_move_households,
     require_link_move_reports,
     require_links_unchanged,
@@ -159,7 +158,7 @@ def read_household_moves(
     session: Session,
     *,
     user_household: UserHouseholdAssociation,
-    household_id: UUID | None,
+    household_id: UUID,
 ) -> HouseholdLinkMoves | None:
     """Step (1) of a user-household association's PATCH naming ``household_id``.
 
@@ -167,8 +166,6 @@ def read_household_moves(
     it as it always has. Otherwise return each link's move to a household
     report of the new household, or of its copy into the link's year when
     it needs one, under the link's own report. Raise
-    UserReportHouseholdConflictError when the PATCH leaves the association
-    naming only an API v1 household (``household_id`` None), and
     HouseholdCopyRefusedError when the new household can't be copied into
     a link's year.
     """
@@ -177,12 +174,9 @@ def read_household_moves(
     )
     if not rows:
         return None
-    new_household_id = require_household_for_links(
-        household_id, user_household_id=user_household.id
-    )
     household = require_household(
-        link_reads.read_household(session, household_id=new_household_id),
-        household_id=new_household_id,
+        link_reads.read_household(session, household_id=household_id),
+        household_id=household_id,
     )
     content = HouseholdContent(
         default_year=household.default_year,
@@ -211,14 +205,14 @@ def read_household_moves(
         user_id=user_household.user_id,
         user_household_id=user_household.id,
         household_id=user_household.household_id,
-        new_household_id=new_household_id,
+        new_household_id=household_id,
         user_reports=named_reports,
         copies=copies,
         moves=tuple(
             _link_move(
                 session,
                 row,
-                household_id=None if row.year in copies else new_household_id,
+                household_id=None if row.year in copies else household_id,
                 report=reports[row.user_report_id],
             )
             for row in rows
@@ -292,21 +286,17 @@ def move_household_links(
     moved: Sequence[MovedLink],
     *,
     user_household: UserHouseholdAssociation,
-    household_id: UUID | None,
 ) -> None:
     """Step (3) of a user-household association's move, once that association is locked.
 
     Check that it still names the household it named when its links were
-    read and that the PATCH still names ``household_id``; lock the links'
-    user-report associations (FOR SHARE), in ID order, and check each still
-    names the report it named then; lock the links (FOR UPDATE), check they
-    are the ones read then, as they were, and move each to the household
-    report created for it. Raise UserReportHouseholdConflictError, changing
-    nothing, otherwise.
+    read; lock the links' user-report associations (FOR SHARE), in ID order,
+    and check each still names the report it named then; lock the links (FOR
+    UPDATE), check they are the ones read then, as they were, and move each
+    to the household report created for it. Raise
+    UserReportHouseholdConflictError, changing nothing, otherwise.
     """
-    require_user_household_unchanged(
-        planned, user_household=user_household, household_id=household_id
-    )
+    require_user_household_unchanged(planned, user_household=user_household)
     require_user_reports_unchanged(
         link_reads.lock_user_report_rows(
             session,

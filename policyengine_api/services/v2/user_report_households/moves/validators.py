@@ -117,24 +117,6 @@ def require_report_for_links(
     return report
 
 
-def require_household_for_links(
-    household_id: UUID | None, *, user_household_id: UUID
-) -> UUID:
-    """Return the API v2 household a linked user-household association may name.
-
-    Raise UserReportHouseholdConflictError when the PATCH leaves it naming
-    only an API v1 household, which API v2 can't calculate for its links.
-    """
-    if household_id is None:
-        msg = (
-            f"User-household association {user_household_id} is linked to "
-            "reports, so it can name only an API v2 household, not only an API "
-            "v1 household; unlink it first"
-        )
-        raise UserReportHouseholdConflictError(msg)
-    return household_id
-
-
 def require_user_reports_found(
     named_reports: Mapping[UUID, UUID | None], *, user_report_ids: Collection[UUID]
 ) -> None:
@@ -178,19 +160,13 @@ def require_user_household_unchanged(
     planned: HouseholdLinkMoves,
     *,
     user_household: UserHouseholdAssociation,
-    household_id: UUID | None,
 ) -> None:
     """Refuse a move when the user-household association names another household.
 
-    It must still name the household it named when its links were read,
-    and the PATCH, resolved again, must still name ``planned``'s new
-    household (``household_id``). Raise UserReportHouseholdConflictError
-    otherwise.
+    Raise UserReportHouseholdConflictError unless it still names the
+    household it named when its links were read.
     """
-    if (
-        user_household.household_id != planned.household_id
-        or household_id != planned.new_household_id
-    ):
+    if user_household.household_id != planned.household_id:
         msg = (
             f"User-household association {user_household.id} was changed to "
             f"name another household {NOTHING_CHANGED}"

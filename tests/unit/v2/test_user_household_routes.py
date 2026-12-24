@@ -9,12 +9,6 @@ import pytest
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from policyengine_api.data.v2.settings import V2ConfigurationError
-from policyengine_api.services.v2.associations.validators import (
-    AssociationReferenceConflictError,
-)
-from policyengine_api.services.v2.legacy_refs.validators import (
-    LegacyReferenceNotFoundError,
-)
 from policyengine_api.services.v2.user_households.types import (
     UserHouseholdFilter,
     UserHouseholdPage,
@@ -64,6 +58,8 @@ def _result(name: str, kwargs: dict):
         )
     if name == "delete_user_household":
         return None
+    if name == "create_user_household":
+        return _association_read(legacy_household_id=None)
     return _association_read()
 
 
@@ -82,7 +78,7 @@ def test_create_returns_complete_contract_owned_by_the_session_user() -> None:
         "/v2/user-households?country_id=us",
         json={
             "country_id": "us",
-            "legacy_household_id": 123,
+            "household_id": str(HOUSEHOLD_ID),
             "name": "Family",
         },
     )
@@ -93,7 +89,7 @@ def test_create_returns_complete_contract_owned_by_the_session_user() -> None:
         "country_id": "us",
         "user_id": str(OWNER_ID),
         "household_id": str(HOUSEHOLD_ID),
-        "legacy_household_id": 123,
+        "legacy_household_id": None,
         "name": "Family",
         "description": None,
         "archived": False,
@@ -103,16 +99,26 @@ def test_create_returns_complete_contract_owned_by_the_session_user() -> None:
     name, kwargs = service.calls[0]
     assert name == "create_user_household"
     assert kwargs["principal"] == PRINCIPAL
-    assert kwargs["association_input"].legacy_household_id == 123
+    assert kwargs["association_input"].household_id == HOUSEHOLD_ID
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"country_id": "us", "legacy_household_id": 1, "user_id": str(OWNER_ID)},
+        {
+            "country_id": "us",
+            "household_id": str(HOUSEHOLD_ID),
+            "user_id": str(OWNER_ID),
+        },
         {"country_id": "us", "name": "No reference"},
-        {"country_id": "us", "legacy_household_id": -4},
+        {"country_id": "us", "household_id": None},
         {"country_id": "us", "household_id": "not-a-uuid"},
+        {"country_id": "us", "legacy_household_id": 123},
+        {
+            "country_id": "us",
+            "household_id": str(HOUSEHOLD_ID),
+            "legacy_household_id": 123,
+        },
     ],
 )
 def test_create_rejects_user_ids_and_invalid_references(body: dict) -> None:
@@ -121,6 +127,7 @@ def test_create_rejects_user_ids_and_invalid_references(body: dict) -> None:
     response = client.post("/v2/user-households?country_id=us", json=body)
 
     assert response.status_code == 422
+    assert response.json() == {"status": "error", "message": "Invalid API v2 request"}
     assert service.calls == []
 
 
@@ -136,7 +143,7 @@ def test_create_rejects_country_mismatch() -> None:
     assert service.calls == []
 
 
-def test_list_and_patch_use_the_session_user_and_legacy_fields() -> None:
+def test_list_and_patch_use_the_session_user_and_reject_invalid_fields() -> None:
     client, service, _flask_calls = _client()
 
     page = client.get(
@@ -144,7 +151,7 @@ def test_list_and_patch_use_the_session_user_and_legacy_fields() -> None:
     )
     patched = client.patch(
         f"/v2/user-households/{ASSOCIATION_ID}?country_id=us",
-        json={"legacy_household_id": 124},
+        json={"name": "Renamed"},
     )
     user_filter = client.get(f"/v2/user-households?country_id=us&user_id={OWNER_ID}")
     invalid_patches = [
@@ -156,6 +163,8 @@ def test_list_and_patch_use_the_session_user_and_legacy_fields() -> None:
             {"household_id": None},
             {"household_id": "not-a-uuid"},
             {"user_id": str(OWNER_ID)},
+            {"legacy_household_id": 124},
+            {"household_id": str(HOUSEHOLD_ID), "legacy_household_id": 124},
             {"legacy_household_id": None},
             {},
         )
@@ -165,7 +174,7 @@ def test_list_and_patch_use_the_session_user_and_legacy_fields() -> None:
     assert page.json()["result"]["has_more"] is True
     assert patched.status_code == 200
     assert user_filter.status_code == 422
-    assert [response.status_code for response in invalid_patches] == [422] * 5
+    assert [response.status_code for response in invalid_patches] == [422] * 7
     assert service.calls[0] == (
         "list_user_households",
         {
@@ -178,7 +187,7 @@ def test_list_and_patch_use_the_session_user_and_legacy_fields() -> None:
             "limit": 1,
         },
     )
-    assert service.calls[1][1]["association_input"].legacy_household_id == 124
+    assert service.calls[1][1]["association_input"].name == "Renamed"
     assert len(service.calls) == 2
 
 
@@ -199,7 +208,7 @@ def test_patch_repoints_to_a_v2_household_reference() -> None:
 
 
 def test_patch_archives_a_saved_household_and_brings_it_back() -> None:
-    """``archived`` reaches the service alone, without repointing."""
+    """``archived`` reaches the service alone, naming no other household."""
 
     def answer(name: str, kwargs: dict):
         return _association_read(archived=kwargs["association_input"].archived)
@@ -225,10 +234,10 @@ def test_patch_archives_a_saved_household_and_brings_it_back() -> None:
         (
             name,
             kwargs["association_input"].model_fields_set,
-            kwargs["association_input"].repoints,
+            kwargs["association_input"].household_id,
         )
         for name, kwargs in service.calls
-    ] == [("patch_user_household", {"archived"}, False)] * 2
+    ] == [("patch_user_household", {"archived"}, None)] * 2
     assert flask_calls["count"] == 0
 
 
@@ -268,7 +277,6 @@ def test_create_refuses_archived() -> None:
         (AssociationHouseholdNotFoundError("household was not found"), 404),
         (UserHouseholdNotFoundError("association was not found"), 404),
         (IntegrityError("secret", {}, Exception("credential")), 409),
-        (LegacyReferenceNotFoundError("v1 household 9 was not found"), 422),
         (V2ConfigurationError("postgresql://secret"), 503),
         (SQLAlchemyError("secret"), 503),
         (RuntimeError("credential"), 500),
@@ -293,14 +301,8 @@ def test_failures_map_to_secret_safe_typed_errors(
     ("error", "status", "message"),
     [
         (AssociationCountryConflictError("different country"), 400, "country"),
-        (
-            AssociationReferenceConflictError("household_id mismatch"),
-            400,
-            "mismatch",
-        ),
         (AssociationHouseholdNotFoundError("household was not found"), 404, "not"),
         (UserHouseholdNotFoundError("association was not found"), 404, "not"),
-        (LegacyReferenceNotFoundError("v1 household 9 was not found"), 422, "v1"),
     ],
 )
 def test_repoint_failures_map_to_typed_errors(
@@ -312,7 +314,7 @@ def test_repoint_failures_map_to_typed_errors(
 
     response = client.patch(
         f"/v2/user-households/{ASSOCIATION_ID}?country_id=us",
-        json={"household_id": str(HOUSEHOLD_ID), "legacy_household_id": 9},
+        json={"household_id": str(HOUSEHOLD_ID)},
     )
 
     assert response.status_code == status
@@ -362,17 +364,28 @@ def test_openapi_publishes_signed_in_household_contract() -> None:
         "household_id",
         "legacy_household_id",
     }
-    patch = schema["paths"]["/v2/user-households/{association_id}"]["patch"]
-    patch_ref = patch["requestBody"]["content"]["application/json"]["schema"]["$ref"]
-    patch_schema = schema["components"]["schemas"][patch_ref.rsplit("/", 1)[-1]]
-    assert patch_schema["additionalProperties"] is False
-    assert set(patch_schema["properties"]) == {
+    schemas = schema["components"]["schemas"]
+    create_schema = schemas["UserHouseholdCreateRequest"]
+    assert create_schema["additionalProperties"] is False
+    assert set(create_schema["properties"]) == {
+        "country_id",
         "household_id",
-        "legacy_household_id",
         "name",
         "description",
     }
-    assert set(schema["components"]["schemas"]["UserHouseholdItem"]["required"]) == {
+    assert set(create_schema["required"]) == {"country_id", "household_id"}
+    patch_schema = schemas["UserHouseholdPatchRequest"]
+    assert patch_schema["additionalProperties"] is False
+    assert set(patch_schema["properties"]) == {"household_id", "name", "description"}
+    for path, method, request_schema in (
+        ("/v2/user-households", "post", "UserHouseholdCreateRequest"),
+        ("/v2/user-households/{association_id}", "patch", "UserHouseholdPatchRequest"),
+    ):
+        content = schema["paths"][path][method]["requestBody"]["content"]
+        assert content["application/json"]["schema"]["$ref"].endswith(
+            f"/{request_schema}"
+        )
+    assert set(schemas["UserHouseholdItem"]["required"]) == {
         "id",
         "country_id",
         "user_id",

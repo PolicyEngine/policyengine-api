@@ -13,7 +13,6 @@ from policyengine_api.services.v2.associations.types import (
     AssociationName,
     StrictAssociationModel,
 )
-from policyengine_api.services.v2.legacy_refs.types import LegacyRecordId
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -28,18 +27,9 @@ class UserHouseholdCreateFields(StrictUserHouseholdInput):
     """Caller-supplied association fields; the owner comes from the session."""
 
     country_id: CountryId
-    household_id: ResourceId | None = None
-    legacy_household_id: LegacyRecordId | None = None
+    household_id: ResourceId
     name: AssociationName | None = None
     description: AssociationDescription | None = None
-
-    @model_validator(mode="after")
-    def require_household_reference(self) -> UserHouseholdCreateFields:
-        """Require a v2 household_id, a v1 legacy_household_id, or both."""
-        if self.household_id is None and self.legacy_household_id is None:
-            msg = "At least one of legacy_household_id or household_id is required"
-            raise ValueError(msg)
-        return self
 
 
 class UserHouseholdCreationInput(StrictUserHouseholdInput):
@@ -47,77 +37,43 @@ class UserHouseholdCreationInput(StrictUserHouseholdInput):
 
     country_id: CountryId
     user_id: UserId
-    household_id: ResourceId | None = None
-    legacy_household_id: LegacyRecordId | None = None
+    household_id: ResourceId
     name: AssociationName | None = None
     description: str | None = None
-
-    @model_validator(mode="after")
-    def require_household_reference(self) -> UserHouseholdCreationInput:
-        """Require a v2 household_id, a v1 legacy_household_id, or both."""
-        if self.household_id is None and self.legacy_household_id is None:
-            msg = "At least one of legacy_household_id or household_id is required"
-            raise ValueError(msg)
-        return self
-
-
-USER_HOUSEHOLD_REFERENCE_FIELDS = frozenset({"household_id", "legacy_household_id"})
 
 
 class UserHouseholdUpdateInput(StrictUserHouseholdInput):
     """A partial update of a saved household; only supplied fields are changed.
 
     At least one field must be supplied. ``household_id`` points the association
-    at another v2 household; supplied without ``legacy_household_id``, it also
-    clears the v1 reference, which no longer describes the saved household.
-    ``legacy_household_id`` alone points the association at another v1 household
-    and takes ``household_id`` from that household's v2 copy, or clears it when
-    there is none. Supplied together, both are stored, and ``household_id`` must
-    be that v2 copy when one exists. Neither reference can be set to null.
-    ``archived`` true takes the household out of the owner's lists in app v3
-    and false brings it back; it cannot be set to null.
+    at another v2 household and clears its v1 reference, which no longer
+    describes the saved household. It can't be set to null. ``archived`` true
+    takes the household out of the owner's lists in app v3 and false brings
+    it back; it can't be set to null either.
     """
 
     household_id: ResourceId | None = None
-    legacy_household_id: LegacyRecordId | None = None
     name: AssociationName | None = None
     description: AssociationDescription | None = None
     archived: bool | None = None
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserHouseholdUpdateInput:
-        """Require a supplied field, and reject an explicit null reference or flag."""
-        mutable_fields = {
-            *USER_HOUSEHOLD_REFERENCE_FIELDS,
-            "name",
-            "description",
-            "archived",
-        }
-        supplied = self.model_fields_set.intersection(mutable_fields)
-        if not supplied:
+        """Require a supplied field, and reject an explicit null id or flag."""
+        if not self.model_fields_set:
             msg = (
-                "At least one of household_id, legacy_household_id, name, "
-                "description, or archived must be supplied"
+                "At least one of household_id, name, description, or archived "
+                "must be supplied"
             )
             raise ValueError(msg)
-        for non_null_field in sorted({*USER_HOUSEHOLD_REFERENCE_FIELDS, "archived"}):
-            if non_null_field in supplied and getattr(self, non_null_field) is None:
+        for non_null_field in ("archived", "household_id"):
+            if (
+                non_null_field in self.model_fields_set
+                and getattr(self, non_null_field) is None
+            ):
                 msg = f"{non_null_field} must not be null"
                 raise ValueError(msg)
         return self
-
-    @property
-    def repoints(self) -> bool:
-        """Whether the update changes which household the association references."""
-        return bool(self.model_fields_set & USER_HOUSEHOLD_REFERENCE_FIELDS)
-
-
-@dataclass(frozen=True)
-class UserHouseholdReferences:
-    """The v2 and v1 household references a repointed association stores."""
-
-    household_id: UUID | None
-    legacy_household_id: int | None
 
 
 @dataclass(frozen=True)
