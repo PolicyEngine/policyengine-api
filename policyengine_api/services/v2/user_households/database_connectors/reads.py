@@ -8,12 +8,10 @@ from sqlmodel import Session, col, select
 
 from policyengine_api.data.v2.models import (
     Household,
-    LegacyHouseholdMapping,
     UserHouseholdAssociation,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
     from uuid import UUID
 
     from policyengine_api.services.v2.user_households.types import (
@@ -101,29 +99,3 @@ def read_all_user_household_rows(
             )
         ).all()
     )
-
-
-def read_copied_household_ids(
-    session: Session,
-    *,
-    country_id: str,
-    legacy_household_ids: Collection[int],
-) -> dict[int, UUID]:
-    """Return v2 household UUIDs for v1 households that Stage 11 copied."""
-    if not legacy_household_ids:
-        return {}
-    rows = session.exec(
-        select(
-            LegacyHouseholdMapping.legacy_household_id,
-            LegacyHouseholdMapping.household_id,
-        ).where(
-            LegacyHouseholdMapping.country_id == country_id,
-            col(LegacyHouseholdMapping.legacy_household_id).in_(
-                sorted(set(legacy_household_ids))
-            ),
-        )
-    ).all()
-    return {
-        int(legacy_household_id): household_id
-        for legacy_household_id, household_id in rows
-    }

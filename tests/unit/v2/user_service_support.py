@@ -18,6 +18,7 @@ from policyengine_api.data.v2.models import (
     Policy,
     TaxBenefitModel,
     TaxBenefitModelVersion,
+    UserHouseholdAssociation,
 )
 from policyengine_api.services.v2.identity.types import (
     UnauthenticatedPrincipal,
@@ -93,12 +94,30 @@ def default_legacy_references() -> FakeLegacyReferences:
     return FakeLegacyReferences(
         {
             ("us", LegacyRecordKind.POLICY): {1, 2, 3, MAPPED_LEGACY_POLICY_ID},
-            ("us", LegacyRecordKind.HOUSEHOLD): {10, 11, MAPPED_LEGACY_HOUSEHOLD_ID},
             ("us", LegacyRecordKind.SIMULATION): {613, 614},
             ("us", LegacyRecordKind.REPORT): {615, 616},
             ("uk", LegacyRecordKind.POLICY): {7},
         }
     )
+
+
+def store_v1_household_number(
+    sessions: sessionmaker[Session],
+    association_id: UUID,
+    *,
+    legacy_household_id: int,
+    household_id: UUID | None,
+) -> None:
+    """Make a saved household one that holds a v1 household number.
+
+    Requests no longer take the number, but rows saved with one keep it, with
+    the v2 household it was copied to or, without a copy, None.
+    """
+    with sessions.begin() as session:
+        association = session.get(UserHouseholdAssociation, association_id)
+        assert association is not None
+        association.legacy_household_id = legacy_household_id
+        association.household_id = household_id
 
 
 @dataclass(frozen=True)

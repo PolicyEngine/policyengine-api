@@ -23,7 +23,11 @@ report_output_service = ReportOutputService()
 
 
 def _serialize_v1_report_output(view: ReportOutputView) -> dict:
-    """Project mapped report state onto the historical v1 response shape."""
+    """Project mapped report state onto the historical v1 response shape.
+
+    The ``output`` and ``error_message`` of a report on household simulations are
+    null, whether or not they are stored.
+    """
     report_output = view.report_output
     result = {
         attribute.key: getattr(report_output, attribute.key)
@@ -31,7 +35,10 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
     }
     if view.response_id is not None:
         result["id"] = view.response_id
-    if result.get("output") is not None and not isinstance(result["output"], str):
+    if view.has_household_simulation:
+        result["output"] = None
+        result["error_message"] = None
+    elif result.get("output") is not None and not isinstance(result["output"], str):
         result["output"] = json.dumps(result["output"])
     if view.display_run is not None:
         for field in ("requested_at", "started_at", "finished_at"):

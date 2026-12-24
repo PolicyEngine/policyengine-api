@@ -1,0 +1,1 @@
+`POST /v2/user-households` and `PATCH /v2/user-households/{association_id}` name a household only by its v2 `household_id`, and answer 422 to a body with `legacy_household_id`. Households already saved with a `legacy_household_id` are still returned with it, and can be listed by it, renamed, pointed at another `household_id` and deleted.

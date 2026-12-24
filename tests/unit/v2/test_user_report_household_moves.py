@@ -112,7 +112,6 @@ def move_store() -> Iterator[LinkStore]:
             ),
             user_households=V2UserHouseholdService(
                 UserHouseholdDatabaseSession(store.sessions),
-                default_legacy_references(),
                 reports=creator,
                 households=households,
             ),
@@ -720,23 +719,6 @@ def test_a_copy_the_households_service_refuses_refuses_the_patch_with_422(
     assert links_by_id(client, user_report_id) == links
 
 
-def test_a_linked_user_household_association_cant_name_only_an_api_v1_household(
-    move_store: LinkStore,
-) -> None:
-    household_id = stored_household(move_store)
-    user_household_id = user_household(move_store, household_id)
-    user_report_id = user_report(move_store, move_store.reports.economy_id)
-    client = client_for(move_store)
-    linked_item(client, user_report_id, user_household_id)
-    links = links_by_id(client, user_report_id)
-
-    response = patch_user_household(client, user_household_id, legacy_household_id=10)
-
-    assert response.status_code == 409, response.text
-    assert named_household(client, user_household_id) == str(household_id)
-    assert links_by_id(client, user_report_id) == links
-
-
 def test_a_links_user_report_association_repointed_meanwhile_refuses_the_move(
     move_store: LinkStore,
 ) -> None:
@@ -809,7 +791,6 @@ def test_a_failed_household_report_leaves_the_user_household_association_and_lin
         move_store,
         user_households=V2UserHouseholdService(
             UserHouseholdDatabaseSession(move_store.sessions),
-            default_legacy_references(),
             reports=UnavailableReports(),
             households=move_store.households,
         ),
@@ -860,18 +841,14 @@ def test_a_user_household_association_without_links_names_any_household_as_befor
     client = client_for(
         move_store,
         user_households=V2UserHouseholdService(
-            UserHouseholdDatabaseSession(move_store.sessions),
-            default_legacy_references(),
+            UserHouseholdDatabaseSession(move_store.sessions)
         ),
     )
 
     repointed = patch_user_household(
         client, user_household_id, household_id=str(two_years_id)
     )
-    to_api_v1 = patch_user_household(client, user_household_id, legacy_household_id=10)
 
     assert repointed.status_code == 200, repointed.text
     assert repointed.json()["result"]["item"]["household_id"] == str(two_years_id)
-    assert to_api_v1.status_code == 200, to_api_v1.text
-    assert to_api_v1.json()["result"]["item"]["household_id"] is None
     assert move_store.creator.requests == []

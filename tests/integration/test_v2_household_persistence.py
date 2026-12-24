@@ -36,7 +36,6 @@ from policyengine_api.services.v2.households.validators import (
     LegacyHouseholdMappingIntegrityError,
 )
 from policyengine_api.services.v2.identity.types import UserPrincipal
-from policyengine_api.services.v2.legacy_refs.types import LegacyRecordKind
 from policyengine_api.services.v2.user_households.database_session import (
     UserHouseholdDatabaseSession,
 )
@@ -47,7 +46,7 @@ from policyengine_api.services.v2.user_households.types import (
     UserHouseholdCreateFields,
     UserHouseholdUpdateInput,
 )
-from tests.unit.v2.user_service_support import FakeLegacyReferences
+from tests.unit.v2.user_service_support import store_v1_household_number
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
@@ -246,12 +245,9 @@ def test_legacy_mappings_are_many_to_one_and_conflicts_roll_back(
 def test_content_edit_creates_replacement_and_reassigns_named_association(
     v2_owner_sessions: sessionmaker[Session],
 ) -> None:
-    replacement_legacy_id = int(uuid4().int % 1_000_000_000) + 1
+    original_legacy_id = int(uuid4().int % 1_000_000_000) + 1
     association_service = V2UserHouseholdService(
-        UserHouseholdDatabaseSession(v2_owner_sessions),
-        FakeLegacyReferences(
-            {("us", LegacyRecordKind.HOUSEHOLD): {replacement_legacy_id}}
-        ),
+        UserHouseholdDatabaseSession(v2_owner_sessions)
     )
     principal = UserPrincipal(
         issuer=f"https://stage11-{uuid4().hex[:12]}.example.test/",
@@ -270,16 +266,6 @@ def test_content_edit_creates_replacement_and_reassigns_named_association(
                 _normalized_input(f"after-edit-{uuid4()}"),
             )
             household_ids.update({original.household_id, replacement.household_id})
-            session.add(
-                LegacyHouseholdMapping(
-                    country_id="us",
-                    legacy_household_id=replacement_legacy_id,
-                    household_id=replacement.household_id,
-                    source_api_version="1",
-                    fingerprint_version=1,
-                    fingerprint_sha256="e" * 64,
-                )
-            )
 
         first = association_service.create_user_household(
             principal=principal,
@@ -290,6 +276,12 @@ def test_content_edit_creates_replacement_and_reassigns_named_association(
             ),
         )
         user_ids.add(first.user_id)
+        store_v1_household_number(
+            v2_owner_sessions,
+            first.id,
+            legacy_household_id=original_legacy_id,
+            household_id=original.household_id,
+        )
         duplicate = association_service.create_user_household(
             principal=principal,
             association_input=UserHouseholdCreateFields(
@@ -303,7 +295,7 @@ def test_content_edit_creates_replacement_and_reassigns_named_association(
             country_id="us",
             association_id=first.id,
             association_input=UserHouseholdUpdateInput(
-                legacy_household_id=replacement_legacy_id,
+                household_id=replacement.household_id,
                 name="Edited application display label",
             ),
         )
@@ -312,7 +304,7 @@ def test_content_edit_creates_replacement_and_reassigns_named_association(
         assert first.name == "Application display label"
         assert reassigned.id == first.id
         assert reassigned.household_id == replacement.household_id
-        assert reassigned.legacy_household_id == replacement_legacy_id
+        assert reassigned.legacy_household_id is None
         assert reassigned.name == "Edited application display label"
         assert {"name", "description", "label"}.isdisjoint(
             inspect(Household).columns.keys()

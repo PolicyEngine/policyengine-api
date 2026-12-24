@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from policyengine_api.data.v1_models import (
-    Household,
     Policy,
     ReportOutput,
     Simulation,
@@ -44,13 +43,6 @@ def v1_sessions():
                         policy_json={},
                         policy_hash="b",
                     ),
-                    Household(
-                        id=10,
-                        country_id="us",
-                        api_version="1",
-                        household_json={},
-                        household_hash="h",
-                    ),
                     Simulation(
                         id=613,
                         country_id="us",
@@ -79,7 +71,6 @@ def test_existing_ids_are_country_scoped_and_batched(v1_sessions, monkeypatch) -
             country_id="us",
             requested={
                 LegacyRecordKind.POLICY: [1, 2, 3],
-                LegacyRecordKind.HOUSEHOLD: [10],
                 LegacyRecordKind.SIMULATION: [613, 613],
                 LegacyRecordKind.REPORT: [],
             },
@@ -87,12 +78,11 @@ def test_existing_ids_are_country_scoped_and_batched(v1_sessions, monkeypatch) -
 
     assert existing == {
         LegacyRecordKind.POLICY: frozenset({1}),
-        LegacyRecordKind.HOUSEHOLD: frozenset({10}),
         LegacyRecordKind.SIMULATION: frozenset({613}),
         LegacyRecordKind.REPORT: frozenset(),
     }
     selects = [statement for statement in statements if "SELECT" in statement]
-    assert len(selects) == 5
+    assert len(selects) == 4
     assert all("country_id" in statement for statement in selects)
     assert not any(
         keyword in statement

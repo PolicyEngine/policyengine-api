@@ -207,8 +207,7 @@ def services(
             UserReportDatabaseSession(runtime_sessions), default_legacy_references()
         ),
         user_households=V2UserHouseholdService(
-            UserHouseholdDatabaseSession(runtime_sessions),
-            default_legacy_references(),
+            UserHouseholdDatabaseSession(runtime_sessions)
         ),
         households=households,
         creator=creator,
@@ -235,7 +234,6 @@ def moving_services(
         ),
         user_households=V2UserHouseholdService(
             UserHouseholdDatabaseSession(runtime_sessions),
-            default_legacy_references(),
             reports=services.creator,
             households=services.households,
         ),
