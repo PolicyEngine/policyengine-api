@@ -180,7 +180,10 @@ def test_single_writes_accept_bodies_under_the_limit() -> None:
     [
         (UserPolicyCreateFields, {"country_id": "us", "legacy_policy_id": 1}),
         (UserPolicyUpdateInput, {}),
-        (UserHouseholdCreateFields, {"country_id": "us", "legacy_household_id": 1}),
+        (
+            UserHouseholdCreateFields,
+            {"country_id": "us", "household_id": UUID_PATH_VALUE},
+        ),
         (UserHouseholdUpdateInput, {}),
         (
             UserSimulationCreateFields,

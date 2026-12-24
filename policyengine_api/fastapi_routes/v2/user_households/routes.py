@@ -121,8 +121,7 @@ def build_v2_user_household_router(
         description=(
             "Requires a bearer access token or the PolicyEngine-Unauthenticated-User "
             "header; the owner is taken from that credential. "
-            "Accepts legacy_household_id (a v1 household, checked in the v1 "
-            "database) or household_id (a v2 household)."
+            "household_id must name a v2 household in the same country."
         ),
     )
     def create_user_household(
@@ -187,9 +186,8 @@ def build_v2_user_household_router(
             USER_HOUSEHOLD_ERROR_RESPONSES,
             conflict=(
                 "Or the user-household association is linked to user-report "
-                "associations (/v2/user-reports/{user_report_id}/households) and "
-                "the update leaves it naming only an API v1 household; or the "
-                "association, its links or their user-report associations "
+                "associations (/v2/user-reports/{user_report_id}/households), and "
+                "the association, its links or their user-report associations "
                 "changed while the household reports its links move to were "
                 "created. Nothing was changed."
             ),
@@ -202,20 +200,15 @@ def build_v2_user_household_router(
         ),
         summary="Update or repoint one of the current user's saved households",
         description=(
-            "The row keeps its id, owner and creation time. Changing "
-            "legacy_household_id repoints the row and re-resolves household_id "
-            "from the Stage 11 copy mapping, or clears it. Changing household_id "
-            "alone points the row at that v2 household, which must exist in the "
-            "same country, and clears legacy_household_id. Supplied together, both "
-            "are stored, and household_id must be the copy of legacy_household_id "
-            "when one exists. An update naming another household moves the "
-            "user-household association's links "
+            "The row keeps its id, owner and creation time. Changing household_id "
+            "points the row at that v2 household, which must exist in the same "
+            "country, and clears legacy_household_id. An update naming another "
+            "household moves the user-household association's links "
             "(/v2/user-reports/{user_report_id}/households): each comes to name a "
             "new household report of that household, or of its copy into the "
             "link's year, under the policies and dynamics of the link's report, "
             "with the variables its current run calculated, created through the "
-            "simulation service. A linked association can't be left naming only "
-            "an API v1 household (409). A change to the association, its links or "
+            "simulation service. A change to the association, its links or "
             "their user-report associations while those household reports are "
             "created answers 409, and a failure creating them answers as adding a "
             "link does; either way nothing changes."

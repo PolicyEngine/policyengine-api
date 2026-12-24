@@ -513,7 +513,6 @@ def _default_v2_user_household_service_factory() -> V2UserHouseholdResourceServi
 
     return V2UserHouseholdService(
         UserHouseholdDatabaseSession(get_v2_session_factory()),
-        _default_legacy_reference_checker(),
         reports=_default_v2_stored_report_service_factory(),
         households=_default_v2_household_service_factory(),
     )
