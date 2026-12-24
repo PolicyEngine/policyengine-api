@@ -391,8 +391,6 @@ def test_public_api_reads_simulations_runs_and_results_without_writing_them() ->
 
     for table in SIMULATION_SERVICE_CREATES | RESULT_TABLES:
         assert declared[table] == READ, table
-    for table in ("aggregates", "change_aggregates"):
-        assert declared[table] == NO_ACCESS, table
 
 
 def test_no_new_role_writes_the_public_api_tables() -> None:

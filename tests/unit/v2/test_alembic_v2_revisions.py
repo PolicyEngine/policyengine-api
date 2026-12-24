@@ -43,6 +43,10 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "withheld_area_codes",
     }
 )
+# The first revision's tables and types for custom totals, which the custom
+# total tables' drop removes.
+CUSTOM_TOTAL_TABLES = frozenset({"aggregates", "change_aggregates"})
+CUSTOM_TOTAL_ENUM_TYPES = frozenset({"v2_aggregate_type", "v2_output_status"})
 # The catalog format 2 revision's parent, the countries revision.
 CATALOG_FORMAT_2_PARENT_REVISION = "fb1a3e40d3d6"
 CATALOG_FORMAT_2_REVISION = "f5c1d9b4685b"
@@ -150,16 +154,22 @@ PARAMETER_PERIOD_REVISION = "e68f33aa9851"
 PUBLISHED_REPORT_IMAGE_CREDITS_REVISION = "05a689b9d2c7"
 # The logical parameter count revision, on the published reports' picture
 # credits revision: each folder of a version's parameter tree stores how many
-# logical parameters are at or below it.
+# logical parameters are at or below it. It is the parent of the custom total
+# tables' drop.
 LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
+# The custom total tables' drop, on the logical parameter count revision: the
+# two tables for totals requested after a report ran, which nothing used, and
+# the types only they used are gone.
+CUSTOM_TOTAL_TABLES_DROP_REVISION = "c9a855c46350"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == LOGICAL_PARAMETER_COUNT_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == CUSTOM_TOTAL_TABLES_DROP_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        CUSTOM_TOTAL_TABLES_DROP_REVISION,
         LOGICAL_PARAMETER_COUNT_REVISION,
         PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
         PARAMETER_PERIOD_REVISION,
@@ -228,7 +238,9 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     assert "fk_regions_default_dataset_model_datasets" in baseline
     assert "uq_datasets_model_name" in baseline
     assert "ck_datasets_output_storage_path" in baseline
-    baseline_table_count = len(V2_TABLE_NAMES - POST_BASELINE_TABLE_NAMES)
+    baseline_table_count = len(
+        (V2_TABLE_NAMES - POST_BASELINE_TABLE_NAMES) | CUSTOM_TOTAL_TABLES
+    )
     assert baseline.count("op.create_table(") == baseline_table_count
     assert baseline.count("op.drop_table(") == baseline_table_count
 
@@ -1429,3 +1441,52 @@ def test_logical_parameter_count_revision_adds_only_one_nullable_integer_column(
         r"""["']logical_parameter_count["'],?\s*\)""",
         downgrade,
     )
+
+
+def test_custom_total_tables_drop_revision_is_generated_and_reversible() -> None:
+    """The revision drops the two custom total tables, then their two types.
+
+    It is generated and writes no data. Its downgrade creates both tables
+    again, empty, and changes no other table.
+    """
+    assert CUSTOM_TOTAL_TABLES.isdisjoint(V2_TABLE_NAMES)
+    paths = list(
+        (REPO / "migrations/v2/versions").glob(
+            f"{CUSTOM_TOTAL_TABLES_DROP_REVISION}_*.py"
+        )
+    )
+    assert len(paths) == 1
+    revision = paths[0].read_text(encoding="utf-8")
+    upgrade, downgrade = revision[revision.index("def upgrade()") :].split(
+        "def downgrade()"
+    )
+
+    assert (
+        f"down_revision: Union[str, None] = '{LOGICAL_PARAMETER_COUNT_REVISION}'"
+        in revision
+    )
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert set(re.findall(r"\bop\.\w+\(", upgrade)) == {
+        "op.drop_index(",
+        "op.drop_table(",
+        "op.f(",
+        "op.get_bind(",
+    }
+    table_drops = re.findall(r"op\.drop_table\('(\w+)'\)", upgrade)
+    assert sorted(table_drops) == sorted(CUSTOM_TOTAL_TABLES)
+    type_drops = re.findall(
+        r"sa\.Enum\(name='(\w+)'\)\.drop\(op\.get_bind\(\)\)",
+        upgrade[upgrade.rindex("op.drop_table(") :],
+    )
+    assert sorted(type_drops) == sorted(CUSTOM_TOTAL_ENUM_TYPES)
+    assert upgrade.count("op.get_bind(") == len(type_drops)
+    assert set(re.findall(r"\bop\.\w+\(", downgrade)) == {
+        "op.create_index(",
+        "op.create_table(",
+        "op.f(",
+    }
+    table_creations = re.findall(r"op\.create_table\('(\w+)'", downgrade)
+    assert sorted(table_creations) == sorted(CUSTOM_TOTAL_TABLES)

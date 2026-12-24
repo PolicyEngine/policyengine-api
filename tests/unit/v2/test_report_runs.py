@@ -13,16 +13,11 @@ from sqlalchemy.orm import sessionmaker
 from sqlmodel import Session, select
 
 from policyengine_api.data.v2.models import (
-    AggregateOutput,
-    AggregateType,
-    Dataset,
+    BudgetSummary,
     Report,
     ReportRun,
     ReportRunStatus,
-    Simulation,
-    SimulationType,
     TaxBenefitModel,
-    TaxBenefitModelVersion,
 )
 from policyengine_api.data.v2.report_runs import (
     ReportRunInputs,
@@ -236,55 +231,27 @@ def test_worker_retry_resumes_the_same_run_and_terminal_runs_stay_terminal(
 def test_outputs_from_repeated_runs_are_preserved(sessions) -> None:
     with sessions(expire_on_commit=True) as session:
         report = _create_report(session)
-        version = TaxBenefitModelVersion(
-            model_id=report.tax_benefit_model_id,
-            version="1.2.3",
-            current_law_id=1,
-            metadata_time_periods=[2026],
-        )
-        session.add(version)
-        session.flush()
-        dataset = Dataset(
-            name="dataset",
-            storage_path="datasets/test.h5",
-            year=2026,
-            tax_benefit_model_version_id=version.id,
-        )
-        session.add(dataset)
-        session.flush()
-        simulation = Simulation(
-            simulation_type=SimulationType.ECONOMY,
-            dataset_id=dataset.id,
-            tax_benefit_model_version_id=version.id,
-        )
-        session.add(simulation)
-        session.flush()
         first = _create_run(session, report)
         second = _create_forced_run(session, report)
         session.add_all(
             [
-                AggregateOutput(
-                    report_run=first,
-                    simulation_id=simulation.id,
-                    variable="household_net_income",
-                    aggregate_type=AggregateType.SUM,
-                    result=1.0,
-                ),
-                AggregateOutput(
-                    report_run=second,
-                    simulation_id=simulation.id,
-                    variable="household_net_income",
-                    aggregate_type=AggregateType.SUM,
-                    result=2.0,
-                ),
+                BudgetSummary(
+                    report_run=run,
+                    baseline_simulation_run_id=run.baseline_simulation_run_id,
+                    reform_simulation_run_id=run.reform_simulation_run_id,
+                    variable_name="household_net_income",
+                    entity="household",
+                    change=change,
+                )
+                for run, change in ((first, 1.0), (second, 2.0))
             ]
         )
         session.flush()
 
         outputs = session.exec(
-            select(AggregateOutput).order_by(AggregateOutput.result)
+            select(BudgetSummary).order_by(BudgetSummary.change)
         ).all()
-        assert [output.result for output in outputs] == [1.0, 2.0]
+        assert [output.change for output in outputs] == [1.0, 2.0]
         assert outputs[0].report_run_id != outputs[1].report_run_id
 
 

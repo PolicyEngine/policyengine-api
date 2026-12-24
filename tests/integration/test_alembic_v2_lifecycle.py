@@ -66,6 +66,12 @@ from tests.integration.simulation_rows import (
     insert_public_api_rows,
     refused,
 )
+from tests.unit.v2.test_alembic_v2_revisions import (
+    CUSTOM_TOTAL_ENUM_TYPES,
+    CUSTOM_TOTAL_TABLES,
+    CUSTOM_TOTAL_TABLES_DROP_REVISION,
+    LOGICAL_PARAMETER_COUNT_REVISION,
+)
 
 if TYPE_CHECKING:
     from alembic.config import Config
@@ -836,44 +842,73 @@ def test_area_impact_coordinate_removal_changes_nothing_else(
         command.upgrade(config, "head")
 
 
-def test_comparison_tables_drop_changes_nothing_else(
-    v2_owner_sessions: sessionmaker[Session],
+def _assert_revision_drops_only(
+    sessions: sessionmaker[Session],
+    revisions: tuple[str, str],
+    dropped_tables: frozenset[str],
+    dropped_enum_types: frozenset[str],
 ) -> None:
-    """The comparison's tables and types go, and nothing else changes.
+    """Check that a revision drops the named tables and types, and nothing else.
 
-    The downgrade creates both tables and all four types again, exactly as the
-    parent revision has them when it is reached from an empty database.
+    ``revisions`` are the revision's parent and the revision. Its downgrade
+    creates the tables and types again, exactly as the parent revision has them
+    when it is reached from an empty database.
     """
+    parent_revision, dropping_revision = revisions
     config = alembic_v2_config()
 
     try:
         command.downgrade(config, "base")
-        command.upgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
-        parent = schema_shape(v2_owner_sessions)
-        parent_enum_types = _enum_type_labels(v2_owner_sessions)
-        command.upgrade(config, COMPARISON_TABLES_DROP_REVISION)
-        revision = schema_shape(v2_owner_sessions)
-        revision_enum_types = _enum_type_labels(v2_owner_sessions)
-        command.downgrade(config, COMPARISON_TABLES_DROP_PREVIOUS_REVISION)
-        downgraded = schema_shape(v2_owner_sessions)
-        downgraded_enum_types = _enum_type_labels(v2_owner_sessions)
+        command.upgrade(config, parent_revision)
+        parent = schema_shape(sessions)
+        parent_enum_types = _enum_type_labels(sessions)
+        command.upgrade(config, dropping_revision)
+        revision = schema_shape(sessions)
+        revision_enum_types = _enum_type_labels(sessions)
+        command.downgrade(config, parent_revision)
+        downgraded = schema_shape(sessions)
+        downgraded_enum_types = _enum_type_labels(sessions)
     finally:
         command.upgrade(config, "head")
 
-    assert set(parent) >= COMPARISON_TABLES
-    assert set(parent_enum_types) >= COMPARISON_ENUM_TYPES
+    assert set(parent) >= dropped_tables
+    assert set(parent_enum_types) >= dropped_enum_types
     assert revision == {
         table_name: shape
         for table_name, shape in parent.items()
-        if table_name not in COMPARISON_TABLES
+        if table_name not in dropped_tables
     }
     assert revision_enum_types == {
         type_name: labels
         for type_name, labels in parent_enum_types.items()
-        if type_name not in COMPARISON_ENUM_TYPES
+        if type_name not in dropped_enum_types
     }
     assert downgraded == parent
     assert downgraded_enum_types == parent_enum_types
+
+
+def test_comparison_tables_drop_changes_nothing_else(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    """The comparison's tables and types go, and nothing else changes."""
+    _assert_revision_drops_only(
+        v2_owner_sessions,
+        (COMPARISON_TABLES_DROP_PREVIOUS_REVISION, COMPARISON_TABLES_DROP_REVISION),
+        COMPARISON_TABLES,
+        COMPARISON_ENUM_TYPES,
+    )
+
+
+def test_custom_total_tables_drop_changes_nothing_else(
+    v2_owner_sessions: sessionmaker[Session],
+) -> None:
+    """The custom total tables and their types go, and nothing else changes."""
+    _assert_revision_drops_only(
+        v2_owner_sessions,
+        (LOGICAL_PARAMETER_COUNT_REVISION, CUSTOM_TOTAL_TABLES_DROP_REVISION),
+        CUSTOM_TOTAL_TABLES,
+        CUSTOM_TOTAL_ENUM_TYPES,
+    )
 
 
 def test_upgrade_to_head_validates_the_resulting_schema_against_metadata(
