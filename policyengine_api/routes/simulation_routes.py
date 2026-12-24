@@ -13,6 +13,7 @@ from policyengine_api.response_factory import _make_error_response
 from policyengine_api.services.simulation_service import SimulationService
 from policyengine_api.spm import SPMValidationError
 from policyengine_api.utils.payload_validators import validate_country
+from policyengine_api.utils.population_identity import is_geography
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,11 @@ def _spm_override_response(payload: dict) -> Response | None:
 
 
 def _serialize_v1_simulation(simulation: Simulation) -> dict:
-    """Project canonical ORM JSON objects onto the legacy v1 response shape."""
+    """Project canonical ORM JSON objects onto the legacy v1 response shape.
+
+    A household simulation's ``output`` and ``error_message`` are null, whether
+    or not they are stored.
+    """
     response = {
         attribute.key: getattr(simulation, attribute.key)
         for attribute in Simulation.__mapper__.column_attrs
@@ -41,6 +46,9 @@ def _serialize_v1_simulation(simulation: Simulation) -> dict:
         value = response.get(field)
         if value is not None and not isinstance(value, str):
             response[field] = json.dumps(value)
+    if not is_geography(simulation.population_type):
+        response["output"] = None
+        response["error_message"] = None
 
     # This JSON-in-a-string projection exists only for the v1 contract and can
     # go when that contract is retired. v2 response models should expose these

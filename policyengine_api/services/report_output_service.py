@@ -26,6 +26,7 @@ from policyengine_api.spm import (
     SPMComparisonProvenance,
     error_message,
 )
+from policyengine_api.utils.population_identity import is_geography
 
 
 def _canonicalize_annual_spm_output(
@@ -99,12 +100,14 @@ class InvalidReportOutputIdError(Exception):
 class ReportOutputView:
     """A report output as served: the record, the run to display and the ID to report.
 
-    ``response_id`` is the requested ID when an outdated report was redirected to its
-    current equivalent; None means the record's own ID is reported.
+    ``has_household_simulation`` says whether a simulation the report names is a
+    household's. ``response_id`` is the requested ID when an outdated report was
+    redirected to its current equivalent; None means the record's own ID is reported.
     """
 
     report_output: ReportOutput
     display_run: ReportOutputRun | None
+    has_household_simulation: bool
     response_id: int | None = None
 
 
@@ -254,6 +257,27 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             report_output.year,
         )
 
+    @staticmethod
+    def _has_household_simulation(
+        session: Session, report_output: ReportOutput
+    ) -> bool:
+        """Return whether a simulation the report names is a household's.
+
+        The simulations' own population types decide, since a report whose
+        simulations fit no spec keeps the kind it had. One that is missing counts
+        as a household's unless the report's kind is an economy one.
+        """
+        simulation_ids = {report_output.simulation_1_id, report_output.simulation_2_id}
+        simulation_ids.discard(None)
+        population_types = session.scalars(
+            select(Simulation.population_type).where(Simulation.id.in_(simulation_ids))
+        ).all()
+        if not all(is_geography(value) for value in population_types):
+            return True
+        if len(population_types) == len(simulation_ids):
+            return False
+        return report_output.report_kind not in ECONOMY_REPORT_KINDS
+
     def _build_view(
         self,
         session: Session,
@@ -264,6 +288,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         return ReportOutputView(
             report_output=report_output,
             display_run=self.report_run_service.select_display_run(
+                session, report_output
+            ),
+            has_household_simulation=self._has_household_simulation(
                 session, report_output
             ),
             response_id=response_id,

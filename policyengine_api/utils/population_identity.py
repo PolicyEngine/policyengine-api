@@ -4,6 +4,15 @@ from sqlalchemy import LargeBinary, and_, cast
 from sqlalchemy.sql import ColumnElement, SQLColumnExpression
 
 
+def is_geography(population_type: str) -> bool:
+    """Return whether a stored simulation's population is a geography.
+
+    Requests store exactly ``household`` or ``geography``. Case and surrounding
+    spaces in an older row are ignored; any other value isn't a geography.
+    """
+    return population_type.strip().casefold() == "geography"
+
+
 def canonical_numeric_household_id(
     country_id: str, population_id: str | int, population_type: str
 ) -> str | None:
