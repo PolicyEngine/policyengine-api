@@ -10,10 +10,16 @@ from flask import Flask
 from sqlalchemy import event
 
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
-from policyengine_api.routes.report_output_routes import report_output_bp
+from policyengine_api.routes.report_output_routes import (
+    report_output_bp,
+    report_output_service,
+)
 from policyengine_api.routes.simulation_routes import simulation_bp
 from policyengine_api.services.simulation_service import SimulationService
-from tests.fixtures.services.report_output_fixtures import insert_outdated_report_output
+from tests.fixtures.services.report_output_fixtures import (
+    FinishedImpacts,
+    insert_outdated_report_output,
+)
 
 if TYPE_CHECKING:
     from flask.testing import FlaskClient
@@ -47,7 +53,10 @@ simulation_count = pytest.mark.parametrize("count", [1, 2])
 
 
 @pytest.fixture
-def client() -> FlaskClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> FlaskClient:
+    monkeypatch.setattr(
+        report_output_service, "_finished_impacts", FinishedImpacts(RESULT)
+    )
     app = Flask(__name__)
     app.config["TESTING"] = True
     app.register_blueprint(simulation_bp)
@@ -178,10 +187,13 @@ def test_failed_report_answers(
         result = _result(answer)
         assert result["status"] == "error"
         assert result["error_message"] == _returned_error(simulated)
-        assert result["output"] == simulated.returned_output
+        # A household report's is stored and left out; an economy one's is not stored.
+        assert result["output"] is None
     with orm_session_factory() as session:
         stored = session.get_one(ReportOutput, report_id)
         assert stored.error_message == "It failed"
+        is_household = simulated.population_type == "household"
+        assert stored.output == (RESULT if is_household else None)
 
 
 @population
@@ -261,20 +273,14 @@ def test_report_answers_under_an_outdated_id(
 
 
 @pytest.mark.parametrize(
-    ("populations", "returned_output"),
-    [
-        ((HOUSEHOLD, OTHER_HOUSEHOLD), None),
-        ((US, HOUSEHOLD), None),
-        ((HOUSEHOLD, US), None),
-        ((US, CALIFORNIA), json.dumps(RESULT)),
-    ],
-    ids=["households", "household-second", "household-first", "geographies"],
+    "populations",
+    [(HOUSEHOLD, OTHER_HOUSEHOLD), (US, HOUSEHOLD), (HOUSEHOLD, US)],
+    ids=["households", "household-second", "household-first"],
 )
 def test_reports_without_a_kind_are_told_apart_by_their_simulations(
     client: FlaskClient,
     orm_session_factory: sessionmaker[Session],
     populations: tuple[Population, Population],
-    returned_output: str | None,
 ) -> None:
     first_id, second_id = (
         _simulate(orm_session_factory, simulated) for simulated in populations
@@ -292,7 +298,25 @@ def test_reports_without_a_kind_are_told_apart_by_their_simulations(
         result = _result(answer)
         assert result["report_kind"] is None
         assert result["status"] == "complete"
-        assert result["output"] == returned_output
+        assert result["output"] is None
+
+
+def test_a_stored_report_without_a_kind_on_two_places_returns_its_output(
+    client: FlaskClient, orm_session_factory: sessionmaker[Session]
+) -> None:
+    first_id, second_id = (
+        _simulate(orm_session_factory, simulated) for simulated in (US, CALIFORNIA)
+    )
+    payload = {"simulation_1_id": first_id, "simulation_2_id": second_id, "year": YEAR}
+    report_id = _result(client.post("/us/report", json=payload), 201)["id"]
+    with orm_session_factory.begin() as session:
+        stored = session.get_one(ReportOutput, report_id)
+        stored.status, stored.output = "complete", RESULT
+
+    result = _result(client.get(f"/us/report/{report_id}"))
+
+    assert result["report_kind"] is None
+    assert result["output"] == json.dumps(RESULT)
 
 
 def test_report_whose_simulation_is_missing_returns_no_output(

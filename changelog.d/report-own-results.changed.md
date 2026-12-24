@@ -1,0 +1,1 @@
+`PATCH /{country}/report` completes an economy report with the API's own finished calculation and ignores the `output` sent. It answers 409 when the API has no finished calculation for the report, 503 when it can't check, and 400 when only an `output` is sent; the report is then unchanged.

@@ -6,15 +6,27 @@ import logging
 import jsonschema
 import pydantic
 from flask import Blueprint, Response, current_app, request
-from werkzeug.exceptions import BadRequest, HTTPException, NotFound
+from werkzeug.exceptions import (
+    BadRequest,
+    Conflict,
+    HTTPException,
+    NotFound,
+    ServiceUnavailable,
+)
 
 from policyengine_api.constants import CURRENT_YEAR
 from policyengine_api.data.v1_models import ReportOutput
+from policyengine_api.libs.simulation_entrypoint_transport import (
+    SimulationEntrypointConnectionError,
+)
+from policyengine_api.runtime_cache.core import CacheCoordinationError
+from policyengine_api.services.report_economy_results import EconomyResultNotReadyError
 from policyengine_api.services.report_output_service import (
     ReportOutputService,
     ReportOutputView,
     ReportUpdateResult,
 )
+from policyengine_api.spm import SPMValidationError
 from policyengine_api.utils.payload_validators import validate_country
 
 logger = logging.getLogger(__name__)
@@ -47,6 +59,34 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
                 getattr(view.display_run, field)
             )
     return result
+
+
+def _no_own_result_response(
+    error: Exception, report_id: object, country_id: str
+) -> HTTPException:
+    """Return the answer when a report can't be completed with the API's own result.
+
+    409 means there is none, 503 that the lookup failed and a retry may work, and
+    400 that the request can't have one. A simulation service that answers with an
+    error status, or whose worker can't be certified, raises an SPMValidationError
+    like the ones for a bad request, so its code tells them apart.
+    """
+    if isinstance(error, EconomyResultNotReadyError):
+        return Conflict(str(error))
+    if (
+        isinstance(error, SPMValidationError)
+        and error.code != "SPM_CONFIGURATION_UNAVAILABLE"
+    ):
+        return BadRequest(f"Failed to update report output: {error}")
+    current_app.logger.warning(
+        "Could not look up the result of report #%s for country %s: %s",
+        report_id,
+        country_id,
+        error,
+    )
+    return ServiceUnavailable(
+        "The report's calculation could not be checked. Send the update again."
+    )
 
 
 def _require_report_update(update: ReportUpdateResult | None) -> ReportUpdateResult:
@@ -186,13 +226,17 @@ def update_report_output(country_id: str) -> Response:
     GET serves for that ID, and the response keeps the requested ID. A report that
     already has its result keeps it, and is returned as stored.
 
+    An economy report's output is the API's own finished calculation, not the
+    ``output`` sent. Completing the report gives 409 while there is none, and 503
+    when the API can't check, and changes nothing.
+
     Args:
         country_id (str): The country ID.
 
     Request body can contain:
         - id (int): The report output ID.
         - status (str): The new status ('pending', 'running', 'complete', or 'error')
-        - output (dict): The result output (for complete status)
+        - output (dict): The result output (required for complete status)
         - api_version (str): The API version of the report
         - error_message (str): The error message (for error status)
 
@@ -255,6 +299,13 @@ def update_report_output(country_id: str) -> Response:
     except LookupError:
         msg = f"Report #{report_id} not found."
         raise NotFound(msg) from None
+    except (
+        EconomyResultNotReadyError,
+        CacheCoordinationError,
+        SimulationEntrypointConnectionError,
+        SPMValidationError,
+    ) as error:
+        raise _no_own_result_response(error, report_id, country_id) from error
     except HTTPException:
         # Let explicit client-error responses (BadRequest/NotFound/etc.) pass
         # through without being logged as "Unexpected error".
