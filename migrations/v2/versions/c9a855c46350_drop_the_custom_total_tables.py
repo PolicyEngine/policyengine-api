@@ -10,8 +10,8 @@ drops the two enum types only these tables used, which autogenerate leaves
 behind. The downgrade's create_table calls create them again.
 
 The tables were made for totals that someone would ask for after a report had
-run. No route, service or worker ever wrote or read them, and both were empty
-in staging and production on 2026-12-25.
+run. No route, service or worker writes or reads them, and both were empty in
+staging and production on 2026-12-25.
 
 The downgrade creates both tables empty.
 """

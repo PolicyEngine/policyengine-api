@@ -553,6 +553,9 @@ def test_parameter_period_column_is_added_null_and_dropped_without_loss(
 
 # The parent of the revision that adds each tree folder's logical parameter count.
 LOGICAL_PARAMETER_COUNT_PARENT_REVISION = "05a689b9d2c7"
+# Later revisions change other tables, so the test compares this revision's
+# schema, not the head's, with its parent's.
+LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
 
 
 def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
@@ -566,6 +569,7 @@ def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
     config = alembic_v2_config()
     try:
         command.upgrade(config, "head")
+        command.downgrade(config, LOGICAL_PARAMETER_COUNT_REVISION)
         with v2_owner_sessions.begin() as session:
             version_id = _catalog_version_published_before_format_2(session)
             parameter_id = session.scalars(
@@ -605,12 +609,12 @@ def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
             .where(in_version)
             .order_by(col(ParameterTreeChild.path))
         )
-        shape_at_head = schema_shape(v2_owner_sessions)
+        shape_at_revision = schema_shape(v2_owner_sessions)
 
         command.downgrade(config, LOGICAL_PARAMETER_COUNT_PARENT_REVISION)
 
         shape_before = schema_shape(v2_owner_sessions)
-        assert shape_at_head["parameter_tree_children"] == {
+        assert shape_at_revision["parameter_tree_children"] == {
             **shape_before["parameter_tree_children"],
             "columns": {
                 **shape_before["parameter_tree_children"]["columns"],
@@ -619,7 +623,7 @@ def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
         }
         assert {
             table_name: shape
-            for table_name, shape in shape_at_head.items()
+            for table_name, shape in shape_at_revision.items()
             if table_name != "parameter_tree_children"
         } == {
             table_name: shape
@@ -633,9 +637,9 @@ def test_logical_parameter_count_column_is_added_null_and_dropped_without_loss(
                 "gov.probe.rate",
             ]
 
-        command.upgrade(config, "head")
+        command.upgrade(config, LOGICAL_PARAMETER_COUNT_REVISION)
 
-        assert schema_shape(v2_owner_sessions) == shape_at_head
+        assert schema_shape(v2_owner_sessions) == shape_at_revision
         with v2_owner_sessions.begin() as session:
             assert session.execute(tree_counts).all() == [
                 ("gov", None),
