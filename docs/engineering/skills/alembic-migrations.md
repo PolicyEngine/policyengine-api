@@ -2839,10 +2839,21 @@ columns.
   items, app v3 can't archive and lists archived items again; the stored
   values stay, and the next upgrade shows them again.
 - **Locks while it runs.** Adding a not-null column with a constant default
-  rewrites no row. Each `ALTER TABLE` takes `ACCESS EXCLUSIVE` on its table
-  until the release job's one upgrade transaction commits, after only the
-  head schema check, so reads and writes of the four tables wait for a
-  moment.
+  rewrites no row. Each `ALTER TABLE` takes `ACCESS EXCLUSIVE` on its table,
+  in the order `user_dynamics`, `user_household_associations`,
+  `user_policies`, `user_report_associations`, until the release job's one
+  upgrade transaction commits, after only the head schema check. Reads and
+  writes of the four tables wait for the commit, plus however long the
+  migration waits for each next table's lock, which nothing bounds (it sets
+  no `lock_timeout`). A transaction that holds one of these tables and then
+  needs one the migration already holds can deadlock with it: for example
+  `GET /v2/shared-reports/{id}`, which reads the user-report association and
+  then its user-household and user-policy associations in one transaction,
+  or a `PATCH` of a user-report association that sets `user_policy_id`.
+  PostgreSQL then aborts one of the two transactions; when it aborts the
+  migration, the upgrade rolls back whole and the deploy's migration step
+  fails, and it can be run again. Deploy it when few people are using saved
+  reports.
 - **The catalog.** A catalog publication from a commit before this one
   refuses once the database has this revision (`_verify_expected_revision`),
   as after every revision. The seeding job of the same release publishes
