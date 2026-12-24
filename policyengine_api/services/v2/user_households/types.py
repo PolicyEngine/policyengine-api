@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from policyengine_api.query_parameters import CountryId, ResourceId, UserId
 from policyengine_api.services.v2.associations.types import (
@@ -55,7 +55,13 @@ class UserHouseholdUpdateInput(StrictUserHouseholdInput):
     household_id: ResourceId | None = None
     name: AssociationName | None = None
     description: AssociationDescription | None = None
-    archived: bool | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "True takes the saved household out of its owner's lists in app v3, and "
+            "false brings it back; null is refused."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserHouseholdUpdateInput:

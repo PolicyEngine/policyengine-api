@@ -38,7 +38,7 @@ class AssociationCurrentRunConflictError(AssociationReferenceConflictError):
 
 
 class TeamReportReferenceError(AssociationReferenceConflictError):
-    """A team report would name what only a user's association may."""
+    """A team report would name or set what only a user's association may."""
 
 
 # A team report has no user, so no user-policy association is its own.

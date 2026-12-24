@@ -105,7 +105,13 @@ class UserPolicyUpdateInput(StrictAssociationInput):
     description: AssociationDescription | None = None
     baseline: UserPolicyBaseline | None = None
     provenance: PolicyProvenance | None = None
-    archived: bool | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "True takes the saved policy out of its owner's lists in app v3, and "
+            "false brings it back; null is refused."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_supplied_field(self) -> UserPolicyUpdateInput:

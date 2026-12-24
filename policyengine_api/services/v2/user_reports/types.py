@@ -399,7 +399,14 @@ class UserReportUpdateInput(_ReportPresentationFields):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     current_run_id: ResourceId | None = None
-    archived: bool | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "True takes the saved report out of its owner's lists in app v3, and "
+            "false brings it back; null is refused. A team report can't be "
+            "archived (400)."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserReportUpdateInput:

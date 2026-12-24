@@ -139,15 +139,16 @@ def resolve_reader_owner_in_session(
 
 
 def refuse_team_report_archive(
-    *, owner: UserReportOwner, association_input: UserReportUpdateInput
+    *, principal: UserReportPrincipal, association_input: UserReportUpdateInput
 ) -> None:
     """Raise TeamReportReferenceError when an update of a team report sets ``archived``.
 
     A team report has no owner, so nobody's lists in app v3 show it, and its
-    ``archived`` stays false; a user's update may set it either way.
+    ``archived`` stays false; a user's update may set it either way. It reads
+    nothing, so the update checks it before anything else.
     """
     if (
-        isinstance(owner, TeamReportPrincipal)
+        isinstance(principal, TeamReportPrincipal)
         and "archived" in association_input.model_fields_set
     ):
         raise TeamReportReferenceError(TEAM_REPORT_ARCHIVE_MESSAGE)

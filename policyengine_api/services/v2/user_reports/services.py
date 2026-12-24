@@ -249,7 +249,6 @@ def checked_update_values(
     ``association`` is locked (``lock_user_report``). Raise what
     ``V2UserReportService.patch_user_report`` documents.
     """
-    refuse_team_report_archive(owner=owner, association_input=association_input)
     require_one_report_after_update(association, association_input)
     if {"report_id", "name"} & association_input.model_fields_set:
         require_published_report_kept(
@@ -574,10 +573,11 @@ class V2UserReportService:
         and null clears it; an update naming another report without one
         clears the current run. A team-report principal updates only team
         reports, which have no user, and names a detailed-save report or a
-        v1 report output as a user does; a saved-reform link or ``archived``
-        raises TeamReportReferenceError. A team report's ``last_run_at``
-        becomes the time of an update that changes its report, detailed-save
-        or v1, or its current run, whatever is sent.
+        v1 report output as a user does. ``archived`` raises
+        TeamReportReferenceError before anything else is checked, and so does
+        a saved-reform link, once it is checked. A team report's
+        ``last_run_at`` becomes the time of an update that changes its
+        report, detailed-save or v1, or its current run, whatever is sent.
 
         A user's update naming another report moves the user-report
         association's household links with it, each to a household report of
@@ -589,6 +589,9 @@ class V2UserReportService:
         household reports were created; and the report service's errors. A
         team report has no household links, so its update moves none.
         """
+        refuse_team_report_archive(
+            principal=principal, association_input=association_input
+        )
         require_one_reference(
             "report",
             detailed_save_id=association_input.report_id,
