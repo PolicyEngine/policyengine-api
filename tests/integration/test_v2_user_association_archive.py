@@ -426,7 +426,7 @@ def case(
             UserPolicyDatabaseSession(runtime_sessions), default_legacy_references()
         ),
         user_households=V2UserHouseholdService(
-            UserHouseholdDatabaseSession(runtime_sessions), default_legacy_references()
+            UserHouseholdDatabaseSession(runtime_sessions)
         ),
         user_dynamics=V2UserDynamicService(
             UserDynamicDatabaseSession(runtime_sessions)
