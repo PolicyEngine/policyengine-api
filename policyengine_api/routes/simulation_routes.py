@@ -10,7 +10,10 @@ from werkzeug.exceptions import BadRequest, HTTPException, NotFound
 
 from policyengine_api.data.v1_models import Simulation
 from policyengine_api.response_factory import _make_error_response
-from policyengine_api.services.simulation_service import SimulationService
+from policyengine_api.services.simulation_service import (
+    SimulationService,
+    SimulationUpdateResult,
+)
 from policyengine_api.spm import SPMValidationError
 from policyengine_api.utils.payload_validators import validate_country
 from policyengine_api.utils.population_identity import is_geography
@@ -57,12 +60,14 @@ def _serialize_v1_simulation(simulation: Simulation) -> dict:
     return response
 
 
-def _require_updated_simulation(simulation: Simulation | None) -> Simulation:
-    """Return the updated simulation, or raise BadRequest if nothing changed."""
-    if simulation is None:
+def _require_simulation_update(
+    update: SimulationUpdateResult | None,
+) -> SimulationUpdateResult:
+    """Return the update's result, or raise BadRequest if no field was given."""
+    if update is None:
         msg = "No fields to update"
         raise BadRequest(msg)
-    return simulation
+    return update
 
 
 def _require_simulation_identity(
@@ -202,6 +207,8 @@ def get_simulation(country_id: str, simulation_id: int) -> Response:
 def update_simulation(country_id: str) -> Response:
     """Update a simulation record with results or error.
 
+    A simulation that already has its result keeps it, and is returned as stored.
+
     Args:
         country_id (str): The country ID.
 
@@ -238,7 +245,7 @@ def update_simulation(country_id: str) -> Response:
         raise BadRequest(msg)
 
     try:
-        simulation = _require_updated_simulation(
+        update = _require_simulation_update(
             simulation_service.update_simulation(
                 country_id=country_id,
                 simulation_id=simulation_id,
@@ -248,11 +255,15 @@ def update_simulation(country_id: str) -> Response:
             )
         )
 
-        result = _serialize_v1_simulation(simulation)
+        result = _serialize_v1_simulation(update.simulation)
 
         response_body = {
             "status": "ok",
-            "message": "Simulation updated successfully",
+            "message": (
+                "Simulation updated successfully"
+                if update.changed
+                else "Simulation already complete; nothing changed"
+            ),
             "result": result,
         }
 

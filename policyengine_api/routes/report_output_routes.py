@@ -13,6 +13,7 @@ from policyengine_api.data.v1_models import ReportOutput
 from policyengine_api.services.report_output_service import (
     ReportOutputService,
     ReportOutputView,
+    ReportUpdateResult,
 )
 from policyengine_api.utils.payload_validators import validate_country
 
@@ -48,14 +49,12 @@ def _serialize_v1_report_output(view: ReportOutputView) -> dict:
     return result
 
 
-def _require_updated_report_output(
-    view: ReportOutputView | None,
-) -> ReportOutputView:
-    """Return the updated report output, or raise BadRequest if nothing changed."""
-    if view is None:
+def _require_report_update(update: ReportUpdateResult | None) -> ReportUpdateResult:
+    """Return the update's result, or raise BadRequest if no field was given."""
+    if update is None:
         msg = "No fields to update"
         raise BadRequest(msg)
-    return view
+    return update
 
 
 @report_output_bp.route("/<country_id>/report", methods=["POST"])
@@ -184,7 +183,8 @@ def update_report_output(country_id: str) -> Response:
     """Update a report output record with results or error.
 
     An ID stored under an outdated cache version updates the current report that
-    GET serves for that ID, and the response keeps the requested ID.
+    GET serves for that ID, and the response keeps the requested ID. A report that
+    already has its result keeps it, and is returned as stored.
 
     Args:
         country_id (str): The country ID.
@@ -225,7 +225,7 @@ def update_report_output(country_id: str) -> Response:
         raise BadRequest(msg)
 
     try:
-        view = _require_updated_report_output(
+        update = _require_report_update(
             report_output_service.update_report_output(
                 country_id=country_id,
                 report_id=report_id,
@@ -234,11 +234,15 @@ def update_report_output(country_id: str) -> Response:
                 error_message=error_message,
             )
         )
-        result = _serialize_v1_report_output(view)
+        result = _serialize_v1_report_output(update.view)
 
         response_body = {
             "status": "ok",
-            "message": "Report output updated successfully",
+            "message": (
+                "Report output updated successfully"
+                if update.changed
+                else "Report output already complete; nothing changed"
+            ),
             "result": result,
         }
 

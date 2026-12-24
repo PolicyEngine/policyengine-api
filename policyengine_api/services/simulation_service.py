@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import Simulation, SimulationRun
+from policyengine_api.services.result_finality import has_final_result
 from policyengine_api.spm import validate_spm_calculation_provenance
 from policyengine_api.utils.population_identity import (
     canonical_numeric_household_id,
@@ -27,6 +28,14 @@ class SimulationCreateResult:
 
     simulation: Simulation
     created: bool
+
+
+@dataclass(frozen=True)
+class SimulationUpdateResult:
+    """A simulation and whether this call changed it; one with a result keeps it."""
+
+    simulation: Simulation
+    changed: bool
 
 
 class SimulationService:
@@ -289,8 +298,12 @@ class SimulationService:
         status: str | None = None,
         output: dict | list | str | None = None,
         error_message: str | None = None,
-    ) -> Simulation | None:
+    ) -> SimulationUpdateResult | None:
         """Apply the given status, output or error message and sync the run history.
+
+        A simulation that is complete, has its output and has no active run keeps
+        them: nothing is changed, and the result says so. Output that predates the
+        current SPM receipt format is replaced, as it would be calculated again.
 
         Return None when nothing was given. The simulation is restamped with the current
         country package version. Raise ValueError for output with legacy ``spm_config``
@@ -331,11 +344,18 @@ class SimulationService:
             if simulation is None:
                 msg = f"Simulation #{simulation_id} not found"
                 raise LookupError(msg)
+            if has_final_result(simulation) and not self._has_stale_spm_output(
+                simulation.output
+            ):
+                return SimulationUpdateResult(simulation=simulation, changed=False)
             for key, value in values.items():
                 setattr(simulation, key, value)
             simulation.api_version = COUNTRY_PACKAGE_VERSIONS.get(country_id)
-            return self.ensure_simulation_dual_write_state(
-                session,
-                simulation_id,
-                country_id,
+            return SimulationUpdateResult(
+                simulation=self.ensure_simulation_dual_write_state(
+                    session,
+                    simulation_id,
+                    country_id,
+                ),
+                changed=True,
             )
