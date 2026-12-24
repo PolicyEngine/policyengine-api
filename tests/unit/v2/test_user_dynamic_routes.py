@@ -405,6 +405,7 @@ def test_openapi_publishes_the_saved_dynamic_contracts() -> None:
         "dynamic_id",
         "name",
         "description",
+        "archived",
         "created_at",
         "updated_at",
     }
@@ -424,4 +425,9 @@ def test_openapi_publishes_the_saved_dynamic_contracts() -> None:
     patch_ref = patch["requestBody"]["content"]["application/json"]["schema"]["$ref"]
     patch_schema = schema["components"]["schemas"][patch_ref.rsplit("/", 1)[-1]]
     assert patch_schema["additionalProperties"] is False
-    assert set(patch_schema["properties"]) == {"dynamic_id", "name", "description"}
+    assert set(patch_schema["properties"]) == {
+        "dynamic_id",
+        "name",
+        "description",
+        "archived",
+    }

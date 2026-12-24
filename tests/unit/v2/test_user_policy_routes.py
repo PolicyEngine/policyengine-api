@@ -444,6 +444,7 @@ def test_openapi_publishes_signed_in_association_contracts() -> None:
         "description",
         "baseline",
         "provenance",
+        "archived",
         "created_at",
         "updated_at",
     }
@@ -464,6 +465,7 @@ def test_openapi_publishes_signed_in_association_contracts() -> None:
         "description",
         "baseline",
         "provenance",
+        "archived",
     }
 
 

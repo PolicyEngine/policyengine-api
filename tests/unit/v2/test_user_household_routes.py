@@ -376,7 +376,12 @@ def test_openapi_publishes_signed_in_household_contract() -> None:
     assert set(create_schema["required"]) == {"country_id", "household_id"}
     patch_schema = schemas["UserHouseholdPatchRequest"]
     assert patch_schema["additionalProperties"] is False
-    assert set(patch_schema["properties"]) == {"household_id", "name", "description"}
+    assert set(patch_schema["properties"]) == {
+        "household_id",
+        "name",
+        "description",
+        "archived",
+    }
     for path, method, request_schema in (
         ("/v2/user-households", "post", "UserHouseholdCreateRequest"),
         ("/v2/user-households/{association_id}", "patch", "UserHouseholdPatchRequest"),
@@ -393,6 +398,7 @@ def test_openapi_publishes_signed_in_household_contract() -> None:
         "legacy_household_id",
         "name",
         "description",
+        "archived",
         "created_at",
         "updated_at",
     }
