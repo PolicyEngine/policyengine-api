@@ -9,6 +9,7 @@ from sqlmodel import col, select
 from policyengine_api.data.v2.models import (
     Household,
     HouseholdRunVariables,
+    PublishedReport,
     Report,
     ReportRun,
     Simulation,
@@ -138,10 +139,14 @@ def read_link_rows(
     return [(link, household_id) for link, household_id in rows]
 
 
-def read_link_rows_with_names(
+def read_shared_link_rows_with_names(
     session: Session, *, user_report_id: UUID
 ) -> list[tuple[UserReportUserHousehold, str | None, UUID | None]]:
     """Return the association's links in the order they were added, with names.
+
+    There are none while its report is published. The query that reads the
+    links checks that, so a link added while the report is published isn't
+    returned, whenever the two were committed.
 
     Each comes with its user-household association's name and the household
     its household report calculates, as the credential-free read of the
@@ -159,7 +164,15 @@ def read_link_rows_with_names(
             == col(UserReportUserHousehold.user_household_id),
         )
         .join(Report, col(Report.id) == col(UserReportUserHousehold.report_id))
-        .where(col(UserReportUserHousehold.user_report_id) == user_report_id)
+        .where(
+            col(UserReportUserHousehold.user_report_id) == user_report_id,
+            ~select(PublishedReport.user_report_id)
+            .where(
+                col(PublishedReport.user_report_id)
+                == col(UserReportUserHousehold.user_report_id)
+            )
+            .exists(),
+        )
         .order_by(
             col(UserReportUserHousehold.created_at), col(UserReportUserHousehold.id)
         )

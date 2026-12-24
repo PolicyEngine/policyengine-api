@@ -19,6 +19,7 @@ from sqlmodel import col, func, select
 from policyengine_api.data.v2.models import (
     Dataset,
     Household,
+    PublishedReport,
     Report,
     ReportRun,
     Simulation,
@@ -28,6 +29,7 @@ from policyengine_api.data.v2.models import (
     User,
     UserReportUserHousehold,
 )
+from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.households.database_session import (
     HouseholdDatabaseSession,
 )
@@ -1191,6 +1193,54 @@ def test_the_shared_read_lists_the_links_in_the_order_they_were_added(
         for item, name in ((first, "Family of four"), (second, None))
     ]
     assert shared_households(link_store, unlinked_user_report_id) == []
+
+
+def test_the_shared_read_lists_no_links_while_the_report_is_published(
+    link_store: LinkStore,
+) -> None:
+    report_id = link_store.reports.economy_id
+    user_report_id = user_report(link_store, report_id)
+    unpublished_user_report_id = user_report(link_store, report_id)
+    client = client_for(link_store)
+    for linked_user_report_id in (user_report_id, unpublished_user_report_id):
+        linked_item(
+            client,
+            linked_user_report_id,
+            user_household(link_store, stored_household(link_store)),
+        )
+    before = shared_households(link_store, user_report_id)
+    with link_store.sessions.begin() as session:
+        run_id = session.exec(
+            select(ReportRun.id).where(col(ReportRun.report_id) == report_id)
+        ).first()
+        assert run_id is not None
+        session.add(
+            PublishedReport(
+                user_report_id=user_report_id,
+                report_id=report_id,
+                slug="expanded-child-tax-credit",
+                report_run_id=run_id,
+                run_published_at=utc_now(),
+                summary="What the reform costs",
+                author_ids=["an-author"],
+                tags=["us"],
+                content=[],
+            )
+        )
+
+    published = shared_households(link_store, user_report_id)
+    another = shared_households(link_store, unpublished_user_report_id)
+    owners = listed(client, user_report_id).json()["result"]["items"]
+    with link_store.sessions.begin() as session:
+        session.delete(session.get_one(PublishedReport, user_report_id))
+    withdrawn = shared_households(link_store, user_report_id)
+
+    assert len(before) == 1
+    assert published == []
+    # Another saved report of the same report, and the owner's own list, are
+    # as they were.
+    assert len(another) == len(owners) == 1
+    assert withdrawn == before
 
 
 def test_the_export_lists_the_principals_links_and_no_one_elses(
