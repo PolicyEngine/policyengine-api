@@ -625,8 +625,36 @@ def test_archiving_changes_only_the_association(case: ArchiveCase) -> None:
     assert [household["id"] for household in shared["households"]] == [str(link_id)]
 
 
-def test_a_team_report_cannot_be_archived(case: ArchiveCase) -> None:
-    """A team report belongs to no person's list, so archiving it is refused (400)."""
+# An API v1 report number that no API v1 report has.
+UNKNOWN_API_V1_REPORT_ID = 987_654_321
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        pytest.param({"archived": True}, id="archived"),
+        pytest.param({"archived": False}, id="not-archived"),
+        pytest.param({"archived": True, "name": "Renamed"}, id="with-a-name"),
+        # The refusal comes before API v1 is asked for the report.
+        pytest.param(
+            {"archived": True, "legacy_report_id": UNKNOWN_API_V1_REPORT_ID},
+            id="with-an-unknown-api-v1-report",
+        ),
+        # And before the saved-reform link is checked.
+        pytest.param(
+            {"archived": True, "user_policy_id": str(uuid4())},
+            id="with-a-saved-reform-link",
+        ),
+    ],
+)
+def test_a_team_report_cannot_be_archived(
+    case: ArchiveCase, update: dict[str, Any]
+) -> None:
+    """A team report belongs to no person's list, so archiving it is refused (400).
+
+    The refusal comes first, whatever else the update sends, and changes
+    nothing.
+    """
     body = case.records.creation_bodies()[USER_REPORTS]
     item = created_item(
         case.team_client.post(
@@ -637,7 +665,7 @@ def test_a_team_report_cannot_be_archived(case: ArchiveCase) -> None:
 
     response = case.team_client.patch(
         f"{TEAM_REPORTS}/{item['id']}{COUNTRY}",
-        json={"archived": True},
+        json=update,
         headers=case.team_headers,
     )
 
@@ -648,4 +676,4 @@ def test_a_team_report_cannot_be_archived(case: ArchiveCase) -> None:
             f"{TEAM_REPORTS}/{item['id']}{COUNTRY}", headers=case.team_headers
         )
     )
-    assert team_report.get("archived") is False
+    assert team_report == item
