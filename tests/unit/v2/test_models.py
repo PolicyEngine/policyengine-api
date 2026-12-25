@@ -67,9 +67,7 @@ COUNTRY_REFERENCE_COLUMNS = (
 # they belong to a simulation run instead (test_simulation_run_models.py).
 RUN_OUTPUT_TABLES = frozenset(
     {
-        "aggregates",
         "budget_summary",
-        "change_aggregates",
         "congressional_district_impacts",
         "constituency_impacts",
         "decile_impacts",
