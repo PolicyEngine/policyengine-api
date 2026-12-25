@@ -1158,56 +1158,18 @@ def shared_households(
     return response.json()["result"]["item"]["households"]
 
 
-def test_the_shared_read_lists_the_links_in_the_order_they_were_added(
+def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
     link_store: LinkStore,
 ) -> None:
-    user_report_id = user_report(link_store, link_store.reports.economy_id)
-    unlinked_user_report_id = user_report(link_store, link_store.reports.economy_id)
-    named_user_household_id = link_store.user_households.create_user_household(
-        principal=ALICE,
-        association_input=UserHouseholdCreateFields(
-            country_id="us",
-            household_id=stored_household(link_store),
-            name="Family of four",
-        ),
-    ).id
-    client = client_for(link_store)
-    first = linked_item(client, user_report_id, named_user_household_id)
-    second = linked_item(
-        client,
-        user_report_id,
-        user_household(link_store, stored_household(link_store, {"age": {"2026": 41}})),
-    )
-
-    households = shared_households(link_store, user_report_id)
-
-    assert households == [
-        {
-            "id": item["id"],
-            "name": name,
-            "year": 2026,
-            "report_id": item["report_id"],
-            "household_id": item["household_id"],
-            "current_run_id": item["current_run_id"],
-        }
-        for item, name in ((first, "Family of four"), (second, None))
-    ]
-    assert shared_households(link_store, unlinked_user_report_id) == []
-
-
-def test_the_shared_read_lists_no_links_while_the_report_is_published(
-    link_store: LinkStore,
-) -> None:
+    """Before the report is published, while it is, and once it is withdrawn."""
     report_id = link_store.reports.economy_id
     user_report_id = user_report(link_store, report_id)
-    unpublished_user_report_id = user_report(link_store, report_id)
     client = client_for(link_store)
-    for linked_user_report_id in (user_report_id, unpublished_user_report_id):
-        linked_item(
-            client,
-            linked_user_report_id,
-            user_household(link_store, stored_household(link_store)),
-        )
+    first, second = (
+        user_household(link_store, stored_household(link_store, data))
+        for data in ({"age": {"2026": 40}}, {"age": {"2026": 41}})
+    )
+    items = [linked_item(client, user_report_id, first)]
     before = shared_households(link_store, user_report_id)
     with link_store.sessions.begin() as session:
         run_id = session.exec(
@@ -1228,19 +1190,15 @@ def test_the_shared_read_lists_no_links_while_the_report_is_published(
             )
         )
 
+    items.append(linked_item(client, user_report_id, second))
     published = shared_households(link_store, user_report_id)
-    another = shared_households(link_store, unpublished_user_report_id)
     owners = listed(client, user_report_id).json()["result"]["items"]
     with link_store.sessions.begin() as session:
         session.delete(session.get_one(PublishedReport, user_report_id))
     withdrawn = shared_households(link_store, user_report_id)
 
-    assert len(before) == 1
-    assert published == []
-    # Another saved report of the same report, and the owner's own list, are
-    # as they were.
-    assert len(another) == len(owners) == 1
-    assert withdrawn == before
+    assert before == published == withdrawn == []
+    assert [item["id"] for item in owners] == [item["id"] for item in items]
 
 
 def test_the_export_lists_the_principals_links_and_no_one_elses(

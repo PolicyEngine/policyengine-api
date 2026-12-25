@@ -174,14 +174,15 @@ class SharedBaselineReformItem(StrictUserReportAPIModel):
 
 
 class SharedReportHouseholdItem(StrictUserReportAPIModel):
-    """A household linked to the user-report association, without the owner's IDs.
+    """A household linked to a user-report association, without the owner's IDs.
 
-    ``id`` is the link's. ``name`` is the user-household association's name
-    and ``year`` the year the household is calculated in: the economy
-    report's year, or one year of the budget window. ``report_id`` is the
-    household report calculated for the link, which ``GET
-    /v2/reports/{report_id}`` reads, ``household_id`` the household that
-    report calculates, and ``current_run_id`` the run of it the page shows.
+    No shared report lists one now; the type stays so that clients' generated
+    types keep the field's shape. ``id`` is the link's. ``name`` is the
+    user-household association's name and ``year`` the year the household is
+    calculated in: the economy report's year, or one year of the budget
+    window. ``report_id`` is the household report calculated for the link,
+    which ``GET /v2/reports/{report_id}`` reads, ``household_id`` the household
+    that report calculates, and ``current_run_id`` the run of it the page shows.
     """
 
     id: UUID
@@ -199,9 +200,8 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     ``legacy_report_id`` the v1 report output; one of them is set.
     ``current_run_id`` is the run of the detailed-save report its page shows,
     and ``provisions`` the growth settings of its reform's indexed changes, as
-    on the owner's read. ``households`` are the user-household associations
-    linked to the user-report association, in the order they were added;
-    empty when there are none, and while the report is published.
+    on the owner's read. ``households`` is always empty: only the owner reads
+    the households linked to the user-report association.
     ``owner_chooses_run`` is as on the owner's read; the saved report it may
     be a copy of is left out.
     """

@@ -169,20 +169,18 @@ def test_the_link_routes_find_no_team_report(team_store: LinkStore) -> None:
 def test_the_shared_read_of_a_team_report_lists_no_households(
     team_store: LinkStore,
 ) -> None:
-    """A user's association of the same report lists its links; the team report none."""
+    """Nor does the shared read of a user's association of the same report."""
     reports = team_store.reports
     team_report_id = team_report(team_store, reports.economy_id)
     users_report_id = user_report(team_store, reports.economy_id)
-    users_link = linked_item(
+    linked_item(
         client_for(team_store),
         users_report_id,
         user_household(team_store, stored_household(team_store)),
     )
 
     assert shared_households(team_store, team_report_id) == []
-    assert [
-        household["id"] for household in shared_households(team_store, users_report_id)
-    ] == [users_link["id"]]
+    assert shared_households(team_store, users_report_id) == []
 
 
 def test_a_team_reports_update_naming_another_report_reads_no_links_to_move(

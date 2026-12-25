@@ -10,11 +10,11 @@ a copy through the households service, locking both associations, and
 inserting, updating and deleting the link rows (rule
 ``api.v2.runtime-privileges-tested-as-runtime-role``). A PATCH of either
 association naming another report or household moves its links, locking
-the associations and the link rows before it updates them. The read of a
-user-report association by its link, with no credential, and the owner's
-export list the link rows, and deleting the user-report association deletes
-them. What the simulation service writes for a household report is stored
-by the database owner and read back as the runtime role.
+the associations and the link rows before it updates them. The owner's
+export lists the link rows, the read of a user-report association by its
+link, with no credential, lists none, and deleting the user-report
+association deletes them. What the simulation service writes for a household
+report is stored by the database owner and read back as the runtime role.
 """
 
 from __future__ import annotations
@@ -81,7 +81,6 @@ from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
-from tests.fixtures.database_sessions import before_first_statement
 from tests.fixtures.economy_results import us_economy_result
 from tests.integration.stored_report_rows import (
     STARTED_AT,
@@ -525,7 +524,7 @@ def accounts(
     )
 
 
-def test_the_shared_read_and_the_export_list_the_links(
+def test_the_export_lists_the_links_and_the_shared_read_none(
     browsers: list[UUID],
     catalog: CatalogRows,
     reports: SocietyWideReports,
@@ -561,16 +560,7 @@ def test_the_shared_read_and_the_export_list_the_links(
     exported = owner.get(f"/v2/me/export{COUNTRY}")
 
     assert shared.status_code == 200, shared.text
-    assert shared.json()["result"]["item"]["households"] == [
-        {
-            "id": item["id"],
-            "name": "Family of four",
-            "year": 2026,
-            "report_id": item["report_id"],
-            "household_id": str(household_id),
-            "current_run_id": item["current_run_id"],
-        }
-    ]
+    assert shared.json()["result"]["item"]["households"] == []
     assert exported.status_code == 200, exported.text
     assert exported.json()["result"]["user_report_households"] == [item]
 
@@ -668,52 +658,29 @@ def shared_households(
     ).households
 
 
-def test_the_shared_read_lists_no_links_while_the_report_is_published(
+def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
     catalog: CatalogRows, services: LinkServices, publishable: PublishableReport
 ) -> None:
+    """Before the report is published, while it is, and once it is withdrawn."""
     client, user_report_id = publishable.client, publishable.user_report_id
     household_id = stored_household(services, catalog, {"age": {"2026": 40}})
     created = link(client, user_report_id, user_household(client, household_id))
     assert created.status_code == 201, created.text
+    other_household_id = stored_household(services, catalog, {"age": {"2026": 41}})
 
     before = shared_households(services.user_reports, user_report_id)
     publishable.publish()
+    added = link(client, user_report_id, user_household(client, other_household_id))
     published = shared_households(services.user_reports, user_report_id)
     owners = listed_items(client, user_report_id)
     publishable.withdraw()
     withdrawn = shared_households(services.user_reports, user_report_id)
 
-    assert [household.household_id for household in before] == [household_id]
-    assert published == ()
-    assert owners == [created.json()["result"]["item"]]
-    assert withdrawn == before
-
-
-def test_a_shared_read_lists_no_link_added_while_the_report_is_published(
-    catalog: CatalogRows,
-    services: LinkServices,
-    publishable: PublishableReport,
-    runtime_sessions: sessionmaker[Session],
-) -> None:
-    """The report is published and linked just before the read's own link query."""
-    client, user_report_id = publishable.client, publishable.user_report_id
-    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
-    user_household_id = user_household(client, household_id)
-    reader = V2UserReportService(UserReportDatabaseSession(runtime_sessions))
-    statuses: list[int] = []
-
-    def publish_and_link() -> None:
-        publishable.publish()
-        statuses.append(link(client, user_report_id, user_household_id).status_code)
-
-    with before_first_statement(
-        runtime_sessions, "FROM user_report_user_households", publish_and_link
-    ):
-        shared = shared_households(reader, user_report_id)
-
-    assert statuses == [201]
-    assert len(listed_items(client, user_report_id)) == 1
-    assert shared == ()
+    assert added.status_code == 201, added.text
+    assert before == published == withdrawn == ()
+    assert owners == [
+        response.json()["result"]["item"] for response in (created, added)
+    ]
 
 
 def test_deleting_a_user_report_association_deletes_its_links_only(
