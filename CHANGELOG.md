@@ -1,3 +1,10 @@
+## [5.83.1] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` lists no `households` while the saved report is published, as its published page shows none. The owner still reads them with `GET /v2/user-reports/{user_report_id}/households`.
+
+
 ## [5.83.0] - 2026-12-24
 
 ### Changed

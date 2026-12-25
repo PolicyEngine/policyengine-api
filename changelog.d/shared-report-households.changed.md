@@ -1,1 +1,0 @@
-`GET /v2/shared-reports/{association_id}` lists no `households` while the saved report is published, as its published page shows none. The owner still reads them with `GET /v2/user-reports/{user_report_id}/households`.
