@@ -206,10 +206,11 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     and ``provisions`` the growth settings of its reform's indexed changes, as
     on the owner's read. ``households`` are the user-household associations
     linked to the user-report association, in the order they were added;
-    empty when there are none. ``owner_chooses_run`` and ``archived`` are as
-    on the owner's read: app v3 shows an archived report's page to every
-    reader, saying it is archived. The saved report it may be a copy of is
-    left out.
+    empty when there are none, and while the report is published.
+    ``owner_chooses_run`` and ``archived`` are as on the owner's read: app v3
+    shows an archived report's page to every reader, saying it is archived.
+    Archiving doesn't change ``households``, so a published report that is
+    archived lists none. The saved report it may be a copy of is left out.
     """
 
     id: UUID

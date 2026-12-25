@@ -44,6 +44,15 @@ from policyengine_api.services.v2.households.types import (
     NativeHouseholdCreationInput,
 )
 from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
+from policyengine_api.services.v2.published_reports.database_session import (
+    PublishedReportDatabaseSession,
+)
+from policyengine_api.services.v2.published_reports.services import (
+    V2PublishedReportService,
+)
+from policyengine_api.services.v2.published_reports.types import (
+    PublicationCreateInput,
+)
 from policyengine_api.services.v2.simulation_service.types import PackageVersions
 from policyengine_api.services.v2.stored_reports.database_session import (
     StoredReportDatabaseSession,
@@ -72,13 +81,17 @@ from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
+from tests.fixtures.database_sessions import before_first_statement
+from tests.fixtures.economy_results import us_economy_result
 from tests.integration.stored_report_rows import (
+    STARTED_AT,
     RunSettings,
     delete_catalog,
     store_catalog,
     store_report,
     store_report_run,
 )
+from tests.integration.user_report_run_support import store_signed_in_user
 from tests.unit.v2.user_report_household_support import (
     RUN_VERSIONS,
     StoringHouseholdReportCreator,
@@ -88,7 +101,7 @@ from tests.unit.v2.user_route_support import user_route_client
 from tests.unit.v2.user_service_support import default_legacy_references
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from fastapi.testclient import TestClient
     from httpx import Response
@@ -560,6 +573,147 @@ def test_the_shared_read_and_the_export_list_the_links(
     ]
     assert exported.status_code == 200, exported.text
     assert exported.json()["result"]["user_report_households"] == [item]
+
+
+@dataclass(frozen=True)
+class PublishableReport:
+    """An author's named saved report with a succeeded run, and its author's client."""
+
+    client: TestClient
+    user_report_id: str
+    publish: Callable[[], object]
+    withdraw: Callable[[], object]
+
+
+@pytest.fixture
+def runtime_sessions(
+    managed_v2_roles: ManagedV2Roles,
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+) -> sessionmaker[Session]:
+    """Return Session factories of the runtime role, apart from the services' own."""
+    return v2_sessions_as_role(managed_v2_roles.runtime)
+
+
+@pytest.fixture
+def publishable(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    services: LinkServices,
+    runtime_sessions: sessionmaker[Session],
+) -> PublishableReport:
+    author, author_id = store_signed_in_user(
+        runtime_sessions, owner_sessions, user_type="author"
+    )
+    browsers.append(author_id)
+    with owner_sessions.begin() as session:
+        report = store_report(session, catalog, year=2026)
+        run_id = store_report_run(
+            session,
+            catalog,
+            report,
+            RunSettings(RUN_VERSIONS, status="succeeded", created_at=STARTED_AT),
+            result=us_economy_result(),
+        ).report_run_id
+    client, _flask_calls = user_route_client(
+        require_user=lambda: author,
+        v2_user_report_service_factory=lambda: services.user_reports,
+        v2_user_household_service_factory=lambda: services.user_households,
+        v2_user_report_household_service_factory=lambda: services.links,
+    )
+    user_report_id = created_id(
+        client.post(
+            f"/v2/user-reports{COUNTRY}",
+            json={
+                "country_id": "us",
+                "report_id": str(report.report_id),
+                "name": "Expanded child tax credit",
+            },
+        )
+    )
+    pages = V2PublishedReportService(
+        PublishedReportDatabaseSession(runtime_sessions), reports=services.creator.reads
+    )
+    page = PublicationCreateInput.model_validate(
+        {
+            "run_id": str(run_id),
+            "slug": f"child-tax-credit-{uuid4().hex}",
+            "summary": "What a larger child tax credit costs.",
+            "author_ids": ["an-author"],
+            "tags": ["us"],
+            "content": [{"type": "output", "output": "budgetary_impact"}],
+        }
+    )
+    return PublishableReport(
+        client=client,
+        user_report_id=user_report_id,
+        publish=lambda: pages.publish_report(
+            principal=author,
+            country_id="us",
+            user_report_id=UUID(user_report_id),
+            publication_input=page,
+        ),
+        withdraw=lambda: pages.withdraw_publication(
+            principal=author, country_id="us", user_report_id=UUID(user_report_id)
+        ),
+    )
+
+
+def shared_households(
+    user_reports: V2UserReportService, user_report_id: str
+) -> Sequence[Any]:
+    """Return the households the user-report association's link lists."""
+    return user_reports.get_shared_user_report(
+        country_id="us", association_id=UUID(user_report_id)
+    ).households
+
+
+def test_the_shared_read_lists_no_links_while_the_report_is_published(
+    catalog: CatalogRows, services: LinkServices, publishable: PublishableReport
+) -> None:
+    client, user_report_id = publishable.client, publishable.user_report_id
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    created = link(client, user_report_id, user_household(client, household_id))
+    assert created.status_code == 201, created.text
+
+    before = shared_households(services.user_reports, user_report_id)
+    publishable.publish()
+    published = shared_households(services.user_reports, user_report_id)
+    owners = listed_items(client, user_report_id)
+    publishable.withdraw()
+    withdrawn = shared_households(services.user_reports, user_report_id)
+
+    assert [household.household_id for household in before] == [household_id]
+    assert published == ()
+    assert owners == [created.json()["result"]["item"]]
+    assert withdrawn == before
+
+
+def test_a_shared_read_lists_no_link_added_while_the_report_is_published(
+    catalog: CatalogRows,
+    services: LinkServices,
+    publishable: PublishableReport,
+    runtime_sessions: sessionmaker[Session],
+) -> None:
+    """The report is published and linked just before the read's own link query."""
+    client, user_report_id = publishable.client, publishable.user_report_id
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    user_household_id = user_household(client, household_id)
+    reader = V2UserReportService(UserReportDatabaseSession(runtime_sessions))
+    statuses: list[int] = []
+
+    def publish_and_link() -> None:
+        publishable.publish()
+        statuses.append(link(client, user_report_id, user_household_id).status_code)
+
+    with before_first_statement(
+        runtime_sessions, "FROM user_report_user_households", publish_and_link
+    ):
+        shared = shared_households(reader, user_report_id)
+
+    assert statuses == [201]
+    assert len(listed_items(client, user_report_id)) == 1
+    assert shared == ()
 
 
 def test_deleting_a_user_report_association_deletes_its_links_only(

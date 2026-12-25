@@ -1,3 +1,17 @@
+## [5.83.2] - 2026-12-25
+
+### Changed
+
+- `PATCH /{country}/simulation` and `PATCH /{country}/report` no longer change a record that is complete, has a non-empty output and has no active run. They answer 200 with the record as stored, and `message` says that nothing changed.
+
+
+## [5.83.1] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` lists no `households` while the saved report is published, as its published page shows none. The owner still reads them with `GET /v2/user-reports/{user_report_id}/households`.
+
+
 ## [5.83.0] - 2026-12-24
 
 ### Changed

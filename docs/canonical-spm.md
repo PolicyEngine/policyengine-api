@@ -264,6 +264,13 @@ is rejected rather than translated. Null update fields are ignored. The legacy `
 is ignored; writes record the installed country model version. Top-level `spm`,
 even null, returns HTTP 400 `SPM_SETTINGS_UNSUPPORTED` on POST and PATCH.
 
+`PATCH /{country}/simulation` and `PATCH /{country}/report` change nothing on a
+simulation or a report that is `complete`, has its `output` and has a null
+`active_run_id`. They answer 200 with the record as stored, and `message` says
+that nothing changed. Any other record is updated, including one whose `output`
+is empty, and a simulation whose `output` has the former `spm_config` or an old
+receipt.
+
 POST, PATCH and `GET /us/simulation/{id}` return the simulation record inside
 `result`. Non-string JSON `output` and `simulation_spec_json` are returned as
 JSON-encoded strings, or null when absent. Stored scalar strings are returned

@@ -3,10 +3,17 @@
 import json
 from datetime import datetime
 
+import pytest
 from flask import Flask
+from sqlalchemy import inspect, select
 
 from policyengine_api.constants import get_report_output_cache_version
-from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
+from policyengine_api.data.v1_models import (
+    ReportOutput,
+    ReportOutputRun,
+    Simulation,
+    SimulationRun,
+)
 from policyengine_api.routes.report_output_routes import report_output_bp
 from policyengine_api.routes.simulation_routes import simulation_bp
 from policyengine_api.services.report_output_service import ReportOutputService
@@ -295,6 +302,144 @@ def test_report_patch_complete_promotes_active_rerun(orm_session_factory):
         report = session.get(ReportOutput, report_id)
         assert report.active_run_id is None
         assert report.latest_successful_run_id == rerun_id
+
+
+LATER_UPDATES = [
+    {"status": "complete", "output": {"later": True}},
+    {"output": {"later": True}},
+    {"status": "error", "error_message": "It failed"},
+    {"status": "pending"},
+    {"error_message": "It failed"},
+]
+
+
+def stored_record(orm_session_factory, model, run_model, record_id):
+    """Return every stored column of the record and of its runs."""
+
+    def columns(row):
+        attributes = inspect(row).mapper.column_attrs
+        return {column.key: getattr(row, column.key) for column in attributes}
+
+    owner = (
+        run_model.simulation_id
+        if run_model is SimulationRun
+        else run_model.report_output_id
+    )
+    with orm_session_factory() as session:
+        runs = session.scalars(
+            select(run_model).where(owner == record_id).order_by(run_model.run_sequence)
+        )
+        return columns(session.get(model, record_id)), [columns(run) for run in runs]
+
+
+@pytest.mark.parametrize("update", LATER_UPDATES, ids="+".join)
+def test_a_complete_simulation_keeps_its_result(orm_session_factory, update):
+    simulation_id = create_simulation(
+        orm_session_factory,
+        population_id="us",
+        policy_id=60,
+        population_type="geography",
+    )
+    client = create_test_client()
+    first = client.patch(
+        "/us/simulation",
+        json={"id": simulation_id, "status": "complete", "output": {"first": True}},
+    )
+    before = stored_record(
+        orm_session_factory, Simulation, SimulationRun, simulation_id
+    )
+
+    later = client.patch("/us/simulation", json={"id": simulation_id, **update})
+
+    assert first.get_json()["message"] == "Simulation updated successfully"
+    assert later.status_code == 200
+    assert later.get_json()["message"] == "Simulation already complete; nothing changed"
+    assert later.get_json()["result"] == first.get_json()["result"]
+    assert (
+        stored_record(orm_session_factory, Simulation, SimulationRun, simulation_id)
+        == before
+    )
+
+
+@pytest.mark.parametrize(
+    "update", [*LATER_UPDATES, {"status": "running"}], ids="+".join
+)
+def test_a_complete_report_keeps_its_result(orm_session_factory, update):
+    simulation_id = create_simulation(orm_session_factory, policy_id=61)
+    report_id = create_report(orm_session_factory, simulation_id)
+    client = create_test_client()
+    first = client.patch(
+        "/us/report",
+        json={"id": report_id, "status": "complete", "output": {"first": True}},
+    )
+    before = stored_record(
+        orm_session_factory, ReportOutput, ReportOutputRun, report_id
+    )
+
+    later = client.patch("/us/report", json={"id": report_id, **update})
+
+    assert first.get_json()["message"] == "Report output updated successfully"
+    assert later.status_code == 200
+    assert (
+        later.get_json()["message"] == "Report output already complete; nothing changed"
+    )
+    assert later.get_json()["result"] == first.get_json()["result"]
+    assert (
+        stored_record(orm_session_factory, ReportOutput, ReportOutputRun, report_id)
+        == before
+    )
+
+
+@pytest.mark.parametrize("output", [None, {}, []], ids=["null", "object", "list"])
+def test_a_complete_record_without_a_result_still_takes_one(
+    orm_session_factory, output
+):
+    simulation_id = create_simulation(orm_session_factory, policy_id=63)
+    report_id = create_report(orm_session_factory, simulation_id)
+    client = create_test_client()
+
+    for path, record_id, model in (
+        ("/us/simulation", simulation_id, Simulation),
+        ("/us/report", report_id, ReportOutput),
+    ):
+        with orm_session_factory.begin() as session:
+            stored = session.get(model, record_id)
+            stored.status, stored.output, stored.active_run_id = (
+                "complete",
+                output,
+                None,
+            )
+
+        completed = client.patch(
+            path, json={"id": record_id, "status": "complete", "output": {"ok": True}}
+        )
+
+        assert completed.get_json()["message"].endswith("updated successfully")
+        with orm_session_factory() as session:
+            assert session.get(model, record_id).output == {"ok": True}
+
+
+def test_a_failed_record_still_takes_a_result(orm_session_factory):
+    simulation_id = create_simulation(orm_session_factory, policy_id=62)
+    report_id = create_report(orm_session_factory, simulation_id)
+    client = create_test_client()
+
+    for path, record_id, model in (
+        ("/us/simulation", simulation_id, Simulation),
+        ("/us/report", report_id, ReportOutput),
+    ):
+        failed = client.patch(
+            path, json={"id": record_id, "status": "error", "error_message": "Failed"}
+        )
+        completed = client.patch(
+            path, json={"id": record_id, "status": "complete", "output": {"ok": True}}
+        )
+
+        assert failed.status_code == completed.status_code == 200
+        assert completed.get_json()["message"].endswith("updated successfully")
+        with orm_session_factory() as session:
+            stored = session.get(model, record_id)
+            assert (stored.status, stored.output) == ("complete", {"ok": True})
 
 
 def test_report_patch_rejects_legacy_spm_output_before_persistence(

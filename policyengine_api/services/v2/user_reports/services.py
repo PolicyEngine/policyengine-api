@@ -38,7 +38,8 @@ an optional ``baseline_user_policy_id`` (the saved reform it was compared with)
 must each name the same owner's saved policy in the same country.
 
 A saved report's ID is also its shareable link: anyone holding it can read
-the report without a credential, minus the owner and the owner's links.
+the report without a credential, minus the owner and the owner's links. The
+household links are listed there only while the report isn't published.
 """
 
 from __future__ import annotations
@@ -469,7 +470,8 @@ class V2UserReportService:
         """Read a saved report for anyone holding its link; no credential.
 
         It lists the user-report association's household links in the order
-        they were added, each with its user-household association's name.
+        they were added, each with its user-household association's name. While
+        the report is published it lists none, as the published page shows none.
         """
         with self._database_session.transaction() as session:
             association = require_user_report(
@@ -481,7 +483,7 @@ class V2UserReportService:
                 association_id=association_id,
             )
             baseline_user_policy_id = association.baseline_user_policy_id
-            links = link_reads.read_link_rows_with_names(
+            links = link_reads.read_shared_link_rows_with_names(
                 session, user_report_id=association.id
             )
             return shared_user_report_read(
