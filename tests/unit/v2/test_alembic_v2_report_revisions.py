@@ -5,7 +5,8 @@ reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
 types (24b571d7d079), team reports (52651be86d9d), who chooses a user
 report's runs (915fb5a82eb3), published reports in one table
-(a514e1cb44b1) and published reports' picture credits (05a689b9d2c7). As in
+(a514e1cb44b1), published reports' picture credits (05a689b9d2c7) and
+archived user associations (0aa7606b7d00). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -21,6 +22,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     COMPARISON_TABLES_DROP_REVISION,
     HOUSEHOLD_RUN_TABLES_REVISION,
     INLINE_HOUSEHOLD_JOBS_REVISION,
+    LOGICAL_PARAMETER_COUNT_REVISION,
     PARAMETER_PERIOD_REVISION,
     PARAMETER_VALUES_DYNAMIC_ID_DROP_REVISION,
     PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
@@ -31,6 +33,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     SAVED_REPORT_CURRENT_RUNS_REVISION,
     SHARED_REPORTS_REVISION,
     TEAM_REPORTS_REVISION,
+    USER_ASSOCIATION_ARCHIVE_REVISION,
     USER_REPORT_RUN_CHOICE_REVISION,
     USER_REPORT_USER_HOUSEHOLDS_REVISION,
     WITHHELD_AREA_CODES_REVISION,
@@ -600,3 +603,60 @@ def test_picture_credits_revision_adds_only_its_two_columns() -> None:
             rf"""op\.drop_column\(\s*["']published_reports["'],\s*["']{column}["'],?\s*\)""",
             downgrade,
         )
+
+
+# The four tables whose rows are a person's own associations, which the
+# archived user associations revision gives ``archived``.
+ARCHIVED_ASSOCIATION_TABLES = (
+    "user_report_associations",
+    "user_policies",
+    "user_household_associations",
+    "user_dynamics",
+)
+
+
+def test_user_association_archive_revision_is_generated_as_is() -> None:
+    """The revision adds ``archived`` to the four association tables and drops it.
+
+    It is generated, with no correction, on the logical parameter count
+    revision. It writes no data: every stored association reads the
+    column's default, false, which PostgreSQL gives every row without
+    rewriting the table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == LOGICAL_PARAMETER_COUNT_REVISION
+    ]
+    assert len(children) == 1
+    assert children[0].revision == USER_ASSOCIATION_ARCHIVE_REVISION
+    assert Path(children[0].path).name == (
+        f"{USER_ASSOCIATION_ARCHIVE_REVISION}_record_whether_users_archived_their_.py"
+    )
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert "op.execute(" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column("] * 4
+    assert re.findall(r"\bop\.\w+\(", downgrade) == ["op.drop_column("] * 4
+    for table in ARCHIVED_ASSOCIATION_TABLES:
+        assert re.search(
+            rf"""op\.add_column\(\s*["']{table}["'],\s*sa\.Column\("""
+            r"""\s*["']archived["'],\s*sa\.Boolean\(\),\s*"""
+            r"""server_default=sa\.text\(["']false["']\),\s*nullable=False,?\s*"""
+            r"\),?\s*\)",
+            upgrade,
+        ), table
+        assert re.search(
+            rf"""op\.drop_column\(\s*["']{table}["'],\s*["']archived["'],?\s*\)""",
+            downgrade,
+        ), table

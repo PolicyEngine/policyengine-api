@@ -280,6 +280,30 @@ def test_reusable_v2_integration_check_runs_the_users_report_run_tests():
         assert privileges_applied < workflow.index(module), module
 
 
+def test_the_archived_user_association_tests_run_in_ci() -> None:
+    """The revision's test runs in the lifecycle job; the routes' test after privileges.
+
+    The revision's test downgrades and upgrades the schema, which would drop
+    columns the integration job granted privileges on, so it runs in the
+    lifecycle job, after the run-choice revision's test.
+    """
+    lifecycle_script = (
+        REPO / ".github" / "scripts" / "test_alembic_v2_lifecycle.sh"
+    ).read_text(encoding="utf-8")
+    workflow = _workflow("v2-integration-check.yml")
+    revision_test = "tests/integration/test_alembic_v2_user_association_archive.py"
+    routes_test = "tests/integration/test_v2_user_association_archive.py"
+
+    assert revision_test in lifecycle_script
+    assert lifecycle_script.index(
+        "tests/integration/test_alembic_v2_user_report_run_choice.py"
+    ) < lifecycle_script.index(revision_test)
+    assert revision_test not in workflow
+    assert workflow.index("reconcile_v2_privileges.py apply") < workflow.index(
+        routes_test
+    )
+
+
 def test_reusable_v2_integration_check_runs_the_dynamic_persistence_tests():
     """The dynamic persistence tests run after the managed roles get their privileges.
 

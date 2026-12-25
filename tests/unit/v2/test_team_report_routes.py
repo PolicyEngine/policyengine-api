@@ -24,6 +24,9 @@ from policyengine_api.services.v2.identity.types import (
     UserPrincipal,
 )
 from policyengine_api.services.v2.user_reports.types import UserReportRead
+from policyengine_api.services.v2.user_reports.validators import (
+    TeamReportReferenceError,
+)
 from tests.unit.credential_token_support import (
     ALLOWED_CLIENT_ID,
     SECOND_ALLOWED_CLIENT_ID,
@@ -69,6 +72,7 @@ TEAM_REPORT = UserReportRead(
     current_run_id=None,
     owner_chooses_run=True,
     copied_from_user_report_id=None,
+    archived=False,
     created_at=CREATED_AT,
     updated_at=CREATED_AT,
 )
@@ -218,6 +222,32 @@ def test_every_other_caller_is_refused_before_the_service_runs(
 
     assert statuses == [expected_status] * 4
     assert service.calls == []
+
+
+def test_archiving_a_team_report_is_refused(service: RecordingService) -> None:
+    """The service refuses ``archived`` for a team report, and the route answers 400.
+
+    A team report is in nobody's list, so there is nothing to take it out of.
+    """
+    message = "A team report can't be archived"
+    service.error = TeamReportReferenceError(message)
+    client, _flask_calls = user_route_client(
+        require_user=None, v2_user_report_service_factory=lambda: service
+    )
+
+    response = client.patch(
+        f"{TEAM_REPORTS}/{ASSOCIATION_ID}{COUNTRY}",
+        json={"archived": True},
+        headers=authorization(server_token(scope=TEAM_REPORT_SCOPE)),
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json() == {"status": "error", "message": message}
+    [(name, arguments)] = service.calls
+    assert name == "patch_user_report"
+    assert arguments["association_input"].model_dump(exclude_unset=True) == {
+        "archived": True
+    }
 
 
 def test_a_server_forwarding_a_user_still_writes_a_team_report(

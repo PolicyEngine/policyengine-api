@@ -276,6 +276,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -300,6 +301,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -339,6 +341,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -372,6 +375,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -396,6 +400,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -435,6 +440,7 @@
             "result.item.description",
             "result.item.baseline",
             "result.item.provenance",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -472,6 +478,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -493,6 +500,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -529,6 +537,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -559,6 +568,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -580,6 +590,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -616,6 +627,7 @@
             "result.item.dynamic_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -777,6 +789,7 @@
             "result.item.legacy_household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -799,6 +812,7 @@
             "result.item.legacy_household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -836,6 +850,7 @@
             "result.item.household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -867,6 +882,7 @@
             "result.item.legacy_household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -889,6 +905,7 @@
             "result.item.legacy_household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -926,6 +943,7 @@
             "result.item.household_id",
             "result.item.name",
             "result.item.description",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -1161,6 +1179,7 @@
             "result.item.current_run_id",
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1193,6 +1212,7 @@
             "result.item.current_run_id",
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1238,6 +1258,7 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -1279,6 +1300,7 @@
             "result.item.current_run_id",
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1311,6 +1333,7 @@
             "result.item.current_run_id",
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1356,6 +1379,7 @@
             "result.item.budget_window_years",
             "result.item.last_run_at",
             "result.item.current_run_id",
+            "result.item.archived",
             "result.item.updated_at"
           ]
         },
@@ -1391,6 +1415,7 @@
             "result.item.last_run_at",
             "result.item.current_run_id",
             "result.item.owner_chooses_run",
+            "result.item.archived",
             "result.item.created_at",
             "result.item.updated_at",
             "result.item.households"

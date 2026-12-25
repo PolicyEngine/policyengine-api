@@ -459,12 +459,15 @@ class PublishedSavedReportRead:
 
     The same as a shared report's, without its owner, its owner's notes or
     its owner's saved-reform IDs; the reform it was compared with is named.
+    ``archived`` says whether its owner took the saved report out of their
+    lists in app v3.
     """
 
     source_note: str | None
     validation: StoredJSONObject | None
     budget_window_years: int | None
     baseline_reform: SharedBaselineReformRead | None
+    archived: bool
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,11 @@ from policyengine_api.services.v2.associations.validators import (
     require_one_reference,
     violates_foreign_key,
 )
+from policyengine_api.services.v2.user_dynamics.types import UserDynamicUpdateInput
+from policyengine_api.services.v2.user_households.types import (
+    UserHouseholdUpdateInput,
+)
+from policyengine_api.services.v2.user_policies.types import UserPolicyUpdateInput
 from policyengine_api.services.v2.user_reports.database_connectors.creates import (
     create_user_report,
 )
@@ -103,6 +108,22 @@ def test_a_saved_simulation_names_a_detailed_save_simulation_or_a_v1_one() -> No
 def test_a_detailed_save_reference_cannot_be_cleared(model: type, field: str) -> None:
     with pytest.raises(ValidationError, match=f"{field} must not be null"):
         model(**{field: None})
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        UserReportUpdateInput,
+        UserPolicyUpdateInput,
+        UserHouseholdUpdateInput,
+        UserDynamicUpdateInput,
+    ],
+    ids=["report", "policy", "household", "dynamic"],
+)
+def test_archived_cannot_be_set_to_null(model: type) -> None:
+    """An association is archived or not: an update sends true or false."""
+    with pytest.raises(ValidationError, match="archived must not be null"):
+        model(archived=None)
 
 
 def test_naming_both_references_is_a_conflict() -> None:

@@ -26,6 +26,7 @@ def user_dynamic_read(saved_dynamic: UserDynamic) -> UserDynamicRead:
         dynamic_id=saved_dynamic.dynamic_id,
         name=saved_dynamic.name,
         description=saved_dynamic.description,
+        archived=saved_dynamic.archived,
         created_at=saved_dynamic.created_at,
         updated_at=saved_dynamic.updated_at,
     )

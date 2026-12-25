@@ -86,6 +86,7 @@ from policyengine_api.services.v2.user_reports.database_connectors.updates impor
 )
 from policyengine_api.services.v2.user_reports.owners.services import (
     copy_source_owner_chooses_run,
+    refuse_team_report_archive,
     resolve_creator_in_session,
     resolve_reader_owner_in_session,
     resolve_writer_owner_in_session,
@@ -553,10 +554,11 @@ class V2UserReportService:
         and null clears it; an update naming another report without one
         clears the current run. A team-report principal updates only team
         reports, which have no user, and names a detailed-save report or a
-        v1 report output as a user does; a saved-reform link raises
-        TeamReportReferenceError. A team report's ``last_run_at`` becomes the
-        time of an update that changes its report, detailed-save or v1, or
-        its current run, whatever is sent.
+        v1 report output as a user does. ``archived`` raises
+        TeamReportReferenceError before anything else is checked, and so does
+        a saved-reform link, once it is checked. A team report's
+        ``last_run_at`` becomes the time of an update that changes its
+        report, detailed-save or v1, or its current run, whatever is sent.
 
         A user's update naming another report moves the user-report
         association's household links with it, each to a household report of
@@ -568,6 +570,9 @@ class V2UserReportService:
         household reports were created; and the report service's errors. A
         team report has no household links, so its update moves none.
         """
+        refuse_team_report_archive(
+            principal=principal, association_input=association_input
+        )
         require_one_reference(
             "report",
             detailed_save_id=association_input.report_id,

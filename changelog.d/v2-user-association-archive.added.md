@@ -1,0 +1,1 @@
+API v2 records whether a person archived each of their user-report, user-policy, user-household and user-dynamic associations: `PATCH` takes `archived`, every read and list answers it, and a saved report's shared and published reads say it. A team report can't be archived.

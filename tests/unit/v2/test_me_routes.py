@@ -288,6 +288,7 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         description=long_text,
         baseline="current-law",
         provenance={"source": "a-source-added-later", "ref": long_text, "extra": 1},
+        archived=True,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )
@@ -309,6 +310,7 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         current_run_id=None,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        archived=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )
@@ -341,6 +343,11 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
     assert body["reports"][0]["provisions"] == [
         {"path": long_text, "growth": "current_law"}
     ]
+    # The export says whether the owner archived each item.
+    assert [body[kind][0].get("archived") for kind in ("policies", "reports")] == [
+        True,
+        False,
+    ]
 
 
 def test_export_answers_the_current_run_of_each_saved_report() -> None:
@@ -363,6 +370,7 @@ def test_export_answers_the_current_run_of_each_saved_report() -> None:
         current_run_id=CURRENT_RUN_ID,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        archived=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )

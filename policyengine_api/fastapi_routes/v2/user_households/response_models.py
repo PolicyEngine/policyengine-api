@@ -30,7 +30,9 @@ class UserHouseholdItem(StrictUserHouseholdAPIModel):
     """A household saved by a v2 user, with the user's name and description for it.
 
     Unlike households, associations can be renamed, pointed at another
-    household of the same country, or deleted.
+    household of the same country, or deleted. ``archived`` is true when the
+    user took the household out of their lists in app v3; the association and
+    the household stay, and every association starts false.
     """
 
     id: UUID
@@ -40,6 +42,7 @@ class UserHouseholdItem(StrictUserHouseholdAPIModel):
     legacy_household_id: int | None
     name: str | None
     description: str | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 
