@@ -14,7 +14,10 @@ from policyengine_api.data.v1_models import (
     Simulation,
     SimulationRun,
 )
-from policyengine_api.routes.report_output_routes import report_output_bp
+from policyengine_api.routes.report_output_routes import (
+    report_output_bp,
+    report_output_service,
+)
 from policyengine_api.routes.simulation_routes import simulation_bp
 from policyengine_api.services.report_output_service import ReportOutputService
 from policyengine_api.services.report_run_service import (
@@ -22,7 +25,10 @@ from policyengine_api.services.report_run_service import (
     ReportRunService,
 )
 from policyengine_api.services.simulation_service import SimulationService
-from tests.fixtures.services.report_output_fixtures import insert_outdated_report_output
+from tests.fixtures.services.report_output_fixtures import (
+    FinishedImpacts,
+    insert_outdated_report_output,
+)
 
 simulation_service = SimulationService()
 report_service = ReportOutputService()
@@ -443,7 +449,7 @@ def test_a_failed_record_still_takes_a_result(orm_session_factory):
 
 
 def test_report_patch_rejects_legacy_spm_output_before_persistence(
-    orm_session_factory,
+    orm_session_factory, monkeypatch
 ):
     baseline_id = create_simulation(
         orm_session_factory,
@@ -469,9 +475,12 @@ def test_report_patch_rejects_legacy_spm_output_before_persistence(
         "reform": [receipt],
     }
 
+    monkeypatch.setattr(
+        report_output_service, "_finished_impacts", FinishedImpacts(legacy)
+    )
     response = create_test_client().patch(
         "/us/report",
-        json={"id": report_id, "status": "complete", "output": legacy},
+        json={"id": report_id, "status": "complete", "output": {"sent": True}},
     )
 
     assert response.status_code == 400
@@ -525,6 +534,9 @@ def test_report_patch_with_outdated_id_completes_the_report_get_serves(
         year="2027",
         output={"outdated": True},
     )
+    monkeypatch.setattr(
+        report_output_service, "_finished_impacts", FinishedImpacts({"current": True})
+    )
     client = create_test_client()
     served = client.get(f"/uk/report/{outdated_id}").get_json()["result"]
     assert served["status"] == "pending"
@@ -559,6 +571,9 @@ def test_report_patch_with_outdated_id_as_a_string_returns_the_integer_id(
         simulation_2_id=simulation_ids[1],
         year="2027",
         output={"outdated": True},
+    )
+    monkeypatch.setattr(
+        report_output_service, "_finished_impacts", FinishedImpacts({"current": True})
     )
     client = create_test_client()
 

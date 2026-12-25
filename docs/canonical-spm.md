@@ -271,6 +271,29 @@ that nothing changed. Any other record is updated, including one whose `output`
 is empty, and a simulation whose `output` has the former `spm_config` or an old
 receipt.
 
+`PATCH` completes a report on geography simulations with the API's own finished
+calculation, never with the `output` sent. A report completed before this rule
+keeps the output it has until its cache version is outdated. The calculation is
+the one `GET /{country}/economy/{reform}/over/{baseline}` answers for the report's
+policies with only `region` and `time_period`. A `breakdown`, a budget window, or
+a result for another `version` or `spm` selection is a different calculation and
+doesn't complete a report.
+
+For such a report, `PATCH` answers:
+
+- 200 with `status` `complete` when the calculation is finished. It is stored, and
+  the report's `error_message` is cleared. The request must still have a non-null
+  `output`, which is ignored.
+- 409 when there is no finished calculation. Finished ones are kept for up to 30
+  days, and a new model or worker version starts new ones.
+- 503 when the API can't check. Sending the update again may work.
+- 400 when the report can't have a calculation: its simulations are on different
+  places, one of them no longer exists, or its year or its UK region isn't
+  available.
+- 400 when `output` is the only field sent. With another `status` it is ignored.
+
+A report answered with 400, 409 or 503 is unchanged.
+
 POST, PATCH and `GET /us/simulation/{id}` return the simulation record inside
 `result`. Non-string JSON `output` and `simulation_spec_json` are returned as
 JSON-encoded strings, or null when absent. Stored scalar strings are returned
@@ -472,10 +495,10 @@ job. Canonical cache identity and runtime-bundle refresh rules still apply.
 
 Completed US economy report outputs pass the same compact comparison validation
 before `report_outputs` or `report_output_runs` persistence. Their report cache
-identity uses schema version 3. Reads of earlier report records resolve
+identity uses schema version 4. Reads of earlier report records resolve
 to a new pending record with no copied output, preventing another client from
-receiving a previously stored rich receipt. Household and non-US report outputs are
-stored as before.
+receiving a previously stored rich receipt. Household report outputs are stored as
+sent.
 
 See the [canonical SPM worker PR](https://github.com/PolicyEngine/policyengine-sim-api/pull/677)
 for the implemented worker paths and remaining coordinated release validation
