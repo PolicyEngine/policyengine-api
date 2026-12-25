@@ -19,6 +19,7 @@ from policyengine_api.utils.household_number_validation import (
     read_number_inputs,
 )
 from policyengine_api.utils.input_validation import find_invalid_inputs
+from tests.fixtures.stand_in_model import stand_in_variable
 
 VALUE_TYPES = {
     "age": int,
@@ -48,7 +49,7 @@ METADATA = {
 }
 SYSTEM = SimpleNamespace(
     variables={
-        name: SimpleNamespace(value_type=value_type)
+        name: stand_in_variable(value_type, name=name)
         for name, value_type in VALUE_TYPES.items()
     },
     entities=[

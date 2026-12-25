@@ -50,7 +50,7 @@ Path = tuple[str, ...]
 
 
 class NumberInputError(SituationParsingError):
-    """A household value is text where it can't be.
+    """A household value can't be read: text in the wrong place, or a wrong total.
 
     policyengine-core's error reads a key that is all digits, such as a year,
     as a list position. This one names where the value is as it was given.

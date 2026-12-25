@@ -17,7 +17,9 @@ from policyengine_api.spm import (
 
 # Schema 5 started when enum results became their member names instead of
 # null for policyengine-uk: keys of earlier schemas can hold those nulls.
-HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 5
+# Schema 6 started when each period key was read by the period it names: keys of
+# earlier schemas can hold results that lost an input.
+HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 6
 HOUSEHOLD_CALCULATION_TTL_SECONDS = 86_400
 
 
