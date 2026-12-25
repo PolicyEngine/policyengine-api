@@ -38,8 +38,8 @@ an optional ``baseline_user_policy_id`` (the saved reform it was compared with)
 must each name the same owner's saved policy in the same country.
 
 A saved report's ID is also its shareable link: anyone holding it can read
-the report without a credential, minus the owner and the owner's links. The
-household links are listed there only while the report isn't published.
+the report without a credential, minus the owner, the owner's links and the
+household links.
 """
 
 from __future__ import annotations
@@ -60,17 +60,11 @@ from policyengine_api.services.v2.legacy_refs.types import LegacyRecordKind
 from policyengine_api.services.v2.published_reports.database_connectors.reads import (
     read_publication_row,
 )
-from policyengine_api.services.v2.user_report_households.database_connectors import (
-    reads as link_reads,
-)
 from policyengine_api.services.v2.user_report_households.moves.services import (
     LinkMoveService,
     lock_report_moves_user_households,
     move_report_links,
     read_report_moves,
-)
-from policyengine_api.services.v2.user_report_households.validators import (
-    link_household_id,
 )
 from policyengine_api.services.v2.user_reports.database_connectors.creates import (
     create_user_report,
@@ -109,7 +103,6 @@ from policyengine_api.services.v2.user_reports.report_checks.services import (
 )
 from policyengine_api.services.v2.user_reports.transformations import (
     owned_user_report_input,
-    shared_report_household_read,
     shared_user_report_read,
     user_report_page,
     user_report_read,
@@ -468,9 +461,8 @@ class V2UserReportService:
     ) -> SharedUserReportRead:
         """Read a saved report for anyone holding its link; no credential.
 
-        It lists the user-report association's household links in the order
-        they were added, each with its user-household association's name. While
-        the report is published it lists none, as the published page shows none.
+        It lists none of the user-report association's household links: only
+        its owner reads those.
         """
         with self._database_session.transaction() as session:
             association = require_user_report(
@@ -482,9 +474,6 @@ class V2UserReportService:
                 association_id=association_id,
             )
             baseline_user_policy_id = association.baseline_user_policy_id
-            links = link_reads.read_shared_link_rows_with_names(
-                session, user_report_id=association.id
-            )
             return shared_user_report_read(
                 association,
                 baseline_reform=(
@@ -496,16 +485,6 @@ class V2UserReportService:
                         country_id=country_id,
                         user_policy_id=baseline_user_policy_id,
                     )
-                ),
-                households=tuple(
-                    shared_report_household_read(
-                        link,
-                        name=name,
-                        household_id=link_household_id(
-                            household_id, report_id=link.report_id
-                        ),
-                    )
-                    for link, name, household_id in links
                 ),
             )
 

@@ -470,26 +470,6 @@ class SharedBaselineReformRead:
 
 
 @dataclass(frozen=True)
-class SharedReportHouseholdRead:
-    """A household linked to a user-report association, as its link's reader sees it.
-
-    ``id`` is the link row's. ``name`` is the user-household association's
-    name and ``year`` the year the household is calculated in.
-    ``report_id`` is the household report calculated for the link,
-    ``household_id`` the household that report calculates, and
-    ``current_run_id`` the run of it the page shows. The owner's user and
-    user-household association IDs are left out.
-    """
-
-    id: UUID
-    name: str | None
-    year: int
-    report_id: UUID
-    household_id: UUID
-    current_run_id: UUID
-
-
-@dataclass(frozen=True)
 class SharedUserReportRead:
     """What anyone holding a saved report's link may read.
 
@@ -497,8 +477,8 @@ class SharedUserReportRead:
     report was compared with is named instead of linked. ``current_run_id`` is
     the run of the detailed-save report the saved report's page shows, and
     ``provisions`` the growth settings of each indexed change in its reform.
-    ``households`` are the user-household associations linked to the
-    user-report association, in the order they were added.
+    ``households`` is always empty: only the owner reads the households linked
+    to the user-report association.
     ``owner_chooses_run`` says that its runs change only when its owner
     chooses; the association it may be a copy of stays private.
     """
@@ -518,7 +498,7 @@ class SharedUserReportRead:
     owner_chooses_run: bool
     created_at: datetime
     updated_at: datetime
-    households: tuple[SharedReportHouseholdRead, ...]
+    households: tuple[()] = ()
 
 
 @dataclass(frozen=True)

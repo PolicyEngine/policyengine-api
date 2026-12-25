@@ -627,9 +627,8 @@ owner_chooses_run, created_at, updated_at, households}`:
   owner chooses (D8 · 6): an author's or admin's saved report, a team report,
   or a copy of one of those. The saved report it may be a copy of
   (`copied_from_user_report_id`, on the owner's reads) is left out.
-- `households` is empty while the report is published: its page shows none of
-  the user-report association's household links. The owner still reads them
-  with `GET /v2/user-reports/{id}/households`.
+- `households` is always empty: the user-report association's household links
+  are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.

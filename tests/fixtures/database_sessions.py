@@ -478,32 +478,6 @@ def recorded_statements(
         event.remove(engine, "before_cursor_execute", record)
 
 
-@contextmanager
-def before_first_statement(
-    source: OrmSession | sessionmaker[Any], text: str, action: Callable[[], object]
-) -> Iterator[None]:
-    """Run ``action`` once, just before ``source`` first sends SQL holding ``text``.
-
-    It stands in for another request that commits between two of a reader's
-    statements. Leaving without having sent such a statement fails.
-    """
-    engine = source.get_bind() if isinstance(source, OrmSession) else source.kw["bind"]
-    waiting = [action]
-
-    def run_action(
-        _connection: object, _cursor: object, statement: str, *_arguments: object
-    ) -> None:
-        if waiting and text in statement:
-            waiting.pop()()
-
-    event.listen(engine, "before_cursor_execute", run_action)
-    try:
-        yield
-    finally:
-        event.remove(engine, "before_cursor_execute", run_action)
-    assert not waiting, f"no statement held {text!r}"
-
-
 class DriverConnectionState(NamedTuple):
     """The driver connection a statement ran on, as it was after the statement."""
 
