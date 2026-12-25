@@ -544,7 +544,8 @@ def build_v2_shared_report_router(
             "report's report_id, the household_id it calculates, and "
             "current_run_id, the run of that household report the page shows. "
             "The owner's user_id and user_household_id are left out; the list "
-            "is empty when there are none. owner_chooses_run is true when the "
+            "is empty when there are none, and while the report is published. "
+            "owner_chooses_run is true when the "
             "saved report's runs change only when its owner chooses, and the "
             "user-report association it may be a copy of is left out."
         ),
