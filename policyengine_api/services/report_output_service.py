@@ -11,6 +11,12 @@ from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
 from policyengine_api.json_types import JSONObject, JSONValue
+from policyengine_api.services.economy_service import EconomyService
+from policyengine_api.services.report_economy_results import (
+    EconomyResultNotReadyError,
+    FinishedEconomicImpacts,
+    economic_impact_requests,
+)
 from policyengine_api.services.report_output_runs import (
     ReportOutputRunHistoryMixin,
 )
@@ -134,9 +140,17 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
     def __init__(
         self,
         session_factory: sessionmaker[Session] | None = None,
+        finished_impacts: FinishedEconomicImpacts | None = None,
     ) -> None:
-        """Use this session factory for reports and simulations, or the v1 one."""
+        """Use this session factory for reports and simulations, or the v1 one.
+
+        ``finished_impacts`` is where an economy report's result comes from: the
+        economy service, unless another is given.
+        """
         self._injected_session_factory = session_factory
+        self._finished_impacts = finished_impacts or EconomyService(
+            primary_session_factory=session_factory
+        )
         self.report_spec_service = ReportSpecService()
         self.report_run_service = ReportRunService()
         self.simulation_service = SimulationService(session_factory)
@@ -425,10 +439,17 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         A report that is complete, has its output and has no active run keeps them:
         nothing is changed, its run history included, and the result says so.
 
-        Return None when nothing was given. Raise LookupError if the report does not
-        exist, and ValueError when marking it running without an active run,
-        completing a US economy report whose SPM provenance is invalid, or when an
-        outdated record names a simulation that no longer exists.
+        An economy report's output is always the API's own finished calculation:
+        marking the report complete stores that and clears its error message, and
+        an ``output`` given here is ignored.
+
+        Return None when nothing was given that can be stored. Raise LookupError
+        if the report does not exist, EconomyResultNotReadyError when completing an
+        economy report whose calculation the API has not finished, and ValueError
+        when marking a report running without an active run, completing a US economy
+        report whose SPM provenance is invalid, or when a simulation the report
+        needs no longer exists. Completing an economy report also raises what
+        ``EconomyService.find_finished_economic_impact`` raises.
         """
         values = {
             key: value
@@ -443,6 +464,12 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             return None
         if isinstance(values.get("output"), str):
             values["output"] = json.loads(values["output"])
+        # Looked up before the report is locked, since it can call other services.
+        own_output = (
+            self._find_own_economy_output(country_id, report_id)
+            if status == "complete"
+            else None
+        )
         with self._sessions.begin() as session:
             report_output = self._select_report_output(
                 session, report_id, country_id, for_update=True
@@ -456,6 +483,10 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 report_output = self._lock_current_report_output(session, report_output)
             changed = not has_final_result(report_output)
             if changed:
+                if not self._has_household_simulation(session, report_output):
+                    values = self._with_own_economy_output(values, own_output)
+                if not values:
+                    return None
                 if response_id is not None:
                     self._ensure_report_output_dual_write_state(
                         session, report_output.id, country_id
@@ -470,6 +501,56 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
                 view=self._build_view(session, report_output, response_id=response_id),
                 changed=changed,
             )
+
+    def _find_own_economy_output(self, country_id: str, report_id: int) -> dict | None:
+        """Return the API's own finished result for an economy report, if it has one.
+
+        Return None too for a report that is missing, has a household's simulation
+        or already has its result: the update decides those once it holds the lock.
+        """
+        with self._sessions() as session:
+            report_output = self._select_report_output(session, report_id, country_id)
+            if report_output is None or self._has_household_simulation(
+                session, report_output
+            ):
+                return None
+            current = (
+                report_output
+                if self._is_current_report_output(report_output)
+                else self._find_existing_report_output(
+                    session,
+                    country_id,
+                    report_output.simulation_1_id,
+                    report_output.simulation_2_id,
+                    report_output.year,
+                )
+            )
+            if current is not None and has_final_result(current):
+                return None
+            simulations = self._get_linked_simulations(
+                session, report_output, bootstrap_dual_write_state=False
+            )
+            requests = list(economic_impact_requests(report_output, *simulations))
+            year = report_output.year
+        results = (
+            self._finished_impacts.find_finished_economic_impact(request, year)
+            for request in requests
+        )
+        return next((result for result in results if result is not None), None)
+
+    @staticmethod
+    def _with_own_economy_output(values: dict, own_output: dict | None) -> dict:
+        """Return an economy report's update with the API's own output, or with none.
+
+        Completing the report also clears its error message. Raise
+        EconomyResultNotReadyError when the API has no finished result for that.
+        """
+        values = {key: value for key, value in values.items() if key != "output"}
+        if values.get("status") != "complete":
+            return values
+        if own_output is None:
+            raise EconomyResultNotReadyError
+        return {**values, "output": own_output, "error_message": None}
 
     def _update_report_output(
         self,

@@ -633,11 +633,8 @@ owner_chooses_run, archived, created_at, updated_at, households}`:
   The owner sets it with `PATCH /v2/user-reports/{id}`; saved policies,
   households and dynamics take it the same way, and a team report refuses it
   (400).
-- `households` is empty while the report is published: its page shows none of
-  the user-report association's household links. The owner still reads them
-  with `GET /v2/user-reports/{id}/households`. Archiving doesn't change this:
-  a published report that is archived answers `archived` true and no
-  households.
+- `households` is always empty: the user-report association's household links
+  are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.

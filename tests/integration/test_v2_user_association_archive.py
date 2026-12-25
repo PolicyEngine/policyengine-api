@@ -573,7 +573,7 @@ def test_archiving_changes_only_the_association(case: ArchiveCase) -> None:
     association naming the archived user-policy association keeps its own
     ``archived`` false and its ``user_policy_id``, and the archived
     user-household association keeps its link to a society-wide user-report
-    association, which the report's shared read still lists.
+    association.
     """
     owner, owner_id = case.browser()
     other_person, _other_id = case.browser()
@@ -619,10 +619,6 @@ def test_archiving_changes_only_the_association(case: ArchiveCase) -> None:
         owned[USER_POLICIES]["id"],
     )
     assert case.link_ids(owned[USER_HOUSEHOLDS]["id"]) == [link_id]
-    shared = read_item(
-        case.client_for(None).get(f"{SHARED_REPORTS}/{reform_report['id']}{COUNTRY}")
-    )
-    assert [household["id"] for household in shared["households"]] == [str(link_id)]
 
 
 # An API v1 report number that no API v1 report has.
