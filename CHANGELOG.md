@@ -1,3 +1,10 @@
+## [5.83.4] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` always answers an empty `households`. The owner still reads the households linked to their saved report with `GET /v2/user-reports/{user_report_id}/households`.
+
+
 ## [5.83.3] - 2026-12-25
 
 ### Changed
