@@ -21,6 +21,7 @@ from policyengine_api.services.report_spec_service import (
     ECONOMY_REPORT_KINDS,
     ReportSpecService,
 )
+from policyengine_api.services.result_finality import has_final_result
 from policyengine_api.services.simulation_service import SimulationService
 from policyengine_api.spm import (
     SPMComparisonProvenance,
@@ -117,6 +118,14 @@ class ReportCreateResult:
 
     view: ReportOutputView
     created: bool
+
+
+@dataclass(frozen=True)
+class ReportUpdateResult:
+    """A report output view and whether this call changed it."""
+
+    view: ReportOutputView
+    changed: bool
 
 
 class ReportOutputService(ReportOutputRunHistoryMixin):
@@ -257,6 +266,31 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             report_output.year,
         )
 
+    def _lock_current_report_output(
+        self, session: Session, report_output: ReportOutput
+    ) -> ReportOutput:
+        """Return the outdated report's current equivalent, locked and as stored.
+
+        It is created if there is none. An existing one is read again with the
+        lock, since another request may have stored its result after the search
+        found it.
+        """
+        existing = self._find_existing_report_output(
+            session,
+            report_output.country_id,
+            report_output.simulation_1_id,
+            report_output.simulation_2_id,
+            report_output.year,
+        )
+        if existing is None:
+            return self._get_or_create_current_report_output(session, report_output)
+        return session.scalars(
+            select(ReportOutput)
+            .where(ReportOutput.id == existing.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one()
+
     @staticmethod
     def _has_household_simulation(
         session: Session, report_output: ReportOutput
@@ -379,7 +413,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         status: str | None = None,
         output: dict | list | str | None = None,
         error_message: str | None = None,
-    ) -> ReportOutputView | None:
+    ) -> ReportUpdateResult | None:
         """Apply the given status, output or error message and sync the run history.
 
         An ID stored under an outdated cache version updates the current report for
@@ -387,6 +421,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         that ID, and the view keeps the outdated record's ID as ``response_id``.
         Otherwise a client that saves the result it was served under the old ID
         would update the outdated record, and the served report would stay pending.
+
+        A report that is complete, has its output and has no active run keeps them:
+        nothing is changed, its run history included, and the result says so.
 
         Return None when nothing was given. Raise LookupError if the report does not
         exist, and ValueError when marking it running without an active run,
@@ -416,16 +453,23 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             response_id = None
             if not self._is_current_report_output(report_output):
                 response_id = report_output.id
-                report_output = self._get_or_create_current_report_output(
-                    session, report_output
+                report_output = self._lock_current_report_output(session, report_output)
+            changed = not has_final_result(report_output)
+            if changed:
+                if response_id is not None:
+                    self._ensure_report_output_dual_write_state(
+                        session, report_output.id, country_id
+                    )
+                self._update_report_output(
+                    session,
+                    report_output,
+                    values,
+                    requested_status=status,
                 )
-            self._update_report_output(
-                session,
-                report_output,
-                values,
-                requested_status=status,
+            return ReportUpdateResult(
+                view=self._build_view(session, report_output, response_id=response_id),
+                changed=changed,
             )
-            return self._build_view(session, report_output, response_id=response_id)
 
     def _update_report_output(
         self,
