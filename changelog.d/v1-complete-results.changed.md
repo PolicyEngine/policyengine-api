@@ -1,1 +1,0 @@
-`PATCH /{country}/simulation` and `PATCH /{country}/report` no longer change a record that is complete, has a non-empty output and has no active run. They answer 200 with the record as stored, and `message` says that nothing changed.
