@@ -2,14 +2,15 @@
 
 ``PATCH /v2/user-reports/{association_id}`` naming another report, and
 ``PATCH /v2/user-households/{association_id}`` naming another household,
-move the association's household links: each link gets a household report
-created through the simulation service, as ``POST
+move the association's household links: each link that stays gets a household
+report created through the simulation service, as ``POST
 /v2/user-reports/{user_report_id}/households`` creates one, sometimes of a
-household's copy into the link's year. ``answer_link_moves`` answers the
-failures of creating those copies and reports as that POST does, and raises
-every other failure for the user routes' answers
-(``user_resource_operation``), so a PATCH that moves no link answers as it
-always has.
+household's copy into the link's year. The first can also delete a link, when
+another of the same user-household association takes the year it would move
+to. ``answer_link_moves`` answers the failures of creating those copies and
+reports as that POST does, and raises every other failure for the user
+routes' answers (``user_resource_operation``), so a PATCH that moves no link
+answers as it always has.
 """
 
 from __future__ import annotations

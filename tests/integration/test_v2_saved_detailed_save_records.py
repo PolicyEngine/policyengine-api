@@ -213,7 +213,7 @@ def test_a_saved_report_cannot_come_to_name_both_references(
     )
 
     for association_id, change in (
-        (by_number.id, {"report_id": report.report_id}),
+        (by_number.id, {"report_id": report.report_id, "legacy_report_id": 616}),
         (by_report.id, {"legacy_report_id": 616}),
         (by_report.id, {"report_id": report.report_id, "legacy_report_id": 616}),
     ):
@@ -224,6 +224,35 @@ def test_a_saved_report_cannot_come_to_name_both_references(
                 association_id=association_id,
                 association_input=UserReportUpdateInput(**change),
             )
+
+
+def test_a_saved_report_naming_a_v1_report_comes_to_name_only_a_stored_report(
+    owner_sessions: sessionmaker[Session],
+    catalogs: dict[str, CatalogRows],
+    browsers: list[UUID],
+    runtime_sessions: sessionmaker,
+) -> None:
+    with owner_sessions.begin() as session:
+        report = store_report(session, catalogs["us"])
+    service = report_service(runtime_sessions)
+    principal = browser(browsers)
+    saved = service.create_user_report(
+        principal=principal,
+        association_input=UserReportCreateFields(country_id="us", legacy_report_id=615),
+    )
+
+    repointed = service.patch_user_report(
+        principal=principal,
+        country_id="us",
+        association_id=saved.id,
+        association_input=UserReportUpdateInput(report_id=report.report_id),
+    )
+
+    assert repointed.id == saved.id
+    assert (repointed.report_id, repointed.legacy_report_id) == (
+        report.report_id,
+        None,
+    )
 
 
 def test_a_saved_report_is_repointed_only_to_a_stored_report(
