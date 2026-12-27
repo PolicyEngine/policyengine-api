@@ -10,15 +10,17 @@ location tags. A slug, an author and a tag are each lower-case words joined
 by hyphens, checked for form only. The content is an ordered list of
 Markdown blocks and output-card blocks; a card is named by a key app v3
 defines, has the width, caption and side text its author gave it, and is
-removed when it is left out. The page's card image may have a credit, one
-line of plain text, and its author may show the image only on the research
-page's card, not at the top of the page.
+removed when it is left out. A card may show one of the saved report's
+households, by its household report and one of that report's runs, and a
+chart of the run, by the calculations it draws. The page's card image may
+have a credit, one line of plain text, and its author may show the image only
+on the research page's card, not at the top of the page.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, Protocol
 
 from pydantic import (
     AfterValidator,
@@ -40,11 +42,16 @@ from policyengine_api.query_parameters import (
     PublishedSlug,
     ResourceId,
 )
+from policyengine_api.services.v2.household_calculations.types import (
+    ListedVariableName,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
     from uuid import UUID
 
+    from policyengine_api.data.v2.models import SimulationStatus
     from policyengine_api.services.v2.identity.types import AccountPrincipal
     from policyengine_api.services.v2.stored_reports.types import StoredReportRead
     from policyengine_api.services.v2.user_reports.types import (
@@ -58,6 +65,8 @@ MAXIMUM_CONTENT_BLOCKS = 100
 MAXIMUM_MARKDOWN_LENGTH = 20_000
 MAXIMUM_CAPTION_LENGTH = 500
 MAXIMUM_NAME_LENGTH = 64
+# The longest name a page may give a household: a user-household association's.
+MAXIMUM_HOUSEHOLD_NAME_LENGTH = 255
 
 # An author or tag ID as the website writes them, such as ``nikhil-woodruff``.
 WebsiteId = Annotated[
@@ -131,6 +140,46 @@ class MarkdownBlock(StrictPublicationModel):
     ]
 
 
+class CardHousehold(StrictPublicationModel):
+    """The household a card shows, by its household report and that report's run.
+
+    ``report_id`` is the household report, ``run_id`` the run of it whose
+    results the card shows, and ``name`` what the page calls the household.
+    """
+
+    report_id: ResourceId
+    run_id: ResourceId
+    name: Annotated[
+        str,
+        StringConstraints(min_length=1, max_length=MAXIMUM_HOUSEHOLD_NAME_LENGTH),
+        AfterValidator(_without_nul),
+        AfterValidator(_not_blank),
+    ]
+
+
+class SideCalculations(StrictPublicationModel):
+    """A household run's extra calculation of each side.
+
+    ``reform`` is None for a household report without a reform.
+    """
+
+    baseline: ResourceId
+    reform: ResourceId | None = None
+
+
+class CardChart(StrictPublicationModel):
+    """A chart of one variable of a household's run, by the calculations it draws.
+
+    ``across_earnings`` varies the head's employment income, and
+    ``at_own_earnings`` is at the household's own earnings, or None. Each is
+    an extra calculation API v2 stores (``household_run_calculations``).
+    """
+
+    variable: Annotated[ListedVariableName, AfterValidator(_without_nul)]
+    across_earnings: SideCalculations
+    at_own_earnings: SideCalculations | None = None
+
+
 class OutputBlock(StrictPublicationModel):
     """One of the report's output cards, named by app v3's key, and its layout.
 
@@ -138,6 +187,11 @@ class OutputBlock(StrictPublicationModel):
     the Markdown ``side_text`` beside the card: a half-width card always has
     some, so no page shows half a row empty, and a full-width one never does.
     ``caption`` is a line of Markdown below the card, or None.
+
+    ``household`` is the household the card shows, or None for a card of the
+    published report itself. ``chart`` is the chart it draws of the
+    household's run, or, on a published household report's page, of the
+    page's own run; None for a card that draws none.
     """
 
     type: Literal["output"]
@@ -162,6 +216,8 @@ class OutputBlock(StrictPublicationModel):
         ]
         | None
     ) = None
+    household: CardHousehold | None = None
+    chart: CardChart | None = None
 
     @model_validator(mode="after")
     def _side_text_beside_half_width(self) -> OutputBlock:
@@ -178,7 +234,56 @@ ContentBlock = Annotated[MarkdownBlock | OutputBlock, Field(discriminator="type"
 Content = Annotated[list[ContentBlock], Field(max_length=MAXIMUM_CONTENT_BLOCKS)]
 
 
-def _duplicates(values: list[str]) -> list[str]:
+class VersionCard(StrictPublicationModel):
+    """The household run and the chart one card showed in an earlier version.
+
+    ``household_report_id`` and ``household_run_id`` are None for a chart of
+    a published household report's own run.
+    """
+
+    output: OutputKey
+    household_report_id: ResourceId | None = None
+    household_run_id: ResourceId | None = None
+    chart: CardChart | None = None
+
+
+class CardIdentity(NamedTuple):
+    """What makes a card the same card: its key, household report and variable.
+
+    ``household_report_id`` is None for a card without a household, and
+    ``variable`` for one without a chart.
+    """
+
+    output: str
+    household_report_id: UUID | None
+    variable: str | None
+
+    def __str__(self) -> str:
+        """Name the card as a refusal does."""
+        name = self.output
+        if self.household_report_id is not None:
+            name += f" of household report {self.household_report_id}"
+        if self.variable is not None:
+            name += f" with a chart of {self.variable}"
+        return name
+
+
+def card_identity(card: OutputBlock | VersionCard) -> CardIdentity:
+    """Return what makes a card the same as another, on a page or in a version."""
+    if isinstance(card, VersionCard):
+        household_report_id = card.household_report_id
+    else:
+        household_report_id = (
+            None if card.household is None else card.household.report_id
+        )
+    return CardIdentity(
+        output=card.output,
+        household_report_id=household_report_id,
+        variable=None if card.chart is None else card.chart.variable,
+    )
+
+
+def _duplicates(values: Sequence[str]) -> list[str]:
     """Return the values that appear more than once, in first-seen order."""
     seen: set[str] = set()
     repeated: list[str] = []
@@ -195,14 +300,20 @@ def require_distinct(
     tags: list[str] | None,
     content: list[MarkdownBlock | OutputBlock] | None,
 ) -> None:
-    """Raise ValueError when an author, a tag or an output card repeats."""
-    output_keys = [
-        block.output for block in content or [] if isinstance(block, OutputBlock)
+    """Raise ValueError when an author, a tag or an output card repeats.
+
+    A card may repeat for another household, and a chart for another
+    variable (``card_identity``).
+    """
+    cards = [
+        str(card_identity(block))
+        for block in content or []
+        if isinstance(block, OutputBlock)
     ]
     for label, values in (
         ("author_ids", author_ids or []),
         ("tags", tags or []),
-        ("output cards", output_keys),
+        ("output cards", cards),
     ):
         repeated = _duplicates(values)
         if repeated:
@@ -250,6 +361,26 @@ class PublicationCreateInput(PublicationFields):
 FIELDS_AN_EDIT_MAY_CLEAR = frozenset({"image_credit"})
 
 
+def _without_default(field: dict[str, Any]) -> dict[str, Any]:
+    """Return a field's schema without its default: left out, it stays as it is."""
+    return {key: value for key, value in field.items() if key != "default"}
+
+
+def _without_null(field: dict[str, Any]) -> dict[str, Any]:
+    """Return a field's schema without the null and default ``| None`` gives it."""
+    shown = _without_default(field)
+    alternatives = [
+        alternative
+        for alternative in shown.pop("anyOf", [])
+        if alternative != {"type": "null"}
+    ]
+    if len(alternatives) == 1:
+        shown.update(alternatives[0])
+    elif alternatives:
+        shown["anyOf"] = alternatives
+    return shown
+
+
 def _edit_schema(schema: dict[str, Any]) -> None:
     """Show an edit's schema as the edit is checked.
 
@@ -261,21 +392,16 @@ def _edit_schema(schema: dict[str, Any]) -> None:
     """
     schema["minProperties"] = 1
     for name, field in schema.get("properties", {}).items():
-        shown = {key: value for key, value in field.items() if key != "default"}
-        if name in FIELDS_AN_EDIT_MAY_CLEAR:
-            schema["properties"][name] = shown
-            continue
-        alternatives = [
-            alternative
-            for alternative in field.get("anyOf", [])
-            if alternative != {"type": "null"}
-        ]
-        shown.pop("anyOf", None)
-        if len(alternatives) == 1:
-            shown.update(alternatives[0])
-        elif alternatives:
-            shown["anyOf"] = alternatives
-        schema["properties"][name] = shown
+        schema["properties"][name] = (
+            _without_default(field)
+            if name in FIELDS_AN_EDIT_MAY_CLEAR
+            else _without_null(field)
+        )
+
+
+def _version_schema(schema: dict[str, Any]) -> None:
+    """Show a new version's schema as it is checked: its content is never null."""
+    schema["properties"]["content"] = _without_null(schema["properties"]["content"])
 
 
 class PublicationUpdateInput(StrictPublicationModel):
@@ -316,9 +442,25 @@ class PublicationUpdateInput(StrictPublicationModel):
 
 
 class PublicationVersionInput(StrictPublicationModel):
-    """The run a published report moves to, as its new version."""
+    """The run a published report moves to, as its new version, and its content.
+
+    ``content`` replaces the page's content as the page moves, such as with
+    each household's newer run. Left out, the page keeps the content it has.
+    It is never null.
+    """
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_version_schema)
 
     run_id: ResourceId
+    content: Content | None = None
+
+    @model_validator(mode="after")
+    def _checked(self) -> PublicationVersionInput:
+        if "content" in self.model_fields_set and self.content is None:
+            msg = "content cannot be null"
+            raise ValueError(msg)
+        require_distinct(author_ids=None, tags=None, content=self.content)
+        return self
 
 
 @dataclass(frozen=True)
@@ -331,10 +473,31 @@ class PublishedRun:
 
 @dataclass(frozen=True)
 class ShownRun:
-    """A run a published report shows or has shown, and when it moved to it."""
+    """A run a published report shows or has shown, and when it moved to it.
+
+    ``cards`` holds the household run and the chart each card of an earlier
+    version showed; the version the page shows now has them in the page's
+    content, and none here.
+    """
 
     run_id: UUID
     published_at: datetime
+    cards: tuple[VersionCard, ...] = ()
+
+
+@dataclass(frozen=True)
+class CardCalculationRow:
+    """An extra calculation of a household's run, as a chart's checks read it.
+
+    ``simulation_run_id`` is the side's run it calculates, ``variables`` what
+    it calculates, and ``varies_inputs`` whether it has axes, as a
+    calculation across earnings does. Its result isn't read.
+    """
+
+    simulation_run_id: UUID
+    status: SimulationStatus
+    variables: list[str]
+    varies_inputs: bool
 
 
 @dataclass(frozen=True)
@@ -447,9 +610,14 @@ class PublicationRead:
 
 @dataclass(frozen=True)
 class ShownVersions:
-    """The version a reader reads, and the versions a reader may open, newest first."""
+    """The version a reader reads, and the versions a reader may open, newest first.
+
+    ``content`` is the version read's: the page's, with that version's own
+    household runs and charts.
+    """
 
     version: PublicationVersionRead
+    content: list[MarkdownBlock | OutputBlock]
     readable: tuple[PublicationVersionRead, ...]
 
 

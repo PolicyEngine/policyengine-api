@@ -81,9 +81,10 @@ from policyengine_api.services.v2.stored_reports.validators import (
 )
 
 # A page's content may hold 100 output cards, each with 20,000 characters of
-# side text and a caption of 500: up to 8.2 MB in UTF-8, or 12.3 MB as JSON
-# that escapes every character outside ASCII (6 bytes each, outside
-# supplementary planes), within this limit.
+# side text, a caption of 500, a household's name of 255 and a variable's of
+# 255: up to 8.4 MB in UTF-8, or 12.7 MB as JSON that escapes every character
+# outside ASCII (6 bytes each, outside supplementary planes), within this
+# limit.
 MAXIMUM_PUBLICATION_REQUEST_BYTES = 16 * 1024 * 1024
 enforce_publication_request_size = request_size_limit(
     MAXIMUM_PUBLICATION_REQUEST_BYTES, label="16 MiB"
@@ -121,21 +122,32 @@ _BODY_TOO_LARGE = {
     "model": V2ErrorResponse,
     "description": "The request body exceeds 16 MiB.",
 }
+# What each write of a page's content refuses about its cards.
+_CARD_NOT_FOUND = (
+    "a card names a household report that isn't on the saved report or its "
+    "page, a run that isn't that report's or a calculation that isn't its run's"
+)
+_CARD_CONFLICT = (
+    "a card names a household's run that has not succeeded or a calculation "
+    "its chart can't draw; or a chart names no household on a society-wide "
+    "report's page"
+)
 PUBLISH_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     403: _AUTHOR_REQUIRED,
     404: {
         "model": V2ErrorResponse,
         "description": (
-            "The saved report does not exist or belongs to another user, or "
-            "the run is not one of its report's runs."
+            "The saved report does not exist or belongs to another user; the "
+            f"run is not one of its report's runs; or {_CARD_NOT_FOUND}."
         ),
     },
     409: {
         "model": V2ErrorResponse,
         "description": (
             "The saved report is published already, names only a v1 report "
-            "output or has no name; the run has not succeeded; or another "
-            "published report has the slug, or had it before."
+            "output or has no name; the run has not succeeded; another "
+            "published report has the slug, or had it before; "
+            f"{_CARD_CONFLICT}."
         ),
     },
     413: _BODY_TOO_LARGE,
@@ -145,13 +157,16 @@ EDIT_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
     404: {
         "model": V2ErrorResponse,
         "description": (
-            "The saved report does not exist, belongs to another user, or is "
-            "not published."
+            "The saved report does not exist, belongs to another user or is "
+            f"not published; or {_CARD_NOT_FOUND}."
         ),
     },
     409: {
         "model": V2ErrorResponse,
-        "description": "Another published report has the slug, or had it before.",
+        "description": (
+            "Another published report has the slug, or had it before; "
+            f"{_CARD_CONFLICT}."
+        ),
     },
     413: _BODY_TOO_LARGE,
 }
@@ -161,12 +176,16 @@ MOVE_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": V2ErrorResponse,
         "description": (
             "The saved report does not exist, belongs to another user or is "
-            "not published, or the run is not one of its report's runs."
+            "not published; the run is not one of its report's runs; or "
+            f"{_CARD_NOT_FOUND}."
         ),
     },
     409: {
         "model": V2ErrorResponse,
-        "description": "The run has not succeeded, or the page has shown it already.",
+        "description": (
+            "The run has not succeeded, or the page has shown it already; "
+            f"{_CARD_CONFLICT}."
+        ),
     },
     413: _BODY_TOO_LARGE,
 }
@@ -277,12 +296,26 @@ def build_v2_user_report_publication_router(
             "(up to 20 of the website's topic and location tags) show on its "
             "card; content is an ordered list of at most 100 blocks, Markdown "
             "(at most 20,000 characters each, rendered without raw HTML) or "
-            "an output card by app v3's key, each card at most once; a card left "
+            "an output card by app v3's key; a card left "
             "out is removed. A card's width is full, the page's text width, "
             "unless half is sent, which needs side_text, the Markdown beside "
             "it (at most 20,000 characters; refused for a full-width card), "
             "and any card may have a caption, one line of Markdown (at most "
-            "500 characters). With show_past_versions, readers may open the "
+            "500 characters). A card's household shows one of the saved "
+            "report's households: the household report report_id, which must "
+            "be on the saved report (404 otherwise), its succeeded run run_id "
+            "and the name the page calls it (1 to 255 characters). A card's "
+            "chart draws one variable of that run, by the calculations "
+            "POST /v2/reports/{report_id}/runs/{run_id}/household-calculations "
+            "started: across_earnings, with earnings varied, and "
+            "at_own_earnings, without, or null; each names the baseline's and, "
+            "unless the report has no reform, the reform's. They must be the "
+            "run's own (404 otherwise), have succeeded and calculate the "
+            "variable (409 otherwise). On a published household report, a "
+            "chart is of the page's own run and names no household; on any "
+            "other, it must name one (409). A card is on a page at most once, "
+            "but may repeat for another household or another variable. "
+            "With show_past_versions, readers may open the "
             "page's earlier versions. image_credit credits the page's card "
             "image: one line of plain text, 1 to 300 characters, or null for "
             "none; the page shows it only while it has a card image, and it "
@@ -347,7 +380,11 @@ def build_v2_user_report_publication_router(
             "removes. hide_header_image true shows the card image only on the "
             "research page's card; false shows it at the top of the page as "
             "well. The "
-            "content is the whole page's, for every version. With "
+            "content's arrangement, texts and household names are the whole "
+            "page's, for every version; its household runs and charts are the "
+            "newest version's, and earlier versions keep their own. A "
+            "household already on the page may stay after it is taken off the "
+            "saved report. With "
             "another slug, the page's earlier one still finds it, no other "
             "page may take it, and the page may take it back; 409 when "
             "another published report has the slug sent, or had it before."
@@ -407,9 +444,15 @@ def build_v2_user_report_publication_router(
             "Authors and admins only (403 below author). The page shows the "
             "run run_id of its report from now on, as its new version, which "
             "must have succeeded (409 otherwise; 404 for a run that isn't one "
-            "of the report's) and which it hasn't shown before (409). Earlier "
-            "versions stay, and readers may open them while show_past_versions "
-            "is on. Running the report again never moves the page."
+            "of the report's) and which it hasn't shown before (409). content "
+            "replaces the page's content as it moves, checked as on "
+            "publishing, such as with each household's newer run and charts; "
+            "left out, the page keeps the content it has, and it can't be "
+            "null. 404 for a published household report whose page would keep "
+            "a chart of the run before. Earlier versions stay, each with the "
+            "household runs and charts it showed, and readers may open them "
+            "while show_past_versions is on. Running the report, or a "
+            "household's, again never moves the page."
         ),
     )
     def add_publication_version(
@@ -457,7 +500,9 @@ def build_v2_published_report_router(
             "version's run, as GET /v2/reports/{id}?run_id= answers it, "
             "labelled with the title. Without run_id, the newest version is "
             "read; run_id names the run of one a reader may open (404 "
-            "otherwise). "
+            "otherwise). An earlier version's content is the page's now, with "
+            "the household runs and charts that version showed, and without "
+            "the household cards and charts it didn't show. "
             "The owner, the owner's notes and the owner's saved-reform IDs "
             "are left out."
         ),

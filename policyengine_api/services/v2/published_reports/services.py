@@ -10,6 +10,13 @@ a new version, reads it with every version, and withdraws it, which deletes
 its one row: its slugs, versions and card image. A saved report is published
 at most once, and a page shows each run at most once.
 
+The page's cards may show the saved report's households, each at one run of
+its household report, and charts of those runs; a published household
+report's may show charts of its own run. Each write of the content checks
+them (``card_checks``). Each version keeps the household runs and charts it
+showed, while the page's arrangement, texts and household names serve every
+version.
+
 The page's slug is the last part of its address. No other page, of either
 country, may take it, nor one the page had before: an earlier slug stays the
 page's, so an older link still finds it, until the page is withdrawn. The
@@ -45,6 +52,9 @@ from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.identity.services import (
     resolve_principal_user_for_read_in_session,
 )
+from policyengine_api.services.v2.published_reports.card_checks.services import (
+    require_cards,
+)
 from policyengine_api.services.v2.published_reports.database_connectors import (
     reads as publication_reads,
 )
@@ -76,6 +86,8 @@ from policyengine_api.services.v2.published_reports.transformations import (
     published_saved_report_read,
     run_values,
     shown_runs,
+    stored_content,
+    version_content,
 )
 from policyengine_api.services.v2.published_reports.types import (
     PublishedImageFile,
@@ -309,7 +321,8 @@ class V2PublishedReportService:
         only a v1 report output or has no name, PublicationExistsError when
         it is published already, PublicationRunNotFoundError when the run
         isn't one of its report's runs, PublicationRunNotSucceededError
-        unless the run has succeeded, and PublicationSlugTakenError when
+        unless the run has succeeded, what ``require_cards`` raises for a
+        card's household or chart, and PublicationSlugTakenError when
         another published report has or had the slug.
         """
         with self._database_session.transaction() as session:
@@ -329,6 +342,13 @@ class V2PublishedReportService:
             )
             run = _succeeded_run(
                 session, report_id=report_id, run_id=publication_input.run_id
+            )
+            require_cards(
+                session,
+                user_report_id=user_report_id,
+                report_id=report_id,
+                run_id=publication_input.run_id,
+                content=publication_input.content,
             )
             _require_free_slug(
                 session, user_report_id=user_report_id, slug=publication_input.slug
@@ -380,10 +400,13 @@ class V2PublishedReportService:
 
         A slug other than its current one keeps that one as an earlier slug,
         and ``image_credit`` sent as null removes the card image's credit.
+        The content sent sets the household runs and charts of the version
+        the page shows now; earlier versions keep theirs.
         Raise UserReportNotFoundError when the principal has no such saved
         report in the country, PublicationNotFoundError when it isn't
-        published, and PublicationSlugTakenError when another published
-        report has or had the slug.
+        published, what ``require_cards`` raises for a card's household or
+        chart, and PublicationSlugTakenError when another published report
+        has or had the slug.
         """
         with self._database_session.transaction() as session:
             _association, publication = self._owned_publication(
@@ -393,6 +416,16 @@ class V2PublishedReportService:
                 user_report_id=user_report_id,
                 lock=True,
             )
+            if publication_input.content is not None:
+                current_run, *_earlier_runs = shown_runs(publication)
+                require_cards(
+                    session,
+                    user_report_id=user_report_id,
+                    report_id=publication.report_id,
+                    run_id=current_run.run_id,
+                    content=publication_input.content,
+                    stored=stored_content(publication.content),
+                )
             values = publication_update_values(publication_input)
             slug = publication_input.slug
             if slug is not None and slug != publication.slug:
@@ -413,12 +446,15 @@ class V2PublishedReportService:
     ) -> PublicationRead:
         """Move the principal's published report to another run, as its new version.
 
+        The content sent replaces the page's in the same transaction; without
+        it, the page keeps its content, which must suit the new run too.
         Raise UserReportNotFoundError when the principal has no such saved
         report in the country, PublicationNotFoundError when it isn't
         published, PublicationRunAlreadyShownError when the page shows or has
         shown the run, PublicationRunNotFoundError when the run isn't one of its
-        report's runs, and PublicationRunNotSucceededError unless the run
-        has succeeded.
+        report's runs, PublicationRunNotSucceededError unless the run has
+        succeeded, and what ``require_cards`` raises for the household or
+        chart of a card the new version would show.
         """
         with self._database_session.transaction() as session:
             _association, publication = self._owned_publication(
@@ -434,11 +470,24 @@ class V2PublishedReportService:
                 report_id=publication.report_id,
                 run_id=version_input.run_id,
             )
+            stored = stored_content(publication.content)
+            require_cards(
+                session,
+                user_report_id=user_report_id,
+                report_id=publication.report_id,
+                run_id=version_input.run_id,
+                content=(
+                    stored if version_input.content is None else version_input.content
+                ),
+                stored=stored,
+            )
             moved_at = utc_now()
             update_publication(
                 session,
                 publication,
-                values=moved_run_values(publication, run, moved_at=moved_at),
+                values=moved_run_values(
+                    publication, run, content=version_input.content, moved_at=moved_at
+                ),
                 updated_at=moved_at,
             )
             return _page(session, publication, country_id=country_id)
@@ -612,7 +661,8 @@ class V2PublishedReportService:
         """Return a published report as anyone reads it, with no credential.
 
         Its run is its newest version's, or ``run_id``, an earlier version's, while the
-        author shows past versions. Raise PublishedReportNotFoundError when the country
+        author shows past versions, and its content is that version's
+        (``version_content``). Raise PublishedReportNotFoundError when the country
         has no such published report, PublishedVersionNotFoundError when no version a
         reader may open has the run ``run_id``, and PublishedReportStorageError when the
         database can't be read; reading the report raises what the report service's read
@@ -627,6 +677,15 @@ class V2PublishedReportService:
                 country_id=country_id,
             )
             page = _page(session, publication, country_id=country_id)
+            readable = readable_versions(
+                page.versions, show_past_versions=page.show_past_versions
+            )
+            version = require_readable_version(readable, run_id=run_id)
+            shown = ShownVersions(
+                version=version,
+                content=version_content(publication, run_id=version.run_id),
+                readable=readable,
+            )
             baseline_user_policy_id = association.baseline_user_policy_id
             saved_report = published_saved_report_read(
                 shared_user_report_read(
@@ -647,10 +706,6 @@ class V2PublishedReportService:
             )
             title = association.name
             report_id = publication.report_id
-        readable = readable_versions(
-            page.versions, show_past_versions=page.show_past_versions
-        )
-        version = require_readable_version(readable, run_id=run_id)
         report = self._reports.get_report(
             country_id=country_id,
             report_id=report_id,
@@ -661,6 +716,6 @@ class V2PublishedReportService:
             page,
             title=title,
             saved_report=saved_report,
-            shown=ShownVersions(version=version, readable=readable),
+            shown=shown,
             report=report,
         )
