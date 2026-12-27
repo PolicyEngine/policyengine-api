@@ -124,7 +124,31 @@ def test_naming_an_api_v2_report_keeps_the_saved_row_and_clears_its_v1_number(
         None,
         str(reports.economy_run_id),
     )
+    # A person's report takes their newest request for one of the new report's
+    # runs, and they made none; a team report takes the time of the update.
+    assert (item["last_run_at"] is None) == (kind == "user's report")
     assert reference_store.references(saved.id) == (reports.economy_id, None)
+
+
+@pytest.mark.parametrize("kind", list(PATHS))
+def test_naming_a_budget_window_takes_the_windows_number_of_years(
+    reference_store: ReferenceStore, *, kind: str
+) -> None:
+    saved = reference_store.saved(
+        kind, legacy_report_id=API_V1_REPORT_ID, budget_window_years=10
+    )
+    window_id = reference_store.reports.window_id
+
+    refused = reference_store.patch(kind, saved.id, report_id=str(window_id))
+    response = reference_store.patch(
+        kind, saved.id, report_id=str(window_id), budget_window_years=3
+    )
+
+    assert refused.status_code == 400, refused.text
+    assert response.status_code == 200, response.text
+    item = response.json()["result"]["item"]
+    assert (item["report_id"], item["budget_window_years"]) == (str(window_id), 3)
+    assert reference_store.references(saved.id) == (window_id, None)
 
 
 @pytest.mark.parametrize("kind", list(PATHS))

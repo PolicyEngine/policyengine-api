@@ -3,7 +3,7 @@
 A user-report association names a detailed-save report or a v1 report
 output, never both after an update that names one, except one the move of v1
 report outputs left holding both that keeps its report. An update naming a
-detailed-save report takes the place of a v1 report output. A detailed-save
+detailed-save report takes the place of a API v1 report output. A detailed-save
 report's budget window must agree with the association's
 ``budget_window_years``, and
 the association's current run, the run of that report its page shows, must
@@ -150,12 +150,12 @@ def current_run_after_update(
 def names_report_for_association_with_v1_number(
     association: UserReportAssociation, association_input: UserReportUpdateInput
 ) -> bool:
-    """Return whether the update names a report for an association with a v1 number.
+    """Return whether the update names a report for an association with a API v1 number.
 
-    That association names only a v1 report output, or holds both references,
-    as only the move of v1 report outputs writes one: its v1 report output,
+    That association names only a API v1 report output, or holds both references,
+    as only the move of API v1 report outputs writes one: its API v1 report output,
     and the detailed-save report made of that output. An update naming a
-    detailed-save report and no v1 report output keeps only the report it
+    detailed-save report and no API v1 report output keeps only the report it
     names (``moved_references_after_update``).
     """
     supplied = association_input.model_fields_set
@@ -172,7 +172,7 @@ def moved_references_after_update(
     """Return the v1 report number an update clears; empty keeps it.
 
     An update naming a detailed-save report for an association that names
-    only a v1 report output, or another one for an association the move left
+    only a API v1 report output, or another one for an association the move left
     holding both, clears its ``legacy_report_id``, which no longer describes
     the report, so the association keeps its ID, and its link, with the new
     report. One naming the report the move gave it keeps both.
@@ -192,9 +192,9 @@ def require_one_report_after_update(
 
     Only an update that names a reference is checked, so a record the
     production migration saved with both can still be renamed. An update
-    naming a detailed-save report, and no v1 report output, for a record
-    with a v1 report number passes: it keeps only the report it names
-    (``moved_references_after_update``). One naming a v1 report output for a
+    naming a detailed-save report, and no API v1 report output, for a record
+    with a API v1 report number passes: it keeps only the report it names
+    (``moved_references_after_update``). One naming a API v1 report output for a
     record that names a detailed-save report is refused, since that report
     stays, and so is one naming both.
     """

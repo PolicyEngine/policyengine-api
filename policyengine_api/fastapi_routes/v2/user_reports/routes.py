@@ -366,8 +366,8 @@ def build_v2_user_report_router(
         description=(
             "Updates the fields sent. Naming both report_id and "
             "legacy_report_id is refused with 400. A saved report that names a "
-            "v1 report output, alone or beside the detailed-save report the "
-            "move of v1 report outputs made of it, drops its legacy_report_id "
+            "API v1 report output, alone or beside the detailed-save report the "
+            "move of API v1 report outputs made of it, drops its legacy_report_id "
             "when the update names a detailed-save report (report_id) that "
             "isn't the one it already names; naming a legacy_report_id for a "
             "saved report that names a detailed-save report is refused with "

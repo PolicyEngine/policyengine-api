@@ -638,6 +638,100 @@ def test_a_household_that_cant_be_copied_refuses_the_report_with_422(
     assert links_by_id(client, user_report_id) == links
 
 
+def test_a_copy_the_households_service_refuses_leaves_the_report_as_it_was(
+    move_store: LinkStore,
+) -> None:
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.economy_id)
+    client = client_for(move_store)
+    item = linked_item(
+        client, user_report_id, user_household(move_store, stored_household(move_store))
+    )
+    unsupported_id = household_stored_without_validation(
+        move_store, {**us_household_document({"age": {"2026": 41}}), "benunits": []}
+    )
+    with move_store.sessions.begin() as session:
+        calculated = session.get(Report, UUID(item["report_id"]))
+        assert calculated is not None
+        calculated.household_id = unsupported_id
+    links = links_by_id(client, user_report_id)
+    move_store.creator.requests.clear()
+
+    response = patch_user_report(
+        client, user_report_id, report_id=str(reports.later_economy_id)
+    )
+
+    assert response.status_code == 422, response.text
+    assert "copy into 2027 can't be stored" in response.json()["message"]
+    assert move_store.creator.requests == []
+    assert named_report(client, user_report_id) == str(reports.economy_id)
+    assert links_by_id(client, user_report_id) == links
+
+
+def test_two_saved_households_of_one_stored_household_both_move_to_its_copy(
+    move_store: LinkStore,
+) -> None:
+    reports = move_store.reports
+    household_id = stored_household(move_store)
+    user_report_id = user_report(move_store, reports.economy_id)
+    client = client_for(move_store)
+    items = [
+        linked_item(client, user_report_id, user_household(move_store, household_id))
+        for _saved_household in range(2)
+    ]
+
+    response = patch_user_report(
+        client, user_report_id, report_id=str(reports.later_economy_id)
+    )
+
+    assert response.status_code == 200, response.text
+    moved = links_by_id(client, user_report_id)
+    assert set(moved) == {item["id"] for item in items}
+    [copy_id] = {after["household_id"] for after in moved.values()}
+    for item in items:
+        assert_moved(
+            move_store, item, moved[item["id"]], household_id=copy_id, year=2027
+        )
+
+
+def test_an_update_refused_after_its_links_moved_leaves_every_link_as_it_was(
+    move_store: LinkStore,
+) -> None:
+    """The report it names is deleted while the household reports are created.
+
+    By then one link is deleted and the other moved, in the same transaction
+    as the check that finds no such report.
+    """
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.window_id, budget_window_years=3)
+    user_household_id = user_household(move_store, stored_household(move_store))
+    client = client_for(move_store)
+    for year in (2026, 2027):
+        linked_item(
+            client, user_report_id, user_household_id, year=year, copy_into_year=True
+        )
+    links = links_by_id(client, user_report_id)
+
+    def delete_new_report() -> None:
+        with move_store.sessions.begin() as session:
+            new_report = session.get(Report, reports.later_economy_id)
+            assert new_report is not None
+            session.delete(new_report)
+
+    move_store.creator.before_answering.append(delete_new_report)
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(reports.later_economy_id),
+        budget_window_years=None,
+    )
+
+    assert response.status_code == 404, response.text
+    assert named_report(client, user_report_id) == str(reports.window_id)
+    assert links_by_id(client, user_report_id) == links
+
+
 def test_a_report_that_isnt_society_wide_is_refused_with_409(
     move_store: LinkStore,
 ) -> None:

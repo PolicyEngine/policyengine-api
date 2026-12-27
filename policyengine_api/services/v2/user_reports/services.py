@@ -4,8 +4,8 @@ A saved report names a detailed-save report (``report_id``) or a v1 report
 output (``legacy_report_id``), never both: v1 report numbers are not
 connected to detailed-save reports, and only the production migration writes
 saved reports holding both. An update naming a detailed-save report clears
-the v1 report number of a saved report that has one, unless it names the
-report the saved report already names beside it; naming a v1 report output
+the API v1 report number of a saved report that has one, unless it names the
+report the saved report already names beside it; naming a API v1 report output
 for a saved report that names a detailed-save report, or naming both, is
 refused. A detailed-save report is
 checked with a SELECT in the write's own transaction; one deleted before the
@@ -541,9 +541,9 @@ class V2UserReportService:
         saved-reform link must name the owner's saved policy in this country.
         Raise AssociationReferenceConflictError when the update would leave
         the saved report naming both, except that an update naming a
-        detailed-save report and no v1 report output clears the saved
+        detailed-save report and no API v1 report output clears the saved
         report's ``legacy_report_id`` (and one naming the report that the
-        move of v1 report outputs gave it keeps both);
+        move of API v1 report outputs gave it keeps both);
         AssociationBudgetWindowConflictError when it would
         leave a ``budget_window_years`` that disagrees with the named
         report's budget window, PublishedUserReportRepointError when it
