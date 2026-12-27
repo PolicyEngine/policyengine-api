@@ -16,6 +16,7 @@ from policyengine_core.periods import (  # type: ignore[import-untyped]
 from policyengine_api.dynamic_parameters import (
     ConflictingParameterSpellingsError,
     LegacyPolicySplit,
+    canonical_parameter_name,
     split_legacy_policy_json,
 )
 from policyengine_api.services.v2.policies.types import (
@@ -34,12 +35,13 @@ from policyengine_api.services.v2.policies.types import (
 from policyengine_api.services.v2.policies.validators import (
     MAXIMUM_POLICY_PARAMETER_VALUES,
     LegacyPolicyTranslationError,
+    ParameterNamesConflictError,
     parameters_missing_from_model,
     validate_policy_catalog,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Mapping
+    from collections.abc import Container, Iterable, Mapping
     from uuid import UUID
 
     from policyengine_api.data.v2.catalog.catalog_selection_validation import (
@@ -170,6 +172,103 @@ def stored_policy_creation_input(
                 }
                 for value in values
             ],
+        }
+    )
+
+
+def current_names_of_old_parameters(
+    country_id: SupportedCountryId, parameter_names: Iterable[str]
+) -> set[str]:
+    """Return the current name of each parameter given under an old one."""
+    return {
+        current_name
+        for name in parameter_names
+        if (current_name := canonical_parameter_name(country_id, name)) != name
+    }
+
+
+def _share_a_date(
+    first: PolicyParameterValueInput, second: PolicyParameterValueInput
+) -> bool:
+    return (second.end_date is None or first.start_date <= second.end_date) and (
+        first.end_date is None or second.start_date <= first.end_date
+    )
+
+
+def _longer_value(
+    first: PolicyParameterValueInput, second: PolicyParameterValueInput
+) -> PolicyParameterValueInput:
+    """Return whichever of two values with one start date ends later."""
+    if first.end_date is None or second.end_date is None:
+        return first if first.end_date is None else second
+    return first if first.end_date >= second.end_date else second
+
+
+def _merged_parameter_values(
+    old_id_values: list[PolicyParameterValueInput],
+    current_id_values: list[PolicyParameterValueInput],
+) -> list[PolicyParameterValueInput] | None:
+    """Merge the values one parameter gets under two IDs; None when they disagree."""
+    old_values = [(value, _canonical_json(value.value)) for value in old_id_values]
+    current_values = [
+        (value, _canonical_json(value.value)) for value in current_id_values
+    ]
+    if any(
+        old_json != current_json and _share_a_date(old_value, current_value)
+        for old_value, old_json in old_values
+        for current_value, current_json in current_values
+    ):
+        return None
+    merged = {value.start_date: value for value in current_id_values}
+    for value in old_id_values:
+        # Two values with one start date share it, so they are equal here.
+        same_start = merged.get(value.start_date)
+        merged[value.start_date] = (
+            value if same_start is None else _longer_value(same_start, value)
+        )
+    return list(merged.values())
+
+
+def with_current_parameter_ids(
+    content: ResolvedPolicyCreationInput,
+    *,
+    parameter_names: Mapping[UUID, str],
+    current_parameters: Mapping[str, Parameter | DynamicParameter],
+) -> ResolvedPolicyCreationInput:
+    """Replace the ID of each parameter given under an old name by the current one's.
+
+    ``parameter_names`` holds the names of the content's parameters by ID, and
+    ``current_parameters`` the parameters of the same catalog version that
+    have the current names of the old ones (``current_names_of_old_parameters``),
+    by name. An old parameter keeps its ID when the version has no parameter
+    with its current name. A parameter set under both IDs gets the values of
+    both, and two equal values with one start date become the one that ends
+    later. Raise ParameterNamesConflictError when the two IDs give different
+    values to dates they share.
+    """
+    values_by_parameter: dict[UUID, list[PolicyParameterValueInput]] = {}
+    for value in content.parameter_values:
+        values_by_parameter.setdefault(value.parameter_id, []).append(value)
+    for old_id, old_name in parameter_names.items():
+        current_name = canonical_parameter_name(content.country_id, old_name)
+        if current_name == old_name or current_name not in current_parameters:
+            continue
+        current_id = current_parameters[current_name].id
+        merged = _merged_parameter_values(
+            [
+                value.model_copy(update={"parameter_id": current_id})
+                for value in values_by_parameter.pop(old_id)
+            ],
+            values_by_parameter.get(current_id, []),
+        )
+        if merged is None:
+            raise ParameterNamesConflictError(old_name, current_name)
+        values_by_parameter[current_id] = merged
+    return content.model_copy(
+        update={
+            "parameter_values": [
+                value for values in values_by_parameter.values() for value in values
+            ]
         }
     )
 

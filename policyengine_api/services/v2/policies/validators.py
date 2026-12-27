@@ -35,6 +35,29 @@ class PolicyCatalogValidationError(ValueError):
     """Raised when policy content does not belong to the selected catalog."""
 
 
+class ParameterNamesConflictError(PolicyCatalogValidationError):
+    """Raised when content sets one parameter's two IDs to different values.
+
+    A country package that renames a parameter can keep the old name beside
+    the current one, so its catalog has an ID for each
+    (``policyengine_api.dynamic_parameters``). ``parameter_names`` holds the
+    old name, then the current one.
+    """
+
+    def __init__(self, old_name: str, current_name: str) -> None:
+        """Name the parameter's two names."""
+        self.parameter_names = (old_name, current_name)
+        super().__init__(old_name, current_name)
+
+    def __str__(self) -> str:
+        """Name both paths."""
+        old_name, current_name = self.parameter_names
+        return (
+            "parameter_values set one parameter under its old and its current "
+            f"name, with different values: {old_name}, {current_name}"
+        )
+
+
 class PolicyNotFoundError(LookupError):
     """Raised when a policy UUID is absent from the selected country."""
 

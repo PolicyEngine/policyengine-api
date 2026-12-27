@@ -60,7 +60,9 @@ from policyengine_api.services.v2.policies.database_connectors.reads import (
 from policyengine_api.services.v2.policies.transformations import (
     canonical_policy_document,
     canonicalize_policy,
+    current_names_of_old_parameters,
     policy_missing_parameters,
+    with_current_parameter_ids,
 )
 from policyengine_api.services.v2.policies.validators import validate_policy_catalog
 
@@ -98,11 +100,13 @@ def resolve_dynamic_creation_input(
 ) -> ResolvedDynamicCreationInput:
     """Bind dynamic content to the selected catalog's model version.
 
-    Its parameter IDs name the version's dynamic parameters. Raise
-    PolicyCatalogValidationError if the model or any parameter id is in
-    neither of the version's parameter tables, and
+    Its parameter IDs name the version's dynamic parameters, and the ID of a
+    parameter's old name is replaced by the ID of its current name in the
+    same version. Raise PolicyCatalogValidationError if the model or any
+    parameter id is in neither of the version's parameter tables,
     DynamicSetsPolicyParametersError, naming them, if any is one of its policy
-    parameters.
+    parameters, and ParameterNamesConflictError if the content sets one
+    parameter under both names with different values.
     """
     selected = read_policy_catalog(
         session,
@@ -127,7 +131,19 @@ def resolve_dynamic_creation_input(
         resolved_parameter_ids={*dynamic_parameter_names, *policy_parameter_names},
     )
     require_dynamic_parameters(policy_parameter_names.values())
-    return dynamic_creation_input(resolved)
+    return dynamic_creation_input(
+        with_current_parameter_ids(
+            resolved,
+            parameter_names=dynamic_parameter_names,
+            current_parameters=read_dynamic_parameters_by_name(
+                session,
+                model_version_id=selected.model_version.id,
+                names=current_names_of_old_parameters(
+                    dynamic_input.country_id, dynamic_parameter_names.values()
+                ),
+            ),
+        )
+    )
 
 
 def create_resolved_dynamic(

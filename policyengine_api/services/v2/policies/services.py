@@ -36,6 +36,7 @@ from policyengine_api.services.v2.policies.transformations import (
     canonical_policy_document,
     canonicalize_policy,
     checked_policy_read,
+    current_names_of_old_parameters,
     policy_missing_parameters,
     policy_page,
     policy_parameter_values_by_policy,
@@ -43,6 +44,7 @@ from policyengine_api.services.v2.policies.transformations import (
     split_legacy_policy,
     stored_policy_creation_input,
     translate_legacy_policy,
+    with_current_parameter_ids,
 )
 from policyengine_api.services.v2.policies.types import (
     CanonicalPolicyContent,
@@ -91,11 +93,14 @@ def resolve_policy_creation_input(
 ) -> ResolvedPolicyCreationInput:
     """Bind policy content to the selected catalog's model version.
 
-    Its parameter IDs name the version's policy parameters. Raise
-    PolicyCatalogValidationError if the model or any parameter id is in
-    neither of the version's parameter tables, and
+    Its parameter IDs name the version's policy parameters, and the ID of a
+    parameter's old name is replaced by the ID of its current name in the
+    same version. Raise PolicyCatalogValidationError if the model or any
+    parameter id is in neither of the version's parameter tables,
     PolicySetsDynamicParametersError, naming them, if any is one of its
-    dynamic parameters, which only a dynamic may hold.
+    dynamic parameters, which only a dynamic may hold, and
+    ParameterNamesConflictError if the content sets one parameter under both
+    names with different values.
     """
     selected = read_policy_catalog(
         session,
@@ -122,7 +127,17 @@ def resolve_policy_creation_input(
         resolved_parameter_ids={*parameter_names, *dynamic_parameter_names},
     )
     refuse_dynamic_parameters(dynamic_parameter_names.values())
-    return resolved
+    return with_current_parameter_ids(
+        resolved,
+        parameter_names=parameter_names,
+        current_parameters=read_parameters_by_name(
+            session,
+            model_version_id=selected.model_version.id,
+            names=current_names_of_old_parameters(
+                policy_input.country_id, parameter_names.values()
+            ),
+        ),
+    )
 
 
 def create_resolved_policy(
