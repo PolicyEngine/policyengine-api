@@ -2233,9 +2233,10 @@ What a null user means elsewhere:
   output, and of one the move left holding both references when it names
   another API v2 report; one naming a new API v1 report number for an
   association that names an API v2 report is still refused.
-  So a client that re-scores team reports with API v1 report numbers changes
-  to API v2 reports when the move runs, with its re-scores stopped from just
-  before the move until its change is live, and each team report keeps its ID.
+  So a client that re-scores team reports with API v1 report numbers can
+  change to API v2 reports before the move runs, and each team report keeps
+  its ID. If it hasn't changed by then, its re-scores are refused from the
+  move until it does.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check
@@ -2384,9 +2385,10 @@ then the user-report associations, then the rows (`FOR UPDATE`), the order
 `POST` and `reassign_user_associations` use, refuses with 409, changing
 nothing, when the association, its rows or a row's user-report association
 changed since the first read, and otherwise applies the PATCH and points each
-row at its new household report and run. Both PATCHes lock their association
-(`FOR UPDATE`) while they read its rows, so `POST` can't add a row to an
-association whose PATCH found none and changes it in the same transaction.
+row at its new household report, year and run, or deletes it. Both PATCHes
+lock their association (`FOR UPDATE`) while they read its rows, so `POST`
+can't add a row to an association whose PATCH found none and changes it in
+the same transaction.
 
 It has one post-generation correction, commented in the revision, as in
 `6ec3d17299b6`: the unique constraint on `user_household_associations` is
