@@ -913,17 +913,18 @@ def test_the_undo_knows_a_number_that_mysql_wrote_in_another_form(
     tmp_path: Path, policy_sessions: sessionmaker[OrmSession]
 ) -> None:
     """MySQL's JSON has no integer this large, and stores it as a float."""
-    database = PolicyDatabases(
+    databases = PolicyDatabases(
         v1_sessions=policy_sessions,
         v2_sessions=policy_sessions,
         running_policyengine_version=RUNNING_VERSION,
         environment="test",
         api_v1_instance="test instance",
-    ).v1
+    )
+    database = databases.v1
     before = v1_policies(policy_sessions)
     backup_path = tmp_path / "backup.jsonl"
     with (
-        BackupFile(backup_path, command="test", environment="test") as backup,
+        BackupFile(backup_path, command="test", environment=databases.names) as backup,
         backed_up_transaction(database, backup) as changes,
     ):
         policy = changes.session.scalars(
@@ -931,7 +932,9 @@ def test_the_undo_knows_a_number_that_mysql_wrote_in_another_form(
         ).one()
         changes.change(policy, policy_json={PERSONAL_ALLOWANCE: {FIRST_PERIOD: 10**20}})
 
-    restored = restore(backup_path, [database], command="test", environment="test")
+    restored = restore(
+        backup_path, [database], command="test", environment=databases.names
+    )
 
     assert restored.put_back == 1
     assert v1_policies(policy_sessions) == before

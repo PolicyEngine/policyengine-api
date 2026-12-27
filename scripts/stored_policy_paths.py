@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
-from sqlalchemy import JSON, func, or_, select
+from sqlalchemy import JSON, func, or_, select, true
 from sqlalchemy.orm import aliased
 from sqlmodel import col
 
@@ -55,10 +55,11 @@ from policyengine_api.services.v2.policies.transformations import (
 from policyengine_api.services.v2.policies.validators import (
     LegacyPolicyTranslationError,
 )
+from policyengine_api.utils import hash_object
 from scripts.stored_row_rewrites import RewriteDatabase
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterator, Sequence
+    from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
     from datetime import datetime
     from uuid import UUID
 
@@ -69,8 +70,9 @@ if TYPE_CHECKING:
 
     from policyengine_api.supported_countries import SupportedCountryId
 
-    # A policy's values: each parameter's name, dates and value as one JSON text.
-    PolicyValues = frozenset[tuple[str, datetime, datetime | None, str]]
+    # A parameter's name, a value's first and last dates, and it as JSON text.
+    PolicyValue = tuple[str, datetime, datetime | None, str]
+    PolicyValues = frozenset[PolicyValue]
 
 UK: Final = "uk"
 US: Final = "us"
@@ -97,6 +99,11 @@ class PolicyDatabases:
     running_policyengine_version: str
     environment: str
     api_v1_instance: str
+
+    @property
+    def names(self) -> dict[str, str]:
+        """Name both databases, as a backup file does."""
+        return {"api_v1": self.api_v1_instance, "api_v2": self.environment}
 
     @property
     def v1(self) -> RewriteDatabase:
@@ -183,11 +190,11 @@ class HashPlan:
     with_other_values: list[int]
 
 
-def in_parts(items: Collection[Any], size: int = READ_SIZE) -> Iterator[Sequence[Any]]:
-    """Yield the items in lists of at most ``size``."""
+def in_parts(items: Collection[Any]) -> Iterator[Sequence[Any]]:
+    """Yield the items in lists of at most ``READ_SIZE``."""
     listed = list(items)
-    for start in range(0, len(listed), size):
-        yield listed[start : start + size]
+    for start in range(0, len(listed), READ_SIZE):
+        yield listed[start : start + READ_SIZE]
 
 
 def names_an_old_path(parameter_name: str) -> bool:
@@ -284,9 +291,9 @@ def read_v1_policies(
 def read_saved_policies(
     databases: PolicyDatabases,
     country_id: SupportedCountryId,
-    policy_ids: Collection[UUID],
+    policy_ids: Collection[UUID] | None = None,
 ) -> list[SavedPolicy]:
-    """Return the saved policies that name one of these API v2 policies."""
+    """Return the saved policies that name one of these API v2 policies, or any."""
     statement = (
         select(
             col(UserPolicy.id),
@@ -300,7 +307,7 @@ def read_saved_policies(
         )
         .where(
             col(UserPolicy.country_id) == country_id,
-            col(UserPolicy.policy_id).in_(policy_ids),
+            true() if policy_ids is None else col(UserPolicy.policy_id).in_(policy_ids),
         )
         .order_by(col(UserPolicy.id))
     )
@@ -414,6 +421,23 @@ def _values_of_v1_policy(
         return None
 
 
+def _last_ending(values: Iterable[PolicyValue]) -> PolicyValues:
+    """Keep the one that ends last of equal values from one start date.
+
+    A copy that names a parameter by both its names can have two, and the merge
+    of the two names keeps that one.
+    """
+    ends: dict[tuple[str, datetime, str], datetime | None] = {}
+    for name, start, end, value_json in values:
+        key = (name, start, value_json)
+        known_end = ends.setdefault(key, end)
+        ends[key] = None if known_end is None or end is None else max(known_end, end)
+    return frozenset(
+        (name, start, end, value_json)
+        for (name, start, value_json), end in ends.items()
+    )
+
+
 def _copies_values(
     session: Session, mappings: Collection[CopyMapping], name_of: Callable[[str], str]
 ) -> dict[UUID, PolicyValues]:
@@ -435,7 +459,7 @@ def _copies_values(
     ):
         values[dynamic_value.dynamic_id].append((name_of(name), dynamic_value))
     return {
-        row_id: frozenset(
+        row_id: _last_ending(
             (name, value.start_date, value.end_date, canonical_json(value.value_json))
             for name, value in named_values
         )
@@ -488,6 +512,17 @@ def read_v1_hashes(
         return dict(session.execute(statement).tuples().all())
 
 
+def hashes_under_current_names(
+    databases: PolicyDatabases, policy_ids: Collection[int]
+) -> dict[int, str]:
+    """Return the hash that each of these API v1 policies has once it is rewritten."""
+    policies = read_v1_policies(databases.v1_sessions, UK, policy_ids)
+    return {
+        policy_id: hash_object(with_current_parameter_names(UK, policy.policy_json))
+        for policy_id, policy in policies.items()
+    }
+
+
 def plan_hashes(databases: PolicyDatabases, stored: StoredOldPaths) -> HashPlan:
     """Choose the mappings that get their API v1 policy's new hash."""
     hashes = read_v1_hashes(databases.v1_sessions, UK)
@@ -531,22 +566,27 @@ def saved_policies_left_behind(
     databases: PolicyDatabases,
     old_policy_ids: Collection[UUID],
     saved_policies: Collection[SavedPolicy],
+    *,
+    copied_ids: Collection[int] = (),
 ) -> list[SavedPolicyMove]:
-    """Find the saved policies whose API v1 policy has a new copy already.
+    """Find the saved policies that name another copy than their API v1 policy has.
 
-    Each names one of ``old_policy_ids``, which sets the values of the API v1
-    policy that it belongs to, while that policy's mapping names a copy that
-    isn't one of them. One that names an old copy with other values stays: its
-    owner chose another policy.
+    The copy that each names sets the values of the API v1 policy that it
+    belongs to, while that policy's mapping names another, which isn't one of
+    ``old_policy_ids``. One that names a copy with other values is left out:
+    its owner chose another policy. ``copied_ids`` holds the API v1 policies
+    that a planned run is to copy again, whose mappings still name an old copy.
     """
     mappings = {
         policy_id: mapping
         for policy_id, mapping in read_mappings(databases.v2_sessions, UK).items()
-        if mapping.policy_id not in old_policy_ids
+        if mapping.policy_id not in old_policy_ids or policy_id in copied_ids
     }
     old_copies: dict[UUID, dict[int, CopyMapping]] = {}
     for saved in saved_policies:
         for policy_id in saved.api_v1_policy_ids & mappings.keys():
+            if mappings[policy_id].policy_id == saved.policy_id:
+                continue
             old_copies.setdefault(saved.policy_id, {})[policy_id] = replace(
                 mappings[policy_id], policy_id=saved.policy_id
             )
@@ -568,6 +608,14 @@ def saved_policies_left_behind(
                 SavedPolicyMove(saved.id, saved.policy_id, new_policy_ids.pop())
             )
     return moves
+
+
+def saved_policies_on_another_copy(databases: PolicyDatabases) -> list[UUID]:
+    """Return the saved policies that name another copy than their API v1 policy has."""
+    moves = saved_policies_left_behind(
+        databases, (), read_saved_policies(databases, UK)
+    )
+    return [move.user_policy_id for move in moves]
 
 
 def records_by_policy(databases: PolicyDatabases) -> dict[str, dict[Any, Any]]:

@@ -152,8 +152,8 @@ ten National Insurance rates and thresholds by the scale brackets that hold
 them. The create routes replace them too, so policies stored since then name
 current paths only, and
 [Rewriting stored policies](stored-policy-rewrite.md) moves the ones stored
-before. A v1 policy that sets one parameter under both names with different
-values fails as `conflicting_values`. The mapping in `legacy_policy_mappings` names the
+before. A v1 policy that sets one parameter under both names, with values that
+conflict, fails as `conflicting_values`. The mapping in `legacy_policy_mappings` names the
 policy and the dynamic (`dynamic_id`), or no dynamic when the v1 policy sets no
 assumptions. A v1 policy copied before the split existed keeps its copy: its
 assumptions stayed policy values and its mapping names no dynamic, and a UK

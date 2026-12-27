@@ -54,7 +54,7 @@ class ParameterNamesConflictError(PolicyCatalogValidationError):
         old_name, current_name = self.parameter_names
         return (
             "parameter_values set one parameter under its old and its current "
-            f"name, with different values: {old_name}, {current_name}"
+            f"name, with values that conflict: {old_name}, {current_name}"
         )
 
 

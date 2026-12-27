@@ -151,7 +151,7 @@ def build_v2_dynamic_router(dependencies: NativeRouteDependencies) -> APIRouter:
             "stores them once per content hash, as policies are stored. The ID "
             "of a parameter's old name is stored as the ID of its current name "
             "in the same version; a dynamic that sets one parameter under both "
-            "names with different values answers 400. Every "
+            "names with values that conflict answers 400. Every "
             "parameter must be under gov.simulation, or also simulation in the "
             "US and gov.dynamic in the UK; any other answers 422 with code "
             "policy_parameters. "

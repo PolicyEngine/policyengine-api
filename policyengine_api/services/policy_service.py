@@ -96,7 +96,7 @@ class InvalidPolicyDataError(ValueError):
         if self.conflicting_names:
             message_parts.append(
                 "Policy data sets one parameter under its old and its current "
-                "name, with different values: " + ", ".join(self.conflicting_names)
+                "name, with values that conflict: " + ", ".join(self.conflicting_names)
             )
         if self.parameter_paths:
             package_name = _COUNTRY_PACKAGE_NAME_BY_COUNTRY_ID[country_id].replace(

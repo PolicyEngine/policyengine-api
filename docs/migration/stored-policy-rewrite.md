@@ -41,7 +41,7 @@ It leaves these rows, and lists each with its reason:
 
 | Reason | What it is |
 |---|---|
-| `conflicting_values` | An API v1 policy that gives one parameter different values under its two names for the same dates. |
+| `conflicting_values` | An API v1 policy that sets one parameter under both its names, with values that can't be merged: they differ for the same dates, or one has no end date and shares dates with another period. Under one name, the later of those two would end the earlier, and the results would change. |
 | `api_v1_policy_left` | An API v2 policy whose API v1 policy was left, or a saved policy that names one. |
 | `no_api_v1_policy` | An API v2 policy that names an old path and has no API v1 policy behind it, or a saved policy that names one. In a second run, also the old copies that the first one replaced. |
 | `not_of_the_copys_api_v1_policy` | A saved policy that names an old copy and doesn't belong to that copy's API v1 policy. |
@@ -70,7 +70,8 @@ It leaves these rows, and lists each with its reason:
 
 The command connects as the deployed API v1 does. It takes every value from the
 environment. The values are those of the deployed service in that environment;
-don't write them into a file in the checkout.
+don't write them into a file in the checkout. The document and the backup file
+name the Cloud SQL instance, so don't paste either into an issue or a chat.
 
 | Variable | What it is | Where its value comes from |
 |---|---|---|
@@ -95,6 +96,10 @@ RUN_FOLDER=~/stored-policy-paths-staging
 ```bash
 mkdir -m 700 "$RUN_FOLDER"
 ```
+
+Each command below writes to new files there. When you run one again, change
+the names in it first, for example to `dry-run-2.json`: the shell empties a
+file that `>` names before the command starts, and the earlier lists are lost.
 
 ## Dry run
 
@@ -121,8 +126,9 @@ it:
 - `legacy_policy_mappings`, which should list policies under `new_hash` only:
   - `new_hash`: the API v1 policies whose mapping gets a new hash;
   - `with_another_hash`: a mapping with neither its API v1 policy's hash nor
-    its values. A run leaves it as it is. If its policy is also rewritten, it
-    fails the closing check;
+    its values. A run corrects it only by giving the policy a new copy, so only
+    if `api_v2_policies.new_copies` lists the policy too. Otherwise it stays,
+    and fails the closing check if its policy is rewritten;
   - `copy_with_other_values`: a policy also in `new_hash` whose copy's values
     aren't the policy's. It fails the closing check, unless it gets a new
     copy;
@@ -169,9 +175,9 @@ API v1, one after the other. The time is therefore mostly the network's: at
 50 ms for each statement, 9,000 rewritten policies take about 8 minutes, and
 their undo about 15.
 
-If the command stops part way, run it again with a new backup file. It goes on
-from what is left, including a mapping whose API v1 policy was rewritten and
-whose hash wasn't written. Keep both backup files.
+If the command stops part way, run it again with new names for both files. It
+goes on from what is left, including a mapping whose API v1 policy was
+rewritten and whose hash wasn't written. Keep both backup files.
 
 ## Checks
 
@@ -187,11 +193,12 @@ whose hash wasn't written. Keep both backup files.
      moved;
    - a row still names an old path and isn't one of those the run left
      (`unexpected` lists its ID). A saved policy listed there was saved in the
-     run's last moments: run the command again, and it moves.
+     run's last moments: run the command again, with new names for both files,
+     and it moves.
 2. `closing_check.still_naming_an_old_path` has the counts that the dry run's
    lists predict. `replaced_by_a_new_copy` counts the old copies that stay for
    the reports that use them.
-3. Run the dry run again. It rewrites no policy, makes no new copy and moves no
+3. Run the dry run again, into another file. It rewrites no policy, makes no new copy and moves no
    saved policy.
 4. Open a few UK reports whose API v1 policy changed, and watch API v1's error
    log for an hour.
@@ -204,7 +211,8 @@ uv run --frozen python scripts/rewrite_stored_policies.py paths --restore "$RUN_
 
 It puts every changed row back as it was, in both databases, newest change
 first. If there were two runs, restore the second one's file first. It refuses
-a file from another environment. The exit code is 0 when every changed row has
+a file from another environment, or from another Cloud SQL instance, before it
+changes anything. The exit code is 0 when every changed row has
 its old values again, and it can be run again.
 
 It lists each row that it leaves, with one of these reasons:
@@ -216,11 +224,19 @@ It lists each row that it leaves, with one of these reasons:
 | `missing` | A changed row that isn't there any more: a saved policy that its owner has deleted since, or an API v1 policy whose content has changed since, because its hash is part of its key. |
 | `failed` | A row the database refused to change. `detail` has the class of the error. |
 
-Then read `mappings_with_another_hash`. The undo only knows the rows that its
-run changed, so a policy that was first copied to API v2 after the run keeps
-the new hash in its mapping, and is listed there. API v1 goes on serving it, but
-refuses to copy it to API v2 again. Running `--apply` later corrects the hash.
-A mapping that the dry run already had under `with_another_hash` is listed too.
+The undo only knows the rows that its run changed. Two more lists have the rows
+stored after the run that no longer match what it put back:
+
+- `mappings_with_another_hash`: a policy first copied to API v2 after the run
+  keeps the new hash in its mapping. API v1 goes on serving it, but refuses to
+  copy it to API v2 again. A mapping that the dry run already had under
+  `with_another_hash` is listed too;
+- `saved_policies_on_another_copy`: a policy saved after the run names the new
+  copy, while its API v1 policy's mapping names the old one again. Both have the
+  same values. API v1 can't copy the person's next change of that saved policy
+  to API v2.
+
+They don't change the exit code. Running `--apply` later corrects both.
 
 `referred_to` and `references_unknown` can't come from `paths`. A command that
 runs as a role that may delete gets them for an added row that something else

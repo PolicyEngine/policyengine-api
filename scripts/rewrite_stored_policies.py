@@ -112,6 +112,7 @@ from scripts.stored_policy_paths import (
     PolicyDatabases,
     StoredOldPaths,
     dynamics_naming_an_old_path,
+    hashes_under_current_names,
     mappings_with_another_hash,
     plan_hashes,
     policies_naming_a_payroll_cap,
@@ -122,6 +123,7 @@ from scripts.stored_policy_paths import (
     records_by_policy,
     records_naming,
     saved_policies_left_behind,
+    saved_policies_on_another_copy,
 )
 from scripts.stored_row_rewrites import (
     BackupFile,
@@ -495,13 +497,22 @@ def _plan(
         stored.conflicts,
         lambda old_id, policy_id: _plan_copy(databases, stored, old_id, policy_id),
     )
+    rewritten = [
+        policy_id
+        for policy_id in stored.api_v1_policy_ids
+        if policy_id not in stored.conflicts
+    ]
+    new_hashes = hashes_under_current_names(
+        databases, hash_plan.to_follow.keys() & set(rewritten)
+    )
     return PathOutcome(
-        rewritten=[
+        rewritten=rewritten,
+        # After an undo, a mapping can have the new hash already.
+        followed=sorted(
             policy_id
-            for policy_id in stored.api_v1_policy_ids
-            if policy_id not in stored.conflicts
-        ],
-        followed=sorted(hash_plan.to_follow),
+            for policy_id, mapped_hash in hash_plan.to_follow.items()
+            if mapped_hash != new_hashes.get(policy_id)
+        ),
         new_copies=new_copies,
         errors={},
         mapping_errors={},
@@ -509,7 +520,10 @@ def _plan(
         moved_later=[
             move.user_policy_id
             for move in saved_policies_left_behind(
-                databases, stored.old_copies, stored.saved_policies
+                databases,
+                stored.old_copies,
+                stored.saved_policies,
+                copied_ids={copy.api_v1_policy_id for copy in new_copies},
             )
         ],
         move_errors={},
@@ -613,7 +627,7 @@ def restore_paths(
         path,
         [databases.v1, databases.v2],
         command=PATHS_COMMAND,
-        environment=databases.environment,
+        environment=databases.names,
     )
     document = {
         "command": "paths",
@@ -637,6 +651,9 @@ def restore_paths(
             for row in restored.left
         ],
         "mappings_with_another_hash": listed(mappings_with_another_hash(databases)),
+        "saved_policies_on_another_copy": listed(
+            saved_policies_on_another_copy(databases)
+        ),
     }
     return document, restored.every_changed_row_is_back
 
@@ -715,9 +732,7 @@ def _run(
     path = arguments.backup_file or Path(
         f"stored-policy-paths-{datetime.now(UTC):%Y%m%dT%H%M%SZ}.jsonl"
     )
-    with BackupFile(
-        path, command=PATHS_COMMAND, environment=databases.environment
-    ) as backup:
+    with BackupFile(path, command=PATHS_COMMAND, environment=databases.names) as backup:
         # Said first, for a run that stops before it can print its document.
         print(f"Writing the backup file {path.absolute()}", file=sys.stderr)
         document = rewrite_paths(databases, backup)

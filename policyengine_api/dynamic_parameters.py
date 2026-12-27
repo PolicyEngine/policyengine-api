@@ -61,7 +61,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -116,10 +116,10 @@ _BARE_YEAR = re.compile(r"[0-9]{4}")
 class ConflictingParameterSpellingsError(ValueError):
     """A v1 policy sets one parameter under its old and current names, and they differ.
 
-    Both names' values are period objects, merged into one; the policy is
-    refused when either is not a period object, or when the two give different
-    values to periods that share a date. ``parameter_names`` holds the old
-    name, then the current one.
+    Both names' values are period objects, merged into one. The policy is
+    refused when either is not a period object, or when the two can't be
+    merged without changing a value (``_merged_period_values``).
+    ``parameter_names`` holds the old name, then the current one.
     """
 
     def __init__(self, old_name: str, current_name: str) -> None:
@@ -132,7 +132,7 @@ class ConflictingParameterSpellingsError(ValueError):
         old_name, current_name = self.parameter_names
         return (
             f"{old_name!r} is an old name of {current_name!r}, and the policy "
-            "sets both, with different values"
+            "sets both, with values that conflict"
         )
 
 
@@ -181,55 +181,26 @@ def canonical_parameter_name(
     return UK_OLD_NATIONAL_INSURANCE_PATHS.get(parameter_name, parameter_name)
 
 
-class _PeriodDates(NamedTuple):
-    """The dates a stored period key applies to.
+def _period_dates(period_key: object) -> tuple[date, date]:
+    """Return the first and last dates a stored period key may apply to.
 
-    A ``start.end`` key ends on its own end date everywhere. A lone date or
-    year ends twice: policyengine-core, and so API v1, applies it from its
-    start onward (``applied_end``), and API v2 stores it as that one day or
-    year (``stored_end``).
-    """
-
-    start: date
-    applied_end: date
-    stored_end: date
-
-    def shares_a_date_with(self, other: _PeriodDates) -> bool:
-        """Say whether both periods apply to some date."""
-        return self.start <= other.applied_end and other.start <= self.applied_end
-
-    def covers(self, other: _PeriodDates) -> bool:
-        """Say whether this period covers one from the same date in both APIs.
-
-        A key whose dates can't be read starts at ``date.min``, and neither
-        covers another key nor is covered.
-        """
-        return (
-            self.start == other.start != date.min
-            and self.applied_end >= other.applied_end
-            and self.stored_end >= other.stored_end
-        )
-
-
-def _period_dates(period_key: object) -> _PeriodDates:
-    """Return the dates that a stored period key applies to.
-
-    A key other than a date, a year or two dates is taken to cover every date.
+    A ``start.end`` key covers those dates. A lone date or year has no end
+    date: policyengine.py applies it until the next value of the same
+    parameter, so it may cover every later date. Any other key may cover any.
     This only compares keys, and is no reader of the country packages' periods.
     """
-    any_date = _PeriodDates(date.min, date.max, date.max)
     if type(period_key) is not str:
-        return any_date
+        return date.min, date.max
     start_text, _, end_text = period_key.partition(".")
-    is_year = _BARE_YEAR.fullmatch(start_text) is not None
+    if _BARE_YEAR.fullmatch(start_text):
+        start_text = f"{start_text}-01-01"
     try:
-        start = date.fromisoformat(f"{start_text}-01-01" if is_year else start_text)
-        if end_text:
-            end = date.fromisoformat(end_text)
-            return _PeriodDates(start, end, end)
+        return (
+            date.fromisoformat(start_text),
+            date.fromisoformat(end_text) if end_text else date.max,
+        )
     except ValueError:
-        return any_date
-    return _PeriodDates(start, date.max, date(start.year, 12, 31) if is_year else start)
+        return date.min, date.max
 
 
 def _merged_period_values(
@@ -237,37 +208,32 @@ def _merged_period_values(
 ) -> dict[object, object] | None:
     """Merge the period objects of a parameter's two names.
 
-    API v2 holds one value from each start date. So of two periods with one
-    start date, whose values are equal, only the one that covers the other is
-    kept. Where neither does, both are, and API v2 refuses to copy the policy.
-    Return None when the two names disagree.
+    Two equal values from one start date become the one that ends later, as
+    API v2 holds one value from each start date. Return None when the names
+    disagree: they give a date different values, or one has a value with no
+    end date that shares dates with another period of the other. Under one
+    name, the later of those two would end the earlier.
     """
     if type(old_name_values) is not dict or type(current_name_values) is not dict:
         return None
     if old_name_values == current_name_values:
         return current_name_values
-    needless_old_keys, needless_current_keys = set(), set()
+    merged = {**old_name_values, **current_name_values}
     for old_key, old_value in old_name_values.items():
-        old_dates = _period_dates(old_key)
+        old_start, old_end = _period_dates(old_key)
         for current_key, current_value in current_name_values.items():
-            current_dates = _period_dates(current_key)
-            if not old_dates.shares_a_date_with(current_dates):
+            current_start, current_end = _period_dates(current_key)
+            if old_start > current_end or current_start > old_end:
                 continue
             if old_value != current_value:
                 return None
-            if current_dates.covers(old_dates):
-                needless_old_keys.add(old_key)
-            elif old_dates.covers(current_dates):
-                needless_current_keys.add(current_key)
-    return {
-        key: value
-        for values, needless_keys in (
-            (old_name_values, needless_old_keys),
-            (current_name_values, needless_current_keys),
-        )
-        for key, value in values.items()
-        if key not in needless_keys
-    }
+            if old_key == current_key:
+                continue
+            if date.max in (old_end, current_end):
+                return None
+            if old_start == current_start:
+                merged.pop(current_key if old_end > current_end else old_key, None)
+    return merged
 
 
 def with_current_parameter_names(

@@ -212,13 +212,25 @@ def _merged_parameter_values(
     old_id_values: list[PolicyParameterValueInput],
     current_id_values: list[PolicyParameterValueInput],
 ) -> list[PolicyParameterValueInput] | None:
-    """Merge the values one parameter gets under two IDs; None when they disagree."""
+    """Merge the values one parameter gets under two IDs; None when they disagree.
+
+    They do when they give a date different values, or when a value with no end
+    date shares dates with one from another start date: under one ID, the later
+    of the two would end the earlier.
+    """
     old_values = [(value, canonical_json(value.value)) for value in old_id_values]
     current_values = [
         (value, canonical_json(value.value)) for value in current_id_values
     ]
     if any(
-        old_json != current_json and _share_a_date(old_value, current_value)
+        _share_a_date(old_value, current_value)
+        and (
+            old_json != current_json
+            or (
+                old_value.start_date != current_value.start_date
+                and None in (old_value.end_date, current_value.end_date)
+            )
+        )
         for old_value, old_json in old_values
         for current_value, current_json in current_values
     ):
@@ -247,8 +259,8 @@ def with_current_parameter_ids(
     by name. An old parameter keeps its ID when the version has no parameter
     with its current name. A parameter set under both IDs gets the values of
     both, and two equal values with one start date become the one that ends
-    later. Raise ParameterNamesConflictError when the two IDs give different
-    values to dates they share.
+    later. Raise ParameterNamesConflictError when the two IDs' values can't be
+    merged without changing one.
     """
     values_by_parameter: dict[UUID, list[PolicyParameterValueInput]] = {}
     for value in content.parameter_values:
@@ -413,10 +425,10 @@ def parse_legacy_period(value: str) -> tuple[datetime, datetime]:
 def split_legacy_policy(snapshot: LegacyPolicySnapshot) -> LegacyPolicySplit:
     """Split a v1 policy's values into the policy's and its model assumptions.
 
-    The split is ``split_legacy_policy_json``'s, which also rewrites the UK's
-    old labour-supply spelling. Raise LegacyPolicyTranslationError, with
+    The split is ``split_legacy_policy_json``'s, which also gives the UK's
+    parameters their current names. Raise LegacyPolicyTranslationError, with
     reason ``conflicting_values``, when a UK policy sets one parameter under
-    both spellings and they disagree.
+    both its names and they disagree.
     """
     policy_json = snapshot.policy_json
     if not isinstance(policy_json, dict):
@@ -425,7 +437,7 @@ def split_legacy_policy(snapshot: LegacyPolicySnapshot) -> LegacyPolicySplit:
     try:
         return split_legacy_policy_json(snapshot.country_id, policy_json)
     except ConflictingParameterSpellingsError as error:
-        msg = "legacy parameter spellings conflict"
+        msg = "legacy parameter names conflict"
         raise LegacyPolicyTranslationError(
             msg, reason=LegacyPolicyTranslationReason.CONFLICTING_VALUES
         ) from error
@@ -509,8 +521,8 @@ def translate_legacy_policy(
 
     The v1 policy's model assumptions (``policyengine_api.dynamic_parameters``)
     become the dynamic's content, None when it sets none, and the rest the
-    policy's, which may be empty. The UK's old labour-supply spelling is
-    rewritten first (``split_legacy_policy``).
+    policy's, which may be empty. The UK's old parameter names are replaced
+    first (``split_legacy_policy``).
 
     The country package version the v1 policy was saved under is not compared:
     API v1 simulates an old policy with the running package, so the copy
@@ -521,7 +533,7 @@ def translate_legacy_policy(
     values and its dynamic parameters for the model assumptions. Raise
     LegacyPolicyTranslationError, with a fixed reason, if the v1 policy sets a
     parameter the catalog lacks, sets no value for a parameter, or has invalid
-    or conflicting periods or spellings.
+    or conflicting periods or names.
     """
     split = split_legacy_policy(snapshot)
     if parameters_missing_from_model(

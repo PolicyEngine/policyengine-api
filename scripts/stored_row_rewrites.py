@@ -45,7 +45,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.orm.attributes import flag_modified
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
     from types import TracebackType
 
@@ -159,20 +159,27 @@ def _set_values(row: object, values: dict[str, Any]) -> None:
             flag_modified(row, name)
 
 
-def _header(command: str, environment: str) -> dict[str, Any]:
+def _header(command: str, environment: Mapping[str, str]) -> dict[str, Any]:
     """Return the first line of a run's backup file."""
-    return {"command": command, "environment": environment, "format": BACKUP_FORMAT}
+    return {
+        "command": command,
+        "environment": dict(environment),
+        "format": BACKUP_FORMAT,
+    }
 
 
 class BackupFile:
     """The file ``restore`` undoes a run from: one JSON document on each line.
 
-    The first names the command, and the environment whose databases it ran on.
+    The first names the command, and the ``environment`` it ran in: whatever
+    names each of its databases, such as ``{"api_v2": "staging"}``.
     The file is created by the run, never written over, and only its owner can
     read it, since it holds stored rows.
     """
 
-    def __init__(self, path: Path, *, command: str, environment: str) -> None:
+    def __init__(
+        self, path: Path, *, command: str, environment: Mapping[str, str]
+    ) -> None:
         """Create the file at ``path``; raise FileExistsError if there is one."""
         self.path = path
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -421,7 +428,9 @@ class RestoredRows:
         self.left.extend(other.left)
 
 
-def _read_backup(path: Path, *, command: str, environment: str) -> list[dict[str, Any]]:
+def _read_backup(
+    path: Path, *, command: str, environment: Mapping[str, str]
+) -> list[dict[str, Any]]:
     """Return the file's entries, in the order they were written.
 
     A last line that was only partly written is left out: its transaction
@@ -581,7 +590,7 @@ def restore(
     databases: Sequence[RewriteDatabase],
     *,
     command: str,
-    environment: str,
+    environment: Mapping[str, str],
 ) -> RestoredRows:
     """Undo the changes in ``command``'s backup file, the last one first.
 
