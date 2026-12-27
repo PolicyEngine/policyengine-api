@@ -2235,8 +2235,8 @@ What a null user means elsewhere:
   association that names an API v2 report is still refused.
   So a client that re-scores team reports with API v1 report numbers can
   change to API v2 reports before the move runs, and each team report keeps
-  its ID. If it hasn't changed by then, its re-scores are refused from the
-  move until it does.
+  its ID. If it hasn't changed by then, its re-scores of the team reports
+  the move gave an API v2 report are refused until it does.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check
@@ -2366,7 +2366,8 @@ The rows move with their associations
 `PATCH /v2/user-reports/{association_id}` naming another report moves each
 of the association's rows to a household report of the household its current
 household report calculates, under the new report's policies and dynamics;
-the new report must be an economy report or a budget window (409 otherwise).
+the new report must be an economy report or a budget window with a year (409
+otherwise).
 A row for a year the new report doesn't calculate moves to that report's
 first year, to a household report of the household's copy into it; when the
 same user-household association has another row ending in that year, one row
