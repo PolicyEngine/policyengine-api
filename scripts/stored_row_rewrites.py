@@ -397,7 +397,7 @@ class LeftRow:
     """
 
     database: str
-    table: str
+    table_name: str
     key: dict[str, Any]
     change: str
     reason: LeftReason
@@ -469,7 +469,7 @@ def _left(
         left=[
             LeftRow(
                 database=entry["database"],
-                table=entry["table"],
+                table_name=entry["table"],
                 key=entry["key"],
                 change=entry["change"],
                 reason=reason,

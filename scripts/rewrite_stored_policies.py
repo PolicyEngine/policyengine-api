@@ -642,7 +642,7 @@ def restore_paths(
         "left": [
             {
                 "database": row.database,
-                "table": row.table,
+                "table": row.table_name,
                 "key": row.key,
                 "change": row.change,
                 "reason": row.reason.value,
