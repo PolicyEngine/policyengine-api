@@ -85,27 +85,45 @@ Credentials. The person needs the Cloud SQL Client role
 (`roles/cloudsql.client`) in the project, and read access to the secrets that
 hold the password and, when it is named by its resource, the URL.
 
+Make a folder for the files of each environment's run, outside the checkout,
+that only its owner can open:
+
+```bash
+RUN_FOLDER=~/stored-policy-paths-staging
+```
+
+```bash
+mkdir -m 700 "$RUN_FOLDER"
+```
+
 ## Dry run
 
 ```bash
-uv run --frozen python scripts/rewrite_stored_policies.py paths --dry-run > stored-policy-paths-dry-run.json
+uv run --frozen python scripts/rewrite_stored_policies.py paths --dry-run > "$RUN_FOLDER/dry-run.json"
 ```
 
 It writes nothing: its transactions on API v2's database are read only. It
 prints one JSON document on standard output; logs go to standard error. Read in
 it:
 
+- `environment` and `policyengine_version`: whose databases it read, and the
+  installed .py version. Both must be the ones you mean to run on;
 - `api_v1_policies.rewritten` and `api_v1_policies.left`: the policies that a
   run changes and leaves;
 - `api_v2_policies.new_copies`: the API v1 policies that get a new copy, with
   the saved policies that move to it, and `api_v2_policies.left`;
-- `user_policies.moved` and `user_policies.left`;
-- `legacy_policy_mappings.new_hash`: the API v1 policies whose mapping gets a
-  new hash. `with_another_hash` lists mappings that don't match their API v1
-  policy for another reason, which a run leaves as they are.
-  `copy_with_other_values` lists those whose hash a run writes although the
-  copy's values differ from the policy's. Both are expected to be empty, and a
-  policy in the second one fails the closing check;
+- `user_policies.moved` and `user_policies.left`. A row that is left has the
+  API v1 policies of the copy it names (`api_v1_policy_ids`) and those it
+  belongs to itself (`own_api_v1_policy_ids`);
+- `legacy_policy_mappings`, which should list policies under `new_hash` only:
+  - `new_hash`: the API v1 policies whose mapping gets a new hash;
+  - `with_another_hash`: a mapping with neither its API v1 policy's hash nor
+    its values. A run leaves it as it is. If its policy is also rewritten, it
+    fails the closing check;
+  - `copy_with_other_values`: a policy also in `new_hash` whose copy's values
+    aren't the policy's. It fails the closing check, unless it gets a new
+    copy;
+  - `failed`: in a run, the mappings whose new hash couldn't be written;
 - `named_by`: each report, simulation and household job whose API v2 policy
   names an old path;
 - `dynamics_naming_an_old_path`: expected to be empty, because the catalog has
@@ -122,20 +140,30 @@ run.
 ## Run
 
 ```bash
-uv run --frozen python scripts/rewrite_stored_policies.py paths --apply --backup-file stored-policy-paths-backup.jsonl > stored-policy-paths-run.json
+uv run --frozen python scripts/rewrite_stored_policies.py paths --apply --backup-file "$RUN_FOLDER/backup.jsonl" > "$RUN_FOLDER/run.json"
 ```
 
 The backup file must not exist yet. The command writes to it, before each
 transaction commits, the old content of every row that the transaction changes
 and the key of every row it adds. The file holds stored policies and
 the IDs of the people who saved them, so only its owner can read it. Keep it
-private, outside the checkout, and delete it once an undo is no longer wanted.
+private, and delete it once an undo is no longer wanted.
+
+A run makes the dry run's checks again before it writes anything. It stops
+there, with an error and no document, when no catalog is published for the
+installed .py version.
 
 API v1's policies change 200 to a transaction, and each new copy has a
 transaction of its own. API v1 keeps serving meanwhile. For a moment after each
 batch, a policy's mapping still has the old hash; a request that copies that
 policy to API v2 just then fails as it does for any changed hash, and works
-when it is sent again.
+when it is sent again. A policy that someone saves while its copy is being made
+moves to the new copy at the end of the run.
+
+It sends one statement for each changed row, and an undo two for each row of
+API v1, one after the other. The time is therefore mostly the network's: at
+50 ms for each statement, 9,000 rewritten policies take about 8 minutes, and
+their undo about 15.
 
 If the command stops part way, run it again with a new backup file. It goes on
 from what is left, including a mapping whose API v1 policy was rewritten and
@@ -153,7 +181,7 @@ whose hash wasn't written. Keep both backup files.
      set exactly the values of the rewritten policy (`mappings.wrong`);
    - a policy failed or couldn't be copied again;
    - a row still names an old path and isn't one of those the run left
-     (`still_naming_an_old_path` has `unexpected`).
+     (`unexpected` lists its ID).
 2. `closing_check.still_naming_an_old_path` has the counts that the dry run's
    lists predict. `replaced_by_a_new_copy` counts the old copies that stay for
    the reports that use them.
@@ -165,16 +193,26 @@ whose hash wasn't written. Keep both backup files.
 ## Undo
 
 ```bash
-uv run --frozen python scripts/rewrite_stored_policies.py paths --restore stored-policy-paths-backup.jsonl > stored-policy-paths-restore.json
+uv run --frozen python scripts/rewrite_stored_policies.py paths --restore "$RUN_FOLDER/backup.jsonl" > "$RUN_FOLDER/restore.json"
 ```
 
 It puts every changed row back as it was, in both databases, newest change
-first. If there were two runs, restore the second one's file first. It leaves
-the new API v2 copies and lists them as `role_may_not_delete`: they name
-current paths, and the runtime role can't delete policies. It also leaves, and
-lists as `changed_since`, a row that something else has changed since the run.
-The exit code is 0 when every changed row has its old values again. It can be
-run again.
+first. If there were two runs, restore the second one's file first. It refuses
+a file from another environment. The exit code is 0 when every changed row has
+its old values again, and it can be run again.
+
+It lists each row that it leaves, with one of these reasons:
+
+| Reason | What it means |
+|---|---|
+| `role_may_not_delete` | A new API v2 copy. Each stays: it names current paths, and the runtime role can't delete policies. It doesn't change the exit code. |
+| `changed_since` | A mapping or saved policy that something else has changed since the run. |
+| `missing` | A changed row that isn't there any more: a saved policy that its owner has deleted since, or an API v1 policy whose content has changed since, because its hash is part of its key. |
+| `failed` | A row the database refused to change. `detail` has the class of the error. |
+
+`referred_to` and `references_unknown` can't come from `paths`. A command that
+runs as a role that may delete gets them for an added row that something else
+uses, or that could be in use.
 
 Undo a run only while API v1 is on a .py version that reads the old names.
 

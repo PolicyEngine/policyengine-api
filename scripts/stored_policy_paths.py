@@ -11,7 +11,7 @@ says which API v1 policies it is the copy of, possibly none.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import JSON, func, or_, select
 from sqlalchemy.orm import aliased
@@ -63,8 +63,8 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlalchemy import ColumnElement
+    from sqlalchemy.orm import Mapped, sessionmaker
     from sqlalchemy.orm import Session as OrmSession
-    from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
     from policyengine_api.supported_countries import SupportedCountryId
@@ -72,8 +72,8 @@ if TYPE_CHECKING:
     # A policy's values: each parameter's name, dates and value as one JSON text.
     PolicyValues = frozenset[tuple[str, datetime, datetime | None, str]]
 
-UK = "uk"
-US = "us"
+UK: Final = "uk"
+US: Final = "us"
 # How many policies one statement names.
 READ_SIZE = 500
 # The two names of the US payroll tax's current-law cap, which a later change to
@@ -86,11 +86,15 @@ PAYROLL_CAP_PARAMETERS = (
 
 @dataclass(frozen=True)
 class PolicyDatabases:
-    """The two APIs' databases, and the .py version whose catalog new copies use."""
+    """The two APIs' databases, and the .py version whose catalog new copies use.
+
+    ``environment`` names whose databases they are, such as ``staging``.
+    """
 
     v1_sessions: sessionmaker[OrmSession]
     v2_sessions: sessionmaker[Session]
     running_policyengine_version: str
+    environment: str
 
     @property
     def v1(self) -> RewriteDatabase:
@@ -180,7 +184,7 @@ def names_an_old_path(parameter_name: str) -> bool:
     return canonical_parameter_name(UK, parameter_name) != parameter_name
 
 
-def _is_old_name(name: ColumnElement[str]) -> ColumnElement[bool]:
+def _is_old_name(name: Mapped[str]) -> ColumnElement[bool]:
     """Return ``names_an_old_path`` as a condition on a column."""
     return or_(
         name.in_(UK_OLD_NATIONAL_INSURANCE_PATHS),
@@ -407,16 +411,18 @@ def _copies_values(
     ``name_of`` gives the name under which a stored parameter's values count.
     """
     policy_ids = {mapping.policy_id for mapping in mappings}
-    dynamic_ids = {mapping.dynamic_id for mapping in mappings} - {None}
+    dynamic_ids = {
+        mapping.dynamic_id for mapping in mappings if mapping.dynamic_id is not None
+    }
     values: dict[Any, list[tuple[str, Any]]] = {
         row_id: [] for row_id in policy_ids | dynamic_ids
     }
     for value, name in read_parameter_values_with_names(session, list(policy_ids)):
         values[value.policy_id].append((name_of(name), value))
-    for value, name in read_dynamic_parameter_values_with_names(
+    for dynamic_value, name in read_dynamic_parameter_values_with_names(
         session, list(dynamic_ids)
     ):
-        values[value.dynamic_id].append((name_of(name), value))
+        values[dynamic_value.dynamic_id].append((name_of(name), dynamic_value))
     return {
         row_id: frozenset(
             (name, value.start_date, value.end_date, canonical_json(value.value_json))

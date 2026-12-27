@@ -57,10 +57,10 @@ import argparse
 import contextlib
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -100,6 +100,7 @@ from policyengine_api.utils import hash_object
 from scripts.stored_policy_path_report import (
     NewCopy,
     PathOutcome,
+    PlannedCopy,
     closing_check,
     left_reasons,
     listed,
@@ -135,6 +136,8 @@ if TYPE_CHECKING:
 
     from policyengine_api.services.v2.policies.types import LegacyPolicyCopy
     from policyengine_api.supported_countries import SupportedCountryId
+
+CopyT = TypeVar("CopyT", bound=PlannedCopy)
 
 PATHS_COMMAND = "rewrite_stored_policies.py paths"
 # What a copy that can't be made raises, beside a database error.
@@ -240,11 +243,12 @@ def rewrite_v1_paths(
 
 def _follow_missing_hashes(
     databases: PolicyDatabases, backup: BackupFile, expected_hashes: dict[int, str]
-) -> set[int]:
+) -> tuple[set[int], dict[int, str]]:
     """Write the new hashes that a run, this one or an earlier one, didn't.
 
-    ``expected_hashes`` holds the hash each mapping must still have. A mapping
-    this can't write fails the closing check.
+    ``expected_hashes`` holds the hash each mapping must still have. Return the
+    policies whose mapping got its hash, and the class of the error that
+    stopped each of the others.
     """
     current_hashes = read_v1_hashes(databases.v1_sessions, UK)
     missing = {
@@ -260,8 +264,8 @@ def _follow_missing_hashes(
             databases, backup, {policy_id: missing[policy_id] for policy_id in batch}
         )
 
-    rewrite_in_batches(sorted(missing), follow_batch)
-    return followed
+    failed = rewrite_in_batches(sorted(missing), follow_batch)
+    return followed, {failure.item: type(failure.error).__name__ for failure in failed}
 
 
 def _snapshot(
@@ -311,6 +315,36 @@ def _note_added(changes: RowChanges, copied: LegacyPolicyCopy) -> None:
         )
 
 
+def _move_saved_policies(  # noqa: PLR0913  # the transaction, then what moves where
+    changes: RowChanges,
+    databases: PolicyDatabases,
+    country_id: SupportedCountryId,
+    policy_id: int,
+    *,
+    old_policy_id: UUID,
+    new_policy_id: UUID,
+) -> list[UUID]:
+    """Give the API v1 policy's own saved policies its new copy; return their IDs."""
+    own_ids = [
+        saved.id
+        for saved in read_saved_policies(databases, country_id, [old_policy_id])
+        if policy_id in saved.api_v1_policy_ids
+    ]
+    moved_ids = []
+    for saved_policy in changes.session.scalars(
+        select(UserPolicy)
+        .where(
+            col(UserPolicy.id).in_(own_ids),
+            col(UserPolicy.policy_id) == old_policy_id,
+        )
+        .order_by(col(UserPolicy.id))
+        .with_for_update()
+    ):
+        changes.change(saved_policy, policy_id=new_policy_id)
+        moved_ids.append(saved_policy.id)
+    return moved_ids
+
+
 def copy_again(
     databases: PolicyDatabases,
     backup: BackupFile,
@@ -357,23 +391,14 @@ def copy_again(
             dynamic_id=copied.dynamic_id,
             source_policy_hash=snapshot.source_policy_hash,
         )
-        own_ids = [
-            saved.id
-            for saved in read_saved_policies(databases, country_id, [old_policy_id])
-            if policy_id in saved.api_v1_policy_ids
-        ]
-        moved_ids = []
-        for saved_policy in session.scalars(
-            select(UserPolicy)
-            .where(
-                col(UserPolicy.id).in_(own_ids),
-                col(UserPolicy.policy_id) == old_policy_id,
-            )
-            .order_by(col(UserPolicy.id))
-            .with_for_update()
-        ):
-            changes.change(saved_policy, policy_id=copied.policy_id)
-            moved_ids.append(saved_policy.id)
+        moved_ids = _move_saved_policies(
+            changes,
+            databases,
+            country_id,
+            policy_id,
+            old_policy_id=old_policy_id,
+            new_policy_id=copied.policy_id,
+        )
     return NewCopy(
         api_v1_policy_id=policy_id,
         old_policy_id=old_policy_id,
@@ -383,9 +408,47 @@ def copy_again(
     )
 
 
+def move_policies_saved_meanwhile(
+    databases: PolicyDatabases,
+    backup: BackupFile,
+    country_id: SupportedCountryId,
+    copies: Sequence[NewCopy],
+) -> list[NewCopy]:
+    """Move the saved policies that ``copy_again`` was too early to see.
+
+    A save that read ``legacy_policy_mappings`` before a copy's transaction
+    committed can store the old copy after it. Nothing links the row to the
+    new copy later, so call this once the copies are made. Return the copies
+    with every saved policy that moved to them. A row this can't move fails
+    the closing check.
+    """
+    completed = []
+    for copy in copies:
+        moved_ids: list[UUID] = []
+        with (
+            contextlib.suppress(SQLAlchemyError),
+            backed_up_transaction(databases.v2, backup) as changes,
+        ):
+            moved_ids = _move_saved_policies(
+                changes,
+                databases,
+                country_id,
+                copy.api_v1_policy_id,
+                old_policy_id=copy.old_policy_id,
+                new_policy_id=copy.policy_id,
+            )
+        completed.append(
+            replace(
+                copy,
+                user_policy_ids=sorted([*copy.user_policy_ids, *moved_ids], key=str),
+            )
+        )
+    return completed
+
+
 def _plan_copy(
     databases: PolicyDatabases, stored: StoredOldPaths, old_id: UUID, policy_id: int
-) -> NewCopy:
+) -> PlannedCopy:
     """Check that the policy's new copy can be made, and list what would move."""
     from policyengine_api.services.v2.policies.services import (
         translated_legacy_policy,
@@ -397,7 +460,7 @@ def _plan_copy(
             _snapshot(databases, UK, policy_id),
             running_policyengine_version=databases.running_policyengine_version,
         )
-    return NewCopy(
+    return PlannedCopy(
         api_v1_policy_id=policy_id,
         old_policy_id=old_id,
         user_policy_ids=[
@@ -411,13 +474,13 @@ def _plan_copy(
 def _copies(
     stored: StoredOldPaths,
     left_ids: Collection[int],
-    make_copy: Callable[[UUID, int], NewCopy],
-) -> tuple[list[NewCopy], dict[int, str]]:
+    make_copy: Callable[[UUID, int], CopyT],
+) -> tuple[list[CopyT], dict[int, str]]:
     """Make a new copy for each API v1 policy of each old copy, but those left.
 
     Return them, and why each of the others has none.
     """
-    new_copies: list[NewCopy] = []
+    new_copies: list[CopyT] = []
     errors: dict[int, str] = {}
     for old_policy_id, policy_ids in stored.old_copies.items():
         for policy_id in policy_ids:
@@ -448,6 +511,7 @@ def _plan(
         followed=sorted(hash_plan.to_follow),
         new_copies=new_copies,
         errors={},
+        mapping_errors={},
         copy_errors=copy_errors,
     )
 
@@ -468,8 +532,10 @@ def _apply(
             if policy_id not in stored.conflicts
         ],
     )
-    followed = rewrites.followed | _follow_missing_hashes(
-        databases, backup, {**hash_plan.to_follow, **rewrites.old_hashes}
+    # The plan has the hash that a mapping really holds, and this run's old
+    # hashes only add the mappings made since the plan.
+    followed_later, mapping_errors = _follow_missing_hashes(
+        databases, backup, {**rewrites.old_hashes, **hash_plan.to_follow}
     )
     new_copies, copy_errors = _copies(
         stored,
@@ -478,9 +544,10 @@ def _apply(
     )
     return PathOutcome(
         rewritten=sorted(rewrites.old_hashes),
-        followed=sorted(followed),
-        new_copies=new_copies,
+        followed=sorted(rewrites.followed | followed_later),
+        new_copies=move_policies_saved_meanwhile(databases, backup, UK, new_copies),
         errors=rewrites.errors,
+        mapping_errors=mapping_errors,
         copy_errors=copy_errors,
     )
 
@@ -494,6 +561,7 @@ def rewrite_paths(
     document: dict[str, Any] = {
         "command": "paths",
         "mode": "dry_run" if backup is None else "apply",
+        "environment": databases.environment,
         "policyengine_version": databases.running_policyengine_version,
     }
     found = {
@@ -506,8 +574,10 @@ def rewrite_paths(
             for name, ids in policies_naming_a_payroll_cap(databases).items()
         },
     }
+    # A run plans first too: a catalog that isn't published stops it here,
+    # before it writes anything.
+    outcome = _plan(databases, stored, hash_plan)
     if backup is None:
-        outcome = _plan(databases, stored, hash_plan)
         reasons = left_reasons(stored, outcome)
         return document | outcome_document(stored, hash_plan, outcome, reasons) | found
     records_before = records_by_policy(databases)
@@ -518,7 +588,11 @@ def rewrite_paths(
         | {"backup_file": str(backup.path)}
         | outcome_document(stored, hash_plan, outcome, reasons)
         | found
-        | {"closing_check": closing_check(databases, records_before, outcome, reasons)}
+        | {
+            "closing_check": closing_check(
+                databases, records_before, hash_plan, outcome, reasons
+            )
+        }
     )
 
 
@@ -529,10 +603,16 @@ def restore_paths(
 
     Return the document, and whether every changed row has its old values back.
     """
-    restored = restore(path, [databases.v1, databases.v2], command=PATHS_COMMAND)
+    restored = restore(
+        path,
+        [databases.v1, databases.v2],
+        command=PATHS_COMMAND,
+        environment=databases.environment,
+    )
     document = {
         "command": "paths",
         "mode": "restore",
+        "environment": databases.environment,
         "backup_file": str(path),
         "put_back": restored.put_back,
         "already_put_back": restored.already_put_back,
@@ -554,7 +634,7 @@ def restore_paths(
 
 
 @contextlib.contextmanager
-def _databases_from_environment(*, read_only: bool) -> Iterator[PolicyDatabases]:
+def databases_from_environment(*, read_only: bool) -> Iterator[PolicyDatabases]:
     """Open both databases as the deployed API v1 does."""
     from policyengine_api.data.orm import (  # noqa: PLC0415  # importing it builds API v1's logging on the present standard output, which main redirects
         close_v1_engines,
@@ -568,13 +648,14 @@ def _databases_from_environment(*, read_only: bool) -> Iterator[PolicyDatabases]
     open_v2_sessions = (
         unpooled_v2_read_only_sessions if read_only else unpooled_v2_sessions
     )
-    v2_url = load_v2_runtime_database_settings().connection.url
+    v2_settings = load_v2_runtime_database_settings()
     try:
-        with open_v2_sessions(v2_url) as v2_sessions:
+        with open_v2_sessions(v2_settings.connection.url) as v2_sessions:
             yield PolicyDatabases(
                 v1_sessions=get_v1_session_factory(),
                 v2_sessions=v2_sessions,
                 running_policyengine_version=POLICYENGINE_VERSION,
+                environment=v2_settings.target.environment,
             )
     finally:
         close_v1_engines()
@@ -622,7 +703,9 @@ def _run(
     path = arguments.backup_file or Path(
         f"stored-policy-paths-{datetime.now(UTC):%Y%m%dT%H%M%SZ}.jsonl"
     )
-    with BackupFile(path, command=PATHS_COMMAND) as backup:
+    with BackupFile(
+        path, command=PATHS_COMMAND, environment=databases.environment
+    ) as backup:
         # Said first, for a run that stops before it can print its document.
         print(f"Writing the backup file {path.absolute()}", file=sys.stderr)
         document = rewrite_paths(databases, backup)
@@ -633,7 +716,7 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     databases_factory: Callable[..., AbstractContextManager[PolicyDatabases]] = (
-        _databases_from_environment
+        databases_from_environment
     ),
 ) -> int:
     """Run the command and print its document; return 0 when its check passes.

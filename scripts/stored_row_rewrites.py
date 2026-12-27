@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum, StrEnum
+from functools import partial
 from typing import TYPE_CHECKING, Any, Self, TypeVar
 from uuid import UUID
 
@@ -59,7 +60,10 @@ ItemT = TypeVar("ItemT")
 
 
 class BackupFileError(ValueError):
-    """A backup file can't be used: it isn't one, or is another command's."""
+    """A backup file can't be used.
+
+    It isn't one, or is another command's or another environment's.
+    """
 
 
 @dataclass(frozen=True)
@@ -141,27 +145,39 @@ def _same(first: object, second: object) -> bool:
 
 
 def _set_values(row: object, values: dict[str, Any]) -> None:
-    """Set the row's columns, and keep those the database would update by itself."""
+    """Set the row's columns, and keep those the database would update by itself.
+
+    SQLAlchemy leaves out of its UPDATE a column whose new value Python counts
+    as equal, such as ``True`` for ``1``, unless it is marked. A marked key
+    column would lose its old value, by which the UPDATE finds the row.
+    """
+    key_names = _key_names(type(row))
     for name, value in values.items():
         setattr(row, name, value)
     for name, column in _columns(type(row)).items():
-        if column.onupdate is not None and name not in values:
+        if name not in key_names and (name in values or column.onupdate is not None):
             flag_modified(row, name)
+
+
+def _header(command: str, environment: str) -> dict[str, Any]:
+    """Return the first line of a run's backup file."""
+    return {"command": command, "environment": environment, "format": BACKUP_FORMAT}
 
 
 class BackupFile:
     """The file ``restore`` undoes a run from: one JSON document on each line.
 
-    The first names the command. The file is created by the run, never written
-    over, and only its owner can read it, since it holds stored rows.
+    The first names the command, and the environment whose databases it ran on.
+    The file is created by the run, never written over, and only its owner can
+    read it, since it holds stored rows.
     """
 
-    def __init__(self, path: Path, *, command: str) -> None:
+    def __init__(self, path: Path, *, command: str, environment: str) -> None:
         """Create the file at ``path``; raise FileExistsError if there is one."""
         self.path = path
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         self._file = os.fdopen(descriptor, "w", encoding="utf-8")
-        self.write([{"command": command, "format": BACKUP_FORMAT}])
+        self.write([_header(command, environment)])
 
     def __enter__(self) -> Self:
         """Return the open file."""
@@ -405,7 +421,7 @@ class RestoredRows:
         self.left.extend(other.left)
 
 
-def _read_backup(path: Path, *, command: str) -> list[dict[str, Any]]:
+def _read_backup(path: Path, *, command: str, environment: str) -> list[dict[str, Any]]:
     """Return the file's entries, in the order they were written.
 
     A last line that was only partly written is left out: its transaction
@@ -418,8 +434,9 @@ def _read_backup(path: Path, *, command: str) -> list[dict[str, Any]]:
     except ValueError as error:
         msg = f"{path} is not a backup file"
         raise BackupFileError(msg) from error
-    if header != {"command": command, "format": BACKUP_FORMAT}:
-        msg = f"{path} is not a backup file of the command {command!r}"
+    expected_header = _header(command, environment)
+    if header != expected_header:
+        msg = f"{path} starts with {header}, not with {expected_header}"
         raise BackupFileError(msg)
     return entries
 
@@ -560,14 +577,19 @@ def _undo(
 
 
 def restore(
-    path: Path, databases: Sequence[RewriteDatabase], *, command: str
+    path: Path,
+    databases: Sequence[RewriteDatabase],
+    *,
+    command: str,
+    environment: str,
 ) -> RestoredRows:
     """Undo the changes in ``command``'s backup file, the last one first.
 
-    Raise BackupFileError when the file isn't one of that command's.
+    Raise BackupFileError when the file isn't one of that command's, or is
+    from another environment.
     """
     databases_by_name = {database.name: database for database in databases}
-    entries = _read_backup(path, command=command)
+    entries = _read_backup(path, command=command, environment=environment)
     entries.reverse()
     restored = RestoredRows()
 
@@ -587,7 +609,7 @@ def restore(
         database = databases_by_name[database_name]
         for failed in rewrite_in_batches(
             entries[start:end],
-            lambda batch, database=database: undo_batch(database, batch),
+            partial(undo_batch, database),
         ):
             restored.add(
                 _left(failed.item, LeftReason.FAILED, type(failed.error).__name__)

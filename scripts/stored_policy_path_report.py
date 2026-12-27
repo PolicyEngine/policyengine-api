@@ -8,7 +8,7 @@ lists. The closing check reads both databases again.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
 from scripts.stored_policy_paths import (
@@ -21,7 +21,7 @@ from scripts.stored_policy_paths import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping, Sequence
     from uuid import UUID
 
     from scripts.stored_policy_paths import (
@@ -32,46 +32,39 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class NewCopy:
-    """An API v1 policy's new copy, and the saved policies that moved to it.
-
-    A dry run's has no ``policy_id``, and ``policy_created`` says whether a run
-    stored the policy rather than found it.
-    """
+class PlannedCopy:
+    """An API v1 policy that gets a new copy, and the saved policies that move to it."""
 
     api_v1_policy_id: int
     old_policy_id: UUID
     user_policy_ids: list[UUID]
-    policy_id: UUID | None = None
-    policy_created: bool | None = None
 
-    def document(self) -> dict[str, Any]:
-        """Describe the copy for the printed document."""
-        described = {
-            "api_v1_policy_id": self.api_v1_policy_id,
-            "old_policy_id": self.old_policy_id,
-            "user_policy_ids": self.user_policy_ids,
-        }
-        if self.policy_id is not None:
-            described |= {
-                "policy_id": self.policy_id,
-                "policy_created": self.policy_created,
-            }
-        return described
+
+@dataclass(frozen=True)
+class NewCopy(PlannedCopy):
+    """The new copy a run gave an API v1 policy.
+
+    ``policy_created`` says whether it stored the policy, rather than found it.
+    """
+
+    policy_id: UUID
+    policy_created: bool
 
 
 @dataclass(frozen=True)
 class PathOutcome:
     """What a run did, or what a dry run says one would do.
 
-    ``errors`` holds why an API v1 policy wasn't rewritten, and ``copy_errors``
-    why one got no new copy, by its ID.
+    By API v1 policy ID, ``errors`` holds why one wasn't rewritten,
+    ``mapping_errors`` why its mapping didn't get the new hash, and
+    ``copy_errors`` why it got no new copy.
     """
 
     rewritten: list[int]
     followed: list[int]
-    new_copies: list[NewCopy]
+    new_copies: Sequence[PlannedCopy]
     errors: dict[int, str]
+    mapping_errors: dict[int, str]
     copy_errors: dict[int, str]
 
 
@@ -200,9 +193,13 @@ def outcome_document(
             "new_hash": listed(outcome.followed),
             "with_another_hash": listed(hash_plan.with_another_hash),
             "copy_with_other_values": listed(hash_plan.with_other_values),
+            "failed": [
+                {"api_v1_policy_id": policy_id, "error": error}
+                for policy_id, error in sorted(outcome.mapping_errors.items())
+            ],
         },
         "api_v2_policies": {
-            "new_copies": [copy.document() for copy in outcome.new_copies],
+            "new_copies": [asdict(copy) for copy in outcome.new_copies],
             "left": _left_v2_policies(stored, outcome, reasons),
         },
         "user_policies": {
@@ -222,6 +219,7 @@ def outcome_document(
                     "policy_id": saved.policy_id,
                     "reason": reasons.user_policies[saved.id],
                     "api_v1_policy_ids": stored.old_copies[saved.policy_id],
+                    "own_api_v1_policy_ids": sorted(saved.api_v1_policy_ids),
                 }
                 for saved in stored.saved_policies
                 if saved.id in reasons.user_policies
@@ -289,29 +287,29 @@ def _mappings_check(
 def closing_check(
     databases: PolicyDatabases,
     records_before: dict[str, dict[Any, Any]],
+    hash_plan: HashPlan,
     outcome: PathOutcome,
     reasons: LeftReasons,
 ) -> dict[str, Any]:
     """Check both databases after a run."""
     now = read_stored_old_paths(databases)
-    still_naming = {
-        name: dict(
-            sorted(Counter(known.get(row_id, "unexpected") for row_id in ids).items())
-        )
-        for name, ids, known in (
-            ("api_v1_policies", now.api_v1_policy_ids, reasons.api_v1_policies),
-            ("api_v2_policies", now.old_copies, reasons.api_v2_policies),
-            (
-                "user_policies",
-                [saved.id for saved in now.saved_policies],
-                reasons.user_policies,
-            ),
-        )
+    named_now: dict[str, tuple[Collection[Any], Mapping[Any, str]]] = {
+        "api_v1_policies": (now.api_v1_policy_ids, reasons.api_v1_policies),
+        "api_v2_policies": (now.old_copies, reasons.api_v2_policies),
+        "user_policies": (
+            [saved.id for saved in now.saved_policies],
+            reasons.user_policies,
+        ),
+    }
+    unexpected = {
+        name: [row_id for row_id in ids if row_id not in known]
+        for name, (ids, known) in named_now.items()
     }
     records = _records_check(records_before, records_by_policy(databases))
     mappings = _mappings_check(
         databases,
         {
+            *hash_plan.to_follow,
             *outcome.rewritten,
             *outcome.followed,
             *(copy.api_v1_policy_id for copy in outcome.new_copies),
@@ -323,9 +321,17 @@ def closing_check(
             or outcome.copy_errors
             or mappings["wrong"]
             or any(counts["changed_policy"] for counts in records.values())
-            or any("unexpected" in counts for counts in still_naming.values())
+            or any(unexpected.values())
         ),
         "records_by_policy": records,
         "mappings": mappings,
-        "still_naming_an_old_path": still_naming,
+        "still_naming_an_old_path": {
+            name: dict(
+                sorted(
+                    Counter(known.get(row_id, "unexpected") for row_id in ids).items()
+                )
+            )
+            for name, (ids, known) in named_now.items()
+        },
+        "unexpected": unexpected,
     }

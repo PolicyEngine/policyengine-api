@@ -205,22 +205,41 @@ def _dates_covered(period_key: object) -> tuple[date, date]:
 
 
 def _merged_period_values(
-    earlier: object, later: object
+    old_name_values: object, current_name_values: object
 ) -> dict[object, object] | None:
-    """Merge two names' period objects; return None when they disagree."""
-    if type(earlier) is not dict or type(later) is not dict:
+    """Merge the period objects of a parameter's two names.
+
+    Of two periods with one start date, the one that ends later is kept: their
+    values are equal, and API v2 holds one value from each start date. Return
+    None when the two names disagree.
+    """
+    if type(old_name_values) is not dict or type(current_name_values) is not dict:
         return None
-    earlier_values = [(*_dates_covered(key), value) for key, value in earlier.items()]
-    later_values = [(*_dates_covered(key), value) for key, value in later.items()]
-    if any(
-        earlier_value != later_value
-        and earlier_start <= later_end
-        and later_start <= earlier_end
-        for earlier_start, earlier_end, earlier_value in earlier_values
-        for later_start, later_end, later_value in later_values
-    ):
-        return None
-    return {**earlier, **later}
+    replaced_old_keys, replaced_current_keys = set(), set()
+    for old_key, old_value in old_name_values.items():
+        old_start, old_end = _dates_covered(old_key)
+        for current_key, current_value in current_name_values.items():
+            current_start, current_end = _dates_covered(current_key)
+            if old_start > current_end or current_start > old_end:
+                continue
+            if old_value != current_value:
+                return None
+            # A key whose dates can't be read starts at date.min.
+            if old_start != current_start or old_start == date.min:
+                continue
+            if old_end > current_end:
+                replaced_current_keys.add(current_key)
+            else:
+                replaced_old_keys.add(old_key)
+    return {
+        key: value
+        for values, replaced_keys in (
+            (old_name_values, replaced_old_keys),
+            (current_name_values, replaced_current_keys),
+        )
+        for key, value in values.items()
+        if key not in replaced_keys
+    }
 
 
 def with_current_parameter_names(
@@ -229,9 +248,10 @@ def with_current_parameter_names(
     """Return a v1 policy's values keyed by each parameter's current name.
 
     A UK policy that sets one parameter under its old and its current name has
-    their period objects merged; raise ConflictingParameterSpellingsError,
-    naming both, when they can't be. The values themselves are left as they
-    are. A policy that names no old path is returned equal to the one given.
+    their period objects merged (``_merged_period_values``); raise
+    ConflictingParameterSpellingsError, naming both, when they can't be. The
+    values themselves are left as they are. A policy that names no old path is
+    returned equal to the one given.
     """
     renamed: dict[str, object] = {}
     for parameter_name, period_values in policy_json.items():
@@ -239,7 +259,12 @@ def with_current_parameter_names(
         if current_name not in renamed:
             renamed[current_name] = period_values
             continue
-        merged = _merged_period_values(renamed[current_name], period_values)
+        old_name_values, current_name_values = (
+            (renamed[current_name], period_values)
+            if parameter_name == current_name
+            else (period_values, renamed[current_name])
+        )
+        merged = _merged_period_values(old_name_values, current_name_values)
         if merged is None:
             old_name = next(
                 name
