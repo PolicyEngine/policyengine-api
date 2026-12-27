@@ -5,7 +5,7 @@ output (``legacy_report_id``), never both: v1 report numbers are not
 connected to detailed-save reports, and only the production migration writes
 saved reports holding both. An update naming a detailed-save report clears
 the API v1 report number of a saved report that has one, unless it names the
-report the saved report already names beside it; naming a API v1 report output
+report the saved report already names beside it; naming an API v1 report output
 for a saved report that names a detailed-save report, or naming both, is
 refused. A detailed-save report is
 checked with a SELECT in the write's own transaction; one deleted before the
