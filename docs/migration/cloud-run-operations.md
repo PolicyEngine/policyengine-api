@@ -514,6 +514,13 @@ gcloud run services get-iam-policy policyengine-api-staging \
 curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/health"
 ```
 
+## Rewriting stored policies
+
+`scripts/rewrite_stored_policies.py` changes policies stored in API v1's and
+API v2's databases, from a person's machine and as the deployed service's own
+users. No deployment or workflow runs it. Its steps, access and undo are in
+[`stored-policy-rewrite.md`](stored-policy-rewrite.md).
+
 ## Public load-balancer routing
 
 `lb-api` must use `bs-cloud-run` as its single default backend. It must not
