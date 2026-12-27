@@ -12,10 +12,12 @@ inserting, updating and deleting the link rows (rule
 association naming another report or household moves its links, locking
 the associations and the link rows before it updates them, and deletes a
 link that would repeat another for one year. The owner's
-export lists the link rows, the read of a user-report association by its
-link, with no credential, lists none, and deleting the user-report
-association deletes them. What the simulation service writes for a household
-report is stored by the database owner and read back as the runtime role.
+export lists the link rows. The read of a user-report association by its
+link, with no credential, lists them only while the owner shows them
+(``show_households``, set by a PATCH of the association), and deleting the
+user-report association deletes them. What the simulation service writes for
+a household report is stored by the database owner and read back as the
+runtime role.
 """
 
 from __future__ import annotations
@@ -727,27 +729,101 @@ def shared_households(
     ).households
 
 
-def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
+def send_households_shown(
+    client: TestClient, user_report_id: str, *, shown: bool
+) -> Response:
+    """Send whether the user-report association's link lists its households."""
+    return client.patch(
+        f"/v2/user-reports/{user_report_id}{COUNTRY}", json={"show_households": shown}
+    )
+
+
+def owners_reads(client: TestClient, user_report_id: str) -> list[dict[str, Any]]:
+    """Return the owner's read of the association and its entry in their list."""
+    read = client.get(f"/v2/user-reports/{user_report_id}{COUNTRY}")
+    listed = client.get(f"/v2/user-reports{COUNTRY}")
+    assert read.status_code == 200, read.text
+    assert listed.status_code == 200, listed.text
+    return [
+        read.json()["result"]["item"],
+        *[
+            item
+            for item in listed.json()["result"]["items"]
+            if item["id"] == user_report_id
+        ],
+    ]
+
+
+def test_an_owner_shows_and_hides_a_reports_households(
+    browsers: list[UUID], reports: SocietyWideReports, services: LinkServices
+) -> None:
+    """Each of the owner's reads gives the value sent last; nobody else sends it."""
+    owner = browser_for(services, browsers).client
+    # Another browser with a saved report of its own, so that its user exists.
+    other_browser = browser_for(services, browsers).client
+    user_report(other_browser, reports.economy_id)
+    user_report_id = user_report(owner, reports.economy_id)
+
+    reads = [owners_reads(owner, user_report_id)]
+    answers = []
+    for shown in (True, False):
+        sent = send_households_shown(owner, user_report_id, shown=shown)
+        assert sent.status_code == 200, sent.text
+        answers.append(sent.json()["result"]["item"]["show_households"])
+        refused = send_households_shown(other_browser, user_report_id, shown=not shown)
+        assert refused.status_code == 404, refused.text
+        reads.append(owners_reads(owner, user_report_id))
+
+    assert answers == [True, False]
+    assert [[item["show_households"] for item in items] for items in reads] == [
+        [False, False],
+        [True, True],
+        [False, False],
+    ]
+
+
+def test_the_shared_read_lists_the_households_only_while_their_owner_shows_them(
     catalog: CatalogRows, services: LinkServices, publishable: PublishableReport
 ) -> None:
-    """Before the report is published, while it is, and once it is withdrawn."""
+    """In the order they were added, published or not, with one added later."""
     client, user_report_id = publishable.client, publishable.user_report_id
-    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
-    created = link(client, user_report_id, user_household(client, household_id))
+    household_ids = [
+        stored_household(services, catalog, {"age": {"2026": age}}) for age in (40, 41)
+    ]
+    user_household_ids = [
+        user_household(client, household_id) for household_id in household_ids
+    ]
+
+    def shared() -> list[UUID]:
+        return [
+            household.household_id
+            for household in shared_households(services.user_reports, user_report_id)
+        ]
+
+    def show(*, shown: bool) -> None:
+        sent = send_households_shown(client, user_report_id, shown=shown)
+        assert sent.status_code == 200, sent.text
+
+    created = link(client, user_report_id, user_household_ids[0])
     assert created.status_code == 201, created.text
-    other_household_id = stored_household(services, catalog, {"age": {"2026": 41}})
-
-    before = shared_households(services.user_reports, user_report_id)
+    at_first = shared()
+    show(shown=True)
+    shown = shared()
     publishable.publish()
-    added = link(client, user_report_id, user_household(client, other_household_id))
-    published = shared_households(services.user_reports, user_report_id)
-    owners = listed_items(client, user_report_id)
-    publishable.withdraw()
-    withdrawn = shared_households(services.user_reports, user_report_id)
-
+    added = link(client, user_report_id, user_household_ids[1])
     assert added.status_code == 201, added.text
-    assert before == published == withdrawn == ()
-    assert owners == [
+    published = shared()
+    show(shown=False)
+    hidden_while_published = shared()
+    publishable.withdraw()
+    hidden = shared()
+    show(shown=True)
+    shown_again = shared()
+
+    assert at_first == hidden_while_published == hidden == []
+    assert shown == household_ids[:1]
+    assert published == shown_again == household_ids
+    assert listed_items(client, user_report_id) == [
         response.json()["result"]["item"] for response in (created, added)
     ]
 

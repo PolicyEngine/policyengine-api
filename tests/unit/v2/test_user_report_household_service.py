@@ -369,6 +369,7 @@ def client_for(
     client, _flask_calls = user_route_client(
         require_user=lambda: principal,
         v2_user_report_household_service_factory=lambda: link_store.links,
+        v2_user_report_service_factory=lambda: link_store.user_reports,
     )
     return client
 
@@ -1158,30 +1159,63 @@ def shared_households(
     return response.json()["result"]["item"]["households"]
 
 
-def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
+def set_households_shown(
+    client: TestClient, user_report_id: UUID, *, shown: bool
+) -> None:
+    """Set whether the user-report association's link lists its households."""
+    response = client.patch(
+        f"/v2/user-reports/{user_report_id}{COUNTRY}", json={"show_households": shown}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["result"]["item"]["show_households"] is shown
+
+
+def shared_household(item: dict[str, Any], *, name: str | None) -> dict[str, Any]:
+    """Return the owner's link ``item`` as the shared read lists it."""
+    return {
+        "id": item["id"],
+        "name": name,
+        "year": item["year"],
+        "report_id": item["report_id"],
+        "household_id": item["household_id"],
+        "current_run_id": item["current_run_id"],
+    }
+
+
+def test_the_shared_read_lists_the_households_only_while_their_owner_shows_them(
     link_store: LinkStore,
 ) -> None:
-    """Before the report is published, while it is, and once it is withdrawn."""
+    """In the order they were added, published or not, with one added later."""
     report_id = link_store.reports.economy_id
     user_report_id = user_report(link_store, report_id)
+    other_user_report_id = user_report(link_store, report_id)
     client = client_for(link_store)
-    first, second = (
-        user_household(link_store, stored_household(link_store, data))
-        for data in ({"age": {"2026": 40}}, {"age": {"2026": 41}})
+    named_user_household_id = link_store.user_households.create_user_household(
+        principal=ALICE,
+        association_input=UserHouseholdCreateFields(
+            country_id="us",
+            household_id=stored_household(link_store),
+            name="Family of four",
+        ),
+    ).id
+    unnamed_user_household_id = user_household(
+        link_store, stored_household(link_store, {"age": {"2026": 41}})
     )
-    items = [linked_item(client, user_report_id, first)]
-    before = shared_households(link_store, user_report_id)
+    first = linked_item(client, user_report_id, named_user_household_id)
+    linked_item(client, other_user_report_id, named_user_household_id)
+
+    at_first = shared_households(link_store, user_report_id)
+    set_households_shown(client, user_report_id, shown=True)
+    shown = shared_households(link_store, user_report_id)
+    second = linked_item(client, user_report_id, unnamed_user_household_id)
+    with_a_later_one = shared_households(link_store, user_report_id)
     with link_store.sessions.begin() as session:
-        run_id = session.exec(
-            select(ReportRun.id).where(col(ReportRun.report_id) == report_id)
-        ).first()
-        assert run_id is not None
         session.add(
             PublishedReport(
                 user_report_id=user_report_id,
                 report_id=report_id,
                 slug="expanded-child-tax-credit",
-                report_run_id=run_id,
+                report_run_id=link_store.reports.economy_run_id,
                 run_published_at=utc_now(),
                 summary="What the reform costs",
                 author_ids=["an-author"],
@@ -1189,16 +1223,24 @@ def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
                 content=[],
             )
         )
-
-    items.append(linked_item(client, user_report_id, second))
     published = shared_households(link_store, user_report_id)
-    owners = listed(client, user_report_id).json()["result"]["items"]
+    set_households_shown(client, user_report_id, shown=False)
+    hidden_while_published = shared_households(link_store, user_report_id)
     with link_store.sessions.begin() as session:
         session.delete(session.get_one(PublishedReport, user_report_id))
-    withdrawn = shared_households(link_store, user_report_id)
+    hidden = shared_households(link_store, user_report_id)
 
-    assert before == published == withdrawn == []
-    assert [item["id"] for item in owners] == [item["id"] for item in items]
+    first_shared = shared_household(first, name="Family of four")
+    second_shared = shared_household(second, name=None)
+    assert at_first == []
+    assert shown == [first_shared]
+    assert with_a_later_one == published == [first_shared, second_shared]
+    assert hidden_while_published == hidden == []
+    # The setting is one association's: another one of the same report keeps
+    # its households hidden, and the owner's own list never changes.
+    assert shared_households(link_store, other_user_report_id) == []
+    owners = listed(client, user_report_id).json()["result"]["items"]
+    assert owners == [first, second]
 
 
 def test_the_export_lists_the_principals_links_and_no_one_elses(

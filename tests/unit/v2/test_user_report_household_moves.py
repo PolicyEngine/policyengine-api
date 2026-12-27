@@ -66,6 +66,8 @@ from tests.unit.v2.test_user_report_household_service import (
     household_stored_without_validation,
     linked_item,
     listed,
+    shared_household,
+    shared_households,
     store_reports,
     store_society_wide_report,
     stored_household,
@@ -912,6 +914,34 @@ def test_a_patch_naming_no_other_report_leaves_the_links_as_they_are(
     assert same_report.status_code == 200, same_report.text
     assert move_store.creator.requests == []
     assert links_by_id(client, user_report_id) == links
+
+
+def test_naming_another_report_keeps_showing_the_households(
+    move_store: LinkStore,
+) -> None:
+    """The link lists the households under the report the update names."""
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.economy_id)
+    client = client_for(move_store)
+    linked_item(
+        client,
+        user_report_id,
+        user_household(move_store, stored_household(move_store)),
+    )
+    shown = patch_user_report(client, user_report_id, show_households=True)
+    assert shown.status_code == 200, shown.text
+
+    moved = patch_user_report(
+        client, user_report_id, report_id=str(reports.later_economy_id)
+    )
+
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["result"]["item"]["show_households"] is True
+    [link] = links_by_id(client, user_report_id).values()
+    assert link["year"] == 2027
+    assert shared_households(move_store, user_report_id) == [
+        shared_household(link, name=None)
+    ]
 
 
 def test_a_user_report_association_without_links_names_any_report_as_before(

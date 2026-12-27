@@ -123,7 +123,9 @@ def test_openapi_documents_the_shared_reads_households() -> None:
         "household_id",
         "current_run_id",
     }
-    assert "households is always empty" in operation["description"]
+    assert "households lists" in operation["description"]
+    assert "while its owner shows them" in operation["description"]
+    assert "empty otherwise" in operation["description"]
 
 
 def test_a_link_to_no_saved_report_is_not_found() -> None:

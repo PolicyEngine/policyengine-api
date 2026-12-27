@@ -291,6 +291,29 @@ def test_report_create_rejects_invalid_v3_payloads(changes: dict) -> None:
     assert reports.calls == []
 
 
+def test_a_new_report_cannot_show_its_households() -> None:
+    """Only an update sets ``show_households``; a new report answers it false."""
+    client, _simulations, reports = _clients()
+    body = {"country_id": "us", "legacy_report_id": 615}
+
+    created = client.post("/v2/user-reports?country_id=us", json=body)
+    refused = [
+        client.post(
+            "/v2/user-reports?country_id=us", json={**body, "show_households": shown}
+        )
+        for shown in (True, False)
+    ]
+    schemas = client.get("/v2/openapi.json").json()["components"]["schemas"]
+
+    assert created.status_code == 201, created.text
+    assert created.json()["result"]["item"].get("show_households") is False
+    assert [response.status_code for response in refused] == [422, 422]
+    assert len(reports.calls) == 1
+    assert "show_households" in schemas["UserReportItem"]["required"]
+    assert "show_households" in schemas["UserReportPatchRequest"]["properties"]
+    assert "show_households" not in schemas["UserReportCreateRequest"]["properties"]
+
+
 def test_report_create_takes_growth_settings_without_values_or_labels() -> None:
     client, _simulations, reports = _clients()
 
@@ -343,6 +366,7 @@ def test_report_patch_accepts_only_contract_fields() -> None:
             "provisions": None,
             "budget_window_years": None,
             "last_run_at": "2026-03-01T00:00:00+00:00",
+            "show_households": True,
         },
     )
     rejected = client.patch(
@@ -360,6 +384,7 @@ def test_report_patch_accepts_only_contract_fields() -> None:
         "provisions",
         "budget_window_years",
         "last_run_at",
+        "show_households",
     }
 
 
