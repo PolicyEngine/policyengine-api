@@ -146,9 +146,11 @@ def test_the_job_runs_the_stored_policy_rewrite_tests() -> None:
     grants_verified = commands.index(
         "uv run --frozen --extra dev python scripts/reconcile_v2_privileges.py verify"
     )
-    test_file = "tests/integration/test_rewrite_stored_policies.py"
+    for test_file in (
+        "tests/integration/test_rewrite_stored_policies.py",
+        "tests/integration/test_stored_policies_saved_during_a_rewrite.py",
+    ):
+        (command,) = [command for command in commands if test_file in command]
 
-    (command,) = [command for command in commands if test_file in command]
-
-    assert commands.index(command) > grants_verified
-    assert (REPO / test_file).exists()
+        assert commands.index(command) > grants_verified
+        assert (REPO / test_file).exists()
