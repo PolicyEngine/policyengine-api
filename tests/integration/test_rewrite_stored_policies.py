@@ -8,11 +8,15 @@ staging and production.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import json
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from scripts.stored_policy_paths import PolicyDatabases
+from sqlalchemy import event, select
+from sqlalchemy.exc import OperationalError
 from sqlmodel import col
 
 from policyengine_api.data.v1_models import Policy as V1Policy
@@ -20,11 +24,34 @@ from policyengine_api.data.v2.models import (
     Dynamic,
     DynamicParameter,
     DynamicParameterValue,
+    LegacyPolicyMapping,
     Parameter,
     ParameterValue,
     Policy,
+    UserPolicy,
 )
 from policyengine_api.utils import hash_object
+from scripts import rewrite_stored_policies
+from tests.fixtures.database_sessions import v2_role_sessions
+from tests.integration.stored_old_path_rows import (
+    BOTH_NAMES_DIFFERENT_VALUES,
+    BOTH_NAMES_SEPARATE_PERIODS,
+    CURRENT_ADDITIONAL_RATE,
+    CURRENT_LABOUR_SUPPLY,
+    OLD_ADDITIONAL_RATE_POLICY,
+    OLD_LABOUR_SUPPLY,
+    REWRITTEN_IDS,
+    SAME_CONTENT_OTHER_LABEL,
+    SAVED_AND_REPORTED,
+    UK_POLICY_JSON,
+    US_PAYROLL_CAP,
+    WITHOUT_A_COPY,
+    StoredRows,
+    add_v1_policy,
+    add_v2_policy,
+    every_row,
+    store_policies_under_old_paths,
+)
 from tests.integration.stored_policy_rewrite_support import (
     ADDITIONAL_RATE,
     FIRST_PERIOD,
@@ -32,6 +59,9 @@ from tests.integration.stored_policy_rewrite_support import (
     MAIN_RATE,
     OLD_INCOME_ELASTICITY,
     OLD_MAIN_RATE,
+    PERSONAL_ALLOWANCE,
+    RUNNING_VERSION,
+    SECOND_PERIOD,
     StoredCatalog,
     emptied_v1_sessions,
     uk_catalog_in,
@@ -41,12 +71,16 @@ from tests.integration.stored_policy_rewrite_support import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from sqlalchemy.orm import Session as OrmSession
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
     from tests.integration.conftest import ManagedV2Roles
+
+    CommandRun = tuple[int, dict[str, Any]]
+    StoredContent = dict[str, list[dict[str, Any]]]
 
 
 @pytest.fixture
@@ -274,3 +308,558 @@ def test_a_policy_sent_again_is_the_stored_one_with_the_lowest_id(
         )
         assert response.status_code == 200, response.text
         assert response.get_json()["result"] == {"policy_id": 11}
+
+
+@pytest.fixture
+def stored_rows(
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+) -> StoredRows:
+    """Store policies under old paths, with the rows that name them."""
+    return store_policies_under_old_paths(
+        policy_sessions, v2_owner_sessions, uk_catalog
+    )
+
+
+@pytest.fixture
+def stored_content(
+    policy_sessions: sessionmaker[OrmSession], runtime_sessions: sessionmaker[Session]
+) -> Callable[[], StoredContent]:
+    """Return a function that reads every row of the tables policies touch."""
+    return lambda: every_row(policy_sessions, runtime_sessions)
+
+
+@pytest.fixture
+def run_paths(
+    capsys: pytest.CaptureFixture[str],
+    policy_sessions: sessionmaker[OrmSession],
+    managed_v2_roles: ManagedV2Roles,
+    disposable_v2_database_url: str,
+) -> Callable[..., CommandRun]:
+    """Return a function that runs the command ``paths`` as API v1's runtime role.
+
+    It returns the exit code and the printed document. A dry run's API v2
+    transactions are read only, as the command opens them.
+    """
+
+    @contextmanager
+    def databases(*, read_only: bool) -> Iterator[PolicyDatabases]:
+        with v2_role_sessions(
+            disposable_v2_database_url, managed_v2_roles.runtime, read_only=read_only
+        ) as v2_sessions:
+            yield PolicyDatabases(
+                v1_sessions=policy_sessions,
+                v2_sessions=v2_sessions,
+                running_policyengine_version=RUNNING_VERSION,
+            )
+
+    def run(*arguments: str) -> CommandRun:
+        exit_code = rewrite_stored_policies.main(
+            ["paths", *arguments], databases_factory=databases
+        )
+        return exit_code, json.loads(capsys.readouterr().out)
+
+    return run
+
+
+def _v1_policies(
+    v1_sessions: sessionmaker[OrmSession],
+) -> dict[int, tuple[dict[str, Any], str]]:
+    """Return each API v1 policy's content and hash by its ID."""
+    with v1_sessions() as session:
+        return {
+            policy.id: (policy.policy_json, policy.policy_hash)
+            for policy in session.scalars(select(V1Policy))
+        }
+
+
+def _mappings(
+    v2_sessions: sessionmaker[Session],
+) -> dict[int, tuple[UUID, UUID | None, str]]:
+    """Return each API v1 policy's copy and source hash by its ID."""
+    with v2_sessions() as session:
+        return {
+            mapping.legacy_policy_id: (
+                mapping.policy_id,
+                mapping.dynamic_id,
+                mapping.source_policy_hash,
+            )
+            for mapping in session.scalars(select(LegacyPolicyMapping))
+        }
+
+
+def _policy_values(
+    v2_sessions: sessionmaker[Session], policy_id: UUID
+) -> dict[str, list[float]]:
+    """Return an API v2 policy's values by parameter name, in date order."""
+    statement = (
+        select(col(Parameter.name), col(ParameterValue.value_json))
+        .join(ParameterValue, col(ParameterValue.parameter_id) == col(Parameter.id))
+        .where(col(ParameterValue.policy_id) == policy_id)
+        .order_by(col(Parameter.name), col(ParameterValue.start_date))
+    )
+    values: dict[str, list[float]] = {}
+    with v2_sessions() as session:
+        for name, value in session.execute(statement).tuples():
+            values.setdefault(name, []).append(value)
+    return values
+
+
+def _saved_policy_ids(v2_sessions: sessionmaker[Session]) -> dict[UUID, UUID | None]:
+    """Return the API v2 policy each saved policy names, by the saved policy's ID."""
+    with v2_sessions() as session:
+        return {
+            saved.id: saved.policy_id for saved in session.scalars(select(UserPolicy))
+        }
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_path_rewrite_is_repeatable(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """One run moves every policy it can, and a second one changes nothing."""
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert document["closing_check"]["passed"] is True
+    assert document["api_v1_policies"]["rewritten"] == {
+        "count": len(REWRITTEN_IDS),
+        "ids": REWRITTEN_IDS,
+    }
+    policies = _v1_policies(policy_sessions)
+    for policy_id in REWRITTEN_IDS:
+        policy_json, policy_hash = policies[policy_id]
+        assert not {OLD_MAIN_RATE, OLD_INCOME_ELASTICITY} & policy_json.keys()
+        assert policy_hash == hash_object(policy_json)
+        if policy_id != WITHOUT_A_COPY:
+            assert _mappings(runtime_sessions)[policy_id][2] == policy_hash
+    assert policies[BOTH_NAMES_SEPARATE_PERIODS][0] == {
+        MAIN_RATE: {FIRST_PERIOD: 0.1, SECOND_PERIOD: 0.2}
+    }
+    after_first_run = stored_content()
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "second.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert document["api_v1_policies"]["rewritten"] == {"count": 0, "ids": []}
+    assert document["legacy_policy_mappings"]["new_hash"] == {"count": 0, "ids": []}
+    assert document["api_v2_policies"]["new_copies"] == []
+    assert document["user_policies"]["moved"] == {"count": 0, "ids": []}
+    assert stored_content() == after_first_run
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_path_rewrite_and_restore_give_the_same_rows(
+    tmp_path: Path,
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The undo puts every changed row back, and only the new copies stay.
+
+    API v1's runtime role can't delete from ``policies``, so the undo lists
+    them. Undoing again changes nothing.
+    """
+    before = stored_content()
+    backup_file = tmp_path / "backup.jsonl"
+    exit_code, applied = run_paths("--apply", "--backup-file", str(backup_file))
+    assert exit_code == 0, applied
+    assert stored_content() != before
+
+    exit_code, restored = run_paths("--restore", str(backup_file))
+
+    assert exit_code == 0, restored
+    after = stored_content()
+    new_policy_ids = {
+        copy["policy_id"]
+        for copy in applied["api_v2_policies"]["new_copies"]
+        if copy["policy_created"]
+    }
+    assert new_policy_ids
+    assert {
+        (row["table"], row["key"]["id"], row["reason"]) for row in restored["left"]
+    } == {
+        ("policies", policy_id, "role_may_not_delete") for policy_id in new_policy_ids
+    }
+    for table, policy_column in (
+        ("v2.policies", "id"),
+        ("v2.parameter_values", "policy_id"),
+    ):
+        after[table] = [
+            row for row in after[table] if str(row[policy_column]) not in new_policy_ids
+        ]
+    assert after == before
+
+    exit_code, again = run_paths("--restore", str(backup_file))
+    assert exit_code == 0, again
+    assert again["put_back"] == 0
+    assert again["already_put_back"] == restored["put_back"]
+
+
+def test_a_dry_run_lists_what_a_run_changes_and_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_rows: StoredRows,
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    before = stored_content()
+
+    exit_code, planned = run_paths("--dry-run")
+
+    assert exit_code == 0, planned
+    assert stored_content() == before
+    assert list(tmp_path.iterdir()) == []
+    old_copy_id = str(stored_rows.copies[SAVED_AND_REPORTED].policy_id)
+    assert planned["named_by"] == {
+        "reports": [{"id": str(stored_rows.report_id), "policy_ids": [old_copy_id]}],
+        "simulations": [
+            {"id": str(stored_rows.simulation_id), "policy_ids": [old_copy_id]}
+        ],
+        "household_jobs": [
+            {"id": str(stored_rows.household_job_id), "policy_ids": [old_copy_id]}
+        ],
+    }
+    assert planned["dynamics_naming_an_old_path"] == {"count": 0, "ids": []}
+    assert planned["naming_a_payroll_cap"] == {
+        "api_v1_policies": {"count": 1, "ids": [US_PAYROLL_CAP]},
+        "api_v2_policies": {"count": 0, "ids": []},
+        "api_v2_dynamics": {"count": 0, "ids": []},
+    }
+
+    exit_code, applied = run_paths("--apply")
+
+    assert exit_code == 0, applied
+    assert [path.name for path in tmp_path.iterdir()] == [applied["backup_file"]]
+    assert planned["api_v1_policies"] == applied["api_v1_policies"]
+    assert planned["legacy_policy_mappings"] == applied["legacy_policy_mappings"]
+    assert planned["user_policies"] == applied["user_policies"]
+    assert planned["api_v2_policies"]["left"] == applied["api_v2_policies"]["left"]
+    assert [
+        (copy["api_v1_policy_id"], copy["old_policy_id"], copy["user_policy_ids"])
+        for copy in planned["api_v2_policies"]["new_copies"]
+    ] == [
+        (copy["api_v1_policy_id"], copy["old_policy_id"], copy["user_policy_ids"])
+        for copy in applied["api_v2_policies"]["new_copies"]
+    ]
+
+
+def test_a_new_copy_takes_only_its_own_policys_saved_policies(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Two API v1 policies share one copy, and so does a saved policy of neither."""
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    old_copy_id = stored_rows.copies[SAVED_AND_REPORTED].policy_id
+    mappings = _mappings(runtime_sessions)
+    new_copy_id = mappings[SAVED_AND_REPORTED][0]
+    assert new_copy_id != old_copy_id
+    assert mappings[SAME_CONTENT_OTHER_LABEL][0] == new_copy_id
+    assert _policy_values(runtime_sessions, new_copy_id) == {
+        MAIN_RATE: [0.1, 0.11],
+        PERSONAL_ALLOWANCE: [15000],
+    }
+    assert _policy_values(runtime_sessions, old_copy_id) == {
+        OLD_MAIN_RATE: [0.1, 0.11],
+        PERSONAL_ALLOWANCE: [15000],
+    }
+    # The policy that already has the content is the new copy.
+    assert (
+        mappings[OLD_ADDITIONAL_RATE_POLICY][0] == mappings[CURRENT_ADDITIONAL_RATE][0]
+    )
+    assert _saved_policy_ids(runtime_sessions) == {
+        stored_rows.saved_by_legacy_id: new_copy_id,
+        stored_rows.saved_by_mirror: new_copy_id,
+        stored_rows.saved_without_v1: old_copy_id,
+        stored_rows.saved_of_left_policy: stored_rows.copies[
+            BOTH_NAMES_DIFFERENT_VALUES
+        ].policy_id,
+        stored_rows.saved_of_unmapped_policy: stored_rows.unmapped_policy_id,
+    }
+    left = {row["id"]: row for row in document["user_policies"]["left"]}
+    assert left[str(stored_rows.saved_without_v1)] == {
+        "id": str(stored_rows.saved_without_v1),
+        "policy_id": str(old_copy_id),
+        "reason": "not_of_the_copys_api_v1_policy",
+        "api_v1_policy_ids": [SAVED_AND_REPORTED, SAME_CONTENT_OTHER_LABEL],
+    }
+
+
+def test_one_of_two_policies_that_share_a_copy_is_rewritten(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Only the policy with the old name changes, and both keep the shared copy.
+
+    The copy already had the current labour-supply name, so no new one is made.
+    """
+    before = _mappings(runtime_sessions)
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    shared = stored_rows.copies[OLD_LABOUR_SUPPLY]
+    assert shared == stored_rows.copies[CURRENT_LABOUR_SUPPLY]
+    mappings = _mappings(runtime_sessions)
+    assert mappings[CURRENT_LABOUR_SUPPLY] == before[CURRENT_LABOUR_SUPPLY]
+    policy_json, policy_hash = _v1_policies(policy_sessions)[OLD_LABOUR_SUPPLY]
+    assert policy_json == UK_POLICY_JSON[CURRENT_LABOUR_SUPPLY]
+    assert mappings[OLD_LABOUR_SUPPLY] == (
+        shared.policy_id,
+        shared.dynamic_id,
+        policy_hash,
+    )
+
+
+def test_reports_keep_their_policy(
+    tmp_path: Path,
+    stored_rows: StoredRows,
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """A run changes no report, simulation or household job, in either API."""
+    before = stored_content()
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    after = stored_content()
+    for table in (
+        "v1.simulations",
+        "v1.report_outputs",
+        "v2.reports",
+        "v2.simulations",
+        "v2.household_jobs",
+    ):
+        assert after[table] == before[table]
+    (report,) = after["v2.reports"]
+    assert report["policy_id"] == stored_rows.copies[SAVED_AND_REPORTED].policy_id
+    records = document["closing_check"]["records_by_policy"]
+    assert {
+        name: (counts["before"], counts["after"]) for name, counts in records.items()
+    } == {
+        "reports": (1, 1),
+        "simulations": (1, 1),
+        "household_jobs": (1, 1),
+        "api_v1_reports": (1, 1),
+    }
+
+
+def test_policies_that_cannot_be_rewritten_are_left_and_listed(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """One sets both names differently, and one has no API v1 policy behind it."""
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    policy_json = UK_POLICY_JSON[BOTH_NAMES_DIFFERENT_VALUES]
+    assert _v1_policies(policy_sessions)[BOTH_NAMES_DIFFERENT_VALUES] == (
+        policy_json,
+        hash_object(policy_json),
+    )
+    assert document["api_v1_policies"]["left"] == [
+        {
+            "id": BOTH_NAMES_DIFFERENT_VALUES,
+            "reason": "conflicting_values",
+            "parameter_names": [OLD_MAIN_RATE, MAIN_RATE],
+        }
+    ]
+    left = {row["id"]: row for row in document["api_v2_policies"]["left"]}
+    left_copy_id = stored_rows.copies[BOTH_NAMES_DIFFERENT_VALUES].policy_id
+    assert left[str(left_copy_id)] == {
+        "id": str(left_copy_id),
+        "reason": "api_v1_policy_left",
+        "api_v1_policy_ids": [BOTH_NAMES_DIFFERENT_VALUES],
+        "user_policy_ids": [str(stored_rows.saved_of_left_policy)],
+    }
+    assert left[str(stored_rows.unmapped_policy_id)] == {
+        "id": str(stored_rows.unmapped_policy_id),
+        "reason": "no_api_v1_policy",
+        "api_v1_policy_ids": [],
+        "user_policy_ids": [str(stored_rows.saved_of_unmapped_policy)],
+    }
+    assert _policy_values(runtime_sessions, stored_rows.unmapped_policy_id) == {
+        OLD_MAIN_RATE: [0.3]
+    }
+    assert document["closing_check"]["still_naming_an_old_path"] == {
+        "api_v1_policies": {"conflicting_values": 1},
+        "api_v2_policies": {
+            "api_v1_policy_left": 1,
+            "no_api_v1_policy": 1,
+            "replaced_by_a_new_copy": 3,
+        },
+        "user_policies": {
+            "api_v1_policy_left": 1,
+            "no_api_v1_policy": 1,
+            "not_of_the_copys_api_v1_policy": 1,
+        },
+    }
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_row_that_fails_leaves_the_others_rewritten(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """A failure after a batch's updates were sent undoes only the failing row's.
+
+    The run reports it and exits 1. The undo then gives the rows from before.
+    """
+    before = stored_content()
+
+    def refuse_one_policy(
+        _mapper: object, _connection: object, policy: V1Policy
+    ) -> None:
+        if policy.id == SAME_CONTENT_OTHER_LABEL:
+            statement = "UPDATE policy"
+            raise OperationalError(statement, None, Exception(statement))
+
+    backup_file = tmp_path / "backup.jsonl"
+    event.listen(V1Policy, "after_update", refuse_one_policy)
+    try:
+        exit_code, document = run_paths("--apply", "--backup-file", str(backup_file))
+    finally:
+        event.remove(V1Policy, "after_update", refuse_one_policy)
+
+    assert exit_code == 1
+    assert document["closing_check"]["passed"] is False
+    assert document["api_v1_policies"]["rewritten"]["ids"] == [
+        policy_id
+        for policy_id in REWRITTEN_IDS
+        if policy_id != SAME_CONTENT_OTHER_LABEL
+    ]
+    assert {
+        "id": SAME_CONTENT_OTHER_LABEL,
+        "reason": "failed",
+        "error": "OperationalError",
+    } in document["api_v1_policies"]["left"]
+    policy_json = UK_POLICY_JSON[SAME_CONTENT_OTHER_LABEL]
+    assert _v1_policies(policy_sessions)[SAME_CONTENT_OTHER_LABEL] == (
+        policy_json,
+        hash_object(policy_json),
+    )
+
+    # A later run rewrites the policy that failed, and both can be undone.
+    second_backup_file = tmp_path / "second.jsonl"
+    exit_code, document = run_paths("--apply", "--backup-file", str(second_backup_file))
+    assert exit_code == 0, document
+    assert document["api_v1_policies"]["rewritten"]["ids"] == [SAME_CONTENT_OTHER_LABEL]
+    for file in (second_backup_file, backup_file):
+        exit_code, document = run_paths("--restore", str(file))
+        assert exit_code == 0, document
+    after = stored_content()
+    for table in ("v1.policy", "v2.legacy_policy_mappings", "v2.user_policies"):
+        assert after[table] == before[table]
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_run_finishes_one_that_stopped_between_the_databases(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """API v1's rows were written and API v2's mappings weren't."""
+    old_policies = _v1_policies(policy_sessions)
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+    assert exit_code == 0, document
+    finished = _mappings(runtime_sessions)
+    with runtime_sessions.begin() as session:
+        for mapping in session.scalars(
+            select(LegacyPolicyMapping).where(
+                col(LegacyPolicyMapping.legacy_policy_id).in_(REWRITTEN_IDS)
+            )
+        ):
+            mapping.source_policy_hash = old_policies[mapping.legacy_policy_id][1]
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "second.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert document["legacy_policy_mappings"]["new_hash"]["ids"] == [
+        policy_id for policy_id in REWRITTEN_IDS if policy_id != WITHOUT_A_COPY
+    ]
+    assert _mappings(runtime_sessions) == finished
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_copy_that_cannot_be_made_is_listed_and_fails_the_check(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The running catalog lacks one of the policy's parameters."""
+    policy_id = 20
+    policy_json = {
+        OLD_MAIN_RATE: {FIRST_PERIOD: 0.4},
+        "gov.removed": {FIRST_PERIOD: 1},
+    }
+    with policy_sessions.begin() as session:
+        add_v1_policy(session, policy_id, policy_json)
+    with v2_owner_sessions.begin() as session:
+        copy_id = add_v2_policy(
+            session, uk_catalog, {OLD_MAIN_RATE: {FIRST_PERIOD: 0.4}}
+        )
+        session.add(
+            LegacyPolicyMapping(
+                country_id="uk",
+                legacy_policy_id=policy_id,
+                policy_id=copy_id,
+                source_policy_hash=hash_object(policy_json),
+            )
+        )
+    expected = {
+        "id": str(copy_id),
+        "reason": "copy_failed",
+        "api_v1_policy_ids": [policy_id],
+        "user_policy_ids": [],
+        "errors": {str(policy_id): "missing_parameters"},
+    }
+
+    exit_code, planned = run_paths("--dry-run")
+    assert exit_code == 0, planned
+    assert expected in planned["api_v2_policies"]["left"]
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+    assert exit_code == 1
+    assert expected in document["api_v2_policies"]["left"]
+    assert document["closing_check"]["mappings"]["wrong"] == [
+        {"api_v1_policy_id": policy_id, "problem": "values"}
+    ]

@@ -22,6 +22,7 @@ from policyengine_api.data.v1_models import ReportOutput as V1ReportOutput
 from policyengine_api.data.v1_models import Simulation as V1Simulation
 from policyengine_api.data.v1_models import UserPolicy as V1UserPolicy
 from policyengine_api.data.v2.models import (
+    Dataset,
     Dynamic,
     DynamicParameter,
     DynamicParameterValue,
@@ -139,6 +140,7 @@ def _remove_v2_rows(session: Session, catalog: StoredCatalog) -> None:
         (Report, col(Report.tax_benefit_model_id) == catalog.model_id),
         (HouseholdJob, col(HouseholdJob.tax_benefit_model_version_id) == version_id),
         (Simulation, col(Simulation.tax_benefit_model_version_id) == version_id),
+        (Dataset, col(Dataset.tax_benefit_model_version_id) == version_id),
         (ParameterValue, col(ParameterValue.policy_id).in_(policies)),
         (DynamicParameterValue, col(DynamicParameterValue.dynamic_id).in_(dynamics)),
         (Dynamic, col(Dynamic.tax_benefit_model_id) == catalog.model_id),
