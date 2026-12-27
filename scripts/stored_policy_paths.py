@@ -10,7 +10,7 @@ says which API v1 policies it is the copy of, possibly none.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import JSON, func, or_, select
@@ -88,13 +88,15 @@ PAYROLL_CAP_PARAMETERS = (
 class PolicyDatabases:
     """The two APIs' databases, and the .py version whose catalog new copies use.
 
-    ``environment`` names whose databases they are, such as ``staging``.
+    ``environment`` names the API v2 database's environment, such as
+    ``staging``, and ``api_v1_instance`` the server that holds API v1's.
     """
 
     v1_sessions: sessionmaker[OrmSession]
     v2_sessions: sessionmaker[Session]
     running_policyengine_version: str
     environment: str
+    api_v1_instance: str
 
     @property
     def v1(self) -> RewriteDatabase:
@@ -138,6 +140,15 @@ class CopyMapping:
     policy_id: UUID
     dynamic_id: UUID | None
     source_policy_hash: str
+
+
+@dataclass(frozen=True)
+class SavedPolicyMove:
+    """A saved policy that still names an old copy, and the copy to name instead."""
+
+    user_policy_id: UUID
+    old_policy_id: UUID
+    new_policy_id: UUID
 
 
 @dataclass(frozen=True)
@@ -504,6 +515,59 @@ def plan_hashes(databases: PolicyDatabases, stored: StoredOldPaths) -> HashPlan:
             policy_id for policy_id in to_follow if policy_id not in equal_ids
         ],
     )
+
+
+def mappings_with_another_hash(databases: PolicyDatabases) -> list[int]:
+    """Return the API v1 policies whose mapping doesn't have their hash."""
+    hashes = read_v1_hashes(databases.v1_sessions, UK)
+    return [
+        policy_id
+        for policy_id, mapping in read_mappings(databases.v2_sessions, UK).items()
+        if mapping.source_policy_hash != hashes.get(policy_id, "")
+    ]
+
+
+def saved_policies_left_behind(
+    databases: PolicyDatabases,
+    old_policy_ids: Collection[UUID],
+    saved_policies: Collection[SavedPolicy],
+) -> list[SavedPolicyMove]:
+    """Find the saved policies whose API v1 policy has a new copy already.
+
+    Each names one of ``old_policy_ids``, which sets the values of the API v1
+    policy that it belongs to, while that policy's mapping names a copy that
+    isn't one of them. One that names an old copy with other values stays: its
+    owner chose another policy.
+    """
+    mappings = {
+        policy_id: mapping
+        for policy_id, mapping in read_mappings(databases.v2_sessions, UK).items()
+        if mapping.policy_id not in old_policy_ids
+    }
+    old_copies: dict[UUID, dict[int, CopyMapping]] = {}
+    for saved in saved_policies:
+        for policy_id in saved.api_v1_policy_ids & mappings.keys():
+            old_copies.setdefault(saved.policy_id, {})[policy_id] = replace(
+                mappings[policy_id], policy_id=saved.policy_id
+            )
+    equal_ids = {
+        old_policy_id: policies_with_their_copys_values(
+            databases, UK, copied, old_names_are_equal=True
+        )
+        for old_policy_id, copied in old_copies.items()
+    }
+    moves = []
+    for saved in saved_policies:
+        new_policy_ids = {
+            mappings[policy_id].policy_id
+            for policy_id in saved.api_v1_policy_ids
+            & equal_ids.get(saved.policy_id, set())
+        }
+        if len(new_policy_ids) == 1:
+            moves.append(
+                SavedPolicyMove(saved.id, saved.policy_id, new_policy_ids.pop())
+            )
+    return moves
 
 
 def records_by_policy(databases: PolicyDatabases) -> dict[str, dict[Any, Any]]:

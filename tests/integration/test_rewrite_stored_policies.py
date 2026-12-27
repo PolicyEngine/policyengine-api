@@ -362,6 +362,7 @@ def run_paths(
                 v2_sessions=v2_sessions,
                 running_policyengine_version=version,
                 environment="test",
+                api_v1_instance="test instance",
             )
 
     def run(*arguments: str, version: str = RUNNING_VERSION) -> CommandRun:
@@ -1368,6 +1369,7 @@ def test_the_undo_knows_a_number_that_mysql_wrote_in_another_form(
         v2_sessions=policy_sessions,
         running_policyengine_version=RUNNING_VERSION,
         environment="test",
+        api_v1_instance="test instance",
     ).v1
     before = _v1_policies(policy_sessions)
     backup_path = tmp_path / "backup.jsonl"

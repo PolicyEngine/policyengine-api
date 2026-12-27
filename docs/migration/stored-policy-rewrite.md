@@ -46,7 +46,7 @@ It leaves these rows, and lists each with its reason:
 | `no_api_v1_policy` | An API v2 policy that names an old path and has no API v1 policy behind it, or a saved policy that names one. In a second run, also the old copies that the first one replaced. |
 | `not_of_the_copys_api_v1_policy` | A saved policy that names an old copy and doesn't belong to that copy's API v1 policy. |
 | `copy_failed` | An API v1 policy that can't be copied again, such as one that sets a parameter the running catalog lacks (`errors` has the reason), or a saved policy that would have moved with it. |
-| `failed` | An API v1 policy whose row couldn't be written. The others in its batch are. |
+| `failed` | An API v1 policy or a saved policy whose row couldn't be written (`error` has the class of the error). The others are. |
 
 ## Preconditions
 
@@ -106,8 +106,11 @@ It writes nothing: its transactions on API v2's database are read only. It
 prints one JSON document on standard output; logs go to standard error. Read in
 it:
 
-- `environment` and `policyengine_version`: whose databases it read, and the
-  installed .py version. Both must be the ones you mean to run on;
+- `environment`, `api_v1_instance` and `policyengine_version`: the environment
+  of API v2's database, the Cloud SQL instance that holds API v1's, and the
+  installed .py version. Check that both databases are of the environment you
+  mean to run on: the settings of one API can be staging's while the other's
+  are production's, and nothing else would show it;
 - `api_v1_policies.rewritten` and `api_v1_policies.left`: the policies that a
   run changes and leaves;
 - `api_v2_policies.new_copies`: the API v1 policies that get a new copy, with
@@ -158,7 +161,8 @@ transaction of its own. API v1 keeps serving meanwhile. For a moment after each
 batch, a policy's mapping still has the old hash; a request that copies that
 policy to API v2 just then fails as it does for any changed hash, and works
 when it is sent again. A policy that someone saves while its copy is being made
-moves to the new copy at the end of the run.
+moves to the new copy at the end of the run, or in the next run if this one
+stops before that.
 
 It sends one statement for each changed row, and an undo two for each row of
 API v1, one after the other. The time is therefore mostly the network's: at
@@ -179,9 +183,11 @@ whose hash wasn't written. Keep both backup files.
      counted apart;
    - a changed mapping's hash isn't its API v1 policy's, or its copy doesn't
      set exactly the values of the rewritten policy (`mappings.wrong`);
-   - a policy failed or couldn't be copied again;
+   - a policy failed or couldn't be copied again, or a saved policy couldn't be
+     moved;
    - a row still names an old path and isn't one of those the run left
-     (`unexpected` lists its ID).
+     (`unexpected` lists its ID). A saved policy listed there was saved in the
+     run's last moments: run the command again, and it moves.
 2. `closing_check.still_naming_an_old_path` has the counts that the dry run's
    lists predict. `replaced_by_a_new_copy` counts the old copies that stay for
    the reports that use them.
@@ -209,6 +215,12 @@ It lists each row that it leaves, with one of these reasons:
 | `changed_since` | A mapping or saved policy that something else has changed since the run. |
 | `missing` | A changed row that isn't there any more: a saved policy that its owner has deleted since, or an API v1 policy whose content has changed since, because its hash is part of its key. |
 | `failed` | A row the database refused to change. `detail` has the class of the error. |
+
+Then read `mappings_with_another_hash`. The undo only knows the rows that its
+run changed, so a policy that was first copied to API v2 after the run keeps
+the new hash in its mapping, and is listed there. API v1 goes on serving it, but
+refuses to copy it to API v2 again. Running `--apply` later corrects the hash.
+A mapping that the dry run already had under `with_another_hash` is listed too.
 
 `referred_to` and `references_unknown` can't come from `paths`. A command that
 runs as a role that may delete gets them for an added row that something else

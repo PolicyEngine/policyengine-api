@@ -57,7 +57,7 @@ import argparse
 import contextlib
 import json
 import sys
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -112,6 +112,7 @@ from scripts.stored_policy_paths import (
     PolicyDatabases,
     StoredOldPaths,
     dynamics_naming_an_old_path,
+    mappings_with_another_hash,
     plan_hashes,
     policies_naming_a_payroll_cap,
     read_saved_policies,
@@ -120,6 +121,7 @@ from scripts.stored_policy_paths import (
     read_v1_policies,
     records_by_policy,
     records_naming,
+    saved_policies_left_behind,
 )
 from scripts.stored_row_rewrites import (
     BackupFile,
@@ -315,26 +317,21 @@ def _note_added(changes: RowChanges, copied: LegacyPolicyCopy) -> None:
         )
 
 
-def _move_saved_policies(  # noqa: PLR0913  # the transaction, then what moves where
+def _move_saved_policies(
     changes: RowChanges,
-    databases: PolicyDatabases,
-    country_id: SupportedCountryId,
-    policy_id: int,
-    *,
+    user_policy_ids: Collection[UUID],
     old_policy_id: UUID,
     new_policy_id: UUID,
 ) -> list[UUID]:
-    """Give the API v1 policy's own saved policies its new copy; return their IDs."""
-    own_ids = [
-        saved.id
-        for saved in read_saved_policies(databases, country_id, [old_policy_id])
-        if policy_id in saved.api_v1_policy_ids
-    ]
+    """Move those of these saved policies that still name the old copy.
+
+    Return their IDs.
+    """
     moved_ids = []
     for saved_policy in changes.session.scalars(
         select(UserPolicy)
         .where(
-            col(UserPolicy.id).in_(own_ids),
+            col(UserPolicy.id).in_(user_policy_ids),
             col(UserPolicy.policy_id) == old_policy_id,
         )
         .order_by(col(UserPolicy.id))
@@ -393,11 +390,13 @@ def copy_again(
         )
         moved_ids = _move_saved_policies(
             changes,
-            databases,
-            country_id,
-            policy_id,
-            old_policy_id=old_policy_id,
-            new_policy_id=copied.policy_id,
+            [
+                saved.id
+                for saved in read_saved_policies(databases, country_id, [old_policy_id])
+                if policy_id in saved.api_v1_policy_ids
+            ],
+            old_policy_id,
+            copied.policy_id,
         )
     return NewCopy(
         api_v1_policy_id=policy_id,
@@ -408,42 +407,36 @@ def copy_again(
     )
 
 
-def move_policies_saved_meanwhile(
-    databases: PolicyDatabases,
-    backup: BackupFile,
-    country_id: SupportedCountryId,
-    copies: Sequence[NewCopy],
-) -> list[NewCopy]:
+def _move_saved_policies_left_behind(
+    databases: PolicyDatabases, backup: BackupFile, old_policy_ids: Collection[UUID]
+) -> tuple[list[UUID], dict[UUID, str]]:
     """Move the saved policies that ``copy_again`` was too early to see.
 
     A save that read ``legacy_policy_mappings`` before a copy's transaction
-    committed can store the old copy after it. Nothing links the row to the
-    new copy later, so call this once the copies are made. Return the copies
-    with every saved policy that moved to them. A row this can't move fails
-    the closing check.
+    committed can store the old copy after it, in this run or in an earlier
+    one that stopped. Return the saved policies that moved, and the class of
+    the error that stopped each of the others.
     """
-    completed = []
-    for copy in copies:
-        moved_ids: list[UUID] = []
-        with (
-            contextlib.suppress(SQLAlchemyError),
-            backed_up_transaction(databases.v2, backup) as changes,
-        ):
-            moved_ids = _move_saved_policies(
-                changes,
-                databases,
-                country_id,
-                copy.api_v1_policy_id,
-                old_policy_id=copy.old_policy_id,
-                new_policy_id=copy.policy_id,
-            )
-        completed.append(
-            replace(
-                copy,
-                user_policy_ids=sorted([*copy.user_policy_ids, *moved_ids], key=str),
-            )
-        )
-    return completed
+    moved_ids: list[UUID] = []
+    errors: dict[UUID, str] = {}
+    for move in saved_policies_left_behind(
+        databases,
+        old_policy_ids,
+        read_saved_policies(databases, UK, old_policy_ids),
+    ):
+        try:
+            with backed_up_transaction(databases.v2, backup) as changes:
+                just_moved = _move_saved_policies(
+                    changes,
+                    [move.user_policy_id],
+                    move.old_policy_id,
+                    move.new_policy_id,
+                )
+        except SQLAlchemyError as error:
+            errors[move.user_policy_id] = type(error).__name__
+        else:
+            moved_ids += just_moved
+    return moved_ids, errors
 
 
 def _plan_copy(
@@ -513,6 +506,13 @@ def _plan(
         errors={},
         mapping_errors={},
         copy_errors=copy_errors,
+        moved_later=[
+            move.user_policy_id
+            for move in saved_policies_left_behind(
+                databases, stored.old_copies, stored.saved_policies
+            )
+        ],
+        move_errors={},
     )
 
 
@@ -542,13 +542,18 @@ def _apply(
         stored.conflicts.keys() | rewrites.errors.keys(),
         lambda _old_id, policy_id: copy_again(databases, backup, UK, policy_id),
     )
+    moved_later, move_errors = _move_saved_policies_left_behind(
+        databases, backup, stored.old_copies
+    )
     return PathOutcome(
         rewritten=sorted(rewrites.old_hashes),
         followed=sorted(rewrites.followed | followed_later),
-        new_copies=move_policies_saved_meanwhile(databases, backup, UK, new_copies),
+        new_copies=new_copies,
         errors=rewrites.errors,
         mapping_errors=mapping_errors,
         copy_errors=copy_errors,
+        moved_later=moved_later,
+        move_errors=move_errors,
     )
 
 
@@ -562,6 +567,7 @@ def rewrite_paths(
         "command": "paths",
         "mode": "dry_run" if backup is None else "apply",
         "environment": databases.environment,
+        "api_v1_instance": databases.api_v1_instance,
         "policyengine_version": databases.running_policyengine_version,
     }
     found = {
@@ -590,7 +596,7 @@ def rewrite_paths(
         | found
         | {
             "closing_check": closing_check(
-                databases, records_before, hash_plan, outcome, reasons
+                databases, records_before, stored, hash_plan, outcome
             )
         }
     )
@@ -613,6 +619,7 @@ def restore_paths(
         "command": "paths",
         "mode": "restore",
         "environment": databases.environment,
+        "api_v1_instance": databases.api_v1_instance,
         "backup_file": str(path),
         "put_back": restored.put_back,
         "already_put_back": restored.already_put_back,
@@ -629,6 +636,7 @@ def restore_paths(
             | ({} if row.detail is None else {"detail": row.detail})
             for row in restored.left
         ],
+        "mappings_with_another_hash": listed(mappings_with_another_hash(databases)),
     }
     return document, restored.every_changed_row_is_back
 
@@ -638,6 +646,7 @@ def databases_from_environment(*, read_only: bool) -> Iterator[PolicyDatabases]:
     """Open both databases as the deployed API v1 does."""
     from policyengine_api.data.orm import (  # noqa: PLC0415  # importing it builds API v1's logging on the present standard output, which main redirects
         close_v1_engines,
+        get_remote_database_config,
         get_v1_session_factory,
     )
     from policyengine_api.data.v2.database import (
@@ -656,6 +665,9 @@ def databases_from_environment(*, read_only: bool) -> Iterator[PolicyDatabases]:
                 v2_sessions=v2_sessions,
                 running_policyengine_version=POLICYENGINE_VERSION,
                 environment=v2_settings.target.environment,
+                api_v1_instance=get_remote_database_config()[
+                    "instance_connection_name"
+                ],
             )
     finally:
         close_v1_engines()

@@ -18,6 +18,7 @@ from scripts.stored_policy_paths import (
     read_stored_old_paths,
     read_v1_hashes,
     records_by_policy,
+    saved_policies_left_behind,
 )
 
 if TYPE_CHECKING:
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from scripts.stored_policy_paths import (
         HashPlan,
         PolicyDatabases,
+        SavedPolicy,
         StoredOldPaths,
     )
 
@@ -57,7 +59,9 @@ class PathOutcome:
 
     By API v1 policy ID, ``errors`` holds why one wasn't rewritten,
     ``mapping_errors`` why its mapping didn't get the new hash, and
-    ``copy_errors`` why it got no new copy.
+    ``copy_errors`` why it got no new copy. ``moved_later`` holds the saved
+    policies that moved to a copy made before, and ``move_errors`` why one
+    didn't, by its ID.
     """
 
     rewritten: list[int]
@@ -66,6 +70,20 @@ class PathOutcome:
     errors: dict[int, str]
     mapping_errors: dict[int, str]
     copy_errors: dict[int, str]
+    moved_later: list[UUID]
+    move_errors: dict[UUID, str]
+
+    @property
+    def moved_ids(self) -> set[UUID]:
+        """Every saved policy that moved to another copy."""
+        return {
+            *self.moved_later,
+            *(
+                saved_id
+                for copy in self.new_copies
+                for saved_id in copy.user_policy_ids
+            ),
+        }
 
 
 @dataclass(frozen=True)
@@ -77,6 +95,27 @@ class LeftReasons:
     user_policies: dict[UUID, str]
 
 
+def _reason_not_copied(policy_ids: Collection[int], outcome: PathOutcome) -> str:
+    """Say why these API v1 policies have no new copy."""
+    if any(policy_id in outcome.copy_errors for policy_id in policy_ids):
+        return "copy_failed"
+    return "api_v1_policy_left"
+
+
+def _reason_not_moved(
+    saved: SavedPolicy, policy_ids: Collection[int], outcome: PathOutcome
+) -> str:
+    """Say why a saved policy still names the old copy of these API v1 policies."""
+    if saved.id in outcome.move_errors:
+        return "failed"
+    if not policy_ids:
+        return "no_api_v1_policy"
+    own_ids = saved.api_v1_policy_ids.intersection(policy_ids)
+    if own_ids:
+        return _reason_not_copied(own_ids, outcome)
+    return "not_of_the_copys_api_v1_policy"
+
+
 def left_reasons(stored: StoredOldPaths, outcome: PathOutcome) -> LeftReasons:
     """Say why each row that named an old path isn't moved by this outcome.
 
@@ -84,15 +123,6 @@ def left_reasons(stored: StoredOldPaths, outcome: PathOutcome) -> LeftReasons:
     ``replaced_by_a_new_copy``.
     """
     copied_ids = {copy.api_v1_policy_id for copy in outcome.new_copies}
-    moved_ids = {
-        saved_id for copy in outcome.new_copies for saved_id in copy.user_policy_ids
-    }
-
-    def reason_left(policy_ids: Collection[int]) -> str:
-        """Say why these API v1 policies have no new copy."""
-        if any(policy_id in outcome.copy_errors for policy_id in policy_ids):
-            return "copy_failed"
-        return "api_v1_policy_left"
 
     def copys_reason(policy_ids: list[int]) -> str:
         if not policy_ids:
@@ -100,21 +130,11 @@ def left_reasons(stored: StoredOldPaths, outcome: PathOutcome) -> LeftReasons:
         left_ids = [
             policy_id for policy_id in policy_ids if policy_id not in copied_ids
         ]
-        return reason_left(left_ids) if left_ids else "replaced_by_a_new_copy"
+        if left_ids:
+            return _reason_not_copied(left_ids, outcome)
+        return "replaced_by_a_new_copy"
 
-    user_policies = {}
-    for saved in stored.saved_policies:
-        policy_ids = stored.old_copies[saved.policy_id]
-        if saved.id in moved_ids:
-            continue
-        own_ids = saved.api_v1_policy_ids.intersection(policy_ids)
-        user_policies[saved.id] = (
-            "no_api_v1_policy"
-            if not policy_ids
-            else reason_left(own_ids)
-            if own_ids
-            else "not_of_the_copys_api_v1_policy"
-        )
+    moved_ids = outcome.moved_ids
     return LeftReasons(
         api_v1_policies={
             **dict.fromkeys(stored.conflicts, "conflicting_values"),
@@ -124,7 +144,13 @@ def left_reasons(stored: StoredOldPaths, outcome: PathOutcome) -> LeftReasons:
             policy_id: copys_reason(policy_ids)
             for policy_id, policy_ids in stored.old_copies.items()
         },
-        user_policies=user_policies,
+        user_policies={
+            saved.id: _reason_not_moved(
+                saved, stored.old_copies[saved.policy_id], outcome
+            )
+            for saved in stored.saved_policies
+            if saved.id not in moved_ids
+        },
     )
 
 
@@ -203,16 +229,7 @@ def outcome_document(
             "left": _left_v2_policies(stored, outcome, reasons),
         },
         "user_policies": {
-            "moved": listed(
-                sorted(
-                    (
-                        saved_id
-                        for copy in outcome.new_copies
-                        for saved_id in copy.user_policy_ids
-                    ),
-                    key=str,
-                )
-            ),
+            "moved": listed(sorted(outcome.moved_ids, key=str)),
             "left": [
                 {
                     "id": saved.id,
@@ -221,6 +238,11 @@ def outcome_document(
                     "api_v1_policy_ids": stored.old_copies[saved.policy_id],
                     "own_api_v1_policy_ids": sorted(saved.api_v1_policy_ids),
                 }
+                | (
+                    {"error": outcome.move_errors[saved.id]}
+                    if saved.id in outcome.move_errors
+                    else {}
+                )
                 for saved in stored.saved_policies
                 if saved.id in reasons.user_policies
             ],
@@ -284,21 +306,50 @@ def _mappings_check(
     }
 
 
+def _saved_reasons_now(
+    databases: PolicyDatabases,
+    stored: StoredOldPaths,
+    now: StoredOldPaths,
+    outcome: PathOutcome,
+) -> dict[UUID, str]:
+    """Say why each saved policy that still names an old path does, by its ID.
+
+    One that was stored since the run began has the reason it would have had
+    then. One that should have moved, and didn't fail to, has none.
+    """
+    behind_ids = {
+        move.user_policy_id
+        for move in saved_policies_left_behind(
+            databases, now.old_copies, now.saved_policies
+        )
+    }
+    old_copies = {**now.old_copies, **stored.old_copies}
+    return {
+        saved.id: _reason_not_moved(saved, old_copies[saved.policy_id], outcome)
+        for saved in now.saved_policies
+        if saved.id not in behind_ids or saved.id in outcome.move_errors
+    }
+
+
 def closing_check(
     databases: PolicyDatabases,
     records_before: dict[str, dict[Any, Any]],
+    stored: StoredOldPaths,
     hash_plan: HashPlan,
     outcome: PathOutcome,
-    reasons: LeftReasons,
 ) -> dict[str, Any]:
-    """Check both databases after a run."""
+    """Check both databases after a run.
+
+    ``records_before``, ``stored`` and ``hash_plan`` were read before it.
+    """
     now = read_stored_old_paths(databases)
+    reasons = left_reasons(stored, outcome)
     named_now: dict[str, tuple[Collection[Any], Mapping[Any, str]]] = {
         "api_v1_policies": (now.api_v1_policy_ids, reasons.api_v1_policies),
         "api_v2_policies": (now.old_copies, reasons.api_v2_policies),
         "user_policies": (
             [saved.id for saved in now.saved_policies],
-            reasons.user_policies,
+            _saved_reasons_now(databases, stored, now, outcome),
         ),
     }
     unexpected = {
@@ -319,6 +370,7 @@ def closing_check(
         "passed": not (
             outcome.errors
             or outcome.copy_errors
+            or outcome.move_errors
             or mappings["wrong"]
             or any(counts["changed_policy"] for counts in records.values())
             or any(unexpected.values())

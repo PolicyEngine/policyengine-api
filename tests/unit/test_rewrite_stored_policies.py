@@ -38,6 +38,9 @@ def test_only_a_dry_run_opens_read_only_sessions(
     monkeypatch: pytest.MonkeyPatch, *, read_only: bool, expected_v2_sessions: str
 ) -> None:
     """It takes API v1's engine and API v2's runtime URL, as the service does."""
+    monkeypatch.setenv(
+        "POLICYENGINE_DB_INSTANCE_CONNECTION_NAME", "project:region:instance"
+    )
     closed: list[str] = []
 
     def sessions_named(name: str) -> object:
@@ -73,6 +76,7 @@ def test_only_a_dry_run_opens_read_only_sessions(
         assert databases.v2_sessions == expected_v2_sessions
         assert databases.running_policyengine_version == POLICYENGINE_VERSION
         assert databases.environment == "staging"
+        assert databases.api_v1_instance == "project:region:instance"
         assert closed == []
 
     assert closed == [expected_v2_sessions, "API v1"]
