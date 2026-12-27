@@ -8,6 +8,11 @@ household its current household report calculates, under the new report's
 baseline and reform policies and dynamics; or of the new household, or its
 copy into the link's year, under the policies and dynamics of the link's
 own report. It calculates the variables the link's current run calculated.
+A link for a year the new report doesn't calculate moves to that report's
+first year, where its household report calculates the household's copy into
+that year; the user-household association keeps its own household. When two
+links of one user-household association would end in one year, one stays
+and the other is deleted.
 
 Both PATCH services move links in three steps, as linking does, so no
 transaction stays open while the simulation service works: (1) the PATCH's
@@ -27,6 +32,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from policyengine_api.services.v2.user_report_households.database_connectors import (
+    deletes as link_deletes,
+)
+from policyengine_api.services.v2.user_report_households.database_connectors import (
     reads as link_reads,
 )
 from policyengine_api.services.v2.user_report_households.database_connectors import (
@@ -38,8 +46,10 @@ from policyengine_api.services.v2.user_report_households.household_reports.servi
 )
 from policyengine_api.services.v2.user_report_households.moves.transformations import (
     link_state,
+    link_years_under_report,
 )
 from policyengine_api.services.v2.user_report_households.moves.types import (
+    HouseholdInYear,
     HouseholdLinkMoves,
     LinkMove,
     MovedLink,
@@ -50,6 +60,7 @@ from policyengine_api.services.v2.user_report_households.moves.validators import
     require_link_move_reports,
     require_links_unchanged,
     require_report_for_links,
+    require_report_years,
     require_user_household_unchanged,
     require_user_report_unchanged,
     require_user_reports_found,
@@ -89,16 +100,30 @@ if TYPE_CHECKING:
     from policyengine_api.supported_countries import SupportedCountryId
 
 
+def _household_content(session: Session, household_id: UUID) -> HouseholdContent:
+    """Return the stored household's default year and document, or raise."""
+    household = require_household(
+        link_reads.read_household(session, household_id=household_id),
+        household_id=household_id,
+    )
+    return HouseholdContent(
+        default_year=household.default_year,
+        household_data=household.household_data,
+    )
+
+
 def _link_move(
     session: Session,
     row: UserReportUserHousehold,
     *,
-    household_id: UUID | None,
+    year: int,
+    household_id: UUID,
     report: LinkedReport,
 ) -> LinkMove:
     """Return the move of a link, with the variables its current run calculated."""
     return LinkMove(
         link=link_state(row),
+        year=year,
         household_id=household_id,
         report=report,
         variables=link_reads.read_household_report_run_variables(
@@ -118,9 +143,15 @@ def read_report_moves(
     Return None when the association has no links; the PATCH then changes
     it as it always has. Otherwise return each link's move to a household
     report of the household its current household report calculates, under
-    the new report. Raise UserReportHouseholdConflictError when the new
-    report isn't an economy report or a budget window calculating every
-    link's year, or is only an API v1 report (``report_id`` None).
+    the new report: in the link's year when the new report calculates it,
+    else in the new report's first year, with the household's copy into
+    that year. A link that would repeat another of the same user-household
+    association for one year is dropped instead
+    (``link_years_under_report``), and its household isn't copied. Raise
+    UserReportHouseholdConflictError when the new report isn't an economy
+    report or a budget window, or is only an API v1 report (``report_id``
+    None), and HouseholdCopyRefusedError when a household can't be copied
+    into the year its link moves to.
     """
     rows = link_reads.read_links_of_user_report(session, user_report_id=user_report.id)
     if not rows:
@@ -130,27 +161,40 @@ def read_report_moves(
         if report_id is None
         else link_reads.read_linked_report(session, report_id=report_id),
         user_report_id=user_report.id,
-        link_years={row.year for row in rows},
     )
+    links = [link_state(row) for row in rows]
+    link_years = link_years_under_report(
+        links, report_years=require_report_years(report)
+    )
+    copies: dict[HouseholdInYear, HouseholdContent] = {}
+    moves: list[LinkMove] = []
+    for row in rows:
+        if row.id not in link_years:
+            continue
+        year = link_years[row.id]
+        household_id = link_household_id(
+            link_reads.read_report_household_id(session, report_id=row.report_id),
+            report_id=row.report_id,
+        )
+        if year != row.year:
+            content = _household_content(session, household_id)
+            if needs_copy_into_year(content, year):
+                copies[HouseholdInYear(household_id, year)] = copy_household_into_year(
+                    content, year
+                )
+        moves.append(
+            _link_move(
+                session, row, year=year, household_id=household_id, report=report
+            )
+        )
     return ReportLinkMoves(
         user_id=require_link_owner(user_report),
         user_report_id=user_report.id,
         report_id=user_report.report_id,
         user_household_ids=tuple(sorted({row.user_household_id for row in rows})),
-        moves=tuple(
-            _link_move(
-                session,
-                row,
-                household_id=link_household_id(
-                    link_reads.read_report_household_id(
-                        session, report_id=row.report_id
-                    ),
-                    report_id=row.report_id,
-                ),
-                report=report,
-            )
-            for row in rows
-        ),
+        copies=copies,
+        moves=tuple(moves),
+        dropped=tuple(link for link in links if link.id not in link_years),
     )
 
 
@@ -174,14 +218,7 @@ def read_household_moves(
     )
     if not rows:
         return None
-    household = require_household(
-        link_reads.read_household(session, household_id=household_id),
-        household_id=household_id,
-    )
-    content = HouseholdContent(
-        default_year=household.default_year,
-        household_data=household.household_data,
-    )
+    content = _household_content(session, household_id)
     user_report_ids = {row.user_report_id for row in rows}
     named_reports = link_reads.read_named_reports(
         session, user_report_ids=user_report_ids
@@ -197,7 +234,7 @@ def read_household_moves(
         for user_report_id, report_id in named_reports.items()
     }
     copies = {
-        year: copy_household_into_year(content, year)
+        HouseholdInYear(household_id, year): copy_household_into_year(content, year)
         for year in sorted({row.year for row in rows})
         if needs_copy_into_year(content, year)
     }
@@ -212,7 +249,8 @@ def read_household_moves(
             _link_move(
                 session,
                 row,
-                household_id=None if row.year in copies else household_id,
+                year=row.year,
+                household_id=household_id,
                 report=reports[row.user_report_id],
             )
             for row in rows
@@ -242,13 +280,14 @@ def _move_links(
     rows: Sequence[UserReportUserHousehold],
     moved: Sequence[MovedLink],
 ) -> None:
-    """Point each link at the household report and run created for it."""
+    """Point each link at the year, household report and run created for it."""
     by_link = {moved_link.link_id: moved_link for moved_link in moved}
     for row in rows:
         moved_link = by_link[row.id]
         link_updates.move_link_row(
             session,
             row,
+            year=moved_link.year,
             report_id=moved_link.report_id,
             current_run_id=moved_link.run_id,
         )
@@ -265,7 +304,8 @@ def move_report_links(
 
     Check that it still names the report it named when its links were read,
     lock its links (FOR UPDATE), check they are the ones read then, as they
-    were, and move each to the household report created for it. Raise
+    were, delete those another link replaces, and move each of the others to
+    the household report created for it. Raise
     UserReportHouseholdConflictError, changing nothing, otherwise.
     """
     require_user_report_unchanged(user_report, report_id=planned.report_id)
@@ -274,10 +314,14 @@ def move_report_links(
     )
     require_links_unchanged(
         rows,
-        [move.link for move in planned.moves],
+        [*(move.link for move in planned.moves), *planned.dropped],
         association=f"user-report association {user_report.id}",
     )
-    _move_links(session, rows, moved)
+    dropped_ids = {link.id for link in planned.dropped}
+    for row in rows:
+        if row.id in dropped_ids:
+            link_deletes.delete_link_row(session, row)
+    _move_links(session, [row for row in rows if row.id not in dropped_ids], moved)
 
 
 def move_household_links(
@@ -338,13 +382,15 @@ class LinkMoveService:
         self,
         moves: Sequence[LinkMove],
         *,
-        copies: Mapping[int, HouseholdContent],
+        copies: Mapping[HouseholdInYear, HouseholdContent],
         requester: AccountPrincipal,
         country_id: SupportedCountryId,
     ) -> tuple[MovedLink, ...]:
         """Step (2): store the copies, then create each link's household report.
 
-        It opens no session: call it outside any transaction. Each copy is
+        A link whose household and year ``copies`` holds gets a household
+        report of the copy, any other one of its own household. It opens no
+        session: call it outside any transaction. Each copy is
         stored through the households service, an identical copy sharing one
         row, and each household report through the report service for
         ``requester``, as linking creates one. Raise
@@ -353,13 +399,13 @@ class LinkMoveService:
         """
         reports = require_link_move_reports(self._reports)
         copy_ids = {
-            year: store_household_copy(
+            copied: store_household_copy(
                 require_link_move_households(self._households),
                 copy,
                 country_id=country_id,
-                year=year,
+                year=copied.year,
             )
-            for year, copy in copies.items()
+            for copied, copy in copies.items()
         }
         moved: list[MovedLink] = []
         for move in moves:
@@ -367,10 +413,8 @@ class LinkMoveService:
                 reports,
                 requester=requester,
                 country_id=country_id,
-                household_id=(
-                    copy_ids[move.link.year]
-                    if move.household_id is None
-                    else move.household_id
+                household_id=copy_ids.get(
+                    HouseholdInYear(move.household_id, move.year), move.household_id
                 ),
                 report=move.report,
                 variables=move.variables,
@@ -378,6 +422,7 @@ class LinkMoveService:
             moved.append(
                 MovedLink(
                     link_id=move.link.id,
+                    year=move.year,
                     report_id=created.report_id,
                     run_id=created.run_id,
                 )

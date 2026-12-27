@@ -3,9 +3,11 @@
 A saved report names a detailed-save report (``report_id``) or a v1 report
 output (``legacy_report_id``), never both: v1 report numbers are not
 connected to detailed-save reports, and only the production migration writes
-saved reports holding both. An update naming another detailed-save report
-for one of those clears its v1 report number; naming the same report keeps
-both, and naming a v1 report output is refused. A detailed-save report is
+saved reports holding both. An update naming a detailed-save report clears
+the API v1 report number of a saved report that has one, unless it names the
+report the saved report already names beside it; naming an API v1 report output
+for a saved report that names a detailed-save report, or naming both, is
+refused. A detailed-save report is
 checked with a SELECT in the write's own transaction; one deleted before the
 write commits is refused by the ``RESTRICT`` foreign key, which is answered
 as not found too.
@@ -128,6 +130,7 @@ if TYPE_CHECKING:
         UserReportPrincipal,
     )
     from policyengine_api.services.v2.user_report_households.types import (
+        HouseholdCopyStore,
         HouseholdReportCreator,
     )
     from policyengine_api.services.v2.user_reports.database_session import (
@@ -307,6 +310,7 @@ class V2UserReportService:
         legacy_references: LegacyReferenceChecker | None = None,
         *,
         reports: HouseholdReportCreator | None = None,
+        households: HouseholdCopyStore | None = None,
     ) -> None:
         """Open sessions through ``database_session``.
 
@@ -314,12 +318,13 @@ class V2UserReportService:
         it, creating a saved report or repointing one raises
         LegacyReferenceCheckUnavailableError. ``reports`` creates the
         household reports that household links move to when an update names
-        another report; without it, that update raises
-        LinkMoveUnavailableError.
+        another report, and ``households`` stores the copies of the
+        households whose links move to another year; without the one it
+        needs, that update raises LinkMoveUnavailableError.
         """
         self._database_session = database_session
         self._legacy_references = legacy_references
-        self._link_moves = LinkMoveService(reports=reports)
+        self._link_moves = LinkMoveService(reports=reports, households=households)
 
     def _require_legacy_report(self, *, country_id: str, legacy_report_id: int) -> None:
         require_legacy_reference(
@@ -535,10 +540,11 @@ class V2UserReportService:
         ``report_id`` in the write's transaction, as on create, and a supplied
         saved-reform link must name the owner's saved policy in this country.
         Raise AssociationReferenceConflictError when the update would leave
-        the saved report naming both, except that an update naming another
-        detailed-save report for one the move of v1 report outputs left
-        holding both clears its ``legacy_report_id`` (and one naming the same
-        report keeps both); AssociationBudgetWindowConflictError when it would
+        the saved report naming both, except that an update naming a
+        detailed-save report and no API v1 report output clears the saved
+        report's ``legacy_report_id`` (and one naming the report that the
+        move of API v1 report outputs gave it keeps both);
+        AssociationBudgetWindowConflictError when it would
         leave a ``budget_window_years`` that disagrees with the named
         report's budget window, PublishedUserReportRepointError when it
         would name another report for a published saved report,
@@ -561,12 +567,17 @@ class V2UserReportService:
         A user's update naming another report moves the user-report
         association's household links with it, each to a household report of
         the household it calculates under the new report, created through the
-        simulation service between two transactions (``moves.services``).
-        Raise UserReportHouseholdConflictError, changing nothing, when the new
-        report isn't an economy report or a budget window calculating every
-        link's year, or the association or its links changed while the
-        household reports were created; and the report service's errors. A
-        team report has no household links, so its update moves none.
+        simulation service between two transactions (``moves.services``). A
+        link for a year the new report doesn't calculate moves to that
+        report's first year, to a household report of the household's copy
+        into it, and is deleted instead when the same user-household
+        association has another link ending in that year. Raise
+        UserReportHouseholdConflictError, changing nothing, when the new
+        report isn't an economy report or a budget window, or the association
+        or its links changed while the household reports were created;
+        HouseholdCopyRefusedError, changing nothing, when a household can't
+        be copied; and the report service's errors. A team report has no
+        household links, so its update moves none.
         """
         require_one_reference(
             "report",
@@ -614,7 +625,10 @@ class V2UserReportService:
                     update_user_report(session, association, values)
                 )
         moved = self._link_moves.create_household_reports(
-            planned.moves, copies={}, requester=principal, country_id=country_id
+            planned.moves,
+            copies=planned.copies,
+            requester=principal,
+            country_id=country_id,
         )
         with self._database_session.transaction() as session:
             owner = resolve_writer_owner_in_session(
