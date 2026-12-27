@@ -309,6 +309,7 @@ def test_export_serializes_stored_rows_outside_current_input_bounds() -> None:
         current_run_id=None,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        show_households=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )
@@ -363,6 +364,7 @@ def test_export_answers_the_current_run_of_each_saved_report() -> None:
         current_run_id=CURRENT_RUN_ID,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        show_households=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT,
     )
