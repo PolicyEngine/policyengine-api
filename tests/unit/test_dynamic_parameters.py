@@ -16,6 +16,8 @@ from policyengine_api.dynamic_parameters import (
 )
 from policyengine_api.supported_countries import SupportedCountryId
 
+OLD_MAIN_RATE = "gov.hmrc.national_insurance.class_1.rates.employee.main"
+MAIN_RATE = "gov.hmrc.national_insurance.class_1.employee_scale[1].rate"
 UK_OLD_INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.income_elasticity"
 UK_INCOME_ELASTICITY = "gov.simulation.labour_supply_responses.income_elasticity"
 US_INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"
@@ -236,6 +238,52 @@ def test_both_uk_spellings_of_one_parameter_merge_their_periods() -> None:
             "2028-01-01.2100-12-31": 0.5,
         }
     }
+
+
+@pytest.mark.parametrize(
+    ("old_name_values", "current_name_values", "merged_values"),
+    [
+        (
+            {"2026-01-01.2100-12-31": 0.1},
+            {"2026-01-01.2026-12-31": 0.1},
+            {"2026-01-01.2100-12-31": 0.1},
+        ),
+        (
+            {"2026-01-01.2026-12-31": 0.1},
+            {"2026-01-01.2100-12-31": 0.1, "2101-01-01.2101-12-31": 0.2},
+            {"2026-01-01.2100-12-31": 0.1, "2101-01-01.2101-12-31": 0.2},
+        ),
+        # A year applies from its first day onward, so it ends later.
+        (
+            {"2026": 0.1},
+            {"2026-01-01.2026-12-31": 0.1},
+            {"2026": 0.1},
+        ),
+        # Of two keys that cover the same dates, the current name's stays.
+        ({"2026-01-01": 0.1}, {"2026": 0.1}, {"2026": 0.1}),
+        # Equal values that start on different dates stay as they are, and so
+        # do keys whose dates can't be read.
+        (
+            {"2026-01-01.2027-12-31": 0.1},
+            {"2027-01-01.2028-12-31": 0.1},
+            {"2026-01-01.2027-12-31": 0.1, "2027-01-01.2028-12-31": 0.1},
+        ),
+        ({"month:1": 0.1}, {"month:2": 0.1}, {"month:1": 0.1, "month:2": 0.1}),
+    ],
+)
+def test_equal_values_from_one_date_keep_the_period_that_ends_later(
+    old_name_values: dict[str, float],
+    current_name_values: dict[str, float],
+    merged_values: dict[str, float],
+) -> None:
+    """API v2 can hold only one value of a parameter from any start date."""
+    for policy_json in (
+        {OLD_MAIN_RATE: old_name_values, MAIN_RATE: current_name_values},
+        {MAIN_RATE: current_name_values, OLD_MAIN_RATE: old_name_values},
+    ):
+        assert with_current_parameter_names("uk", policy_json) == {
+            MAIN_RATE: merged_values
+        }
 
 
 @pytest.mark.parametrize(

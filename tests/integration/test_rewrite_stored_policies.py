@@ -10,16 +10,20 @@ from __future__ import annotations
 
 import json
 from contextlib import contextmanager
+from functools import partial
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import pytest
-from scripts.stored_policy_paths import PolicyDatabases
 from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlmodel import col
 
 from policyengine_api.data.v1_models import Policy as V1Policy
+from policyengine_api.data.v1_models import Simulation as V1Simulation
+from policyengine_api.data.v2.catalog.catalog_selection_validation import (
+    MetadataCatalogNotPublishedError,
+)
 from policyengine_api.data.v2.models import (
     Dynamic,
     DynamicParameter,
@@ -32,12 +36,15 @@ from policyengine_api.data.v2.models import (
 )
 from policyengine_api.utils import hash_object
 from scripts import rewrite_stored_policies
+from scripts.stored_policy_paths import PolicyDatabases
+from scripts.stored_row_rewrites import BackupFile, backed_up_transaction, restore
 from tests.fixtures.database_sessions import v2_role_sessions
 from tests.integration.stored_old_path_rows import (
     BOTH_NAMES_DIFFERENT_VALUES,
     BOTH_NAMES_SEPARATE_PERIODS,
     CURRENT_ADDITIONAL_RATE,
     CURRENT_LABOUR_SUPPLY,
+    NO_OLD_PATH,
     OLD_ADDITIONAL_RATE_POLICY,
     OLD_LABOUR_SUPPLY,
     REWRITTEN_IDS,
@@ -45,6 +52,7 @@ from tests.integration.stored_old_path_rows import (
     SAVED_AND_REPORTED,
     UK_POLICY_JSON,
     US_PAYROLL_CAP,
+    V1_REPORT_ID,
     WITHOUT_A_COPY,
     StoredRows,
     add_v1_policy,
@@ -344,19 +352,20 @@ def run_paths(
     """
 
     @contextmanager
-    def databases(*, read_only: bool) -> Iterator[PolicyDatabases]:
+    def databases(version: str, *, read_only: bool) -> Iterator[PolicyDatabases]:
         with v2_role_sessions(
             disposable_v2_database_url, managed_v2_roles.runtime, read_only=read_only
         ) as v2_sessions:
             yield PolicyDatabases(
                 v1_sessions=policy_sessions,
                 v2_sessions=v2_sessions,
-                running_policyengine_version=RUNNING_VERSION,
+                running_policyengine_version=version,
+                environment="test",
             )
 
-    def run(*arguments: str) -> CommandRun:
+    def run(*arguments: str, version: str = RUNNING_VERSION) -> CommandRun:
         exit_code = rewrite_stored_policies.main(
-            ["paths", *arguments], databases_factory=databases
+            ["paths", *arguments], databases_factory=partial(databases, version)
         )
         return exit_code, json.loads(capsys.readouterr().out)
 
@@ -412,6 +421,29 @@ def _saved_policy_ids(v2_sessions: sessionmaker[Session]) -> dict[UUID, UUID | N
         return {
             saved.id: saved.policy_id for saved in session.scalars(select(UserPolicy))
         }
+
+
+@contextmanager
+def _once_during_the_copies(action: Callable[[], None]) -> Iterator[None]:
+    """Do something else to the databases while a run makes its first new copy.
+
+    It happens as the run moves the first saved policy, inside the transaction
+    that makes the copy.
+    """
+    done = False
+
+    def act(_mapper: object, _connection: object, _saved: UserPolicy) -> None:
+        nonlocal done
+        if not done:
+            done = True
+            action()
+
+    event.listen(UserPolicy, "after_update", act)
+    try:
+        yield
+    finally:
+        event.remove(UserPolicy, "after_update", act)
+    assert done
 
 
 @pytest.mark.usefixtures("stored_rows")
@@ -597,6 +629,7 @@ def test_a_new_copy_takes_only_its_own_policys_saved_policies(
         "policy_id": str(old_copy_id),
         "reason": "not_of_the_copys_api_v1_policy",
         "api_v1_policy_ids": [SAVED_AND_REPORTED, SAME_CONTENT_OTHER_LABEL],
+        "own_api_v1_policy_ids": [],
     }
 
 
@@ -863,3 +896,214 @@ def test_a_copy_that_cannot_be_made_is_listed_and_fails_the_check(
     assert document["closing_check"]["mappings"]["wrong"] == [
         {"api_v1_policy_id": policy_id, "problem": "values"}
     ]
+
+
+def _set_source_hash(
+    v2_sessions: sessionmaker[Session], policy_id: int, source_policy_hash: str
+) -> None:
+    with v2_sessions.begin() as session:
+        session.scalars(
+            select(LegacyPolicyMapping).where(
+                col(LegacyPolicyMapping.legacy_policy_id) == policy_id
+            )
+        ).one().source_policy_hash = source_policy_hash
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_mapping_left_with_its_old_hash_fails_the_check(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """An earlier run stopped before writing it, and this one can't write it."""
+    old_hash = _v1_policies(policy_sessions)[OLD_LABOUR_SUPPLY][1]
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+    assert exit_code == 0, document
+    _set_source_hash(runtime_sessions, OLD_LABOUR_SUPPLY, old_hash)
+
+    def refuse(_mapper: object, _connection: object, _row: LegacyPolicyMapping) -> None:
+        statement = "UPDATE legacy_policy_mappings"
+        raise OperationalError(statement, None, Exception(statement))
+
+    event.listen(LegacyPolicyMapping, "before_update", refuse)
+    try:
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "second.jsonl")
+        )
+    finally:
+        event.remove(LegacyPolicyMapping, "before_update", refuse)
+
+    assert exit_code == 1
+    assert document["legacy_policy_mappings"]["new_hash"] == {"count": 0, "ids": []}
+    assert document["legacy_policy_mappings"]["failed"] == [
+        {"api_v1_policy_id": OLD_LABOUR_SUPPLY, "error": "OperationalError"}
+    ]
+    assert document["closing_check"]["passed"] is False
+    assert document["closing_check"]["mappings"]["wrong"] == [
+        {"api_v1_policy_id": OLD_LABOUR_SUPPLY, "problem": "hash"}
+    ]
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_one_run_corrects_a_mapping_that_had_another_hash(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Its copy has the policy's values, so only the hash was wrong."""
+    _set_source_hash(runtime_sessions, OLD_LABOUR_SUPPLY, "another hash")
+    _, planned = run_paths("--dry-run")
+    assert OLD_LABOUR_SUPPLY in planned["legacy_policy_mappings"]["new_hash"]["ids"]
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert document["legacy_policy_mappings"] == planned["legacy_policy_mappings"]
+    new_hash = _v1_policies(policy_sessions)[OLD_LABOUR_SUPPLY][1]
+    assert _mappings(runtime_sessions)[OLD_LABOUR_SUPPLY][2] == new_hash
+
+
+def test_a_policy_saved_while_its_copy_is_made_moves_too(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """A save that read the mapping before the run changed it names the old copy."""
+    saved_ids: list[UUID] = []
+
+    def save_the_old_copy() -> None:
+        with runtime_sessions.begin() as session:
+            first = session.get_one(UserPolicy, stored_rows.saved_by_legacy_id)
+            saved = UserPolicy(
+                user_id=first.user_id,
+                policy_id=stored_rows.copies[SAVED_AND_REPORTED].policy_id,
+                legacy_policy_id=SAVED_AND_REPORTED,
+                country_id="uk",
+                name="Saved meanwhile",
+            )
+            session.add(saved)
+            session.flush()
+            saved_ids.append(saved.id)
+
+    with _once_during_the_copies(save_the_old_copy):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+        )
+
+    assert exit_code == 0, document
+    new_copy_id = _mappings(runtime_sessions)[SAVED_AND_REPORTED][0]
+    assert _saved_policy_ids(runtime_sessions)[saved_ids[0]] == new_copy_id
+    (new_copy,) = [
+        copy
+        for copy in document["api_v2_policies"]["new_copies"]
+        if copy["api_v1_policy_id"] == SAVED_AND_REPORTED
+    ]
+    assert str(saved_ids[0]) in new_copy["user_policy_ids"]
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_report_that_changes_its_policy_fails_the_check(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    def change_the_report() -> None:
+        with policy_sessions.begin() as session:
+            session.scalars(select(V1Simulation)).one().policy_id = NO_OLD_PATH
+
+    with _once_during_the_copies(change_the_report):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+        )
+
+    assert exit_code == 1
+    assert document["closing_check"]["passed"] is False
+    assert document["closing_check"]["records_by_policy"]["api_v1_reports"][
+        "changed_policy"
+    ] == [V1_REPORT_ID]
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_policy_stored_under_an_old_path_meanwhile_fails_the_check(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Only a version of API v1 without the renaming create routes stores one."""
+    policy_id = 21
+
+    def store_an_old_path() -> None:
+        with policy_sessions.begin() as session:
+            add_v1_policy(session, policy_id, {OLD_MAIN_RATE: {FIRST_PERIOD: 0.5}})
+
+    with _once_during_the_copies(store_an_old_path):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+        )
+
+    assert exit_code == 1
+    closing_check = document["closing_check"]
+    assert closing_check["passed"] is False
+    assert closing_check["still_naming_an_old_path"]["api_v1_policies"] == {
+        "conflicting_values": 1,
+        "unexpected": 1,
+    }
+    assert closing_check["unexpected"] == {
+        "api_v1_policies": [policy_id],
+        "api_v2_policies": [],
+        "user_policies": [],
+    }
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_run_without_a_published_catalog_changes_nothing(
+    tmp_path: Path,
+    stored_content: Callable[[], StoredContent],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    before = stored_content()
+
+    with pytest.raises(MetadataCatalogNotPublishedError):
+        run_paths(
+            "--apply",
+            "--backup-file",
+            str(tmp_path / "backup.jsonl"),
+            version="0.0.0",
+        )
+
+    assert stored_content() == before
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_the_undo_knows_a_number_that_mysql_wrote_in_another_form(
+    tmp_path: Path, policy_sessions: sessionmaker[OrmSession]
+) -> None:
+    """MySQL's JSON has no integer this large, and stores it as a float."""
+    database = PolicyDatabases(
+        v1_sessions=policy_sessions,
+        v2_sessions=policy_sessions,
+        running_policyengine_version=RUNNING_VERSION,
+        environment="test",
+    ).v1
+    before = _v1_policies(policy_sessions)
+    backup_path = tmp_path / "backup.jsonl"
+    with (
+        BackupFile(backup_path, command="test", environment="test") as backup,
+        backed_up_transaction(database, backup) as changes,
+    ):
+        policy = changes.session.scalars(
+            select(V1Policy).where(V1Policy.id == NO_OLD_PATH)
+        ).one()
+        changes.change(policy, policy_json={PERSONAL_ALLOWANCE: {FIRST_PERIOD: 10**20}})
+
+    restored = restore(backup_path, [database], command="test", environment="test")
+
+    assert restored.put_back == 1
+    assert _v1_policies(policy_sessions) == before
