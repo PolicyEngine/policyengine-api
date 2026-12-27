@@ -248,6 +248,7 @@ def moving_services(
             UserReportDatabaseSession(runtime_sessions),
             default_legacy_references(),
             reports=services.creator,
+            households=services.households,
         ),
         user_households=V2UserHouseholdService(
             UserHouseholdDatabaseSession(runtime_sessions),

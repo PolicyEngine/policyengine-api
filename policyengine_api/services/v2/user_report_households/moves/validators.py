@@ -65,32 +65,28 @@ def require_link_move_households(
     return households
 
 
-def _report_years(report: LinkedReport) -> range:
-    """Return the years a society-wide report calculates."""
+def require_report_years(report: LinkedReport) -> range:
+    """Return the years a society-wide report calculates.
+
+    Raise UserReportHouseholdConflictError for a report without a year,
+    which gives its links none to calculate their households in.
+    """
     if report.year is None:
-        return range(0)
+        msg = f"Report {report.id} has no year to calculate linked households in"
+        raise UserReportHouseholdConflictError(msg)
     return range(report.year, report.year + (report.budget_window_size or 1))
 
 
-def _report_description(report: LinkedReport) -> str:
-    if report.year is None:
-        return "a report without a year"
-    if report.budget_window_size is None:
-        return f"an economy report of {report.year}"
-    last_year = report.year + report.budget_window_size - 1
-    return f"a budget window of {report.year} to {last_year}"
-
-
 def require_report_for_links(
-    report: LinkedReport | None, *, user_report_id: UUID, link_years: Collection[int]
+    report: LinkedReport | None, *, user_report_id: UUID
 ) -> LinkedReport:
     """Return the report a user-report association with links may name, or raise.
 
     ``report`` is None when the PATCH leaves the association naming only an
     API v1 report, or none. Raise UserReportHouseholdConflictError for that,
-    for a report that isn't an economy report or a budget window, for one
-    without a baseline simulation, and for one that doesn't calculate every
-    year in ``link_years``, the years of the association's links.
+    for a report that isn't an economy report or a budget window, and for one
+    without a baseline simulation. A report that doesn't calculate a link's
+    year is accepted: the link moves to its first year.
     """
     has_links = f"User-report association {user_report_id} has linked households"
     if report is None:
@@ -106,14 +102,6 @@ def require_report_for_links(
         )
         raise UserReportHouseholdConflictError(msg)
     report_baseline(report)
-    missing_years = sorted(set(link_years) - set(_report_years(report)))
-    if missing_years:
-        msg = (
-            f"{has_links} for {', '.join(str(year) for year in missing_years)}, "
-            f"which report {report.id}, {_report_description(report)}, doesn't "
-            "calculate; unlink them first"
-        )
-        raise UserReportHouseholdConflictError(msg)
     return report
 
 

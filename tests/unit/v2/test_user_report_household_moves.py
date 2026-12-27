@@ -117,6 +117,7 @@ def move_store() -> Iterator[LinkStore]:
                 UserReportDatabaseSession(store.sessions),
                 default_legacy_references(),
                 reports=creator,
+                households=households,
             ),
             user_households=V2UserHouseholdService(
                 UserHouseholdDatabaseSession(store.sessions),
@@ -496,7 +497,8 @@ def test_only_the_links_whose_year_the_new_report_lacks_change_year(
     assert response.status_code == 200, response.text
     moved = links_by_id(client, user_report_id)
     assert set(moved) == {kept["id"], *(item["id"] for item in moving.values())}
-    assert_moved(move_store, kept, moved[kept["id"]], household_id=kept_household_id)
+    still = moved[kept["id"]]
+    assert (still["year"], still["household_id"]) == (2027, str(kept_household_id))
     for age, item in moving.items():
         after = moved[item["id"]]
         assert_moved(

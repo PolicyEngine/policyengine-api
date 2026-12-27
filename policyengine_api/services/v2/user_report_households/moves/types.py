@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -13,6 +13,13 @@ if TYPE_CHECKING:
         HouseholdContent,
         LinkedReport,
     )
+
+
+class HouseholdInYear(NamedTuple):
+    """A household, and a year a link's household report calculates it in."""
+
+    household_id: UUID
+    year: int
 
 
 @dataclass(frozen=True)
@@ -32,17 +39,17 @@ class LinkState:
 
 @dataclass(frozen=True)
 class LinkMove:
-    """One link and the household report it moves to.
+    """One link, the year it ends in and the household report it moves to.
 
-    The new household report calculates ``household_id`` under ``report``'s
+    The new household report calculates ``household_id`` in ``year``, or its
+    copy into that year when the move stores one, under ``report``'s
     baseline and reform policies and dynamics, and the ``variables`` the
-    link's current run calculated (None: every variable). A None
-    ``household_id`` stands for the new household's copy into the link's
-    year, which the move stores first.
+    link's current run calculated (None: every variable).
     """
 
     link: LinkState
-    household_id: UUID | None
+    year: int
+    household_id: UUID
     report: LinkedReport
     variables: list[str] | None
 
@@ -55,13 +62,19 @@ class ReportLinkMoves:
     report the association named when its links were read.
     ``user_household_ids`` are the links' user-household associations,
     sorted, which the write locks before the user-report association.
+    ``copies`` are the copies to store of the households whose links end in
+    another year, by household and year. ``dropped`` are the links the write
+    deletes, because another link of the same user-household association
+    ends in the year each would move to.
     """
 
     user_id: UUID
     user_report_id: UUID
     report_id: UUID | None
     user_household_ids: tuple[UUID, ...]
+    copies: Mapping[HouseholdInYear, HouseholdContent]
     moves: tuple[LinkMove, ...]
+    dropped: tuple[LinkState, ...]
 
 
 @dataclass(frozen=True)
@@ -73,7 +86,7 @@ class HouseholdLinkMoves:
     ``new_household_id`` the one the PATCH names. ``user_reports`` gives the
     report each of the links' user-report associations named then (None:
     only an API v1 report). ``copies`` are the new household's copies into
-    the years of the links that need one, by year.
+    the years of the links that need one, by household and year.
     """
 
     user_id: UUID
@@ -81,14 +94,15 @@ class HouseholdLinkMoves:
     household_id: UUID | None
     new_household_id: UUID
     user_reports: Mapping[UUID, UUID | None]
-    copies: Mapping[int, HouseholdContent]
+    copies: Mapping[HouseholdInYear, HouseholdContent]
     moves: tuple[LinkMove, ...]
 
 
 @dataclass(frozen=True)
 class MovedLink:
-    """The household report and run created for a link to move to."""
+    """The year a link moves to, and the household report and run created for it."""
 
     link_id: UUID
+    year: int
     report_id: UUID
     run_id: UUID
