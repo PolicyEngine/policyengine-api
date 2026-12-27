@@ -17,10 +17,12 @@ from sqlmodel import col
 
 from policyengine_api.data.v1_models import Policy as V1Policy
 from policyengine_api.data.v2.models import (
+    Dynamic,
     DynamicParameter,
     DynamicParameterValue,
     Parameter,
     ParameterValue,
+    Policy,
 )
 from policyengine_api.utils import hash_object
 from tests.integration.stored_policy_rewrite_support import (
@@ -177,3 +179,98 @@ def test_created_policy_stores_current_paths(  # noqa: PLR0913  # both databases
     )
 
     assert stored == stored_values
+
+
+@pytest.mark.parametrize(
+    ("route", "old_name", "current_name"),
+    [
+        ("/uk/policy", OLD_MAIN_RATE, MAIN_RATE),
+        ("/v2/policies", OLD_MAIN_RATE, MAIN_RATE),
+        ("/v2/dynamics", OLD_INCOME_ELASTICITY, INCOME_ELASTICITY),
+    ],
+    ids=["v1-policy", "v2-policy", "v2-dynamic"],
+)
+def test_two_names_of_one_parameter_with_different_values_answer_400(  # noqa: PLR0913  # both databases' fixtures, then the case
+    monkeypatch: pytest.MonkeyPatch,
+    policy_sessions: sessionmaker[OrmSession],
+    runtime_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    route: str,
+    old_name: str,
+    current_name: str,
+) -> None:
+    """The refusal names both paths, and nothing is stored."""
+    values = {old_name: 0.1, current_name: 0.2}
+    if route == "/uk/policy":
+        response = v1_policy_client(monkeypatch, policy_sessions).post(
+            route,
+            json={"data": {name: {FIRST_PERIOD: values[name]} for name in values}},
+        )
+        assert [error["name"] for error in response.get_json()["errors"]] == [
+            old_name,
+            current_name,
+        ]
+    else:
+        response = v2_client(runtime_sessions).post(
+            f"{route}?country_id=uk", json=_v2_content(uk_catalog, values)
+        )
+
+    assert response.status_code == 400, response.text
+    assert old_name in response.text
+    assert current_name in response.text
+    with policy_sessions() as v1_session, runtime_sessions() as v2_session:
+        assert v1_session.scalars(select(V1Policy)).all() == []
+        for model in (Policy, Dynamic):
+            stored_on_catalog = select(col(model.id)).where(
+                col(model.tax_benefit_model_id) == uk_catalog.model_id
+            )
+            assert v2_session.scalars(stored_on_catalog).all() == []
+
+
+@pytest.mark.parametrize(
+    ("route", "old_name", "current_name"),
+    [
+        ("/v2/policies", OLD_MAIN_RATE, MAIN_RATE),
+        ("/v2/dynamics", OLD_INCOME_ELASTICITY, INCOME_ELASTICITY),
+    ],
+    ids=["v2-policy", "v2-dynamic"],
+)
+def test_two_ids_of_one_parameter_with_equal_values_are_stored_once(
+    runtime_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    route: str,
+    old_name: str,
+    current_name: str,
+) -> None:
+    stored = _stored_by_v2(
+        runtime_sessions, uk_catalog, route, {old_name: 0.1, current_name: 0.1}
+    )
+
+    assert stored == {current_name: 0.1}
+
+
+def test_a_policy_sent_again_is_the_stored_one_with_the_lowest_id(
+    monkeypatch: pytest.MonkeyPatch, policy_sessions: sessionmaker[OrmSession]
+) -> None:
+    """Rewriting can leave two policies with one content; API v1 returns the first."""
+    policy_json = {MAIN_RATE: {FIRST_PERIOD: 0.1}}
+    with policy_sessions.begin() as session:
+        for policy_id in (12, 11):
+            session.add(
+                V1Policy(
+                    id=policy_id,
+                    country_id="uk",
+                    label=None,
+                    api_version="1.0.0",
+                    policy_json=policy_json,
+                    policy_hash=hash_object(policy_json),
+                )
+            )
+    client = v1_policy_client(monkeypatch, policy_sessions)
+
+    for sent_name in (MAIN_RATE, OLD_MAIN_RATE):
+        response = client.post(
+            "/uk/policy", json={"data": {sent_name: {FIRST_PERIOD: 0.1}}}
+        )
+        assert response.status_code == 200, response.text
+        assert response.get_json()["result"] == {"policy_id": 11}

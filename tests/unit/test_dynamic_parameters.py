@@ -6,11 +6,13 @@ import pytest
 
 from policyengine_api.dynamic_parameters import (
     DYNAMIC_PARAMETER_PREFIXES,
+    UK_OLD_NATIONAL_INSURANCE_PATHS,
     ConflictingParameterSpellingsError,
     canonical_parameter_name,
     is_dynamic_parameter,
     is_dynamic_parameter_path,
     split_legacy_policy_json,
+    with_current_parameter_names,
 )
 from policyengine_api.supported_countries import SupportedCountryId
 
@@ -18,6 +20,26 @@ UK_OLD_INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.income_elastic
 UK_INCOME_ELASTICITY = "gov.simulation.labour_supply_responses.income_elasticity"
 US_INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"
 UK_OBR_LABOUR_SUPPLY_SWITCH = "gov.dynamic.obr_labour_supply_assumptions"
+NATIONAL_INSURANCE = "gov.hmrc.national_insurance"
+# policyengine-uk 3.0.1's NI_LEGACY_PATHS, each old path with its current one.
+OLD_AND_CURRENT_NATIONAL_INSURANCE_PATHS = [
+    ("class_1.rates.employee.main", "class_1.employee_scale[1].rate"),
+    ("class_1.rates.employee.additional", "class_1.employee_scale[2].rate"),
+    ("class_1.thresholds.primary_threshold", "class_1.employee_scale[1].threshold"),
+    ("class_1.thresholds.upper_earnings_limit", "class_1.employee_scale[2].threshold"),
+    ("class_1.rates.employer", "class_1.employer_scale[1].rate"),
+    ("class_1.thresholds.secondary_threshold", "class_1.employer_scale[1].threshold"),
+    ("class_4.rates.main", "class_4.contribution_scale[1].rate"),
+    ("class_4.rates.additional", "class_4.contribution_scale[2].rate"),
+    (
+        "class_4.thresholds.lower_profits_limit",
+        "class_4.contribution_scale[1].threshold",
+    ),
+    (
+        "class_4.thresholds.upper_profits_limit",
+        "class_4.contribution_scale[2].threshold",
+    ),
+]
 
 
 def test_every_supported_country_lists_its_prefixes() -> None:
@@ -127,6 +149,27 @@ def test_every_dynamic_parameter_has_a_dynamic_path() -> None:
             )
 
 
+@pytest.mark.parametrize(
+    ("old_path", "current_path"), OLD_AND_CURRENT_NATIONAL_INSURANCE_PATHS
+)
+def test_each_old_uk_national_insurance_path_becomes_its_scale_path(
+    old_path: str, current_path: str
+) -> None:
+    old_name = f"{NATIONAL_INSURANCE}.{old_path}"
+    current_name = f"{NATIONAL_INSURANCE}.{current_path}"
+
+    assert canonical_parameter_name("uk", old_name) == current_name
+    assert canonical_parameter_name("uk", current_name) == current_name
+    assert canonical_parameter_name("us", old_name) == old_name
+
+
+def test_the_old_national_insurance_paths_are_the_ten_renamed_ones() -> None:
+    assert {
+        f"{NATIONAL_INSURANCE}.{old_path}": f"{NATIONAL_INSURANCE}.{current_path}"
+        for old_path, current_path in OLD_AND_CURRENT_NATIONAL_INSURANCE_PATHS
+    } == UK_OLD_NATIONAL_INSURANCE_PATHS
+
+
 def test_only_the_uk_old_labour_supply_spelling_is_rewritten() -> None:
     assert canonical_parameter_name("uk", UK_OLD_INCOME_ELASTICITY) == (
         UK_INCOME_ELASTICITY
@@ -174,36 +217,83 @@ def test_both_uk_spellings_of_one_parameter_merge_their_periods() -> None:
     split = split_legacy_policy_json(
         "uk",
         {
-            UK_OLD_INCOME_ELASTICITY: {"2026": 0.3, "2027": 0.4},
-            UK_INCOME_ELASTICITY: {"2027": 0.4, "2028": 0.5},
+            UK_OLD_INCOME_ELASTICITY: {
+                "2026-01-01.2026-12-31": 0.3,
+                "2027-01-01.2027-12-31": 0.4,
+            },
+            UK_INCOME_ELASTICITY: {
+                "2027-01-01.2027-12-31": 0.4,
+                "2028-01-01.2100-12-31": 0.5,
+            },
         },
     )
 
     assert split.policy_values == {}
     assert split.dynamic_values == {
-        UK_INCOME_ELASTICITY: {"2026": 0.3, "2027": 0.4, "2028": 0.5}
+        UK_INCOME_ELASTICITY: {
+            "2026-01-01.2026-12-31": 0.3,
+            "2027-01-01.2027-12-31": 0.4,
+            "2028-01-01.2100-12-31": 0.5,
+        }
     }
 
 
 @pytest.mark.parametrize(
-    ("old_spelling_values", "new_spelling_values"),
+    ("old_name_values", "current_name_values"),
     [
         ({"2026": 0.3}, {"2026": 0.4}),
         ({"2026": 0.3}, 0.4),
         ("0.3", {"2027": 0.4}),
+        # Different period keys that share dates.
+        ({"2026-01-01.2026-12-31": 0.3}, {"2026-06-01.2100-12-31": 0.4}),
+        ({"2026-06-01.2100-12-31": 0.4}, {"2026-01-01.2026-12-31": 0.3}),
+        # A key with no end date is read as applying from its start onward.
+        ({"2026": 0.3}, {"2027": 0.4}),
+        ({"2026-01-01": 0.3}, {"2030-01-01.2030-12-31": 0.4}),
+        # Any other key may cover any date.
+        ({"year:2026:2": 0.3}, {"2030-01-01.2030-12-31": 0.4}),
     ],
 )
-def test_both_uk_spellings_that_disagree_are_refused(
-    old_spelling_values: object, new_spelling_values: object
+def test_two_names_of_one_parameter_with_different_values_are_refused(
+    old_name_values: object, current_name_values: object
 ) -> None:
-    with pytest.raises(ConflictingParameterSpellingsError):
-        split_legacy_policy_json(
-            "uk",
-            {
-                UK_OLD_INCOME_ELASTICITY: old_spelling_values,
-                UK_INCOME_ELASTICITY: new_spelling_values,
-            },
+    policy_json = {
+        UK_OLD_INCOME_ELASTICITY: old_name_values,
+        UK_INCOME_ELASTICITY: current_name_values,
+    }
+
+    for refused in (split_legacy_policy_json, with_current_parameter_names):
+        with pytest.raises(ConflictingParameterSpellingsError) as raised:
+            refused("uk", policy_json)
+        assert raised.value.parameter_names == (
+            UK_OLD_INCOME_ELASTICITY,
+            UK_INCOME_ELASTICITY,
         )
+        assert UK_OLD_INCOME_ELASTICITY in str(raised.value)
+        assert UK_INCOME_ELASTICITY in str(raised.value)
+
+
+def test_a_policy_gets_current_names_and_keeps_its_values() -> None:
+    old_rate, current_rate = (
+        f"{NATIONAL_INSURANCE}.{path}"
+        for path in OLD_AND_CURRENT_NATIONAL_INSURANCE_PATHS[0]
+    )
+    policy_json = {
+        old_rate: {"2026": 0.1},
+        current_rate: {"2025-01-01.2025-12-31": 0.12, "2026": 0.1},
+        "gov.hmrc.rate": 0.2,
+        UK_OLD_INCOME_ELASTICITY: {"2026": -0.05},
+    }
+
+    renamed = with_current_parameter_names("uk", policy_json)
+
+    assert renamed == {
+        current_rate: {"2026": 0.1, "2025-01-01.2025-12-31": 0.12},
+        "gov.hmrc.rate": 0.2,
+        UK_INCOME_ELASTICITY: {"2026": -0.05},
+    }
+    assert with_current_parameter_names("uk", renamed) == renamed
+    assert with_current_parameter_names("us", policy_json) == policy_json
 
 
 def test_a_policy_with_no_dynamic_values_is_left_whole() -> None:
