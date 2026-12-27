@@ -275,8 +275,10 @@ def verify_legacy_policy_mapping(
 ) -> None:
     """Require an existing mapping to come from the same v1 content, without SQL.
 
-    v1 policies never change, so a mapping with the same source hash is the
-    copy whichever catalog version translated it.
+    A v1 policy's content changes only when scripts/rewrite_stored_policies.py
+    replaces its old parameter names, which gives the mapping the new hash too.
+    So a mapping with the same source hash is the copy, whichever catalog
+    version translated it.
     """
     if mapping.source_policy_hash != source_policy_hash:
         msg = "legacy policy identity was presented with a different source hash"

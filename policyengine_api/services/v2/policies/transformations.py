@@ -71,9 +71,13 @@ def _canonical_number(value: float) -> str:
     return rendered
 
 
-def _canonical_json(
+def canonical_json(
     value: Any,  # noqa: ANN401  # exact type() dispatch that mypy cannot narrow
 ) -> str:
+    """Render a JSON value the one way a policy's content hash covers it.
+
+    Equal numbers are written alike, ``1`` and ``1.0`` too, and keys are sorted.
+    """
     if value is None:
         return "null"
     if type(value) is bool:
@@ -83,10 +87,10 @@ def _canonical_json(
     if type(value) is str:
         return json.dumps(value, ensure_ascii=True, allow_nan=False)
     if type(value) is list:
-        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+        return "[" + ",".join(canonical_json(item) for item in value) + "]"
     if type(value) is dict:
         members = (
-            f"{json.dumps(key, ensure_ascii=True)}:{_canonical_json(value[key])}"
+            f"{json.dumps(key, ensure_ascii=True)}:{canonical_json(value[key])}"
             for key in sorted(value)
         )
         return "{" + ",".join(members) + "}"
@@ -133,7 +137,7 @@ def canonical_policy_document(policy_input: ResolvedPolicyCreationInput) -> byte
             for value in parameter_values
         ],
     }
-    return _canonical_json(document).encode("ascii")
+    return canonical_json(document).encode("ascii")
 
 
 def canonicalize_policy(
@@ -209,9 +213,9 @@ def _merged_parameter_values(
     current_id_values: list[PolicyParameterValueInput],
 ) -> list[PolicyParameterValueInput] | None:
     """Merge the values one parameter gets under two IDs; None when they disagree."""
-    old_values = [(value, _canonical_json(value.value)) for value in old_id_values]
+    old_values = [(value, canonical_json(value.value)) for value in old_id_values]
     current_values = [
-        (value, _canonical_json(value.value)) for value in current_id_values
+        (value, canonical_json(value.value)) for value in current_id_values
     ]
     if any(
         old_json != current_json and _share_a_date(old_value, current_value)
