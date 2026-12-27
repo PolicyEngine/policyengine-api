@@ -9,6 +9,7 @@ staging and production.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from contextlib import contextmanager
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -423,6 +424,61 @@ def _saved_policy_ids(v2_sessions: sessionmaker[Session]) -> dict[UUID, UUID | N
         }
 
 
+def _save_policy(
+    v2_sessions: sessionmaker[Session],
+    policy_id: UUID,
+    *,
+    owned_as: UUID,
+    legacy_policy_id: int | None = None,
+) -> UUID:
+    """Save an API v2 policy for the owner of another saved policy."""
+    with v2_sessions.begin() as session:
+        saved = UserPolicy(
+            user_id=session.get_one(UserPolicy, owned_as).user_id,
+            policy_id=policy_id,
+            legacy_policy_id=legacy_policy_id,
+            country_id="uk",
+            name="Saved meanwhile",
+        )
+        session.add(saved)
+        session.flush()
+        return saved.id
+
+
+@contextmanager
+def _refused_updates(
+    model: type[Any], refuses: Callable[[Any], bool] = lambda _row: True
+) -> Iterator[None]:
+    """Make the database refuse the updates of these rows, once they are sent."""
+
+    def refuse(_mapper: object, _connection: object, row: object) -> None:
+        if refuses(row):
+            statement = f"UPDATE {model.__tablename__}"
+            raise OperationalError(statement, None, Exception(statement))
+
+    event.listen(model, "after_update", refuse)
+    try:
+        yield
+    finally:
+        event.remove(model, "after_update", refuse)
+
+
+def _after_step(
+    monkeypatch: pytest.MonkeyPatch, step_name: str, action: Callable[[], None]
+) -> None:
+    """Do something else to the databases right after a step of the run."""
+    step = getattr(rewrite_stored_policies, step_name)
+
+    def step_then_action(
+        *arguments: Any,
+    ) -> object:
+        result = step(*arguments)
+        action()
+        return result
+
+    monkeypatch.setattr(rewrite_stored_policies, step_name, step_then_action)
+
+
 @contextmanager
 def _once_during_the_copies(action: Callable[[], None]) -> Iterator[None]:
     """Do something else to the databases while a run makes its first new copy.
@@ -770,19 +826,11 @@ def test_a_row_that_fails_leaves_the_others_rewritten(
     """
     before = stored_content()
 
-    def refuse_one_policy(
-        _mapper: object, _connection: object, policy: V1Policy
-    ) -> None:
-        if policy.id == SAME_CONTENT_OTHER_LABEL:
-            statement = "UPDATE policy"
-            raise OperationalError(statement, None, Exception(statement))
-
     backup_file = tmp_path / "backup.jsonl"
-    event.listen(V1Policy, "after_update", refuse_one_policy)
-    try:
+    with _refused_updates(
+        V1Policy, lambda policy: policy.id == SAME_CONTENT_OTHER_LABEL
+    ):
         exit_code, document = run_paths("--apply", "--backup-file", str(backup_file))
-    finally:
-        event.remove(V1Policy, "after_update", refuse_one_policy)
 
     assert exit_code == 1
     assert document["closing_check"]["passed"] is False
@@ -924,17 +972,10 @@ def test_a_mapping_left_with_its_old_hash_fails_the_check(
     assert exit_code == 0, document
     _set_source_hash(runtime_sessions, OLD_LABOUR_SUPPLY, old_hash)
 
-    def refuse(_mapper: object, _connection: object, _row: LegacyPolicyMapping) -> None:
-        statement = "UPDATE legacy_policy_mappings"
-        raise OperationalError(statement, None, Exception(statement))
-
-    event.listen(LegacyPolicyMapping, "before_update", refuse)
-    try:
+    with _refused_updates(LegacyPolicyMapping):
         exit_code, document = run_paths(
             "--apply", "--backup-file", str(tmp_path / "second.jsonl")
         )
-    finally:
-        event.remove(LegacyPolicyMapping, "before_update", refuse)
 
     assert exit_code == 1
     assert document["legacy_policy_mappings"]["new_hash"] == {"count": 0, "ids": []}
@@ -979,18 +1020,14 @@ def test_a_policy_saved_while_its_copy_is_made_moves_too(
     saved_ids: list[UUID] = []
 
     def save_the_old_copy() -> None:
-        with runtime_sessions.begin() as session:
-            first = session.get_one(UserPolicy, stored_rows.saved_by_legacy_id)
-            saved = UserPolicy(
-                user_id=first.user_id,
-                policy_id=stored_rows.copies[SAVED_AND_REPORTED].policy_id,
+        saved_ids.append(
+            _save_policy(
+                runtime_sessions,
+                stored_rows.copies[SAVED_AND_REPORTED].policy_id,
+                owned_as=stored_rows.saved_by_legacy_id,
                 legacy_policy_id=SAVED_AND_REPORTED,
-                country_id="uk",
-                name="Saved meanwhile",
             )
-            session.add(saved)
-            session.flush()
-            saved_ids.append(saved.id)
+        )
 
     with _once_during_the_copies(save_the_old_copy):
         exit_code, document = run_paths(
@@ -1000,12 +1037,252 @@ def test_a_policy_saved_while_its_copy_is_made_moves_too(
     assert exit_code == 0, document
     new_copy_id = _mappings(runtime_sessions)[SAVED_AND_REPORTED][0]
     assert _saved_policy_ids(runtime_sessions)[saved_ids[0]] == new_copy_id
-    (new_copy,) = [
-        copy
-        for copy in document["api_v2_policies"]["new_copies"]
-        if copy["api_v1_policy_id"] == SAVED_AND_REPORTED
+    assert str(saved_ids[0]) in document["user_policies"]["moved"]["ids"]
+
+
+def test_a_later_run_moves_a_policy_that_an_earlier_one_did_not_reach(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """It moves to the copy that its API v1 policy's mapping names by then.
+
+    A saved policy whose owner has since chosen another policy's old copy
+    keeps it: that copy's values aren't those of its own API v1 policy.
+    """
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+    assert exit_code == 0, document
+    old_copy_id = stored_rows.copies[SAVED_AND_REPORTED].policy_id
+    not_reached, of_another_policy = (
+        _save_policy(
+            runtime_sessions,
+            old_copy_id,
+            owned_as=stored_rows.saved_by_legacy_id,
+            legacy_policy_id=legacy_policy_id,
+        )
+        for legacy_policy_id in (SAVED_AND_REPORTED, OLD_ADDITIONAL_RATE_POLICY)
+    )
+    _, planned = run_paths("--dry-run")
+
+    second_backup_file = str(tmp_path / "second.jsonl")
+    exit_code, document = run_paths("--apply", "--backup-file", second_backup_file)
+
+    assert exit_code == 0, document
+    assert document["user_policies"] == planned["user_policies"]
+    assert document["user_policies"]["moved"]["ids"] == [str(not_reached)]
+    saved = _saved_policy_ids(runtime_sessions)
+    assert saved[not_reached] == _mappings(runtime_sessions)[SAVED_AND_REPORTED][0]
+    assert saved[of_another_policy] == old_copy_id
+
+    exit_code, document = run_paths("--restore", second_backup_file)
+    assert exit_code == 0, document
+    assert _saved_policy_ids(runtime_sessions)[not_reached] == old_copy_id
+
+
+def test_a_saved_policy_that_cannot_move_is_listed_and_fails_the_check(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+    assert exit_code == 0, document
+    saved_id = _save_policy(
+        runtime_sessions,
+        stored_rows.copies[SAVED_AND_REPORTED].policy_id,
+        owned_as=stored_rows.saved_by_legacy_id,
+        legacy_policy_id=SAVED_AND_REPORTED,
+    )
+
+    with _refused_updates(UserPolicy):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "second.jsonl")
+        )
+
+    assert exit_code == 1
+    assert document["closing_check"]["passed"] is False
+    assert document["user_policies"]["moved"] == {"count": 0, "ids": []}
+    (left,) = [
+        row for row in document["user_policies"]["left"] if row["id"] == str(saved_id)
     ]
-    assert str(saved_ids[0]) in new_copy["user_policy_ids"]
+    assert left["reason"] == "failed"
+    assert left["error"] == "OperationalError"
+
+
+def test_an_old_copy_that_another_person_saves_meanwhile_passes_the_check(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """It belongs to no API v1 policy, so it is one that a run leaves."""
+    old_copy_id = stored_rows.copies[SAVED_AND_REPORTED].policy_id
+
+    def save_the_old_copy() -> None:
+        _save_policy(
+            runtime_sessions, old_copy_id, owned_as=stored_rows.saved_without_v1
+        )
+
+    _, planned = run_paths("--dry-run")
+    with _once_during_the_copies(save_the_old_copy):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+        )
+
+    assert exit_code == 0, document
+    left_before = Counter(row["reason"] for row in planned["user_policies"]["left"])
+    assert document["closing_check"]["still_naming_an_old_path"]["user_policies"] == (
+        left_before + Counter(["not_of_the_copys_api_v1_policy"])
+    )
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_failed_policy_without_a_copy_fails_the_check(
+    tmp_path: Path, run_paths: Callable[..., CommandRun]
+) -> None:
+    """No other condition of the check notices it."""
+    with _refused_updates(V1Policy, lambda policy: policy.id == WITHOUT_A_COPY):
+        exit_code, document = run_paths(
+            "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+        )
+
+    assert exit_code == 1
+    assert document["closing_check"]["passed"] is False
+    assert document["closing_check"]["mappings"]["wrong"] == []
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_policy_whose_mapping_is_deleted_meanwhile_fails_the_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    v2_owner_sessions: sessionmaker[Session],
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Its copy can't be made, and it has no mapping left to check."""
+
+    def delete_the_mapping() -> None:
+        with v2_owner_sessions.begin() as session:
+            session.delete(
+                session.scalars(
+                    select(LegacyPolicyMapping).where(
+                        col(LegacyPolicyMapping.legacy_policy_id)
+                        == OLD_ADDITIONAL_RATE_POLICY
+                    )
+                ).one()
+            )
+
+    _after_step(monkeypatch, "rewrite_v1_paths", delete_the_mapping)
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 1
+    assert document["closing_check"]["passed"] is False
+    assert document["closing_check"]["mappings"]["wrong"] == []
+
+
+def test_a_mapping_that_names_its_old_copy_again_fails_the_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The old copy sets the policy's values, but under the old name."""
+
+    def name_the_old_copy() -> None:
+        with runtime_sessions.begin() as session:
+            session.scalars(
+                select(LegacyPolicyMapping).where(
+                    col(LegacyPolicyMapping.legacy_policy_id)
+                    == OLD_ADDITIONAL_RATE_POLICY
+                )
+            ).one().policy_id = stored_rows.copies[OLD_ADDITIONAL_RATE_POLICY].policy_id
+
+    _after_step(monkeypatch, "_copies", name_the_old_copy)
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 1
+    assert document["closing_check"]["mappings"]["wrong"] == [
+        {"api_v1_policy_id": OLD_ADDITIONAL_RATE_POLICY, "problem": "values"}
+    ]
+
+
+def _add_first_copy(
+    v2_owner_sessions: sessionmaker[Session],
+    catalog: StoredCatalog,
+    source_policy_hash: str,
+) -> None:
+    """Copy WITHOUT_A_COPY to API v2 as the create route does now."""
+    with v2_owner_sessions.begin() as session:
+        session.add(
+            LegacyPolicyMapping(
+                country_id="uk",
+                legacy_policy_id=WITHOUT_A_COPY,
+                policy_id=add_v2_policy(
+                    session, catalog, {MAIN_RATE: {FIRST_PERIOD: 0.2}}
+                ),
+                source_policy_hash=source_policy_hash,
+            )
+        )
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_a_first_copy_made_during_the_run_gets_the_new_hash(  # noqa: PLR0913  # both databases' fixtures
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The request that made it had read the policy before it was rewritten."""
+    old_hash = _v1_policies(policy_sessions)[WITHOUT_A_COPY][1]
+    _after_step(
+        monkeypatch,
+        "rewrite_v1_paths",
+        lambda: _add_first_copy(v2_owner_sessions, uk_catalog, old_hash),
+    )
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    new_hash = _v1_policies(policy_sessions)[WITHOUT_A_COPY][1]
+    assert _mappings(v2_owner_sessions)[WITHOUT_A_COPY][2] == new_hash
+    assert WITHOUT_A_COPY in document["legacy_policy_mappings"]["new_hash"]["ids"]
+
+
+@pytest.mark.usefixtures("stored_rows")
+def test_the_undo_lists_a_first_copy_made_after_the_run(
+    tmp_path: Path,
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The backup file doesn't have its mapping, which keeps the new hash."""
+    backup_file = str(tmp_path / "backup.jsonl")
+    exit_code, document = run_paths("--apply", "--backup-file", backup_file)
+    assert exit_code == 0, document
+    new_hash = _v1_policies(policy_sessions)[WITHOUT_A_COPY][1]
+    _add_first_copy(v2_owner_sessions, uk_catalog, new_hash)
+
+    exit_code, document = run_paths("--restore", backup_file)
+
+    assert exit_code == 0, document
+    assert document["mappings_with_another_hash"] == {
+        "count": 1,
+        "ids": [WITHOUT_A_COPY],
+    }
 
 
 @pytest.mark.usefixtures("stored_rows")

@@ -259,8 +259,27 @@ def test_both_uk_spellings_of_one_parameter_merge_their_periods() -> None:
             {"2026-01-01.2026-12-31": 0.1},
             {"2026": 0.1},
         ),
-        # Of two keys that cover the same dates, the current name's stays.
+        # API v1 applies a lone date onward too, but API v2 reads it as one day.
         ({"2026-01-01": 0.1}, {"2026": 0.1}, {"2026": 0.1}),
+        ({"2026": 0.1}, {"2026-01-01": 0.1}, {"2026": 0.1}),
+        # So neither of these covers the other in both, and both stay.
+        (
+            {"2026-01-01": 0.1},
+            {"2026-01-01.2026-12-31": 0.1},
+            {"2026-01-01": 0.1, "2026-01-01.2026-12-31": 0.1},
+        ),
+        (
+            {"2026": 0.1},
+            {"2026-01-01.2100-12-31": 0.1},
+            {"2026": 0.1, "2026-01-01.2100-12-31": 0.1},
+        ),
+        # The same values under both names agree, though one name's own periods
+        # share dates.
+        (
+            {"2026-01-01": 0.1, "2027-01-01": 0.2},
+            {"2026-01-01": 0.1, "2027-01-01": 0.2},
+            {"2026-01-01": 0.1, "2027-01-01": 0.2},
+        ),
         # Equal values that start on different dates stay as they are, and so
         # do keys whose dates can't be read.
         (
