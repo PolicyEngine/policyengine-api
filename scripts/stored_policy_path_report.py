@@ -1,0 +1,331 @@
+"""What a run of ``rewrite_stored_policies.py paths`` did, and its closing check.
+
+A run's outcome is described against what named an old path before it
+(``StoredOldPaths``), so a dry run, whose outcome is planned, prints the same
+lists. The closing check reads both databases again.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from scripts.stored_policy_paths import (
+    UK,
+    policies_with_their_copys_values,
+    read_mappings,
+    read_stored_old_paths,
+    read_v1_hashes,
+    records_by_policy,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
+    from uuid import UUID
+
+    from scripts.stored_policy_paths import (
+        HashPlan,
+        PolicyDatabases,
+        StoredOldPaths,
+    )
+
+
+@dataclass(frozen=True)
+class NewCopy:
+    """An API v1 policy's new copy, and the saved policies that moved to it.
+
+    A dry run's has no ``policy_id``, and ``policy_created`` says whether a run
+    stored the policy rather than found it.
+    """
+
+    api_v1_policy_id: int
+    old_policy_id: UUID
+    user_policy_ids: list[UUID]
+    policy_id: UUID | None = None
+    policy_created: bool | None = None
+
+    def document(self) -> dict[str, Any]:
+        """Describe the copy for the printed document."""
+        described = {
+            "api_v1_policy_id": self.api_v1_policy_id,
+            "old_policy_id": self.old_policy_id,
+            "user_policy_ids": self.user_policy_ids,
+        }
+        if self.policy_id is not None:
+            described |= {
+                "policy_id": self.policy_id,
+                "policy_created": self.policy_created,
+            }
+        return described
+
+
+@dataclass(frozen=True)
+class PathOutcome:
+    """What a run did, or what a dry run says one would do.
+
+    ``errors`` holds why an API v1 policy wasn't rewritten, and ``copy_errors``
+    why one got no new copy, by its ID.
+    """
+
+    rewritten: list[int]
+    followed: list[int]
+    new_copies: list[NewCopy]
+    errors: dict[int, str]
+    copy_errors: dict[int, str]
+
+
+@dataclass(frozen=True)
+class LeftReasons:
+    """Why each row that named an old path before the run still does, by its ID."""
+
+    api_v1_policies: dict[int, str]
+    api_v2_policies: dict[UUID, str]
+    user_policies: dict[UUID, str]
+
+
+def left_reasons(stored: StoredOldPaths, outcome: PathOutcome) -> LeftReasons:
+    """Say why each row that named an old path isn't moved by this outcome.
+
+    An old copy whose every API v1 policy has a new one is
+    ``replaced_by_a_new_copy``.
+    """
+    copied_ids = {copy.api_v1_policy_id for copy in outcome.new_copies}
+    moved_ids = {
+        saved_id for copy in outcome.new_copies for saved_id in copy.user_policy_ids
+    }
+
+    def reason_left(policy_ids: Collection[int]) -> str:
+        """Say why these API v1 policies have no new copy."""
+        if any(policy_id in outcome.copy_errors for policy_id in policy_ids):
+            return "copy_failed"
+        return "api_v1_policy_left"
+
+    def copys_reason(policy_ids: list[int]) -> str:
+        if not policy_ids:
+            return "no_api_v1_policy"
+        left_ids = [
+            policy_id for policy_id in policy_ids if policy_id not in copied_ids
+        ]
+        return reason_left(left_ids) if left_ids else "replaced_by_a_new_copy"
+
+    user_policies = {}
+    for saved in stored.saved_policies:
+        policy_ids = stored.old_copies[saved.policy_id]
+        if saved.id in moved_ids:
+            continue
+        own_ids = saved.api_v1_policy_ids.intersection(policy_ids)
+        user_policies[saved.id] = (
+            "no_api_v1_policy"
+            if not policy_ids
+            else reason_left(own_ids)
+            if own_ids
+            else "not_of_the_copys_api_v1_policy"
+        )
+    return LeftReasons(
+        api_v1_policies={
+            **dict.fromkeys(stored.conflicts, "conflicting_values"),
+            **dict.fromkeys(outcome.errors, "failed"),
+        },
+        api_v2_policies={
+            policy_id: copys_reason(policy_ids)
+            for policy_id, policy_ids in stored.old_copies.items()
+        },
+        user_policies=user_policies,
+    )
+
+
+def listed(ids: Collection[Any]) -> dict[str, Any]:
+    """Return the IDs with their count, as the document prints them."""
+    return {"count": len(ids), "ids": list(ids)}
+
+
+def _left_v1_policies(
+    stored: StoredOldPaths, outcome: PathOutcome, reasons: dict[int, str]
+) -> list[dict[str, Any]]:
+    return [
+        {"id": policy_id, "reason": reason}
+        | (
+            {"parameter_names": stored.conflicts[policy_id]}
+            if policy_id in stored.conflicts
+            else {"error": outcome.errors[policy_id]}
+        )
+        for policy_id, reason in sorted(reasons.items())
+    ]
+
+
+def _left_v2_policies(
+    stored: StoredOldPaths, outcome: PathOutcome, reasons: LeftReasons
+) -> list[dict[str, Any]]:
+    copied_ids = {copy.api_v1_policy_id for copy in outcome.new_copies}
+    left = []
+    for policy_id, reason in reasons.api_v2_policies.items():
+        if reason == "replaced_by_a_new_copy":
+            continue
+        api_v1_policy_ids = [
+            v1_id for v1_id in stored.old_copies[policy_id] if v1_id not in copied_ids
+        ]
+        errors = {
+            v1_id: outcome.copy_errors[v1_id]
+            for v1_id in api_v1_policy_ids
+            if v1_id in outcome.copy_errors
+        }
+        described = {
+            "id": policy_id,
+            "reason": reason,
+            "api_v1_policy_ids": api_v1_policy_ids,
+            "user_policy_ids": [
+                saved.id
+                for saved in stored.saved_policies
+                if saved.policy_id == policy_id and saved.id in reasons.user_policies
+            ],
+        }
+        left.append(described | ({"errors": errors} if errors else {}))
+    return left
+
+
+def outcome_document(
+    stored: StoredOldPaths,
+    hash_plan: HashPlan,
+    outcome: PathOutcome,
+    reasons: LeftReasons,
+) -> dict[str, Any]:
+    """Describe what a run changed and left, or would."""
+    return {
+        "api_v1_policies": {
+            "rewritten": listed(outcome.rewritten),
+            "left": _left_v1_policies(stored, outcome, reasons.api_v1_policies),
+        },
+        "legacy_policy_mappings": {
+            "new_hash": listed(outcome.followed),
+            "with_another_hash": listed(hash_plan.with_another_hash),
+            "copy_with_other_values": listed(hash_plan.with_other_values),
+        },
+        "api_v2_policies": {
+            "new_copies": [copy.document() for copy in outcome.new_copies],
+            "left": _left_v2_policies(stored, outcome, reasons),
+        },
+        "user_policies": {
+            "moved": listed(
+                sorted(
+                    (
+                        saved_id
+                        for copy in outcome.new_copies
+                        for saved_id in copy.user_policy_ids
+                    ),
+                    key=str,
+                )
+            ),
+            "left": [
+                {
+                    "id": saved.id,
+                    "policy_id": saved.policy_id,
+                    "reason": reasons.user_policies[saved.id],
+                    "api_v1_policy_ids": stored.old_copies[saved.policy_id],
+                }
+                for saved in stored.saved_policies
+                if saved.id in reasons.user_policies
+            ],
+        },
+    }
+
+
+def _records_check(
+    before: dict[str, dict[Any, Any]], after: dict[str, dict[Any, Any]]
+) -> dict[str, dict[str, Any]]:
+    """Compare how many records each policy has before and after the run.
+
+    API v1 goes on storing and deleting records meanwhile, so the counts are
+    of the records in both reads. A policy's count differs only if one of
+    those changed its policy.
+    """
+    return {
+        name: {
+            "before": len(before[name]),
+            "after": len(after[name]),
+            "added_meanwhile": len(after[name].keys() - before[name].keys()),
+            "removed_meanwhile": len(before[name].keys() - after[name].keys()),
+            "changed_policy": [
+                record_id
+                for record_id, policy in before[name].items()
+                if after[name].get(record_id, policy) != policy
+            ],
+        }
+        for name in before
+    }
+
+
+def _mappings_check(
+    databases: PolicyDatabases, policy_ids: Collection[int]
+) -> dict[str, Any]:
+    """Read these policies' mappings again, and compare each with its policy."""
+    hashes = read_v1_hashes(databases.v1_sessions, UK)
+    mappings = {
+        policy_id: mapping
+        for policy_id, mapping in read_mappings(databases.v2_sessions, UK).items()
+        if policy_id in policy_ids
+    }
+    equal_ids = policies_with_their_copys_values(
+        databases, UK, mappings, old_names_are_equal=False
+    )
+    return {
+        "checked": len(mappings),
+        "wrong": [
+            {
+                "api_v1_policy_id": policy_id,
+                "problem": (
+                    "hash"
+                    if mapping.source_policy_hash != hashes.get(policy_id)
+                    else "values"
+                ),
+            }
+            for policy_id, mapping in mappings.items()
+            if mapping.source_policy_hash != hashes.get(policy_id)
+            or policy_id not in equal_ids
+        ],
+    }
+
+
+def closing_check(
+    databases: PolicyDatabases,
+    records_before: dict[str, dict[Any, Any]],
+    outcome: PathOutcome,
+    reasons: LeftReasons,
+) -> dict[str, Any]:
+    """Check both databases after a run."""
+    now = read_stored_old_paths(databases)
+    still_naming = {
+        name: dict(
+            sorted(Counter(known.get(row_id, "unexpected") for row_id in ids).items())
+        )
+        for name, ids, known in (
+            ("api_v1_policies", now.api_v1_policy_ids, reasons.api_v1_policies),
+            ("api_v2_policies", now.old_copies, reasons.api_v2_policies),
+            (
+                "user_policies",
+                [saved.id for saved in now.saved_policies],
+                reasons.user_policies,
+            ),
+        )
+    }
+    records = _records_check(records_before, records_by_policy(databases))
+    mappings = _mappings_check(
+        databases,
+        {
+            *outcome.rewritten,
+            *outcome.followed,
+            *(copy.api_v1_policy_id for copy in outcome.new_copies),
+        },
+    )
+    return {
+        "passed": not (
+            outcome.errors
+            or outcome.copy_errors
+            or mappings["wrong"]
+            or any(counts["changed_policy"] for counts in records.values())
+            or any("unexpected" in counts for counts in still_naming.values())
+        ),
+        "records_by_policy": records,
+        "mappings": mappings,
+        "still_naming_an_old_path": still_naming,
+    }
