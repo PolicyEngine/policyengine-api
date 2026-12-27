@@ -2,7 +2,8 @@
 
 ``PATCH /v2/user-reports/{id}`` naming another report moves each of the
 user-report association's links to a household report of the same household
-under the new report's policies and dynamics. ``PATCH
+under the new report's policies and dynamics, or of its copy into the new
+report's first year when the new report doesn't calculate the link's year. ``PATCH
 /v2/user-households/{id}`` naming another household moves each of the
 user-household association's links to a household report of the new
 household, or of its copy into the link's year, under the policies and
@@ -19,7 +20,12 @@ from uuid import UUID
 
 import pytest
 
-from policyengine_api.data.v2.models import Household, ReportRun
+from policyengine_api.data.v2.models import (
+    Household,
+    Report,
+    ReportRun,
+    TaxBenefitModelVersion,
+)
 from policyengine_api.services.v2.households.database_session import (
     HouseholdDatabaseSession,
 )
@@ -55,11 +61,13 @@ from tests.unit.v2.sqlite_report_rows import report_service
 from tests.unit.v2.test_user_report_household_service import (
     COUNTRY,
     LinkStore,
+    SideToStore,
     UnavailableReports,
     household_stored_without_validation,
     linked_item,
     listed,
     store_reports,
+    store_society_wide_report,
     stored_household,
     user_household,
     user_report,
@@ -213,13 +221,17 @@ def assert_moved(
     after: dict[str, Any],
     *,
     household_id: UUID | str,
+    year: int | None = None,
 ) -> None:
-    """Check that the link names a new household report of ``household_id``."""
+    """Check that the link names a new household report of ``household_id``.
+
+    It is for ``year``, or keeps its year when that is None.
+    """
     assert after["id"] == before["id"]
     assert (after["user_report_id"], after["user_household_id"], after["year"]) == (
         before["user_report_id"],
         before["user_household_id"],
-        before["year"],
+        before["year"] if year is None else year,
     )
     assert after["household_id"] == str(household_id)
     assert after["report_id"] != before["report_id"]
@@ -322,25 +334,316 @@ def test_a_link_moves_with_the_household_its_report_calculates(
     assert (moved["year"], moved["household_id"]) == (2027, str(copy_id))
 
 
-def test_a_report_that_isnt_society_wide_or_lacks_a_links_year_is_refused_with_409(
+def household_copy(move_store: LinkStore, household_id: UUID | str) -> Household:
+    """Return the stored household a link's household report calculates."""
+    with move_store.sessions() as session:
+        household = session.get(Household, UUID(str(household_id)))
+        assert household is not None
+        return household
+
+
+def person_values(household: Household) -> dict[str, Any]:
+    return household.household_data["people"][0]["values"]
+
+
+def later_window(move_store: LinkStore) -> UUID:
+    """Store a budget window of 2027 to 2029, like the 2026 to 2028 one."""
+    with move_store.sessions.begin() as session:
+        window = session.get(Report, move_store.reports.window_id)
+        version = session.get(TaxBenefitModelVersion, move_store.creator.version_id)
+        assert window is not None
+        assert window.dataset_id is not None
+        assert version is not None
+        return store_society_wide_report(
+            session,
+            version,
+            window.dataset_id,
+            year=2027,
+            baseline=SideToStore(
+                policy_id=None, dynamic_id=move_store.store.dynamic_id
+            ),
+            reform=SideToStore(
+                policy_id=move_store.store.policy_id,
+                dynamic_id=move_store.store.other_dynamic_id,
+            ),
+            budget_window_size=3,
+        )[0]
+
+
+@pytest.mark.parametrize("new_report_is_a_window", [False, True])
+def test_a_link_whose_year_the_new_report_lacks_moves_to_its_first_year(
+    move_store: LinkStore, *, new_report_is_a_window: bool
+) -> None:
+    """Its household report calculates a copy of the household in that year.
+
+    The copy has the same amounts, and the saved household and its
+    user-household association stay as they were.
+    """
+    reports = move_store.reports
+    household_id = stored_household(
+        move_store, {"age": {"2026": 40}, "employment_income": {"2026": 30_000}}
+    )
+    user_household_id = user_household(move_store, household_id)
+    user_report_id = user_report(move_store, reports.economy_id)
+    client = client_for(move_store)
+    item = linked_item(
+        client, user_report_id, user_household_id, variables=["household_net_income"]
+    )
+    move_store.creator.requests.clear()
+    new_report_id = (
+        later_window(move_store) if new_report_is_a_window else reports.later_economy_id
+    )
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(new_report_id),
+        budget_window_years=3 if new_report_is_a_window else None,
+    )
+
+    assert response.status_code == 200, response.text
+    assert named_report(client, user_report_id) == str(new_report_id)
+    [moved] = links_by_id(client, user_report_id).values()
+    copy_id = UUID(moved["household_id"])
+    assert copy_id != household_id
+    assert_moved(move_store, item, moved, household_id=copy_id, year=2027)
+    assert requests_by_household(move_store) == {
+        copy_id: household_report(
+            copy_id,
+            sides=economy_sides(move_store),
+            variables=["household_net_income"],
+        )
+    }
+    copied = household_copy(move_store, copy_id)
+    assert copied.default_year == 2027
+    assert person_values(copied) == {
+        "age": {"2027": 40},
+        "employment_income": {"2027": 30_000},
+    }
+    assert named_household(client, user_household_id) == str(household_id)
+    saved = household_copy(move_store, household_id)
+    assert saved.default_year == 2026
+    assert person_values(saved) == {
+        "age": {"2026": 40},
+        "employment_income": {"2026": 30_000},
+    }
+
+
+def test_a_link_to_a_copy_moves_back_to_the_saved_household_in_its_own_year(
+    move_store: LinkStore,
+) -> None:
+    """The copy into the saved household's year is that household, stored once."""
+    reports = move_store.reports
+    household_id = stored_household(move_store)
+    user_report_id = user_report(move_store, reports.window_id, budget_window_years=3)
+    client = client_for(move_store)
+    item = linked_item(
+        client,
+        user_report_id,
+        user_household(move_store, household_id),
+        year=2028,
+        copy_into_year=True,
+    )
+    assert item["household_id"] != str(household_id)
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(reports.economy_id),
+        budget_window_years=None,
+    )
+
+    assert response.status_code == 200, response.text
+    [moved] = links_by_id(client, user_report_id).values()
+    assert_moved(move_store, item, moved, household_id=household_id, year=2026)
+
+
+def test_only_the_links_whose_year_the_new_report_lacks_change_year(
+    move_store: LinkStore,
+) -> None:
+    """Each household moved to the new report's year gets a copy of its own."""
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.window_id, budget_window_years=3)
+    client = client_for(move_store)
+    kept_household_id = stored_household(
+        move_store, {"age": {"2027": 50}}, default_year=2027
+    )
+    kept = linked_item(
+        client,
+        user_report_id,
+        user_household(move_store, kept_household_id),
+        year=2027,
+    )
+    moving = {
+        age: linked_item(
+            client,
+            user_report_id,
+            user_household(
+                move_store, stored_household(move_store, {"age": {"2026": age}})
+            ),
+            year=2026,
+        )
+        for age in (40, 41)
+    }
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(reports.later_economy_id),
+        budget_window_years=None,
+    )
+
+    assert response.status_code == 200, response.text
+    moved = links_by_id(client, user_report_id)
+    assert set(moved) == {kept["id"], *(item["id"] for item in moving.values())}
+    assert_moved(move_store, kept, moved[kept["id"]], household_id=kept_household_id)
+    for age, item in moving.items():
+        after = moved[item["id"]]
+        assert_moved(
+            move_store, item, after, household_id=after["household_id"], year=2027
+        )
+        assert person_values(household_copy(move_store, after["household_id"])) == {
+            "age": {"2027": age}
+        }
+
+
+@pytest.mark.parametrize(
+    ("link_years", "remaining_year"),
+    [
+        pytest.param((2026, 2027), 2027, id="one already for the new year"),
+        pytest.param((2026, 2028), 2026, id="both for years it lacks"),
+    ],
+)
+def test_one_link_of_a_saved_household_remains_when_two_would_be_for_one_year(
+    move_store: LinkStore, *, link_years: tuple[int, int], remaining_year: int
+) -> None:
+    """The one already for that year stays, else the one for the earliest year."""
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.window_id, budget_window_years=3)
+    user_household_id = user_household(move_store, stored_household(move_store))
+    client = client_for(move_store)
+    items = {
+        year: linked_item(
+            client, user_report_id, user_household_id, year=year, copy_into_year=True
+        )
+        for year in link_years
+    }
+    move_store.creator.requests.clear()
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(reports.later_economy_id),
+        budget_window_years=None,
+    )
+
+    assert response.status_code == 200, response.text
+    [remaining] = links_by_id(client, user_report_id).values()
+    assert remaining["id"] == items[remaining_year]["id"]
+    assert remaining["year"] == 2027
+    assert person_values(household_copy(move_store, remaining["household_id"])) == {
+        "age": {"2027": 40}
+    }
+    # The deleted link's household isn't calculated.
+    assert len(move_store.creator.requests) == 1
+
+
+def test_a_link_to_be_deleted_that_changed_meanwhile_refuses_the_move(
+    move_store: LinkStore,
+) -> None:
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.window_id, budget_window_years=3)
+    user_household_id = user_household(move_store, stored_household(move_store))
+    client = client_for(move_store)
+    items = {
+        year: linked_item(
+            client, user_report_id, user_household_id, year=year, copy_into_year=True
+        )
+        for year in (2026, 2027)
+    }
+    newer_run_id = move_store.creator.store_run(UUID(items[2026]["report_id"]))
+    move_store.creator.before_answering.append(
+        lambda: move_store.links.patch_user_report_household(
+            principal=ALICE,
+            country_id="us",
+            user_report_id=user_report_id,
+            link_id=UUID(items[2026]["id"]),
+            link_input=UserReportHouseholdUpdateInput(current_run_id=newer_run_id),
+        )
+    )
+
+    response = patch_user_report(
+        client,
+        user_report_id,
+        report_id=str(reports.later_economy_id),
+        budget_window_years=None,
+    )
+
+    assert response.status_code == 409, response.text
+    assert named_report(client, user_report_id) == str(reports.window_id)
+    stored = links_by_id(client, user_report_id)
+    assert set(stored) == {item["id"] for item in items.values()}
+    assert stored[items[2027]["id"]] == items[2027]
+    assert stored[items[2026]["id"]]["current_run_id"] == str(newer_run_id)
+
+
+@pytest.mark.parametrize(
+    ("values", "reason"),
+    [
+        pytest.param(
+            {"age": {"2025": 39}, "employment_income": {"2026": 1_000}},
+            "more than one year",
+            id="values for two years",
+        ),
+        pytest.param(
+            {"employment_income": {"2026-01": 1_000}},
+            "a period other than a year",
+            id="a value for one month",
+        ),
+    ],
+)
+def test_a_household_that_cant_be_copied_refuses_the_report_with_422(
+    move_store: LinkStore, *, values: dict[str, Any], reason: str
+) -> None:
+    """Nothing changes, for the other household on the report too."""
+    reports = move_store.reports
+    user_report_id = user_report(move_store, reports.economy_id)
+    client = client_for(move_store)
+    linked_item(
+        client,
+        user_report_id,
+        user_household(move_store, stored_household(move_store, {"age": {"2026": 41}})),
+    )
+    item = linked_item(
+        client, user_report_id, user_household(move_store, stored_household(move_store))
+    )
+    uncopyable_id = stored_household(move_store, values)
+    with move_store.sessions.begin() as session:
+        calculated = session.get(Report, UUID(item["report_id"]))
+        assert calculated is not None
+        calculated.household_id = uncopyable_id
+    links = links_by_id(client, user_report_id)
+    move_store.creator.requests.clear()
+
+    response = patch_user_report(
+        client, user_report_id, report_id=str(reports.later_economy_id)
+    )
+
+    assert response.status_code == 422, response.text
+    assert reason in response.json()["message"]
+    assert move_store.creator.requests == []
+    assert named_report(client, user_report_id) == str(reports.economy_id)
+    assert links_by_id(client, user_report_id) == links
+
+
+def test_a_report_that_isnt_society_wide_is_refused_with_409(
     move_store: LinkStore,
 ) -> None:
     reports = move_store.reports
     household_id = stored_household(move_store)
-    user_household_id = user_household(move_store, household_id)
-    economy_user_report_id = user_report(move_store, reports.economy_id)
-    window_user_report_id = user_report(
-        move_store, reports.window_id, budget_window_years=3
-    )
+    user_report_id = user_report(move_store, reports.economy_id)
     client = client_for(move_store)
-    linked_item(client, economy_user_report_id, user_household_id)
-    linked_item(
-        client,
-        window_user_report_id,
-        user_household_id,
-        year=2028,
-        copy_into_year=True,
-    )
+    linked_item(client, user_report_id, user_household(move_store, household_id))
     other_household_report = move_store.creator.create_report(
         household_report(
             household_id,
@@ -348,40 +651,21 @@ def test_a_report_that_isnt_society_wide_or_lacks_a_links_year_is_refused_with_4
             variables=None,
         )
     )
-    economy_links = links_by_id(client, economy_user_report_id)
-    window_links = links_by_id(client, window_user_report_id)
+    links = links_by_id(client, user_report_id)
     move_store.creator.requests.clear()
 
-    refused = [
-        patch_user_report(
-            client, economy_user_report_id, report_id=str(other_household_report.id)
-        ),
-        patch_user_report(
-            client, economy_user_report_id, report_id=str(reports.later_economy_id)
-        ),
-        patch_user_report(
-            client,
-            window_user_report_id,
-            report_id=str(reports.economy_id),
-            budget_window_years=None,
-        ),
-    ]
+    refused = patch_user_report(
+        client, user_report_id, report_id=str(other_household_report.id)
+    )
     # report_id can't be cleared, so naming only an API v1 report leaves both
     # references, which is refused as before any link moves.
-    api_v1_only = patch_user_report(
-        client, economy_user_report_id, legacy_report_id=615
-    )
+    api_v1_only = patch_user_report(client, user_report_id, legacy_report_id=615)
 
-    assert [response.status_code for response in refused] == [409] * 3, [
-        response.text for response in refused
-    ]
-    assert "2028" in refused[2].json()["message"]
+    assert refused.status_code == 409, refused.text
     assert api_v1_only.status_code == 400, api_v1_only.text
     assert move_store.creator.requests == []
-    assert named_report(client, economy_user_report_id) == str(reports.economy_id)
-    assert named_report(client, window_user_report_id) == str(reports.window_id)
-    assert links_by_id(client, economy_user_report_id) == economy_links
-    assert links_by_id(client, window_user_report_id) == window_links
+    assert named_report(client, user_report_id) == str(reports.economy_id)
+    assert links_by_id(client, user_report_id) == links
 
 
 def test_a_link_deleted_while_household_reports_were_created_refuses_the_move(
