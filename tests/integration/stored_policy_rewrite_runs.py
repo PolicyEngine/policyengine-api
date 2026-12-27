@@ -52,7 +52,9 @@ def paths_runner(
     """
 
     @contextmanager
-    def databases(version: str, *, read_only: bool) -> Iterator[PolicyDatabases]:
+    def databases(
+        version: str, api_v1_instance: str, *, read_only: bool
+    ) -> Iterator[PolicyDatabases]:
         with v2_role_sessions(
             v2_database_url, v2_runtime_role, read_only=read_only
         ) as v2_sessions:
@@ -61,12 +63,17 @@ def paths_runner(
                 v2_sessions=v2_sessions,
                 running_policyengine_version=version,
                 environment="test",
-                api_v1_instance="test instance",
+                api_v1_instance=api_v1_instance,
             )
 
-    def run(*arguments: str, version: str = RUNNING_VERSION) -> CommandRun:
+    def run(
+        *arguments: str,
+        version: str = RUNNING_VERSION,
+        api_v1_instance: str = "test instance",
+    ) -> CommandRun:
         exit_code = rewrite_stored_policies.main(
-            ["paths", *arguments], databases_factory=partial(databases, version)
+            ["paths", *arguments],
+            databases_factory=partial(databases, version, api_v1_instance),
         )
         return exit_code, json.loads(capsys.readouterr().out)
 

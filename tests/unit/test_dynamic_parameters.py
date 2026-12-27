@@ -253,25 +253,17 @@ def test_both_uk_spellings_of_one_parameter_merge_their_periods() -> None:
             {"2026-01-01.2100-12-31": 0.1, "2101-01-01.2101-12-31": 0.2},
             {"2026-01-01.2100-12-31": 0.1, "2101-01-01.2101-12-31": 0.2},
         ),
-        # A year applies from its first day onward, so it ends later.
+        # Equal values that start on different dates stay as they are.
         (
-            {"2026": 0.1},
-            {"2026-01-01.2026-12-31": 0.1},
-            {"2026": 0.1},
+            {"2026-01-01.2027-12-31": 0.1},
+            {"2027-01-01.2028-12-31": 0.1},
+            {"2026-01-01.2027-12-31": 0.1, "2027-01-01.2028-12-31": 0.1},
         ),
-        # API v1 applies a lone date onward too, but API v2 reads it as one day.
-        ({"2026-01-01": 0.1}, {"2026": 0.1}, {"2026": 0.1}),
-        ({"2026": 0.1}, {"2026-01-01": 0.1}, {"2026": 0.1}),
-        # So neither of these covers the other in both, and both stay.
-        (
-            {"2026-01-01": 0.1},
-            {"2026-01-01.2026-12-31": 0.1},
-            {"2026-01-01": 0.1, "2026-01-01.2026-12-31": 0.1},
-        ),
+        # A key with no end date can be under both names.
         (
             {"2026": 0.1},
-            {"2026-01-01.2100-12-31": 0.1},
-            {"2026": 0.1, "2026-01-01.2100-12-31": 0.1},
+            {"2025-01-01.2025-12-31": 0.1, "2026": 0.1},
+            {"2025-01-01.2025-12-31": 0.1, "2026": 0.1},
         ),
         # The same values under both names agree, though one name's own periods
         # share dates.
@@ -280,14 +272,6 @@ def test_both_uk_spellings_of_one_parameter_merge_their_periods() -> None:
             {"2026-01-01": 0.1, "2027-01-01": 0.2},
             {"2026-01-01": 0.1, "2027-01-01": 0.2},
         ),
-        # Equal values that start on different dates stay as they are, and so
-        # do keys whose dates can't be read.
-        (
-            {"2026-01-01.2027-12-31": 0.1},
-            {"2027-01-01.2028-12-31": 0.1},
-            {"2026-01-01.2027-12-31": 0.1, "2027-01-01.2028-12-31": 0.1},
-        ),
-        ({"month:1": 0.1}, {"month:2": 0.1}, {"month:1": 0.1, "month:2": 0.1}),
     ],
 )
 def test_equal_values_from_one_date_keep_the_period_that_ends_later(
@@ -319,6 +303,17 @@ def test_equal_values_from_one_date_keep_the_period_that_ends_later(
         ({"2026-01-01": 0.3}, {"2030-01-01.2030-12-31": 0.4}),
         # Any other key may cover any date.
         ({"year:2026:2": 0.3}, {"2030-01-01.2030-12-31": 0.4}),
+        # The values are equal here. But policyengine.py applies a value with no
+        # end date only until the next one of the same parameter, so under one
+        # name the first would stop in 2028, and 2029 would be current law.
+        ({"2026-01-01": 0.3}, {"2028-01-01.2028-12-31": 0.3}),
+        ({"2028-01-01.2028-12-31": 0.3}, {"2026-01-01": 0.3}),
+        ({"2026": 0.3}, {"2026": 0.3, "2028-01-01.2028-12-31": 0.3}),
+        # API v1's household calculations and API v2 read a lone date or year
+        # as ending, so neither key here covers the other everywhere.
+        ({"2026": 0.3}, {"2026-01-01.2026-12-31": 0.3}),
+        ({"2026-01-01": 0.3}, {"2026": 0.3}),
+        ({"month:1": 0.3}, {"month:2": 0.3}),
     ],
 )
 def test_two_names_of_one_parameter_with_different_values_are_refused(

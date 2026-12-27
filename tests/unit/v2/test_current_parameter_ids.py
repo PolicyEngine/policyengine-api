@@ -123,6 +123,10 @@ def test_equal_values_from_one_date_become_the_one_that_ends_later(
         ((OLD_ID, 0.06, 2026, None), (CURRENT_ID, 0.08, 2030, 2030)),
         ((OLD_ID, 0.06, 2030, 2030), (CURRENT_ID, 0.08, 2026, None)),
         ((OLD_ID, True, 2026, 2026), (CURRENT_ID, 1, 2026, 2026)),
+        # Equal values. Under one ID, the one with no end date would stop where
+        # the other starts, and current law would follow the other.
+        ((OLD_ID, 0.06, 2026, None), (CURRENT_ID, 0.06, 2028, 2028)),
+        ((OLD_ID, 0.06, 2028, 2028), (CURRENT_ID, 0.06, 2026, None)),
     ],
 )
 def test_different_values_for_a_shared_date_are_refused_naming_both_paths(

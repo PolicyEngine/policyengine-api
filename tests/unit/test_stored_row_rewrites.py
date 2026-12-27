@@ -28,14 +28,14 @@ from scripts.stored_row_rewrites import (
 from tests.fixtures.database_sessions import sqlite_v2_sessions
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
 COMMAND = "rename-models"
-ENVIRONMENT = "staging"
+ENVIRONMENT = {"api_v2": "staging"}
 CREATED_AT = datetime(2026, 1, 2, 3, 4, 5)
 
 
@@ -100,7 +100,7 @@ def _restore(
     database: RewriteDatabase,
     *,
     command: str = COMMAND,
-    environment: str = ENVIRONMENT,
+    environment: Mapping[str, str] = ENVIRONMENT,
 ) -> RestoredRows:
     return restore(backup_path, [database], command=command, environment=environment)
 
@@ -290,7 +290,7 @@ def test_restore_refuses_another_environments_file(
         _rename(database, backup, "old", "new")
 
     with pytest.raises(BackupFileError, match="staging"):
-        _restore(backup_path, database, environment="production")
+        _restore(backup_path, database, environment={"api_v2": "production"})
 
     assert _rows(sessions).keys() == {"new"}
 
