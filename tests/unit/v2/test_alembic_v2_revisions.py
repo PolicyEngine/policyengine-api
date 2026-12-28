@@ -43,6 +43,10 @@ POST_BASELINE_TABLE_NAMES = frozenset(
         "withheld_area_codes",
     }
 )
+# The first revision's tables and types for custom totals, which the custom
+# total tables' drop removes.
+CUSTOM_TOTAL_TABLES = frozenset({"aggregates", "change_aggregates"})
+CUSTOM_TOTAL_ENUM_TYPES = frozenset({"v2_aggregate_type", "v2_output_status"})
 # The catalog format 2 revision's parent, the countries revision.
 CATALOG_FORMAT_2_PARENT_REVISION = "fb1a3e40d3d6"
 CATALOG_FORMAT_2_REVISION = "f5c1d9b4685b"
@@ -150,16 +154,22 @@ PARAMETER_PERIOD_REVISION = "e68f33aa9851"
 PUBLISHED_REPORT_IMAGE_CREDITS_REVISION = "05a689b9d2c7"
 # The logical parameter count revision, on the published reports' picture
 # credits revision: each folder of a version's parameter tree stores how many
-# logical parameters are at or below it.
+# logical parameters are at or below it. It is the parent of the custom total
+# tables' drop.
 LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
+# The custom total tables' drop, on the logical parameter count revision: the
+# two tables for totals requested after a report ran, which nothing used, and
+# the types only they used are gone.
+CUSTOM_TOTAL_TABLES_DROP_REVISION = "c9a855c46350"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == LOGICAL_PARAMETER_COUNT_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == CUSTOM_TOTAL_TABLES_DROP_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        CUSTOM_TOTAL_TABLES_DROP_REVISION,
         LOGICAL_PARAMETER_COUNT_REVISION,
         PUBLISHED_REPORT_IMAGE_CREDITS_REVISION,
         PARAMETER_PERIOD_REVISION,
@@ -228,7 +238,9 @@ def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> N
     assert "fk_regions_default_dataset_model_datasets" in baseline
     assert "uq_datasets_model_name" in baseline
     assert "ck_datasets_output_storage_path" in baseline
-    baseline_table_count = len(V2_TABLE_NAMES - POST_BASELINE_TABLE_NAMES)
+    baseline_table_count = len(
+        (V2_TABLE_NAMES - POST_BASELINE_TABLE_NAMES) | CUSTOM_TOTAL_TABLES
+    )
     assert baseline.count("op.create_table(") == baseline_table_count
     assert baseline.count("op.drop_table(") == baseline_table_count
 
