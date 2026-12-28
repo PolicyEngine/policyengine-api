@@ -594,5 +594,5 @@ def get_calculate(country_id: str) -> dict | Response:  # noqa: ARG001  # Flask 
     response_filter=_is_successful_calculation_result,
 )
 def get_calculate_full(country_id: str) -> dict | Response:  # noqa: ARG001  # Flask passes the <country_id> URL variable by keyword
-    """Calculate a household after adding omitted yearly variables."""
+    """Calculate a household and return every variable that it leaves out."""
     return _calculate()

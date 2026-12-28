@@ -7,7 +7,7 @@ from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date
-from math import prod
+from math import isclose, prod
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -225,6 +225,15 @@ def _input_default(
     return [get_safe_json(default)] * points
 
 
+def _is_default(used: object, default: object) -> bool:
+    """Compare a stored value with the default, up to the model's 32-bit rounding."""
+    if isinstance(used, list) and isinstance(default, list):
+        return all(map(_is_default, used, default))
+    if isinstance(used, (int, float)) and isinstance(default, (int, float)):
+        return isclose(used, default, rel_tol=1e-6)
+    return used == default
+
+
 def _input_value(
     prepared: PreparedHouseholdCalculation,
     cell: tuple[str, str, str, str],
@@ -237,7 +246,7 @@ def _input_value(
             not isinstance(used, list) or len(used) != len(default) or None in used
         ):
             return default
-        if used is not None and used != default:
+        if used is not None and not _is_default(used, default):
             return used
     return default
 
@@ -248,9 +257,15 @@ def _restore_inputs(prepared: PreparedHouseholdCalculation, household: dict) -> 
         return
     calculation = prepared.country_calculation
     simulation = getattr(calculation, "simulation", None)
-    # Core records the inputs present at construction, including those set
-    # by the country model and by axes. Later calculations also store values.
-    stored = set(getattr(simulation, "input_variables", ()))
+    # Core records each input that was set, by the household, by axes or by the
+    # country model, which moves US pay to another input. The simulation's own
+    # ``input_variables`` list is made before that move and lacks those inputs.
+    # Values that a calculation stored aren't in the record.
+    stored = (
+        set(simulation.get_input_variables(include_computed_variables=False))
+        if simulation is not None
+        else set()
+    )
     axes = household.get("axes") or []
     points = prod(group[0]["count"] for group in axes) if "axes" in household else None
     for cell, default in prepared.omitted_inputs.items():

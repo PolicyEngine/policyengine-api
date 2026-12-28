@@ -62,14 +62,13 @@ class TestSimsWithAxes:
                             f"{variable_name}, got {len(value)}"
                         )
 
-        assert result["people"]["adult"]["age"][TEST_YEAR] == [40] * SMALL_AXES_COUNT
-        assert result["people"]["adult"]["employment_income"][TEST_YEAR] == [
-            20_000,
-            25_000,
-            30_000,
-            35_000,
-            40_000,
-        ]
+        assert result["people"]["you"]["age"][TEST_YEAR] == [40] * SMALL_AXES_COUNT
+        pay = [20_000, 25_000, 30_000, 35_000, 40_000]
+        assert result["people"]["you"]["employment_income"][TEST_YEAR] == pay
+        # The US model moves pay to this input after the simulation is built.
+        # Nobody entered it, so the answer has to read it back.
+        moved_pay = result["people"]["you"]["employment_income_before_lsr"]
+        assert moved_pay == {TEST_YEAR: pay}
         assert (
             result["households"]["household"]["state_name"][TEST_YEAR]
             == [TEST_STATE] * SMALL_AXES_COUNT

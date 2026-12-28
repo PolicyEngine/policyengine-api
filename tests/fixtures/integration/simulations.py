@@ -10,15 +10,15 @@ TEST_COUNTRY_ID = "us"
 
 BASE_HOUSEHOLD = {
     "people": {
-        "adult": {
+        "you": {
             "age": {TEST_YEAR: 40},
             "employment_income": {TEST_YEAR: 30000},
         },
     },
-    "tax_units": {"unit": {"members": ["adult"]}},
+    "tax_units": {"unit": {"members": ["you"]}},
     "households": {
         "household": {
-            "members": ["adult"],
+            "members": ["you"],
             "state_name": {TEST_YEAR: TEST_STATE},
         }
     },

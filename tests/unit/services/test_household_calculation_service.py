@@ -190,7 +190,9 @@ def _full_calculation(monkeypatch, household, values, *, input_variables):
         count=len(values["income_tax"]), get_index=list(household["people"]).index
     )
     simulation = SimpleNamespace(
-        input_variables=input_variables,
+        get_input_variables=lambda *, include_computed_variables: (
+            [] if include_computed_variables else input_variables
+        ),
         calculate=calculate,
         get_known_periods=lambda _: ["2026-01"],
         get_array=lambda name, _: np.array(values[name]),
@@ -269,6 +271,54 @@ def test_one_persons_monthly_entry_leaves_the_other_persons_default(monkeypatch)
     assert ("monthly_benefit", "2026") not in reads
     assert result.household["people"]["you"]["monthly_benefit"] == {"2026": -1}
     assert result.household["people"]["partner"]["monthly_benefit"] == {"2026-01": 100}
+
+
+def test_a_default_that_only_lost_digits_stays_the_default(monkeypatch):
+    """Another home's yearly entry divides the whole array by twelve in 32 bits."""
+    people = {
+        "you": {"age": {"2026": 40}},
+        "neighbor": {"age": {"2026": 38}, "monthly_benefit": {"2026": 1_200}},
+    }
+    _, reads, result = _full_calculation(
+        monkeypatch,
+        {"people": people},
+        {
+            "first_name": ["Alex", "Jo"],
+            "income_tax": [500.0, 800.0],
+            "monthly_benefit": [-0.9999999, 1_200],
+        },
+        input_variables=["age", "monthly_benefit"],
+    )
+
+    assert ("monthly_benefit", "2026") in reads
+    assert result.household["people"]["you"]["monthly_benefit"] == {"2026": -1}
+
+
+def test_a_grid_of_two_axes_returns_blank_inputs_for_every_point(monkeypatch):
+    pay, age = (
+        {"name": name, "period": "2026", "min": low, "max": high, "count": count}
+        for name, low, high, count in (
+            ("employment_income", 20_000, 30_000, 2),
+            ("age", 40, 60, 3),
+        )
+    )
+    _, _, result = _full_calculation(
+        monkeypatch,
+        {"people": {"you": {"savings": {"2026": 0}}}, "axes": [[pay], [age]]},
+        {
+            "age": [40, 40, 50, 50, 60, 60],
+            "employment_income": [20_000.0, 30_000.0] * 3,
+            "employment_income_before_lsr": [20_000.0, 30_000.0] * 3,
+            "first_name": ["Alex"] * 6,
+            "income_tax": [1_000.0, 2_500.5] * 3,
+        },
+        input_variables=["age", "employment_income", "employment_income_before_lsr"],
+    )
+
+    answer = result.household["people"]["you"]
+    assert answer["employment_income_before_lsr"] == {"2026": [20_000.0, 30_000.0] * 3}
+    assert answer["age"] == {"2026": [40, 40, 50, 50, 60, 60]}
+    assert answer["monthly_hours"] == {"2026": [999] * 6}
 
 
 def test_full_chart_returns_each_input_once_per_point(monkeypatch):

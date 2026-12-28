@@ -36,7 +36,7 @@ class HouseholdCalculationRequest(HouseholdCalculationInput):
     the model's defaults, for the household's ``default_year``. Each group
     in ``axes`` varies its inputs together across ``count`` points; several
     groups form a grid of at most 10,000 points. ``add_missing_variables``
-    adds every variable the household lacks before calculating.
+    returns every variable the household lacks.
     ``variables`` instead names the variables to calculate: each is added,
     empty, wherever the household gives it no value for that year, and
     calculated, and the household's own values are kept. It holds at most
