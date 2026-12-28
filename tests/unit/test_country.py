@@ -1,5 +1,6 @@
 import json
 from collections import Counter
+from copy import copy
 from datetime import date, datetime
 from importlib.metadata import distribution
 from pathlib import Path
@@ -14,10 +15,12 @@ from policyengine.countries.uk.regions import (
     uk_region_registry,
 )
 from policyengine_core.model_api import Enum
+from policyengine_core.parameters import ParameterNode
 
 from policyengine_api.country import (
     COUNTRIES,
     PolicyEngineCountry,
+    _list_moved_inputs,
     _serialize_axis_result,
     get_requested_computations,
 )
@@ -776,3 +779,118 @@ def test_policy_parameter_service_checks_against_the_loaded_model() -> None:
     )
 
     assert missing == ["gov.irs.income.bracket.thresholds.1.WIDOW"]
+
+
+class _SimulationMovingPay:
+    """Moves pay to another input after listing the inputs, as the US model does."""
+
+    tax_benefit_system = SimpleNamespace(
+        variables={
+            name: SimpleNamespace(value_type=float)
+            for name in ("age", "pay", "pay_before_change", "marginal_tax_rate")
+        },
+        entities=[],
+        parameters=ParameterNode(
+            data={"rate": {"values": {"2020-01-01": {"value": 0.2}}}}
+        ),
+    )
+    tax_benefit_system.get_variable = tax_benefit_system.variables.get
+    tax_benefit_system.clone = lambda: _SimulationMovingPay.tax_benefit_system
+
+    def __init__(self, *, situation, reform=None):
+        person = situation["people"]["you"]
+        axis = situation["axes"][0][0] if "axes" in situation else None
+        pay = (
+            np.linspace(axis["min"], axis["max"], axis["count"])
+            if axis
+            else np.array([person["pay"]["2026"]])
+        )
+        self.rate = reform["rate"]["2026-01-01.2100-12-31"] if reform else 0.2
+        self.inputs = {"age": np.full(len(pay), person["age"]["2026"]), "pay": pay}
+        self.input_variables = list(self.inputs)
+        self.early_branch = copy(self)
+        self.inputs = {"age": self.inputs["age"], "pay_before_change": pay}
+
+    def get_input_variables(self, *, include_computed_variables):
+        return list(self.input_variables if include_computed_variables else self.inputs)
+
+    def get_population(self, _plural):
+        return SimpleNamespace(get_index=lambda _entity_id: 0)
+
+    def calculate(self, name, _period, *, decode_enums):
+        if name != "marginal_tax_rate":
+            return self.inputs.get(name, self.inputs["pay_before_change"])
+        # The rate is worked out in a branch that keeps only the listed inputs.
+        branch = copy(self)
+        kept = {
+            name: value
+            for name, value in branch.inputs.items()
+            if name in branch.input_variables
+        }
+        pay = kept.get("pay_before_change", np.zeros(len(self.inputs["age"])))
+        return np.where(pay > 10_000, self.rate, 0.0)
+
+
+def _calculate_moving_pay(household, reform=None):
+    """Calculate without filling in blanks, as a request to /calculate does."""
+    country = PolicyEngineCountry.__new__(PolicyEngineCountry)
+    country.country_package = SimpleNamespace(Simulation=_SimulationMovingPay)
+    country.tax_benefit_system = _SimulationMovingPay.tax_benefit_system
+    prepared = country.prepare_calculation(household, reform)
+    result = country.calculate(household, reform, prepared=prepared)
+    rate = result.household["people"]["you"]["marginal_tax_rate"]["2026"]
+    return prepared.simulation, rate
+
+
+def _household_with_pay(pay):
+    return {
+        "people": {
+            "you": {
+                "age": {"2026": 40},
+                "pay": {"2026": pay},
+                "marginal_tax_rate": {"2026": None},
+            }
+        }
+    }
+
+
+def test_marginal_rate_counts_pay_that_the_model_moved():
+    simulation, rate = _calculate_moving_pay(_household_with_pay(30_000))
+
+    assert rate == 0.2
+    # Every name stays in its place, and the moved input comes last.
+    assert simulation.input_variables == ["age", "pay", "pay_before_change"]
+
+
+def test_marginal_rate_on_a_chart_counts_pay_that_the_model_moved():
+    axis = {"name": "pay", "period": "2026", "min": 0, "max": 30_000, "count": 3}
+    simulation, rates = _calculate_moving_pay(
+        {**_household_with_pay(None), "axes": [[axis]]}
+    )
+
+    assert rates == [0.0, 0.2, 0.2]
+    assert simulation.input_variables == ["age", "pay", "pay_before_change"]
+
+
+def test_marginal_rate_under_a_reform_counts_pay_that_the_model_moved():
+    simulation, rate = _calculate_moving_pay(
+        _household_with_pay(30_000), {"rate": {"2026-01-01.2100-12-31": 0.4}}
+    )
+
+    assert rate == 0.4
+    assert copy(simulation).input_variables == ["age", "pay", "pay_before_change"]
+    # A branch made before the move shares the old list, which stays as it was.
+    assert simulation.early_branch.input_variables == ["age", "pay"]
+
+
+def test_a_complete_input_list_is_left_alone():
+    listed = ["pay", "age"]
+    simulation = SimpleNamespace(
+        input_variables=listed,
+        get_input_variables=lambda *, include_computed_variables: ["age", "pay"],
+    )
+
+    _list_moved_inputs(simulation)
+
+    assert simulation.input_variables is listed
+    assert listed == ["pay", "age"]

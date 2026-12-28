@@ -196,3 +196,29 @@ def test_full_calculation_agrees_with_the_households_own_entries(client):
         for person, home in expected[group].items():
             assert home[name]["2026"] is not None
             assert result[group][person][name] == home[name]
+
+
+def test_an_iowa_parents_marginal_tax_rate_counts_the_pay_the_model_moved(client):
+    """The model works out this rate from a copy of the home's listed inputs."""
+    members = {"members": ["you", "child"]}
+    household = {
+        "people": {
+            "you": {
+                "age": {"2026": 35},
+                "employment_income": {"2026": 30_000},
+                "marginal_tax_rate": {"2026": None},
+            },
+            "child": {"age": {"2026": 7}},
+        },
+        "households": {"home": {**members, "state_name": {"2026": "IA"}}},
+        "families": {"family": members},
+        "tax_units": {"tax_unit": members},
+        "spm_units": {"spm_unit": members},
+        "marital_units": {"you": {"members": ["you"]}, "child": {"members": ["child"]}},
+    }
+
+    response = client.post("/us/calculate", json={"household": household})
+
+    assert response.status_code == 200, response.json
+    rate = response.json["result"]["people"]["you"]["marginal_tax_rate"]["2026"]
+    assert 0 < rate < 1

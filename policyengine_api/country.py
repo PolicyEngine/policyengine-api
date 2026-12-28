@@ -168,6 +168,26 @@ def _record_calculation_failure(
     )
 
 
+def _list_moved_inputs(simulation: Simulation) -> None:
+    """Add the inputs that the simulation holds but doesn't list.
+
+    The US model moves pay to another input after core has listed the inputs.
+    Marginal tax rates keep only listed inputs, so they would lose that pay.
+    """
+    listed = getattr(simulation, "input_variables", None)
+    if listed is None:
+        return
+    known = set(listed)
+    moved = [
+        name
+        for name in simulation.get_input_variables(include_computed_variables=False)
+        if name not in known
+    ]
+    if moved:
+        # A branch or a baseline can share the old list, so make a new one.
+        simulation.input_variables = [*listed, *moved]
+
+
 class PolicyEngineCountry:
     """A country package's tax-benefit system with its prebuilt metadata document."""
 
@@ -566,6 +586,7 @@ class PolicyEngineCountry:
     ) -> PreparedCountryCalculation:
         """Parse a situation before the API accepts it as a calculation."""
         simulation, system = self._create_simulation(household, reform, spm=spm)
+        _list_moved_inputs(simulation)
         household = json.loads(json.dumps(household))
         has_axes = "axes" in household
         requested_computations = get_requested_computations(

@@ -351,7 +351,9 @@ def _country_calculating(calculate, *, spm_years=()):
     """
     selections = []
     system = SimpleNamespace(
-        get_variable=lambda _name: SimpleNamespace(value_type=float),
+        get_variable=lambda _name: SimpleNamespace(
+            value_type=float, is_input_variable=lambda: True
+        ),
         variables=HOUSEHOLD_VARIABLES,
         entities=HOUSEHOLD_ENTITIES,
     )

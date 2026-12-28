@@ -1,1 +1,1 @@
-Full household calculations now leave unanswered inputs blank when working out taxes and benefits. The results still include those inputs and show the values the model used.
+Full household calculations now leave unanswered inputs blank when working out taxes and benefits. The results still include those inputs and show the values the model used. US marginal tax rates now also count a household's pay, self-employment income and long-term capital gains when a request asks for only some variables.

@@ -257,10 +257,10 @@ def _restore_inputs(prepared: PreparedHouseholdCalculation, household: dict) -> 
         return
     calculation = prepared.country_calculation
     simulation = getattr(calculation, "simulation", None)
+    system = getattr(calculation, "system", None)
     # Core records each input that was set, by the household, by axes or by the
-    # country model, which moves US pay to another input. The simulation's own
-    # ``input_variables`` list is made before that move and lacks those inputs.
-    # Values that a calculation stored aren't in the record.
+    # country model, which moves US pay to another input. A reform can give an
+    # input a formula, and its calculated value isn't in the record.
     stored = (
         set(simulation.get_input_variables(include_computed_variables=False))
         if simulation is not None
@@ -272,7 +272,10 @@ def _restore_inputs(prepared: PreparedHouseholdCalculation, household: dict) -> 
         plural, entity_id, name, period = cell
         variable = prepared.country.metadata["variables"][name]
         value = _input_default(variable, points, default=default)
-        if name in stored:
+        model_variable = system.get_variable(name) if system is not None else None
+        if name in stored or (
+            model_variable is not None and not model_variable.is_input_variable()
+        ):
             value = _input_value(prepared, cell, value)
         household[plural][entity_id][name] = {period: value}
 

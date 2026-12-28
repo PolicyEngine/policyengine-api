@@ -143,7 +143,9 @@ def test_calculate_household_preserves_calculation_warnings():
     assert result.warnings == ("employment_income could not be calculated",)
 
 
-def _full_calculation(monkeypatch, household, values, *, input_variables):
+def _full_calculation(
+    monkeypatch, household, values, *, input_variables, reform_formulas=()
+):
     """Use the country adapter with a record of each model read."""
     fields = {
         "age": (int, 0),
@@ -153,6 +155,7 @@ def _full_calculation(monkeypatch, household, values, *, input_variables):
         "monthly_benefit": (float, -1),
         "monthly_hours": (int, 999),
         "savings": (float, 0),
+        "state_credit": (float, 0),
         "limit": (float, float("inf")),
         "filing_status": (Enum, "SINGLE"),
         "is_student": (bool, False),
@@ -173,8 +176,13 @@ def _full_calculation(monkeypatch, household, values, *, input_variables):
             for name, (kind, default) in fields.items()
         },
     }
+    calculated = {"income_tax", *reform_formulas}
     variables = {
-        name: SimpleNamespace(value_type=kind, requires_computation_after=None)
+        name: SimpleNamespace(
+            value_type=kind,
+            requires_computation_after=None,
+            is_input_variable=Mock(return_value=name not in calculated),
+        )
         for name, (kind, _) in fields.items()
     }
     system = SimpleNamespace(
@@ -319,6 +327,28 @@ def test_a_grid_of_two_axes_returns_blank_inputs_for_every_point(monkeypatch):
     assert answer["employment_income_before_lsr"] == {"2026": [20_000.0, 30_000.0] * 3}
     assert answer["age"] == {"2026": [40, 40, 50, 50, 60, 60]}
     assert answer["monthly_hours"] == {"2026": [999] * 6}
+
+
+def test_an_input_that_a_reform_gives_a_formula_shows_its_calculated_value(
+    monkeypatch,
+):
+    _, reads, result = _full_calculation(
+        monkeypatch,
+        {"people": {"you": {"age": {"2026": 40}}}},
+        {"first_name": ["Alex"], "income_tax": [500.0], "state_credit": [1_328.1]},
+        input_variables=["age"],
+        reform_formulas=["state_credit"],
+    )
+
+    # The model calculates the credit, so nobody set it as an input.
+    assert reads == [
+        ("first_name", "2026"),
+        ("income_tax", "2026"),
+        ("state_credit", "2026"),
+    ]
+    answer = result.household["people"]["you"]
+    assert answer["state_credit"] == {"2026": 1_328.1}
+    assert answer["savings"] == {"2026": 0}
 
 
 def test_full_chart_returns_each_input_once_per_point(monkeypatch):
