@@ -477,6 +477,16 @@ def test_a_chart_is_refused_unless_its_calculations_are_its_runs(
         )
 
 
+def test_a_card_after_an_accepted_one_is_checked_too(sessions) -> None:
+    saved, run_id, household = _society_report_with_household(sessions)
+    not_linked = _store_household_run(sessions)
+
+    with pytest.raises(
+        AssociationNotFoundError, match=f"Household report {not_linked.report_id}"
+    ):
+        _publish(sessions, saved, run_id, [_card(household), _card(not_linked)])
+
+
 @pytest.mark.parametrize(
     ("columns", "refusal"),
     [
@@ -497,6 +507,44 @@ def test_a_charts_calculations_at_own_earnings_are_checked_too(
     with pytest.raises(AssociationConflictError, match=refusal):
         _publish(
             sessions, saved, run_id, [_card(household, output=CHART_CARD, chart=chart)]
+        )
+
+
+def test_a_charts_calculations_at_own_earnings_are_its_runs(sessions) -> None:
+    """Of both sides, as those across earnings are."""
+    saved, run_id, household = _society_report_with_household(sessions)
+    other = _store_household_run(sessions, household.report_id, days_later=1)
+    chart = _chart(sessions, household)
+    of_another_run = _sides(sessions, other, axes=None)
+    without_reform = {**chart["at_own_earnings"], "reform": None}
+
+    with pytest.raises(AssociationNotFoundError, match="has no calculation"):
+        _publish(
+            sessions,
+            saved,
+            run_id,
+            [
+                _card(
+                    household,
+                    output=CHART_CARD,
+                    chart={**chart, "at_own_earnings": of_another_run},
+                )
+            ],
+        )
+    with pytest.raises(
+        AssociationConflictError, match="names no calculation of its reform"
+    ):
+        _publish(
+            sessions,
+            saved,
+            run_id,
+            [
+                _card(
+                    household,
+                    output=CHART_CARD,
+                    chart={**chart, "at_own_earnings": without_reform},
+                )
+            ],
         )
 
 
@@ -724,6 +772,16 @@ def test_moving_a_household_report_without_content_refuses_the_earlier_runs_char
     _move(sessions, saved, newer.run_id, content=second)
     assert _shown(_public_page(sessions, saved)) == second
     assert _shown(_public_page(sessions, saved, household.run_id)) == first
+
+
+def test_a_new_versions_empty_content_takes_every_card_off_the_page(sessions) -> None:
+    saved, run_id, household = _society_report_with_household(sessions)
+    _publish(sessions, saved, run_id, [_card(household)])
+
+    moved = _move(sessions, saved, _add_society_run(sessions, saved), content=[])
+
+    assert _shown(moved) == []
+    assert _shown(_public_page(sessions, saved)) == []
 
 
 def test_an_edit_of_a_household_report_page_charts_only_its_newest_run(

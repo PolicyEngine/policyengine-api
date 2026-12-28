@@ -75,7 +75,8 @@ class CardChartItem(StrictPublishedReportAPIModel):
     ``variable`` is the variable drawn, ``across_earnings`` the calculations
     with the head's employment income varied, and ``at_own_earnings`` those
     at the household's own earnings, or null. API v2 checks that the first
-    vary an input and the second have no axes, not which input varies.
+    have axes and the second none, not which input varies or that both sides'
+    axes are the same.
     """
 
     variable: str

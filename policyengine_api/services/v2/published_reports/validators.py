@@ -257,8 +257,9 @@ def _unusable_reason(
 ) -> str | None:
     """Return why a chart can't draw the calculation, or None when it can.
 
-    An empty list of axes varies nothing, but gives lists of values as any
-    axes do, so it is neither across earnings nor at the household's own.
+    An empty list of axes varies nothing, but the simulation service answers
+    lists of values for it, so it is neither across earnings nor at the
+    household's own.
     """
     if calculation.status is not SimulationStatus.SUCCEEDED:
         return f"it is {calculation.status.value}, and only a succeeded one has results"
@@ -282,9 +283,9 @@ def require_chart_calculations(
     PublicationCalculationNotFoundError for one that isn't of the run's side
     it is named for, such as a reform's when the run has no reform, and
     PublicationCalculationUnusableError for one that hasn't succeeded, lacks
-    the chart's variable, or varies nothing where the chart is across
-    earnings, or has axes where it shows the household's own, and for a chart
-    that leaves out the reform of a run that has one.
+    the chart's variable, or has no axis where the chart is across earnings,
+    or has axes where it shows the household's own, and for a chart that
+    leaves out the reform of a run that has one.
     """
     for sides, across_earnings in (
         (chart.across_earnings, True),

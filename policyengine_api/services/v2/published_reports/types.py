@@ -173,8 +173,8 @@ class CardChart(StrictPublicationModel):
     ``across_earnings`` varies the head's employment income, and
     ``at_own_earnings`` is at the household's own earnings, or None. Each is
     an extra calculation API v2 stores (``household_run_calculations``). A
-    write checks only that the first varies an input and the second has no
-    axes, not which input varies.
+    write checks only that the first have axes and the second none, not which
+    input varies or that both sides' axes are the same.
     """
 
     variable: Annotated[ListedVariableName, AfterValidator(_without_nul)]

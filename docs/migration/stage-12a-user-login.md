@@ -722,12 +722,12 @@ takes `country_id`.
   404 for a household report that is neither on the saved report nor on the
   page, a run that isn't that report's, and a calculation that isn't of its
   run's side; 409 for a run or a calculation that hasn't succeeded, a
-  calculation without the chart's variable, one that varies nothing where the
+  calculation without the chart's variable, one without an axis where the
   chart is across earnings, one with axes where it shows the household's own,
   a chart without the reform of a run that has one, and a chart that names no
   household on a society-wide report's page. Which input a calculation across
-  earnings varies isn't checked: the caller names one that varies the head's
-  employment income.
+  earnings varies, and whether both sides' axes are the same, isn't checked:
+  the caller names calculations that vary the head's employment income alike.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
   be read. An earlier version answers the page's content as it is now, with
