@@ -214,6 +214,16 @@ def test_postgres_ids_resolve_within_their_own_category(
 def test_postgres_the_catalog_route_serves_the_whole_category(
     published_sessions: sessionmaker[Session],
 ) -> None:
+    with published_sessions.begin() as session:
+        session.execute(
+            sa.update(ParameterNode)
+            .where(
+                col(ParameterNode.name) == "simulation",
+                col(ParameterNode.tax_benefit_model_version_id)
+                == _us_version_id(published_sessions, POLICYENGINE_VERSION),
+            )
+            .values(description="Settings of the simulation itself")
+        )
     client = _client(published_sessions)
 
     result = _result(client, "/v2/model-catalog/dynamic-parameters?country_id=us")
@@ -233,6 +243,12 @@ def test_postgres_the_catalog_route_serves_the_whole_category(
         "gov.simulation.labor_supply_responses": "Labor supply responses",
         "gov.simulation.labor_supply_responses.elasticities": "Elasticities",
         "simulation": "Simulation settings",
+    }
+    assert result["node_descriptions"] == {
+        "gov.simulation": None,
+        "gov.simulation.labor_supply_responses": None,
+        "gov.simulation.labor_supply_responses.elasticities": None,
+        "simulation": "Settings of the simulation itself",
     }
 
 

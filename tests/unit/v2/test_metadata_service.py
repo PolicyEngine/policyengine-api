@@ -40,7 +40,7 @@ from policyengine_api.services.v2.metadata.types import (
     CurrentLawValueRow,
     MetadataEntity,
     ParameterFilter,
-    ParameterNodeLabelRow,
+    ParameterNodeTextRow,
     ParameterValueFilter,
 )
 from policyengine_api.services.v2.metadata.validators import (
@@ -587,7 +587,7 @@ def test_each_country_and_version_keeps_its_own_selection(
     assert service.get_model_by_country("us", "9.9.9") == named_us
 
 
-def test_value_and_node_label_reads_return_typed_rows(
+def test_value_and_node_text_reads_return_typed_rows(
     catalog_session: Session,
 ) -> None:
     from policyengine_api.services.v2.metadata.database_connectors import (
@@ -601,7 +601,7 @@ def test_value_and_node_label_reads_return_typed_rows(
         model_version_id=model_version.id,
         parameter_names={"gov.example.rate"},
     )
-    labels = reads_parameter_nodes.read_parameter_node_labels(
+    nodes = reads_parameter_nodes.read_parameter_node_texts(
         catalog_session,
         model_version_id=model_version.id,
         node_names={"gov.example", "gov.absent"},
@@ -612,7 +612,14 @@ def test_value_and_node_label_reads_return_typed_rows(
         ("gov.example.rate", 0.1),
         ("gov.example.rate", 0.2),
     ]
-    assert labels == [ParameterNodeLabelRow(name="gov.example", label="Example policy")]
+    assert [type(row) for row in nodes] == [ParameterNodeTextRow]
+    assert nodes == [
+        ParameterNodeTextRow(
+            name="gov.example",
+            label="Example policy",
+            description="Example policy parameters",
+        )
+    ]
 
 
 def test_read_modules_import_no_policyengine_or_v1_metadata_source() -> None:

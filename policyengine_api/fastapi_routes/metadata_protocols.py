@@ -128,7 +128,7 @@ class V2DynamicParameterResourceReader(Protocol):
         """Return every dynamic parameter of the selected version, in name order.
 
         Each carries its current-law values; the result also carries the
-        stored labels of their ancestor nodes.
+        stored labels and descriptions of their ancestor nodes.
         """
         ...
 

@@ -443,9 +443,9 @@ Six read-only routes serve dynamic parameters apart from policy parameters
 and values only from `dynamic_parameters` and the rows of
 `dynamic_parameter_values` that no dynamic owns. The children route and
 `/v2/model-catalog/dynamic-parameters` also read the shared
-`parameter_nodes`' labels, and the children route the `enum_values` of
-`variables`. The routes take their queries from the shared query models and
-answer as their policy counterparts do:
+`parameter_nodes`' labels and descriptions, and the children route the
+`enum_values` of `variables`. The routes take their queries from the shared
+query models and answer as their policy counterparts do:
 
 | Route | Query | Policy counterpart |
 | --- | --- | --- |
@@ -461,7 +461,7 @@ answer as their policy counterparts do:
   `household`) and a value's (`id`, `parameter_id`, `value`, `start_date`,
   `end_date`). `parameter_id` is the dynamic parameter's catalog ID, which
   `POST /v2/dynamics` takes. `period` is always null here, as the catalog
-  stores none for a dynamic parameter, and so is a folder's `description`.
+  stores none for a dynamic parameter.
 - **IDs outside the category** answer 404: a policy parameter's or policy
   value's ID, a value a dynamic sets, and another version's ID. The policy
   routes answer 404 for a dynamic parameter's IDs.
@@ -478,17 +478,21 @@ answer as their policy counterparts do:
   category in one response, for v3. It lists every dynamic parameter in name
   order with its current-law values by date (`start_date`, `end_date`,
   `value`), plus `node_labels`: each stored ancestor node's stored label, null
-  when it has none. Each request makes three indexed reads of under 300 rows.
-  No process keeps the body (see "Response caching").
+  when it has none. `node_descriptions` has the same keys, each with the
+  node's stored description, null when the country package gives none. Each
+  request makes three indexed reads of under 300 rows. No process keeps the
+  body (see "Response caching").
 - **`/v2/dynamic-parameters/children`** builds the tree on each request. It
-  reads the version's dynamic parameters, the stored labels of their ancestor
-  nodes, and the `enum_values` of the version's enum variables, then builds
-  the rows with `parameter_tree.build_parameter_tree`, so its labels, order
-  and counts of logical parameters follow the policy tree's rules (see
-  "Parameter tree"). The enum read
+  reads the version's dynamic parameters, the stored labels and descriptions
+  of their ancestor nodes, and the `enum_values` of the version's enum
+  variables, then builds the rows with `parameter_tree.build_parameter_tree`,
+  so its labels, order and counts of logical parameters follow the policy
+  tree's rules (see "Parameter tree"). The enum read
   is the largest: the `enum_values` of 290 variables, about 458 KB of JSON,
   for the US at policyengine-us 2.2.2, and of 42 variables, about 41 KB, for
   the UK. There is no stored tree table and no search file for this category.
+  - A node child's `description` is the node's stored description, or null. A
+    parameter leaf's is null, because its `parameter` holds it.
   - The top level is `gov`, plus `simulation` for the US. The tree holds only
     the nodes above a dynamic parameter, so a stored node with no dynamic
     parameter below it, such as the UK's `gov.simulation.labor_supply_responses`,

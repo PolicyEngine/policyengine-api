@@ -34,7 +34,7 @@ from policyengine_api.services.v2.metadata.types import (
     MetadataSPMAvailability,
     MetadataTimePeriodOption,
     MetadataVariable,
-    ParameterNodeLabelRow,
+    ParameterNodeTextRow,
     ParameterValueSelection,
 )
 
@@ -230,14 +230,15 @@ def metadata_catalog_parameters(
     *,
     parameters: list[Parameter],
     values_by_name: dict[str, list[MetadataDatedValue]],
-    node_rows: list[ParameterNodeLabelRow],
+    node_rows: list[ParameterNodeTextRow],
     missing_names: set[str],
 ) -> MetadataCatalogParametersResult:
     """Build the requested parameters with their values and ancestor labels.
 
     values_by_name maps each parameter's name to its current-law values (see
-    dated_values_by_parameter_name), node_rows are the stored labels of their
-    ancestor nodes, and missing_names the requested names the version lacks.
+    dated_values_by_parameter_name), node_rows are the stored labels and
+    descriptions of their ancestor nodes, of which the result has the labels,
+    and missing_names the requested names the version lacks.
     """
     return MetadataCatalogParametersResult(
         policyengine_version=selected.policyengine_version,
