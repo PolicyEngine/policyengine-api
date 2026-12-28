@@ -355,11 +355,11 @@ class UserReportAssociation(TimestampedModel, table=True):
     ``show_households`` says whether anyone but the owner sees the
     association's households (its ``user_report_user_households`` rows) at
     its link: ``GET /v2/shared-reports/{id}`` lists them while it is true.
-    Only the owner sets it, with ``PATCH``, and every association starts
-    false, a copy's too. It has no effect on an association that no such row
-    can name: a household report's, a team report's, or one naming only an
-    API v1 report. The households a published page shows are stored on
-    ``published_reports`` and don't depend on it.
+    Only the owner sets it, with ``PATCH`` (a team report's server, for a
+    team report), and every association starts false, a copy too. It has no
+    effect on an association that no such row can name: a household
+    report's, a team report's, or one naming only an API v1 report. The
+    published page of a report doesn't depend on it.
 
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without

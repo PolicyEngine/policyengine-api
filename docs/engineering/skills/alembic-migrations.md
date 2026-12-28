@@ -2830,9 +2830,11 @@ step. The downgrade drops the column.
   rewriting the table, so every association stored before reads `false` and
   its link lists no households, as before. No row is written. A downgrade
   loses every owner's choice; a new upgrade gives every row `false` again.
-- **What sets it.** Only `PATCH /v2/user-reports/{id}`, true or false; null is
-  refused (422). No create takes it, so a new association is `false`, a copy
-  too, whatever its source's is.
+- **What sets it.** Only a `PATCH` of the association: its owner's
+  `/v2/user-reports/{id}`, or `/v2/team-reports/{id}` for a team report, where
+  it has no effect because no household link can name one. It takes true or
+  false; null and anything else is refused (422). No create takes it, so a new
+  association is `false`, a copy too, whatever its source's is.
 - **Deploying it.** The release job upgrades the schema before it promotes
   the new release (see "CI/CD behavior"), so the previous release serves for
   a while, and again after any rollback. It doesn't map the column: the rows

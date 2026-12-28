@@ -9,10 +9,10 @@ The operations are exactly as generated.
 
 Adds the not-null user_report_associations.show_households, with the server
 default false: whether GET /v2/shared-reports/{id}, the read of an
-association by its link, lists the households linked to it. Only the owner
-sets it, with PATCH /v2/user-reports/{id}. Every association stored before
-the revision reads false, so its link lists no households, as before. The
-revision writes no row.
+association by its link, lists the households linked to it. Only a PATCH of
+the association sets it. Every association stored before the revision reads
+false, so its link lists no households, as before. The revision writes no
+row.
 """
 
 from typing import Sequence, Union

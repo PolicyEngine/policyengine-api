@@ -631,7 +631,8 @@ owner_chooses_run, created_at, updated_at, households}`:
   while its owner shows them (F7 · 1), and is empty otherwise, exactly as for
   a report with none: nothing in the answer says that a report has households
   its owner doesn't show. The owner sets `show_households` with
-  `PATCH /v2/user-reports/{id}`; it is on the owner's reads only, and every
+  `PATCH /v2/user-reports/{id}`. The owner's reads and an admin's read of the
+  owner's saved items answer it, and the read by link leaves it out. Every
   saved report starts with it false, a copy too. The list holds every linked
   household, in the order they were added, including ones added after it was
   turned on, whether or not the report is published. Each entry is the link's

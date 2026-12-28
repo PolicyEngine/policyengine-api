@@ -11,6 +11,7 @@ from pydantic import (
     AwareDatetime,
     Field,
     JsonValue,
+    StrictBool,
     StringConstraints,
     model_validator,
 )
@@ -399,7 +400,7 @@ class UserReportUpdateInput(_ReportPresentationFields):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     current_run_id: ResourceId | None = None
-    show_households: bool | None = Field(
+    show_households: StrictBool | None = Field(
         default=None,
         description=(
             "True lists the households linked to the saved report at its link, "
