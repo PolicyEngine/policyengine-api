@@ -2228,12 +2228,15 @@ What a null user means elsewhere:
   at the API v2 report of its API v1 report output on the same row. A team
   report names an API v1 report output as a user's association does, so
   the move gives it its API v2 report too. A run kept to some users selects
-  only their associations. An update naming another API v2 report for an
-  association the move left holding both references clears its
-  `legacy_report_id`; one naming a new API v1 report number is still refused.
-  So a client that re-scores team reports with API v1 report numbers changes
-  to API v2 reports when the move runs, with its re-scores stopped from just
-  before the move until its change is live, and each team report keeps its ID.
+  only their associations. An update naming an API v2 report clears the
+  `legacy_report_id` of an association that names only an API v1 report
+  output, and of one the move left holding both references when it names
+  another API v2 report; one naming a new API v1 report number for an
+  association that names an API v2 report is still refused.
+  So a client that re-scores team reports with API v1 report numbers can
+  change to API v2 reports before the move runs, and each team report keeps
+  its ID. If it hasn't changed by then, its re-scores of the team reports
+  the move gave an API v2 report are refused until it does.
 
 API v1's previous release maps `user_id` as required and doesn't map
 `created_by_client_id`. It writes only users' associations, which the check
@@ -2363,8 +2366,14 @@ The rows move with their associations
 `PATCH /v2/user-reports/{association_id}` naming another report moves each
 of the association's rows to a household report of the household its current
 household report calculates, under the new report's policies and dynamics;
-the new report must be an economy report or a budget window that calculates
-every row's year (409 otherwise). `PATCH /v2/team-reports/{association_id}`
+the new report must be an economy report or a budget window with a year (409
+otherwise).
+A row for a year the new report doesn't calculate moves to that report's
+first year, to a household report of the household's copy into it; when the
+same user-household association has another row ending in that year, one row
+stays (the one already for that year, else the one for the earliest year) and
+the other is deleted. A household that can't be copied answers 422 and
+nothing changes. `PATCH /v2/team-reports/{association_id}`
 runs the same service function for a team report and reads no rows, since
 none names a team report. `PATCH
 /v2/user-households/{association_id}` naming another household moves each of
@@ -2377,9 +2386,10 @@ then the user-report associations, then the rows (`FOR UPDATE`), the order
 `POST` and `reassign_user_associations` use, refuses with 409, changing
 nothing, when the association, its rows or a row's user-report association
 changed since the first read, and otherwise applies the PATCH and points each
-row at its new household report and run. Both PATCHes lock their association
-(`FOR UPDATE`) while they read its rows, so `POST` can't add a row to an
-association whose PATCH found none and changes it in the same transaction.
+row at its new household report, year and run, or deletes it. Both PATCHes
+lock their association (`FOR UPDATE`) while they read its rows, so `POST`
+can't add a row to an association whose PATCH found none and changes it in
+the same transaction.
 
 It has one post-generation correction, commented in the revision, as in
 `6ec3d17299b6`: the unique constraint on `user_household_associations` is

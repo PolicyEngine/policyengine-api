@@ -10,7 +10,8 @@ a copy through the households service, locking both associations, and
 inserting, updating and deleting the link rows (rule
 ``api.v2.runtime-privileges-tested-as-runtime-role``). A PATCH of either
 association naming another report or household moves its links, locking
-the associations and the link rows before it updates them. The owner's
+the associations and the link rows before it updates them, and deletes a
+link that would repeat another for one year. The owner's
 export lists the link rows, the read of a user-report association by its
 link, with no credential, lists none, and deleting the user-report
 association deletes them. What the simulation service writes for a household
@@ -118,13 +119,14 @@ class SocietyWideReports:
     """An economy report of 2026 with a run, and one of 2027.
 
     ``baseline_only_id`` is an economy report of 2026 without a reform
-    simulation.
+    simulation, and ``window_id`` a budget window of 2026 to 2028.
     """
 
     economy_id: UUID
     economy_run_id: UUID
     later_economy_id: UUID
     baseline_only_id: UUID
+    window_id: UUID
 
 
 @dataclass(frozen=True)
@@ -187,6 +189,9 @@ def reports(
             ).report_run_id,
             later_economy_id=store_report(session, catalog, year=2027).report_id,
             baseline_only_id=baseline_only_id,
+            window_id=store_report(
+                session, catalog, year=2026, budget_window_size=3
+            ).report_id,
         )
 
 
@@ -243,6 +248,7 @@ def moving_services(
             UserReportDatabaseSession(runtime_sessions),
             default_legacy_references(),
             reports=services.creator,
+            households=services.households,
         ),
         user_households=V2UserHouseholdService(
             UserHouseholdDatabaseSession(runtime_sessions),
@@ -303,11 +309,11 @@ def user_household(client: TestClient, household_id: UUID) -> str:
     )
 
 
-def user_report(client: TestClient, report_id: UUID) -> str:
+def user_report(client: TestClient, report_id: UUID, **fields: Any) -> str:
     return created_id(
         client.post(
             f"/v2/user-reports{COUNTRY}",
-            json={"country_id": "us", "report_id": str(report_id)},
+            json={"country_id": "us", "report_id": str(report_id), **fields},
         )
     )
 
@@ -468,6 +474,69 @@ def test_a_user_report_association_naming_another_report_moves_its_link(
     )
     assert moved["report_id"] != item["report_id"]
     assert moved["current_run_id"] != item["current_run_id"]
+
+
+def test_a_report_of_another_year_moves_its_links_there_one_for_each_household(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    moving_services: LinkServices,
+) -> None:
+    """The unique key of a link, household and year holds while links move.
+
+    One household is linked for 2026 and 2028, years the new report doesn't
+    calculate, another for 2027, which it does, and for 2026.
+    """
+    client = browser_for(moving_services, browsers).client
+    user_report_id = user_report(client, reports.window_id, budget_window_years=3)
+    moving_household_id = stored_household(
+        moving_services, catalog, {"age": {"2026": 40}}
+    )
+    staying_household_id = stored_household(
+        moving_services, catalog, {"age": {"2026": 41}}
+    )
+    items: dict[tuple[UUID, int], dict[str, Any]] = {}
+    for household_id, years in (
+        (moving_household_id, (2026, 2028)),
+        (staying_household_id, (2026, 2027)),
+    ):
+        user_household_id = user_household(client, household_id)
+        for year in years:
+            created = link(
+                client,
+                user_report_id,
+                user_household_id,
+                year=year,
+                copy_into_year=True,
+            )
+            assert created.status_code == 201, created.text
+            items[household_id, year] = created.json()["result"]["item"]
+
+    response = client.patch(
+        f"/v2/user-reports/{user_report_id}{COUNTRY}",
+        json={"report_id": str(reports.later_economy_id), "budget_window_years": None},
+    )
+    remaining = {item["id"]: item for item in listed_items(client, user_report_id)}
+    catalog.household_ids.extend(
+        UUID(item["household_id"])
+        for item in (*items.values(), *remaining.values())
+        if UUID(item["household_id"]) not in catalog.household_ids
+    )
+
+    assert response.status_code == 200, response.text
+    moved_item = items[moving_household_id, 2026]
+    kept_item = items[staying_household_id, 2027]
+    assert set(remaining) == {moved_item["id"], kept_item["id"]}
+    assert {item["year"] for item in remaining.values()} == {2027}
+    assert remaining[kept_item["id"]]["household_id"] == kept_item["household_id"]
+    with owner_sessions() as session:
+        copied = session.get(
+            Household, UUID(remaining[moved_item["id"]]["household_id"])
+        )
+        assert copied is not None
+        assert copied.default_year == 2027
+        assert copied.household_data["people"][0]["values"] == {"age": {"2027": 40}}
 
 
 def test_a_user_household_association_naming_another_household_moves_its_link(

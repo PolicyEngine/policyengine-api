@@ -1,3 +1,18 @@
+## [5.83.5] - 2026-12-27
+
+### Changed
+
+- Naming a report of other years with `PATCH /v2/user-reports/{id}` now moves the saved report's household links instead of answering 409: a link for a year the new report doesn't calculate moves to its first year, or is deleted when that household already has a link there, and a household that can't be copied answers 422. A saved report or team report that names only an API v1 report can now be updated to name an API v2 report, and keeps its ID.
+- Update the PolicyEngine bundle to 6.25.3.
+
+
+## [5.83.4] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` always answers an empty `households`. The owner still reads the households linked to their saved report with `GET /v2/user-reports/{user_report_id}/households`.
+
+
 ## [5.83.3] - 2026-12-25
 
 ### Changed

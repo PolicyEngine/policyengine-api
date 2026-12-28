@@ -30,13 +30,15 @@ def move_link_row(
     session: Session,
     link: UserReportUserHousehold,
     *,
+    year: int,
     report_id: UUID,
     current_run_id: UUID,
 ) -> UserReportUserHousehold:
-    """Point the link at another household report and the run it shows.
+    """Point the link at another household report, its year and the run it shows.
 
     Return the row.
     """
+    link.year = year
     link.report_id = report_id
     link.current_report_run_id = current_run_id
     link.updated_at = utc_now()
