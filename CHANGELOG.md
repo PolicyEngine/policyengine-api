@@ -1,3 +1,58 @@
+## [5.83.5] - 2026-12-27
+
+### Changed
+
+- Naming a report of other years with `PATCH /v2/user-reports/{id}` now moves the saved report's household links instead of answering 409: a link for a year the new report doesn't calculate moves to its first year, or is deleted when that household already has a link there, and a household that can't be copied answers 422. A saved report or team report that names only an API v1 report can now be updated to name an API v2 report, and keeps its ID.
+- Update the PolicyEngine bundle to 6.25.3.
+
+
+## [5.83.4] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` always answers an empty `households`. The owner still reads the households linked to their saved report with `GET /v2/user-reports/{user_report_id}/households`.
+
+
+## [5.83.3] - 2026-12-25
+
+### Changed
+
+- `PATCH /{country}/report` completes an economy report with the API's own finished calculation and ignores the `output` sent. It answers 409 when the API has no finished calculation for the report, 503 when it can't check, and 400 when only an `output` is sent; the report is then unchanged.
+
+
+## [5.83.2] - 2026-12-25
+
+### Changed
+
+- `PATCH /{country}/simulation` and `PATCH /{country}/report` no longer change a record that is complete, has a non-empty output and has no active run. They answer 200 with the record as stored, and `message` says that nothing changed.
+
+
+## [5.83.1] - 2026-12-25
+
+### Changed
+
+- `GET /v2/shared-reports/{association_id}` lists no `households` while the saved report is published, as its published page shows none. The owner still reads them with `GET /v2/user-reports/{user_report_id}/households`.
+
+
+## [5.83.0] - 2026-12-24
+
+### Changed
+
+- SQLAlchemy's statement errors from the API v1 application's database engine no longer list the values sent with the statement.
+- `output` and `error_message` are now null in the API v1 simulation and report answers (`GET /{country}/simulation/{id}`, `POST` and `PATCH /{country}/simulation`, and the same for `/{country}/report`) when the simulation, or a simulation the report names, is for a household. Geography simulations and society-wide reports still return theirs. When a simulation the report names no longer exists, the report returns these fields only if its stored kind is an economy one and every simulation still present is a geography's. The household mirror event command no longer prints `destination_household_id`.
+
+### Removed
+
+- `POST /v2/user-households` and `PATCH /v2/user-households/{association_id}` name a household only by its v2 `household_id`, and answer 422 to a body with `legacy_household_id`. Households already saved with a `legacy_household_id` are still returned with it, and can be listed by it, renamed, pointed at another `household_id` and deleted.
+
+
+## [5.82.2] - 2026-12-23
+
+### Fixed
+
+- Accept household axes that carry fields the calculation doesn't read, such as `target`.
+
+
 ## [5.82.1] - 2026-12-23
 
 ### Fixed

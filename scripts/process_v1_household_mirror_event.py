@@ -276,7 +276,6 @@ def main(
                 "environment": identity["environment"],
                 "country_id": args.country_id,
                 "legacy_household_id": args.legacy_household_id,
-                "destination_household_id": str(result.household_id),
                 "household_created": result.household_created,
                 "mapping_created": result.mapping_created,
             },

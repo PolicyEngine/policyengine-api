@@ -1,6 +1,21 @@
 from policyengine_api import constants
 from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.v1_models import ReportOutput
+from policyengine_api.services.economic_impact_request import EconomicImpactRequest
+
+
+class FinishedImpacts:
+    """Stand in for the economy service: every request has the same result."""
+
+    def __init__(self, result: dict | None = None) -> None:
+        """Keep the result to answer with; None means nothing is finished."""
+        self.result = result
+
+    def find_finished_economic_impact(
+        self, _impact_request: EconomicImpactRequest, _time_period: str
+    ) -> dict | None:
+        """Return the result, whatever is requested."""
+        return self.result
 
 
 def insert_outdated_report_output(

@@ -99,6 +99,10 @@ class UserHouseholdPageResponse(UserHouseholdSuccessResponse[UserHouseholdPageRe
     """Success response holding one page of user-household associations."""
 
 
-USER_HOUSEHOLD_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = (
-    USER_RESOURCE_ERROR_RESPONSES
-)
+USER_HOUSEHOLD_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **USER_RESOURCE_ERROR_RESPONSES,
+    422: {
+        **USER_RESOURCE_ERROR_RESPONSES[422],
+        "description": "The request does not match the schema.",
+    },
+}

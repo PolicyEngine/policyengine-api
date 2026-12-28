@@ -59,25 +59,3 @@ def validate_association_household(
     if household.country_id != country_id:
         msg = "Association country_id must match the referenced household"
         raise AssociationCountryConflictError(msg)
-
-
-def resolve_association_household_id(
-    *,
-    requested_household_id: UUID | None,
-    mapped_household_id: UUID | None,
-) -> UUID | None:
-    """Combine an explicit v2 reference with the v1 mapping, if both exist."""
-    if (
-        requested_household_id is not None
-        and mapped_household_id is not None
-        and requested_household_id != mapped_household_id
-    ):
-        msg = (
-            "household_id does not match the household copied from legacy_household_id"
-        )
-        raise AssociationReferenceConflictError(msg)
-    return (
-        requested_household_id
-        if requested_household_id is not None
-        else mapped_household_id
-    )

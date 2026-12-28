@@ -353,6 +353,7 @@ def test_reusable_v2_integration_check_uses_disposable_databases_and_coverage():
     assert "test_v2_household_calculation_reads.py" in workflow
     assert "test_v2_household_reports.py" in workflow
     assert "test_mysql_update_row_counts.py" in workflow
+    assert "test_mysql_complete_results.py" in workflow
     assert "test_runtime_cache_redis.py" in workflow
     # The steps run coverage and pytest, which only the dev extra declares;
     # the default environment no longer brings coverage in.

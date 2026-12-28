@@ -242,8 +242,9 @@ envelope.
 
 `POST /us/simulation` takes `population_id`, `population_type` (`household` or
 `geography`) and integer `policy_id`. It creates a pending record (HTTP 201) or
-returns an existing record with its saved status/output (HTTP 200); it does not
-run a calculation. Household simulations use the linked household's selection.
+returns an existing record with its saved status (HTTP 200), and a geography
+simulation's saved output; it does not run a calculation. Household simulations
+use the linked household's selection.
 
 US household references consisting entirely of ASCII digits share one numeric
 identity across simulation lookup and comparison report linkage. For example, historical `"00001"` and new `"1"` can form a
@@ -263,12 +264,46 @@ is rejected rather than translated. Null update fields are ignored. The legacy `
 is ignored; writes record the installed country model version. Top-level `spm`,
 even null, returns HTTP 400 `SPM_SETTINGS_UNSUPPORTED` on POST and PATCH.
 
+`PATCH /{country}/simulation` and `PATCH /{country}/report` change nothing on a
+simulation or a report that is `complete`, has its `output` and has a null
+`active_run_id`. They answer 200 with the record as stored, and `message` says
+that nothing changed. Any other record is updated, including one whose `output`
+is empty, and a simulation whose `output` has the former `spm_config` or an old
+receipt.
+
+`PATCH` completes a report on geography simulations with the API's own finished
+calculation, never with the `output` sent. A report completed before this rule
+keeps the output it has until its cache version is outdated. The calculation is
+the one `GET /{country}/economy/{reform}/over/{baseline}` answers for the report's
+policies with only `region` and `time_period`. A `breakdown`, a budget window, or
+a result for another `version` or `spm` selection is a different calculation and
+doesn't complete a report.
+
+For such a report, `PATCH` answers:
+
+- 200 with `status` `complete` when the calculation is finished. It is stored, and
+  the report's `error_message` is cleared. The request must still have a non-null
+  `output`, which is ignored.
+- 409 when there is no finished calculation. Finished ones are kept for up to 30
+  days, and a new model or worker version starts new ones.
+- 503 when the API can't check. Sending the update again may work.
+- 400 when the report can't have a calculation: its simulations are on different
+  places, one of them no longer exists, or its year or its UK region isn't
+  available.
+- 400 when `output` is the only field sent. With another `status` it is ignored.
+
+A report answered with 400, 409 or 503 is unchanged.
+
 POST, PATCH and `GET /us/simulation/{id}` return the simulation record inside
 `result`. Non-string JSON `output` and `simulation_spec_json` are returned as
 JSON-encoded strings, or null when absent. Stored scalar strings are returned
-unchanged. Decode a saved household `output` envelope once to recover the
-calculation result and SPM receipts. `active_run_id` identifies a pending/running
-run and becomes null when
+unchanged. A household simulation's `output` and `error_message` are always null
+in these answers, whether or not they are stored, and so are those of a report on
+household simulations in `POST /us/report`, `PATCH /us/report` and
+`GET /us/report/{id}`. When a simulation the report names no longer exists, the
+report returns these fields only if its stored kind is an economy one and every
+simulation still present is a geography's. Their `status` still says whether the
+calculation completed or failed. `active_run_id` identifies a pending/running run and becomes null when
 inactive; `latest_successful_run_id` identifies the latest successful run. These
 run fields and specification metadata may be null on historical records. The
 legacy `GET /specification` document, which also described these request and
@@ -460,10 +495,10 @@ job. Canonical cache identity and runtime-bundle refresh rules still apply.
 
 Completed US economy report outputs pass the same compact comparison validation
 before `report_outputs` or `report_output_runs` persistence. Their report cache
-identity uses schema version 3. Reads of earlier report records resolve
+identity uses schema version 4. Reads of earlier report records resolve
 to a new pending record with no copied output, preventing another client from
-receiving a previously stored rich receipt. Household and non-US report output
-shapes retain their existing behavior.
+receiving a previously stored rich receipt. Household report outputs are stored as
+sent.
 
 See the [canonical SPM worker PR](https://github.com/PolicyEngine/policyengine-sim-api/pull/677)
 for the implemented worker paths and remaining coordinated release validation

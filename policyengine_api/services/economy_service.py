@@ -10,6 +10,7 @@ from policyengine_api.constants import (
     POLICYENGINE_VERSION,
     get_economy_impact_cache_version,
 )
+from policyengine_api.economy_years import ECONOMY_YEARS
 from policyengine_api.gcp_logging import logger
 from policyengine_api.libs.simulation_entrypoint import (
     SimulationEntrypointClient,
@@ -81,7 +82,8 @@ from policyengine_api.services.reform_impacts_service import (
     ReformImpactHandoffError,
     ReformImpactsService,
 )
-from policyengine_api.worker_spm import validate_worker_spm
+from policyengine_api.spm import SPMValidationError
+from policyengine_api.worker_spm import validate_worker_result, validate_worker_spm
 
 __all__ = [
     "BUDGET_WINDOW_CLAIM_ATTEMPTS",
@@ -221,6 +223,45 @@ class EconomyService(
                 set_runtime_context(
                     observability_id=(economic_impact_setup_options.observability_id)
                 )
+
+    def find_finished_economic_impact(
+        self,
+        impact_request: EconomicImpactRequest,
+        time_period: str,
+    ) -> dict | None:
+        """Return the result get_economic_impact would answer with, if it is stored.
+
+        The request is validated and its stored record selected exactly as
+        get_economic_impact does, but nothing is submitted, polled or stored.
+        Return None when nothing is stored for the request, when what is stored is
+        still computing, failed or fails certification, and for a country without
+        economy years. Raise ValueError for an invalid request, and
+        CacheCoordinationError when the cache cannot be read.
+        """
+        if impact_request.country_id not in ECONOMY_YEARS:
+            return None
+        self._validate_economy_year(impact_request.country_id, time_period)
+        setup_options = self._build_economic_impact_setup_options(
+            self._with_normalized_region(impact_request),
+            time_period=time_period,
+        )
+        with self._reform_impacts.reads_fail_closed():
+            stored = self._get_reusable_impact(setup_options)
+        if stored is None or stored.status != ImpactStatus.OK.value:
+            return None
+        result = self._parse_json_object(stored.reform_impact_json)
+        try:
+            validate_worker_result(
+                result,
+                setup_options.options.get("spm"),
+                expected_year=setup_options.time_period,
+            )
+        except SPMValidationError:
+            return None
+        return self._with_policyengine_bundle(
+            result=result,
+            setup_options=setup_options,
+        )
 
     def delete_failed_economic_impact(
         self,

@@ -10,11 +10,12 @@ a copy through the households service, locking both associations, and
 inserting, updating and deleting the link rows (rule
 ``api.v2.runtime-privileges-tested-as-runtime-role``). A PATCH of either
 association naming another report or household moves its links, locking
-the associations and the link rows before it updates them. The read of a
-user-report association by its link, with no credential, and the owner's
-export list the link rows, and deleting the user-report association deletes
-them. What the simulation service writes for a household report is stored
-by the database owner and read back as the runtime role.
+the associations and the link rows before it updates them, and deletes a
+link that would repeat another for one year. The owner's
+export lists the link rows, the read of a user-report association by its
+link, with no credential, lists none, and deleting the user-report
+association deletes them. What the simulation service writes for a household
+report is stored by the database owner and read back as the runtime role.
 """
 
 from __future__ import annotations
@@ -44,6 +45,15 @@ from policyengine_api.services.v2.households.types import (
     NativeHouseholdCreationInput,
 )
 from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
+from policyengine_api.services.v2.published_reports.database_session import (
+    PublishedReportDatabaseSession,
+)
+from policyengine_api.services.v2.published_reports.services import (
+    V2PublishedReportService,
+)
+from policyengine_api.services.v2.published_reports.types import (
+    PublicationCreateInput,
+)
 from policyengine_api.services.v2.simulation_service.types import PackageVersions
 from policyengine_api.services.v2.stored_reports.database_session import (
     StoredReportDatabaseSession,
@@ -72,13 +82,16 @@ from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
+from tests.fixtures.economy_results import us_economy_result
 from tests.integration.stored_report_rows import (
+    STARTED_AT,
     RunSettings,
     delete_catalog,
     store_catalog,
     store_report,
     store_report_run,
 )
+from tests.integration.user_report_run_support import store_signed_in_user
 from tests.unit.v2.user_report_household_support import (
     RUN_VERSIONS,
     StoringHouseholdReportCreator,
@@ -88,7 +101,7 @@ from tests.unit.v2.user_route_support import user_route_client
 from tests.unit.v2.user_service_support import default_legacy_references
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from fastapi.testclient import TestClient
     from httpx import Response
@@ -106,13 +119,14 @@ class SocietyWideReports:
     """An economy report of 2026 with a run, and one of 2027.
 
     ``baseline_only_id`` is an economy report of 2026 without a reform
-    simulation.
+    simulation, and ``window_id`` a budget window of 2026 to 2028.
     """
 
     economy_id: UUID
     economy_run_id: UUID
     later_economy_id: UUID
     baseline_only_id: UUID
+    window_id: UUID
 
 
 @dataclass(frozen=True)
@@ -175,6 +189,9 @@ def reports(
             ).report_run_id,
             later_economy_id=store_report(session, catalog, year=2027).report_id,
             baseline_only_id=baseline_only_id,
+            window_id=store_report(
+                session, catalog, year=2026, budget_window_size=3
+            ).report_id,
         )
 
 
@@ -207,8 +224,7 @@ def services(
             UserReportDatabaseSession(runtime_sessions), default_legacy_references()
         ),
         user_households=V2UserHouseholdService(
-            UserHouseholdDatabaseSession(runtime_sessions),
-            default_legacy_references(),
+            UserHouseholdDatabaseSession(runtime_sessions)
         ),
         households=households,
         creator=creator,
@@ -232,10 +248,10 @@ def moving_services(
             UserReportDatabaseSession(runtime_sessions),
             default_legacy_references(),
             reports=services.creator,
+            households=services.households,
         ),
         user_households=V2UserHouseholdService(
             UserHouseholdDatabaseSession(runtime_sessions),
-            default_legacy_references(),
             reports=services.creator,
             households=services.households,
         ),
@@ -293,11 +309,11 @@ def user_household(client: TestClient, household_id: UUID) -> str:
     )
 
 
-def user_report(client: TestClient, report_id: UUID) -> str:
+def user_report(client: TestClient, report_id: UUID, **fields: Any) -> str:
     return created_id(
         client.post(
             f"/v2/user-reports{COUNTRY}",
-            json={"country_id": "us", "report_id": str(report_id)},
+            json={"country_id": "us", "report_id": str(report_id), **fields},
         )
     )
 
@@ -460,6 +476,69 @@ def test_a_user_report_association_naming_another_report_moves_its_link(
     assert moved["current_run_id"] != item["current_run_id"]
 
 
+def test_a_report_of_another_year_moves_its_links_there_one_for_each_household(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    reports: SocietyWideReports,
+    moving_services: LinkServices,
+) -> None:
+    """The unique key of a link, household and year holds while links move.
+
+    One household is linked for 2026 and 2028, years the new report doesn't
+    calculate, another for 2027, which it does, and for 2026.
+    """
+    client = browser_for(moving_services, browsers).client
+    user_report_id = user_report(client, reports.window_id, budget_window_years=3)
+    moving_household_id = stored_household(
+        moving_services, catalog, {"age": {"2026": 40}}
+    )
+    staying_household_id = stored_household(
+        moving_services, catalog, {"age": {"2026": 41}}
+    )
+    items: dict[tuple[UUID, int], dict[str, Any]] = {}
+    for household_id, years in (
+        (moving_household_id, (2026, 2028)),
+        (staying_household_id, (2026, 2027)),
+    ):
+        user_household_id = user_household(client, household_id)
+        for year in years:
+            created = link(
+                client,
+                user_report_id,
+                user_household_id,
+                year=year,
+                copy_into_year=True,
+            )
+            assert created.status_code == 201, created.text
+            items[household_id, year] = created.json()["result"]["item"]
+
+    response = client.patch(
+        f"/v2/user-reports/{user_report_id}{COUNTRY}",
+        json={"report_id": str(reports.later_economy_id), "budget_window_years": None},
+    )
+    remaining = {item["id"]: item for item in listed_items(client, user_report_id)}
+    catalog.household_ids.extend(
+        UUID(item["household_id"])
+        for item in (*items.values(), *remaining.values())
+        if UUID(item["household_id"]) not in catalog.household_ids
+    )
+
+    assert response.status_code == 200, response.text
+    moved_item = items[moving_household_id, 2026]
+    kept_item = items[staying_household_id, 2027]
+    assert set(remaining) == {moved_item["id"], kept_item["id"]}
+    assert {item["year"] for item in remaining.values()} == {2027}
+    assert remaining[kept_item["id"]]["household_id"] == kept_item["household_id"]
+    with owner_sessions() as session:
+        copied = session.get(
+            Household, UUID(remaining[moved_item["id"]]["household_id"])
+        )
+        assert copied is not None
+        assert copied.default_year == 2027
+        assert copied.household_data["people"][0]["values"] == {"age": {"2027": 40}}
+
+
 def test_a_user_household_association_naming_another_household_moves_its_link(
     owner_sessions: sessionmaker[Session],
     browsers: list[UUID],
@@ -514,7 +593,7 @@ def accounts(
     )
 
 
-def test_the_shared_read_and_the_export_list_the_links(
+def test_the_export_lists_the_links_and_the_shared_read_none(
     browsers: list[UUID],
     catalog: CatalogRows,
     reports: SocietyWideReports,
@@ -550,18 +629,127 @@ def test_the_shared_read_and_the_export_list_the_links(
     exported = owner.get(f"/v2/me/export{COUNTRY}")
 
     assert shared.status_code == 200, shared.text
-    assert shared.json()["result"]["item"]["households"] == [
-        {
-            "id": item["id"],
-            "name": "Family of four",
-            "year": 2026,
-            "report_id": item["report_id"],
-            "household_id": str(household_id),
-            "current_run_id": item["current_run_id"],
-        }
-    ]
+    assert shared.json()["result"]["item"]["households"] == []
     assert exported.status_code == 200, exported.text
     assert exported.json()["result"]["user_report_households"] == [item]
+
+
+@dataclass(frozen=True)
+class PublishableReport:
+    """An author's named saved report with a succeeded run, and its author's client."""
+
+    client: TestClient
+    user_report_id: str
+    publish: Callable[[], object]
+    withdraw: Callable[[], object]
+
+
+@pytest.fixture
+def runtime_sessions(
+    managed_v2_roles: ManagedV2Roles,
+    v2_sessions_as_role: Callable[[str], sessionmaker[Session]],
+) -> sessionmaker[Session]:
+    """Return Session factories of the runtime role, apart from the services' own."""
+    return v2_sessions_as_role(managed_v2_roles.runtime)
+
+
+@pytest.fixture
+def publishable(
+    owner_sessions: sessionmaker[Session],
+    browsers: list[UUID],
+    catalog: CatalogRows,
+    services: LinkServices,
+    runtime_sessions: sessionmaker[Session],
+) -> PublishableReport:
+    author, author_id = store_signed_in_user(
+        runtime_sessions, owner_sessions, user_type="author"
+    )
+    browsers.append(author_id)
+    with owner_sessions.begin() as session:
+        report = store_report(session, catalog, year=2026)
+        run_id = store_report_run(
+            session,
+            catalog,
+            report,
+            RunSettings(RUN_VERSIONS, status="succeeded", created_at=STARTED_AT),
+            result=us_economy_result(),
+        ).report_run_id
+    client, _flask_calls = user_route_client(
+        require_user=lambda: author,
+        v2_user_report_service_factory=lambda: services.user_reports,
+        v2_user_household_service_factory=lambda: services.user_households,
+        v2_user_report_household_service_factory=lambda: services.links,
+    )
+    user_report_id = created_id(
+        client.post(
+            f"/v2/user-reports{COUNTRY}",
+            json={
+                "country_id": "us",
+                "report_id": str(report.report_id),
+                "name": "Expanded child tax credit",
+            },
+        )
+    )
+    pages = V2PublishedReportService(
+        PublishedReportDatabaseSession(runtime_sessions), reports=services.creator.reads
+    )
+    page = PublicationCreateInput.model_validate(
+        {
+            "run_id": str(run_id),
+            "slug": f"child-tax-credit-{uuid4().hex}",
+            "summary": "What a larger child tax credit costs.",
+            "author_ids": ["an-author"],
+            "tags": ["us"],
+            "content": [{"type": "output", "output": "budgetary_impact"}],
+        }
+    )
+    return PublishableReport(
+        client=client,
+        user_report_id=user_report_id,
+        publish=lambda: pages.publish_report(
+            principal=author,
+            country_id="us",
+            user_report_id=UUID(user_report_id),
+            publication_input=page,
+        ),
+        withdraw=lambda: pages.withdraw_publication(
+            principal=author, country_id="us", user_report_id=UUID(user_report_id)
+        ),
+    )
+
+
+def shared_households(
+    user_reports: V2UserReportService, user_report_id: str
+) -> Sequence[Any]:
+    """Return the households the user-report association's link lists."""
+    return user_reports.get_shared_user_report(
+        country_id="us", association_id=UUID(user_report_id)
+    ).households
+
+
+def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
+    catalog: CatalogRows, services: LinkServices, publishable: PublishableReport
+) -> None:
+    """Before the report is published, while it is, and once it is withdrawn."""
+    client, user_report_id = publishable.client, publishable.user_report_id
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    created = link(client, user_report_id, user_household(client, household_id))
+    assert created.status_code == 201, created.text
+    other_household_id = stored_household(services, catalog, {"age": {"2026": 41}})
+
+    before = shared_households(services.user_reports, user_report_id)
+    publishable.publish()
+    added = link(client, user_report_id, user_household(client, other_household_id))
+    published = shared_households(services.user_reports, user_report_id)
+    owners = listed_items(client, user_report_id)
+    publishable.withdraw()
+    withdrawn = shared_households(services.user_reports, user_report_id)
+
+    assert added.status_code == 201, added.text
+    assert before == published == withdrawn == ()
+    assert owners == [
+        response.json()["result"]["item"] for response in (created, added)
+    ]
 
 
 def test_deleting_a_user_report_association_deletes_its_links_only(

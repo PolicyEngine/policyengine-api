@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select, update
 
 from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun
@@ -9,7 +9,10 @@ from policyengine_api.services.report_run_service import (
     ReportRunService,
 )
 from policyengine_api.services.simulation_service import SimulationService
-from tests.fixtures.services.report_output_fixtures import insert_outdated_report_output
+from tests.fixtures.services.report_output_fixtures import (
+    FinishedImpacts,
+    insert_outdated_report_output,
+)
 
 run_service = ReportRunService()
 SPM_CONFIG = {
@@ -52,7 +55,15 @@ def compact_economy_output() -> dict:
 
 @pytest.fixture
 def service(orm_session_factory):
-    return ReportOutputService(orm_session_factory)
+    return ReportOutputService(orm_session_factory, FinishedImpacts())
+
+
+def complete_economy_report(service, country_id, report_id, result):
+    """Complete the report when ``result`` is the API's own finished calculation."""
+    service._finished_impacts.result = result
+    return service.update_report_output(
+        country_id, report_id, status="complete", output={"sent": "by the client"}
+    )
 
 
 def create_simulation(
@@ -200,7 +211,7 @@ def test_update_complete_stores_python_json_and_promotes_run(
         report.id,
         status="complete",
         output={"ok": True},
-    )
+    ).view
 
     assert view.report_output.output == {"ok": True}
     assert view.report_output.active_run_id is None
@@ -218,7 +229,7 @@ def test_update_accepts_existing_v1_json_string_boundary(
     simulation = create_simulation(orm_session_factory)
     report = create_report(service, simulation.id)
 
-    view = service.update_report_output("us", report.id, output='{"ok": true}')
+    view = service.update_report_output("us", report.id, output='{"ok": true}').view
 
     assert view.report_output.output == {"ok": True}
 
@@ -243,12 +254,9 @@ def test_update_complete_persists_only_compact_society_wide_spm_output(
         "us", baseline.id, reform.id, "2025"
     ).view.report_output
 
-    view = service.update_report_output(
-        "us",
-        report.id,
-        status="complete",
-        output=compact_economy_output(),
-    )
+    view = complete_economy_report(
+        service, "us", report.id, compact_economy_output()
+    ).view
 
     assert view.report_output.output == compact_economy_output()
     assert view.display_run.output == compact_economy_output()
@@ -292,7 +300,7 @@ def test_update_complete_requires_only_compact_society_wide_spm_provenance(
     ).view.report_output
 
     with pytest.raises(ValueError, match=error):
-        service.update_report_output("us", report.id, status="complete", output=output)
+        complete_economy_report(service, "us", report.id, output)
 
     with orm_session_factory() as session:
         stored = session.get(ReportOutput, report.id)
@@ -321,12 +329,13 @@ def test_update_complete_preserves_optional_spm_for_other_report_kinds(
         country_id, simulation.id, year="2025"
     ).view.report_output
 
+    service._finished_impacts.result = {"ok": True}
     view = service.update_report_output(
         country_id,
         report.id,
         status="complete",
         output={"ok": True},
-    )
+    ).view
 
     assert view.report_output.output == {"ok": True}
 
@@ -357,7 +366,7 @@ def test_update_complete_rejects_legacy_society_wide_spm_output(
     }
 
     with pytest.raises(ValueError, match="SPM"):
-        service.update_report_output("us", report.id, status="complete", output=legacy)
+        complete_economy_report(service, "us", report.id, legacy)
 
     with orm_session_factory() as session:
         stored = session.get(ReportOutput, report.id)
@@ -413,9 +422,7 @@ def test_resolve_legacy_spm_report_returns_new_empty_cache_record(
 def test_update_running_requires_mutable_run(service, orm_session_factory):
     simulation = create_simulation(orm_session_factory)
     report = create_report(service, simulation.id)
-    service.update_report_output(
-        "us", report.id, status="complete", output={"ok": True}
-    )
+    service.update_report_output("us", report.id, status="error", error_message="No")
 
     with pytest.raises(ValueError, match="without an active pending or running"):
         service.update_report_output("us", report.id, status="running")
@@ -440,7 +447,7 @@ def test_update_running_targets_active_rerun(service, orm_session_factory):
     )
     rerun_id, successful_run_id = _add_rerun(orm_session_factory, report.id)
 
-    view = service.update_report_output("us", report.id, status="running")
+    view = service.update_report_output("us", report.id, status="running").view
 
     assert view.display_run.id == rerun_id
     assert view.display_run.status == "running"
@@ -462,7 +469,7 @@ def test_failed_rerun_preserves_latest_successful_pointer(
 
     view = service.update_report_output(
         "us", report.id, status="error", error_message="failed"
-    )
+    ).view
 
     assert view.report_output.active_run_id is None
     assert view.report_output.latest_successful_run_id == successful_run_id
@@ -514,9 +521,7 @@ def test_update_with_outdated_id_completes_the_served_current_report(
     served = service.resolve_report_output("uk", outdated_id)
     current_id = served.report_output.id
 
-    view = service.update_report_output(
-        "uk", outdated_id, status="complete", output={"current": True}
-    )
+    view = complete_economy_report(service, "uk", outdated_id, {"current": True}).view
 
     assert view.response_id == outdated_id
     assert view.report_output.id == current_id
@@ -539,9 +544,7 @@ def test_update_with_outdated_id_creates_the_current_report_when_none_was_served
 ):
     outdated_id = create_outdated_economy_report(orm_session_factory, monkeypatch)
 
-    view = service.update_report_output(
-        "uk", outdated_id, status="complete", output={"current": True}
-    )
+    view = complete_economy_report(service, "uk", outdated_id, {"current": True}).view
 
     assert view.response_id == outdated_id
     assert view.report_output.id != outdated_id
@@ -561,7 +564,7 @@ def test_update_with_outdated_id_records_an_error_on_the_served_current_report(
 
     view = service.update_report_output(
         "uk", outdated_id, status="error", error_message="The run failed"
-    )
+    ).view
 
     assert view.response_id == outdated_id
     assert view.report_output.id == current_id
@@ -585,14 +588,101 @@ def test_update_with_outdated_id_completes_a_us_economy_report_with_valid_proven
     )
     current_id = service.resolve_report_output("us", outdated_id).report_output.id
 
-    view = service.update_report_output(
-        "us", outdated_id, status="complete", output=compact_economy_output()
-    )
+    view = complete_economy_report(
+        service, "us", outdated_id, compact_economy_output()
+    ).view
 
     assert view.response_id == outdated_id
     assert view.report_output.id == current_id
     assert view.report_output.output == compact_economy_output()
     assert view.display_run.output == compact_economy_output()
+
+
+def stored_rows(orm_session_factory, report_id):
+    """Return every stored column of the report and of its runs, oldest first."""
+
+    def columns(row):
+        attributes = inspect(row).mapper.column_attrs
+        return {column.key: getattr(row, column.key) for column in attributes}
+
+    with orm_session_factory() as session:
+        runs = session.scalars(
+            select(ReportOutputRun)
+            .where(ReportOutputRun.report_output_id == report_id)
+            .order_by(ReportOutputRun.run_sequence)
+        )
+        return columns(session.get(ReportOutput, report_id)), [
+            columns(run) for run in runs
+        ]
+
+
+def test_update_with_outdated_id_leaves_a_complete_current_report_as_stored(
+    service,
+    orm_session_factory,
+    monkeypatch,
+):
+    outdated_id = create_outdated_economy_report(orm_session_factory, monkeypatch)
+    first = complete_economy_report(service, "uk", outdated_id, {"first": True})
+    current_id = first.view.report_output.id
+    # A record written before the run history had its specification.
+    with orm_session_factory.begin() as session:
+        session.get(ReportOutput, current_id).report_spec_json = None
+    before = stored_rows(orm_session_factory, current_id)
+
+    later = complete_economy_report(service, "uk", outdated_id, {"later": True})
+
+    assert (first.changed, later.changed) == (True, False)
+    assert later.view.response_id == outdated_id
+    assert later.view.report_output.output == {"first": True}
+    assert stored_rows(orm_session_factory, current_id) == before
+
+
+def test_update_with_outdated_id_completes_an_active_rerun(
+    service,
+    orm_session_factory,
+    monkeypatch,
+):
+    outdated_id = create_outdated_economy_report(orm_session_factory, monkeypatch)
+    current_id = complete_economy_report(
+        service, "uk", outdated_id, {"old": True}
+    ).view.report_output.id
+    rerun_id, _successful_run_id = _add_rerun(orm_session_factory, current_id)
+
+    completed = complete_economy_report(service, "uk", outdated_id, {"new": True})
+
+    assert completed.changed
+    report, runs = stored_rows(orm_session_factory, current_id)
+    assert report["output"] == {"new": True}
+    assert (runs[-1]["id"], runs[-1]["output"]) == (rerun_id, {"new": True})
+    assert runs[0]["output"] == {"old": True}
+
+
+def test_update_with_outdated_id_keeps_a_result_stored_after_the_search(
+    service,
+    orm_session_factory,
+    monkeypatch,
+):
+    """Another request stores the current report's result as this one finds it."""
+    outdated_id = create_outdated_economy_report(orm_session_factory, monkeypatch)
+    current_id = service.resolve_report_output("uk", outdated_id).report_output.id
+    find = service._find_existing_report_output
+
+    def find_then_complete(session, *arguments):
+        found = find(session, *arguments)
+        session.execute(
+            update(ReportOutput)
+            .where(ReportOutput.id == current_id)
+            .values(status="complete", output={"first": True}, active_run_id=None)
+            .execution_options(synchronize_session=False)
+        )
+        return found
+
+    monkeypatch.setattr(service, "_find_existing_report_output", find_then_complete)
+    later = complete_economy_report(service, "uk", outdated_id, {"later": True})
+
+    assert not later.changed
+    report, _runs = stored_rows(orm_session_factory, current_id)
+    assert report["output"] == {"first": True}
 
 
 def test_update_with_outdated_id_checks_spm_provenance_on_the_current_report(
@@ -606,9 +696,7 @@ def test_update_with_outdated_id_checks_spm_provenance_on_the_current_report(
     current_id = service.resolve_report_output("us", outdated_id).report_output.id
 
     with pytest.raises(ValueError, match="requires SPM provenance"):
-        service.update_report_output(
-            "us", outdated_id, status="complete", output={"budgetary_impact": 42}
-        )
+        complete_economy_report(service, "us", outdated_id, {"budgetary_impact": 42})
 
     with orm_session_factory() as session:
         current = session.get(ReportOutput, current_id)

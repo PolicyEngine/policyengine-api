@@ -31,9 +31,7 @@ from policyengine_api.data.v2.models.simulations import Simulation
 
 if TYPE_CHECKING:
     from policyengine_api.data.v2.models.run_results import (
-        AggregateOutput,
         BudgetSummary,
-        ChangeAggregate,
         CongressionalDistrictImpact,
         ConstituencyImpact,
         DecileImpact,
@@ -406,14 +404,6 @@ class ReportRun(TimestampedModel, table=True):
         cascade_delete=True,
     )
     labor_supply_decile_responses: list["LaborSupplyDecileResponse"] = Relationship(
-        back_populates="report_run",
-        cascade_delete=True,
-    )
-    aggregates: list["AggregateOutput"] = Relationship(
-        back_populates="report_run",
-        cascade_delete=True,
-    )
-    change_aggregates: list["ChangeAggregate"] = Relationship(
         back_populates="report_run",
         cascade_delete=True,
     )

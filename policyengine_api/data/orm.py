@@ -92,6 +92,8 @@ def _build_remote_engine() -> Engine:
     engine = create_engine(
         "mysql+pymysql://",
         creator=get_connection,
+        # SQLAlchemy's error messages don't list the values sent with a statement.
+        hide_parameters=True,
         pool_pre_ping=True,
         pool_recycle=DATABASE_POOL_RECYCLE_SECONDS,
         pool_size=DATABASE_POOL_SIZE,

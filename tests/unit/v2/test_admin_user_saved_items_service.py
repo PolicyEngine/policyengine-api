@@ -119,7 +119,7 @@ def services() -> Iterator[Services]:
                 UserPolicyDatabaseSession(store.sessions), references
             ),
             households=V2UserHouseholdService(
-                UserHouseholdDatabaseSession(store.sessions), references
+                UserHouseholdDatabaseSession(store.sessions)
             ),
             simulations=V2UserSimulationService(
                 UserSimulationDatabaseSession(store.sessions), references
@@ -167,7 +167,7 @@ def _save_one_of_each(services: Services, principal) -> None:
     services.households.create_user_household(
         principal=principal,
         association_input=UserHouseholdCreateFields(
-            country_id="us", legacy_household_id=10
+            country_id="us", household_id=services.store.household_id
         ),
     )
     services.simulations.create_user_simulation(

@@ -323,7 +323,15 @@ def _patched_route_dependencies():
     stack.enter_context(
         patch(
             "policyengine_api.routes.simulation_routes.simulation_service.get_simulation",
-            return_value=Simulation(id=11, status="pending", country_id="us"),
+            return_value=Simulation(
+                id=11,
+                status="error",
+                country_id="us",
+                population_id="1",
+                population_type="household",
+                output={"household_net_income": 1},
+                error_message="It failed",
+            ),
         )
     )
     stack.enter_context(
@@ -346,6 +354,7 @@ def _patched_route_dependencies():
                         run_sequence=1,
                         status="pending",
                     ),
+                    has_household_simulation=True,
                 ),
                 created=True,
             ),
@@ -361,7 +370,9 @@ def _patched_route_dependencies():
                     simulation_1_id=11,
                     simulation_2_id=None,
                     api_version=get_report_output_cache_version("us"),
-                    status="pending",
+                    status="error",
+                    output={"household_net_income": 1},
+                    error_message="It failed",
                     year="2026",
                 ),
                 display_run=ReportOutputRun(
@@ -370,6 +381,7 @@ def _patched_route_dependencies():
                     run_sequence=1,
                     status="pending",
                 ),
+                has_household_simulation=True,
             ),
         )
     )
@@ -426,7 +438,12 @@ _EXPECTED_SUBSETS: dict[tuple[str, str | None], dict] = {
     ("/us/simulation/{simulation_id}", None): {
         "status": "ok",
         "message": None,
-        "result": {"id": 11},
+        "result": {
+            "id": 11,
+            "status": "error",
+            "output": None,
+            "error_message": None,
+        },
     },
     ("/us/report", None): {
         "status": "ok",
@@ -436,7 +453,12 @@ _EXPECTED_SUBSETS: dict[tuple[str, str | None], dict] = {
     ("/us/report/{report_id}", None): {
         "status": "ok",
         "message": None,
-        "result": {"id": 33},
+        "result": {
+            "id": 33,
+            "status": "error",
+            "output": None,
+            "error_message": None,
+        },
     },
 }
 _EXPECTED_BUDGET_WINDOW_SUBSET: dict[str, object] = {

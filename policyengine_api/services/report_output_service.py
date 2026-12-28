@@ -11,6 +11,12 @@ from policyengine_api.constants import get_report_output_cache_version
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import ReportOutput, ReportOutputRun, Simulation
 from policyengine_api.json_types import JSONObject, JSONValue
+from policyengine_api.services.economy_service import EconomyService
+from policyengine_api.services.report_economy_results import (
+    EconomyResultNotReadyError,
+    FinishedEconomicImpacts,
+    economic_impact_requests,
+)
 from policyengine_api.services.report_output_runs import (
     ReportOutputRunHistoryMixin,
 )
@@ -21,11 +27,13 @@ from policyengine_api.services.report_spec_service import (
     ECONOMY_REPORT_KINDS,
     ReportSpecService,
 )
+from policyengine_api.services.result_finality import has_final_result
 from policyengine_api.services.simulation_service import SimulationService
 from policyengine_api.spm import (
     SPMComparisonProvenance,
     error_message,
 )
+from policyengine_api.utils.population_identity import is_geography
 
 
 def _canonicalize_annual_spm_output(
@@ -99,12 +107,14 @@ class InvalidReportOutputIdError(Exception):
 class ReportOutputView:
     """A report output as served: the record, the run to display and the ID to report.
 
-    ``response_id`` is the requested ID when an outdated report was redirected to its
-    current equivalent; None means the record's own ID is reported.
+    ``has_household_simulation`` says whether a simulation the report names is a
+    household's. ``response_id`` is the requested ID when an outdated report was
+    redirected to its current equivalent; None means the record's own ID is reported.
     """
 
     report_output: ReportOutput
     display_run: ReportOutputRun | None
+    has_household_simulation: bool
     response_id: int | None = None
 
 
@@ -116,15 +126,31 @@ class ReportCreateResult:
     created: bool
 
 
+@dataclass(frozen=True)
+class ReportUpdateResult:
+    """A report output view and whether this call changed it."""
+
+    view: ReportOutputView
+    changed: bool
+
+
 class ReportOutputService(ReportOutputRunHistoryMixin):
     """Report-output orchestration with service-owned transactions."""
 
     def __init__(
         self,
         session_factory: sessionmaker[Session] | None = None,
+        finished_impacts: FinishedEconomicImpacts | None = None,
     ) -> None:
-        """Use this session factory for reports and simulations, or the v1 one."""
+        """Use this session factory for reports and simulations, or the v1 one.
+
+        ``finished_impacts`` is where an economy report's result comes from: the
+        economy service, unless another is given.
+        """
         self._injected_session_factory = session_factory
+        self._finished_impacts = finished_impacts or EconomyService(
+            primary_session_factory=session_factory
+        )
         self.report_spec_service = ReportSpecService()
         self.report_run_service = ReportRunService()
         self.simulation_service = SimulationService(session_factory)
@@ -254,6 +280,52 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             report_output.year,
         )
 
+    def _lock_current_report_output(
+        self, session: Session, report_output: ReportOutput
+    ) -> ReportOutput:
+        """Return the outdated report's current equivalent, locked and as stored.
+
+        It is created if there is none. An existing one is read again with the
+        lock, since another request may have stored its result after the search
+        found it.
+        """
+        existing = self._find_existing_report_output(
+            session,
+            report_output.country_id,
+            report_output.simulation_1_id,
+            report_output.simulation_2_id,
+            report_output.year,
+        )
+        if existing is None:
+            return self._get_or_create_current_report_output(session, report_output)
+        return session.scalars(
+            select(ReportOutput)
+            .where(ReportOutput.id == existing.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).one()
+
+    @staticmethod
+    def _has_household_simulation(
+        session: Session, report_output: ReportOutput
+    ) -> bool:
+        """Return whether a simulation the report names is a household's.
+
+        The simulations' own population types decide, since a report whose
+        simulations fit no spec keeps the kind it had. One that is missing counts
+        as a household's unless the report's kind is an economy one.
+        """
+        simulation_ids = {report_output.simulation_1_id, report_output.simulation_2_id}
+        simulation_ids.discard(None)
+        population_types = session.scalars(
+            select(Simulation.population_type).where(Simulation.id.in_(simulation_ids))
+        ).all()
+        if not all(is_geography(value) for value in population_types):
+            return True
+        if len(population_types) == len(simulation_ids):
+            return False
+        return report_output.report_kind not in ECONOMY_REPORT_KINDS
+
     def _build_view(
         self,
         session: Session,
@@ -264,6 +336,9 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         return ReportOutputView(
             report_output=report_output,
             display_run=self.report_run_service.select_display_run(
+                session, report_output
+            ),
+            has_household_simulation=self._has_household_simulation(
                 session, report_output
             ),
             response_id=response_id,
@@ -352,7 +427,7 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         status: str | None = None,
         output: dict | list | str | None = None,
         error_message: str | None = None,
-    ) -> ReportOutputView | None:
+    ) -> ReportUpdateResult | None:
         """Apply the given status, output or error message and sync the run history.
 
         An ID stored under an outdated cache version updates the current report for
@@ -361,10 +436,20 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
         Otherwise a client that saves the result it was served under the old ID
         would update the outdated record, and the served report would stay pending.
 
-        Return None when nothing was given. Raise LookupError if the report does not
-        exist, and ValueError when marking it running without an active run,
-        completing a US economy report whose SPM provenance is invalid, or when an
-        outdated record names a simulation that no longer exists.
+        A report that is complete, has its output and has no active run keeps them:
+        nothing is changed, its run history included, and the result says so.
+
+        An economy report's output is always the API's own finished calculation:
+        marking the report complete stores that and clears its error message, and
+        an ``output`` given here is ignored.
+
+        Return None when nothing was given that can be stored. Raise LookupError
+        if the report does not exist, EconomyResultNotReadyError when completing an
+        economy report whose calculation the API has not finished, and ValueError
+        when marking a report running without an active run, completing a US economy
+        report whose SPM provenance is invalid, or when a simulation the report
+        needs no longer exists. Completing an economy report also raises what
+        ``EconomyService.find_finished_economic_impact`` raises.
         """
         values = {
             key: value
@@ -379,6 +464,12 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             return None
         if isinstance(values.get("output"), str):
             values["output"] = json.loads(values["output"])
+        # Looked up before the report is locked, since it can call other services.
+        own_output = (
+            self._find_own_economy_output(country_id, report_id)
+            if status == "complete"
+            else None
+        )
         with self._sessions.begin() as session:
             report_output = self._select_report_output(
                 session, report_id, country_id, for_update=True
@@ -389,16 +480,77 @@ class ReportOutputService(ReportOutputRunHistoryMixin):
             response_id = None
             if not self._is_current_report_output(report_output):
                 response_id = report_output.id
-                report_output = self._get_or_create_current_report_output(
-                    session, report_output
+                report_output = self._lock_current_report_output(session, report_output)
+            changed = not has_final_result(report_output)
+            if changed:
+                if not self._has_household_simulation(session, report_output):
+                    values = self._with_own_economy_output(values, own_output)
+                if not values:
+                    return None
+                if response_id is not None:
+                    self._ensure_report_output_dual_write_state(
+                        session, report_output.id, country_id
+                    )
+                self._update_report_output(
+                    session,
+                    report_output,
+                    values,
+                    requested_status=status,
                 )
-            self._update_report_output(
-                session,
-                report_output,
-                values,
-                requested_status=status,
+            return ReportUpdateResult(
+                view=self._build_view(session, report_output, response_id=response_id),
+                changed=changed,
             )
-            return self._build_view(session, report_output, response_id=response_id)
+
+    def _find_own_economy_output(self, country_id: str, report_id: int) -> dict | None:
+        """Return the API's own finished result for an economy report, if it has one.
+
+        Return None too for a report that is missing, has a household's simulation
+        or already has its result: the update decides those once it holds the lock.
+        """
+        with self._sessions() as session:
+            report_output = self._select_report_output(session, report_id, country_id)
+            if report_output is None or self._has_household_simulation(
+                session, report_output
+            ):
+                return None
+            current = (
+                report_output
+                if self._is_current_report_output(report_output)
+                else self._find_existing_report_output(
+                    session,
+                    country_id,
+                    report_output.simulation_1_id,
+                    report_output.simulation_2_id,
+                    report_output.year,
+                )
+            )
+            if current is not None and has_final_result(current):
+                return None
+            simulations = self._get_linked_simulations(
+                session, report_output, bootstrap_dual_write_state=False
+            )
+            requests = list(economic_impact_requests(report_output, *simulations))
+            year = report_output.year
+        results = (
+            self._finished_impacts.find_finished_economic_impact(request, year)
+            for request in requests
+        )
+        return next((result for result in results if result is not None), None)
+
+    @staticmethod
+    def _with_own_economy_output(values: dict, own_output: dict | None) -> dict:
+        """Return an economy report's update with the API's own output, or with none.
+
+        Completing the report also clears its error message. Raise
+        EconomyResultNotReadyError when the API has no finished result for that.
+        """
+        values = {key: value for key, value in values.items() if key != "output"}
+        if values.get("status") != "complete":
+            return values
+        if own_output is None:
+            raise EconomyResultNotReadyError
+        return {**values, "output": own_output, "error_message": None}
 
     def _update_report_output(
         self,

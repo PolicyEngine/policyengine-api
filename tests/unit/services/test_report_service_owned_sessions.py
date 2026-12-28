@@ -103,7 +103,7 @@ def test_update_returns_view_from_the_same_atomic_operation(
         created.view.report_output.id,
         status="complete",
         output={"result": 42},
-    )
+    ).view
 
     assert isinstance(view, ReportOutputView)
     assert view.report_output.output == {"result": 42}

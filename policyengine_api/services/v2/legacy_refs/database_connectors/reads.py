@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from policyengine_api.data.v1_models import (
-    Household,
     Policy,
     ReportOutput,
     Simulation,
@@ -27,8 +26,6 @@ def _identity_columns(
 ) -> tuple[InstrumentedAttribute[int], InstrumentedAttribute[str]]:
     if kind is LegacyRecordKind.POLICY:
         return Policy.id, Policy.country_id
-    if kind is LegacyRecordKind.HOUSEHOLD:
-        return Household.id, Household.country_id
     if kind is LegacyRecordKind.SIMULATION:
         return Simulation.id, Simulation.country_id
     return ReportOutput.id, ReportOutput.country_id

@@ -248,9 +248,6 @@ _RUN_INPUT_READS: Final = {"simulation_service": READ, "modal_worker": READ}
 TABLE_ACCESS: Final[dict[str, TableAccess]] = {
     # Alembic's revision record; the catalog writer checks the schema revision.
     "alembic_version": _access(catalog_writer=READ),
-    # Custom totals, unused until they return.
-    "aggregates": _access(),
-    "change_aggregates": _access(),
     # A simulation's or household job's dynamic, which a run reads. API v1
     # creates them, as it does policies, through /v2/dynamics and the v1-to-v2
     # policy copy; a dynamic never changes once stored.

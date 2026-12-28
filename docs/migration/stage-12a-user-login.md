@@ -23,9 +23,9 @@ routes. The legacy builder stays browser-only, signed in or not.
   browser's header. The browser's signed-out work then belongs to the account
   (see "Conversion and merge"). Afterwards app v3 sends only the bearer token.
 - **Account.** App v3 calls `GET /v2/me` on its account page.
-- **Saved work.** App v3 reads and writes `/v2/user-policies` (its reforms)
-  and `/v2/user-reports`. `/v2/user-households` and `/v2/user-simulations`
-  have no app consumer yet.
+- **Saved work.** App v3 reads and writes `/v2/user-policies` (its reforms),
+  `/v2/user-reports` and `/v2/user-households`. `/v2/user-simulations` has no
+  app consumer yet.
 - **Shared reports.** An app v3 report link carries the report's
   user-report ID. Whoever opens it, signed in, signed out, or another user,
   reads `GET /v2/shared-reports/{id}?country_id=` with no credential (see
@@ -518,25 +518,28 @@ Concurrency on Postgres:
 
 - **Ownership.** Request bodies and queries never accept `user_id`; the owner
   always comes from the credential. Another user's record returns 404.
-- **v1 references.** Each association accepts a `legacy_*_id` (a country-scoped
-  v1 database ID). A batched, read-only SQLAlchemy connector checks it against
-  the v1 mapped models in a short transaction, closed before the v2
-  transaction opens. A missing reference returns 422.
-  - `user-policies` and `user-households` also accept the v2 `policy_id` or
-    `household_id`. With only a legacy ID, the v2 reference is filled from
-    `legacy_policy_mappings` / `legacy_household_mappings` when a mapping
-    exists.
-  - Changing the legacy ID re-resolves the v2 reference, or clears it.
+- **v1 references.** `user-policies`, `user-simulations` and `user-reports`
+  accept a `legacy_*_id` (a country-scoped v1 database ID). A batched,
+  read-only SQLAlchemy connector checks it against the v1 mapped models in a
+  short transaction, closed before the v2 transaction opens. A missing
+  reference returns 422.
+  - `user-policies` also accepts the v2 `policy_id`. With only a legacy ID,
+    the v2 reference is filled from `legacy_policy_mappings` when a mapping
+    exists. Changing the legacy ID re-resolves the v2 reference, or clears it.
   - `PATCH /v2/user-policies` also accepts `policy_id`, which must name a v2
     policy in the row's country. Supplied alone, it points the row at that
     policy and clears `legacy_policy_id`, so an edited reform keeps its saved
     ID, name and creation time. Supplied with `legacy_policy_id`, both are
     stored, and `policy_id` must be the mirror copy of that v1 policy when
     one exists.
-  - `PATCH /v2/user-households` accepts `household_id` the same way: it must
-    name a v2 household in the row's country; alone, it clears
-    `legacy_household_id`; with `legacy_household_id`, both are stored, and
-    it must be the copy of that v1 household when one exists.
+  - `POST` and `PATCH /v2/user-households` name a household only by
+    `household_id`, which must name a v2 household in the row's country. A
+    body with `legacy_household_id` returns 422, as any unknown field does.
+    Rows saved with a `legacy_household_id` keep it: they are still returned
+    with it, can be listed by it (`GET
+    /v2/user-households?country_id=&legacy_household_id=`), renamed and deleted, and a
+    `PATCH` with `household_id` points the row at that household and clears
+    it.
   - `user-simulations` and `user-reports` accept only legacy IDs in 12A.
 - **Stage 10 mirror rows.** A `user_policies` row with a
   `legacy_user_policy_mappings` entry returns 409 on PATCH and DELETE. The
@@ -624,6 +627,8 @@ owner_chooses_run, created_at, updated_at, households}`:
   owner chooses (D8 · 6): an author's or admin's saved report, a team report,
   or a copy of one of those. The saved report it may be a copy of
   (`copied_from_user_report_id`, on the owner's reads) is left out.
+- `households` is always empty: the user-report association's household links
+  are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.
@@ -774,10 +779,12 @@ detailed-save `simulation_id` or `report_id` beside the v1
   would leave a saved record naming both, is 400. Only the production
   migration writes saved records holding both. A record holding both can
   still be renamed.
-- Neither reference can be set to null. An update naming another
-  detailed-save report for a saved report the production migration left
-  holding both clears its v1 report number; one naming the same report keeps
-  both, and one naming a v1 report number is 400. No route looks a
+- Neither reference can be set to null. An update naming a detailed-save
+  report clears the API v1 report number of a saved report that names only an
+  API v1 report. For one the production migration left holding both, an
+  update naming another detailed-save report clears the number, and one naming
+  the same report keeps both. An update naming an API v1 report number for a
+  saved report that names a detailed-save report is 400. No route looks a
   detailed-save record up by its v1 number, and no read starts a run.
 - A detailed-save report stores its own budget window
   (`reports.budget_window_size`), so a saved report naming one gives the same

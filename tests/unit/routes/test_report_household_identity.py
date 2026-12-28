@@ -1,6 +1,5 @@
 """Report linkage preserves historical US household identity and saved spelling."""
 
-import json
 from typing import Any
 
 import pytest
@@ -85,9 +84,7 @@ def _report_client(
     return app.test_client()
 
 
-def _replay_baseline_and_create_reform(
-    client: FlaskClient, baseline_id: int, historical_output: dict[str, Any]
-) -> int:
+def _replay_baseline_and_create_reform(client: FlaskClient, baseline_id: int) -> int:
     """Replay the saved baseline, create a new reform, and return the reform id."""
     replay = client.post(
         "/us/simulation",
@@ -98,7 +95,7 @@ def _replay_baseline_and_create_reform(
     assert replay_body["result"]["id"] == baseline_id
     assert replay_body["result"]["population_id"] == "00001"
     assert replay_body["result"]["status"] == "complete"
-    assert json.loads(replay_body["result"]["output"]) == historical_output
+    assert replay_body["result"]["output"] is None
 
     reform = client.post(
         "/us/simulation",
@@ -180,9 +177,7 @@ def test_historical_baseline_and_new_reform_persist_complete_comparison_report(
     baseline_id = _seed_historical_baseline(orm_session_factory, historical_output)
     client = _report_client(monkeypatch, orm_session_factory)
 
-    reform_id = _replay_baseline_and_create_reform(
-        client, baseline_id, historical_output
-    )
+    reform_id = _replay_baseline_and_create_reform(client, baseline_id)
     report_id = _create_replay_and_read_report(client, baseline_id, reform_id)
 
     with orm_session_factory() as session:

@@ -139,7 +139,7 @@ def test_update_simulation_updates_model_and_run_with_python_json(
         simulation.id,
         status="complete",
         output={"result": 42},
-    )
+    ).simulation
 
     assert isinstance(updated, Simulation)
     assert updated.output == {"result": 42}
@@ -159,7 +159,7 @@ def test_update_simulation_accepts_legacy_json_text_at_wire_boundary(service):
         "us",
         simulation.id,
         output='{"result": 42}',
-    )
+    ).simulation
 
     assert updated.output == {"result": 42}
 
@@ -219,7 +219,7 @@ def test_update_simulation_persists_only_compact_spm_provenance(service):
         simulation.id,
         status="complete",
         output={"result": 42, "spm_provenance": provenance},
-    )
+    ).simulation
 
     assert updated.output == {
         "result": 42,
@@ -251,6 +251,27 @@ def test_get_or_create_marks_previous_spm_output_for_recalculation(
 
     assert refreshed.status == "pending"
     assert refreshed.output is None
+
+
+def test_update_simulation_replaces_a_complete_result_with_an_old_receipt(
+    service,
+    orm_session_factory,
+):
+    simulation = service.get_or_create_simulation(
+        "us", "household-1", "household", 1
+    ).simulation
+    with orm_session_factory.begin() as session:
+        stored = session.get(Simulation, simulation.id)
+        stored.status = "complete"
+        stored.output = {"spm_config": {"geography_kind": "national"}}
+        stored.active_run_id = None
+
+    updated = service.update_simulation(
+        "us", simulation.id, status="complete", output={"result": 42}
+    )
+
+    assert updated.changed
+    assert updated.simulation.output == {"result": 42}
 
 
 def test_update_simulation_without_values_is_a_noop(service):

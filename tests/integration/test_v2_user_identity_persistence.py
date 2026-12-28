@@ -66,15 +66,6 @@ from policyengine_api.services.v2.user_dynamics.types import (
     UserDynamicCreateFields,
     UserDynamicUpdateInput,
 )
-from policyengine_api.services.v2.user_households.database_session import (
-    UserHouseholdDatabaseSession,
-)
-from policyengine_api.services.v2.user_households.services import (
-    V2UserHouseholdService,
-)
-from policyengine_api.services.v2.user_households.types import (
-    UserHouseholdCreateFields,
-)
 from policyengine_api.services.v2.user_policies.database_session import (
     UserPolicyDatabaseSession,
 )
@@ -174,9 +165,9 @@ def _count(sessions, statement) -> int:
 
 @dataclass(frozen=True)
 class Services:
+    sessions: sessionmaker[Session]
     accounts: V2AccountService
     policies: V2UserPolicyService
-    households: V2UserHouseholdService
     simulations: V2UserSimulationService
     reports: V2UserReportService
 
@@ -184,11 +175,9 @@ class Services:
 def _services(sessions) -> Services:
     references = default_legacy_references()
     return Services(
+        sessions=sessions,
         accounts=V2AccountService(AccountDatabaseSession(sessions)),
         policies=V2UserPolicyService(UserPolicyDatabaseSession(sessions), references),
-        households=V2UserHouseholdService(
-            UserHouseholdDatabaseSession(sessions), references
-        ),
         simulations=V2UserSimulationService(
             UserSimulationDatabaseSession(sessions), references
         ),
@@ -201,12 +190,14 @@ def _save_one_of_each(services: Services, principal) -> dict[type, UUID]:
         principal=principal,
         association_input=UserPolicyCreateFields(country_id="us", legacy_policy_id=1),
     )
-    household = services.households.create_user_household(
-        principal=principal,
-        association_input=UserHouseholdCreateFields(
-            country_id="us", legacy_household_id=10
-        ),
-    )
+    # A row saved with a v1 household number, which requests no longer take.
+    with services.sessions.begin() as session:
+        household = UserHouseholdAssociation(
+            country_id="us", user_id=policy.user_id, legacy_household_id=10
+        )
+        session.add(household)
+        session.flush()
+        household_id = household.id
     simulation = services.simulations.create_user_simulation(
         principal=principal,
         association_input=UserSimulationCreateFields(
@@ -224,7 +215,7 @@ def _save_one_of_each(services: Services, principal) -> dict[type, UUID]:
     )
     return {
         UserPolicy: policy.id,
-        UserHouseholdAssociation: household.id,
+        UserHouseholdAssociation: household_id,
         UserSimulationAssociation: simulation.id,
         UserReportAssociation: report.id,
     }

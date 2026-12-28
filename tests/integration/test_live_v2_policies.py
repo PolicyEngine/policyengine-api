@@ -38,6 +38,10 @@ import httpx
 import pytest
 
 from policyengine_api.query_parameters import MAXIMUM_QUERY_LIMIT
+from tests.fixtures.integration.live_household_calculations import (
+    LiveHousehold,
+    store_household,
+)
 from tests.integration.deployed_api_credentials import forwarded_user_headers
 
 AUTH0_ENVIRONMENT = (
@@ -49,6 +53,7 @@ AUTH0_ENVIRONMENT = (
     "STAGING_AUTH0_TEST_PASSWORD",
 )
 UNKNOWN_LEGACY_ID = 9_007_199_254_740_000
+UNKNOWN_HOUSEHOLD_ID = "00000000-0000-0000-0000-000000000000"
 COUNTRY_ID = "us"
 UNAUTHENTICATED_USER_HEADER = "PolicyEngine-Unauthenticated-User"
 
@@ -279,9 +284,50 @@ def test_live_native_policy_resources_and_v2_policy_save(
 
 
 class _SavedResource(NamedTuple):
+    """A saved-item route, the field naming what it saves, and an unknown one."""
+
     path: str
-    legacy_field: str
-    legacy_id: int
+    reference_field: str
+    reference: int | str
+    unknown_reference: int | str = UNKNOWN_LEGACY_ID
+    unknown_status: int = 422
+
+
+def _assert_saved_households_take_no_v1_reference(
+    api_client,
+    headers: dict[str, str],
+    *,
+    household_id: str,
+    legacy_household_id: int,
+) -> None:
+    """Refuse a v1 household on create and update, leaving the row as it was."""
+    params = {"country_id": COUNTRY_ID}
+    path = "/v2/user-households"
+    legacy_reference = {"legacy_household_id": legacy_household_id}
+    refused = api_client.post(
+        path,
+        params=params,
+        headers=headers,
+        json={"country_id": COUNTRY_ID, **legacy_reference},
+    )
+    assert refused.status_code == 422, refused.text[:500]
+    created = api_client.post(
+        path,
+        params=params,
+        headers=headers,
+        json={"country_id": COUNTRY_ID, "household_id": household_id},
+    )
+    assert created.status_code == 201, created.text[:500]
+    item = created.json()["result"]["item"]
+    assert item["legacy_household_id"] is None
+    detail_path = f"{path}/{item['id']}"
+    refused = api_client.patch(
+        detail_path, params=params, headers=headers, json=legacy_reference
+    )
+    assert refused.status_code == 422, refused.text[:500]
+    detail = api_client.get(detail_path, params=params, headers=headers)
+    assert detail.status_code == 200, detail.text[:500]
+    assert detail.json()["result"]["item"] == item
 
 
 def _assert_saved_resource_lifecycle(
@@ -292,27 +338,31 @@ def _assert_saved_resource_lifecycle(
     name: str,
     user_id: str,
 ) -> None:
-    """Save, reject an unknown v1 id, read, list, describe and delete one record."""
+    """Save, reject an unknown id, read, list, describe and delete one record."""
     params = {"country_id": COUNTRY_ID}
-    resource, legacy_field, legacy_id = saved
+    resource = saved.path
+    reference = {saved.reference_field: saved.reference}
     created = api_client.post(
         f"/v2/{resource}",
         params=params,
         headers=headers,
-        json={"country_id": COUNTRY_ID, legacy_field: legacy_id, "name": name},
+        json={"country_id": COUNTRY_ID, **reference, "name": name},
     )
     assert created.status_code == 201, (resource, created.text[:500])
     item = created.json()["result"]["item"]
     assert item["user_id"] == user_id
-    assert item[legacy_field] == legacy_id
+    assert item[saved.reference_field] == saved.reference
 
     missing = api_client.post(
         f"/v2/{resource}",
         params=params,
         headers=headers,
-        json={"country_id": COUNTRY_ID, legacy_field: UNKNOWN_LEGACY_ID},
+        json={
+            "country_id": COUNTRY_ID,
+            saved.reference_field: saved.unknown_reference,
+        },
     )
-    assert missing.status_code == 422, (resource, missing.text[:500])
+    assert missing.status_code == saved.unknown_status, (resource, missing.text[:500])
 
     detail_path = f"/v2/{resource}/{item['id']}"
     detail = api_client.get(detail_path, params=params, headers=headers)
@@ -320,7 +370,7 @@ def _assert_saved_resource_lifecycle(
     assert detail.json()["result"]["item"] == item
     listed = api_client.get(
         f"/v2/{resource}",
-        params={**params, legacy_field: legacy_id},
+        params={**params, **reference},
         headers=headers,
     )
     assert listed.status_code == 200, (resource, listed.text[:500])
@@ -443,10 +493,22 @@ def test_live_signed_in_user_lifecycle(
         assert patched_me.json()["result"]["item"]["first_name"] == "Stage 12A"
 
         legacy = _create_v1_artifacts(api_client)
+        household_id = store_household(
+            api_client,
+            LiveHousehold(
+                name="stage-12a",
+                country_id=COUNTRY_ID,
+                people={"you": {"age": {"2026": 40}}},
+            ),
+        )
         for saved in (
             _SavedResource("user-policies", "legacy_policy_id", legacy["policy"]),
             _SavedResource(
-                "user-households", "legacy_household_id", legacy["household"]
+                "user-households",
+                "household_id",
+                household_id,
+                unknown_reference=UNKNOWN_HOUSEHOLD_ID,
+                unknown_status=404,
             ),
             _SavedResource(
                 "user-simulations", "legacy_simulation_id", legacy["simulation"]
@@ -461,6 +523,12 @@ def test_live_signed_in_user_lifecycle(
                 user_id=user_id,
             )
 
+        _assert_saved_households_take_no_v1_reference(
+            api_client,
+            user_headers,
+            household_id=household_id,
+            legacy_household_id=legacy["household"],
+        )
         _assert_export_links_the_saved_reform(
             api_client, user_headers, legacy, user_id=user_id
         )

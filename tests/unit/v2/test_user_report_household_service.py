@@ -19,6 +19,7 @@ from sqlmodel import col, func, select
 from policyengine_api.data.v2.models import (
     Dataset,
     Household,
+    PublishedReport,
     Report,
     ReportRun,
     Simulation,
@@ -28,6 +29,7 @@ from policyengine_api.data.v2.models import (
     User,
     UserReportUserHousehold,
 )
+from policyengine_api.data.v2.models.base import utc_now
 from policyengine_api.services.v2.households.database_session import (
     HouseholdDatabaseSession,
 )
@@ -86,6 +88,7 @@ from tests.unit.v2.user_service_support import (
     BOB,
     SIGNED_OUT_BROWSER,
     default_legacy_references,
+    store_v1_household_number,
     v2_store,
 )
 
@@ -288,8 +291,7 @@ def link_store() -> Iterator[LinkStore]:
                 UserReportDatabaseSession(store.sessions), default_legacy_references()
             ),
             user_households=V2UserHouseholdService(
-                UserHouseholdDatabaseSession(store.sessions),
-                default_legacy_references(),
+                UserHouseholdDatabaseSession(store.sessions)
             ),
             households=households,
         )
@@ -322,14 +324,21 @@ def user_household(
     principal: AccountPrincipal = ALICE,
 ) -> UUID:
     """Store the principal's user-household association; None names a v1 household."""
-    fields = (
-        UserHouseholdCreateFields(country_id="us", legacy_household_id=10)
-        if household_id is None
-        else UserHouseholdCreateFields(country_id="us", household_id=household_id)
-    )
-    return link_store.user_households.create_user_household(
-        principal=principal, association_input=fields
+    association_id = link_store.user_households.create_user_household(
+        principal=principal,
+        association_input=UserHouseholdCreateFields(
+            country_id="us",
+            household_id=household_id or link_store.store.household_id,
+        ),
     ).id
+    if household_id is None:
+        store_v1_household_number(
+            link_store.sessions,
+            association_id,
+            legacy_household_id=10,
+            household_id=None,
+        )
+    return association_id
 
 
 def user_report(
@@ -1149,41 +1158,47 @@ def shared_households(
     return response.json()["result"]["item"]["households"]
 
 
-def test_the_shared_read_lists_the_links_in_the_order_they_were_added(
+def test_the_shared_read_lists_no_links_and_the_owner_reads_their_own(
     link_store: LinkStore,
 ) -> None:
-    user_report_id = user_report(link_store, link_store.reports.economy_id)
-    unlinked_user_report_id = user_report(link_store, link_store.reports.economy_id)
-    named_user_household_id = link_store.user_households.create_user_household(
-        principal=ALICE,
-        association_input=UserHouseholdCreateFields(
-            country_id="us",
-            household_id=stored_household(link_store),
-            name="Family of four",
-        ),
-    ).id
+    """Before the report is published, while it is, and once it is withdrawn."""
+    report_id = link_store.reports.economy_id
+    user_report_id = user_report(link_store, report_id)
     client = client_for(link_store)
-    first = linked_item(client, user_report_id, named_user_household_id)
-    second = linked_item(
-        client,
-        user_report_id,
-        user_household(link_store, stored_household(link_store, {"age": {"2026": 41}})),
+    first, second = (
+        user_household(link_store, stored_household(link_store, data))
+        for data in ({"age": {"2026": 40}}, {"age": {"2026": 41}})
     )
+    items = [linked_item(client, user_report_id, first)]
+    before = shared_households(link_store, user_report_id)
+    with link_store.sessions.begin() as session:
+        run_id = session.exec(
+            select(ReportRun.id).where(col(ReportRun.report_id) == report_id)
+        ).first()
+        assert run_id is not None
+        session.add(
+            PublishedReport(
+                user_report_id=user_report_id,
+                report_id=report_id,
+                slug="expanded-child-tax-credit",
+                report_run_id=run_id,
+                run_published_at=utc_now(),
+                summary="What the reform costs",
+                author_ids=["an-author"],
+                tags=["us"],
+                content=[],
+            )
+        )
 
-    households = shared_households(link_store, user_report_id)
+    items.append(linked_item(client, user_report_id, second))
+    published = shared_households(link_store, user_report_id)
+    owners = listed(client, user_report_id).json()["result"]["items"]
+    with link_store.sessions.begin() as session:
+        session.delete(session.get_one(PublishedReport, user_report_id))
+    withdrawn = shared_households(link_store, user_report_id)
 
-    assert households == [
-        {
-            "id": item["id"],
-            "name": name,
-            "year": 2026,
-            "report_id": item["report_id"],
-            "household_id": item["household_id"],
-            "current_run_id": item["current_run_id"],
-        }
-        for item, name in ((first, "Family of four"), (second, None))
-    ]
-    assert shared_households(link_store, unlinked_user_report_id) == []
+    assert before == published == withdrawn == []
+    assert [item["id"] for item in owners] == [item["id"] for item in items]
 
 
 def test_the_export_lists_the_principals_links_and_no_one_elses(
