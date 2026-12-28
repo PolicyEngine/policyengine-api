@@ -55,6 +55,7 @@ from policyengine_api.services.v2.identity.services import (
 from policyengine_api.services.v2.published_reports.card_checks.services import (
     require_cards,
 )
+from policyengine_api.services.v2.published_reports.card_checks.types import PageRun
 from policyengine_api.services.v2.published_reports.database_connectors import (
     reads as publication_reads,
 )
@@ -345,9 +346,11 @@ class V2PublishedReportService:
             )
             require_cards(
                 session,
-                user_report_id=user_report_id,
-                report_id=report_id,
-                run_id=publication_input.run_id,
+                PageRun(
+                    user_report_id=user_report_id,
+                    report_id=report_id,
+                    run_id=publication_input.run_id,
+                ),
                 content=publication_input.content,
             )
             _require_free_slug(
@@ -420,9 +423,11 @@ class V2PublishedReportService:
                 current_run, *_earlier_runs = shown_runs(publication)
                 require_cards(
                     session,
-                    user_report_id=user_report_id,
-                    report_id=publication.report_id,
-                    run_id=current_run.run_id,
+                    PageRun(
+                        user_report_id=user_report_id,
+                        report_id=publication.report_id,
+                        run_id=current_run.run_id,
+                    ),
                     content=publication_input.content,
                     stored=stored_content(publication.content),
                 )
@@ -473,9 +478,11 @@ class V2PublishedReportService:
             stored = stored_content(publication.content)
             require_cards(
                 session,
-                user_report_id=user_report_id,
-                report_id=publication.report_id,
-                run_id=version_input.run_id,
+                PageRun(
+                    user_report_id=user_report_id,
+                    report_id=publication.report_id,
+                    run_id=version_input.run_id,
+                ),
                 content=(
                     stored if version_input.content is None else version_input.content
                 ),

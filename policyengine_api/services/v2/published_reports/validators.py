@@ -255,15 +255,19 @@ def _require_calculation(
 def _unusable_reason(
     calculation: CardCalculationRow, *, variable: str, across_earnings: bool
 ) -> str | None:
-    """Return why a chart can't draw the calculation, or None when it can."""
+    """Return why a chart can't draw the calculation, or None when it can.
+
+    An empty list of axes varies nothing, but gives lists of values as any
+    axes do, so it is neither across earnings nor at the household's own.
+    """
     if calculation.status is not SimulationStatus.SUCCEEDED:
         return f"it is {calculation.status.value}, and only a succeeded one has results"
     if variable not in calculation.variables:
         return f"it doesn't calculate {variable}"
-    if across_earnings and not calculation.varies_inputs:
+    if across_earnings and not calculation.axes:
         return "it isn't across earnings"
-    if calculation.varies_inputs and not across_earnings:
-        return "it is across earnings, not at the household's own"
+    if calculation.axes is not None and not across_earnings:
+        return "it has axes, so it isn't at the household's own earnings"
     return None
 
 
@@ -278,9 +282,9 @@ def require_chart_calculations(
     PublicationCalculationNotFoundError for one that isn't of the run's side
     it is named for, such as a reform's when the run has no reform, and
     PublicationCalculationUnusableError for one that hasn't succeeded, lacks
-    the chart's variable, or is across earnings where the chart shows the
-    household's own, or the reverse, and for a chart that leaves out the
-    reform of a run that has one.
+    the chart's variable, or varies nothing where the chart is across
+    earnings, or has axes where it shows the household's own, and for a chart
+    that leaves out the reform of a run that has one.
     """
     for sides, across_earnings in (
         (chart.across_earnings, True),

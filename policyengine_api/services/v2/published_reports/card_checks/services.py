@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from policyengine_api.services.v2.published_reports.card_checks.types import CardRows
 from policyengine_api.services.v2.published_reports.database_connectors import (
     reads as publication_reads,
 )
@@ -24,14 +25,15 @@ from policyengine_api.services.v2.published_reports.validators import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Sequence
     from uuid import UUID
 
     from sqlmodel import Session
 
-    from policyengine_api.data.v2.models import Report, ReportRun
+    from policyengine_api.services.v2.published_reports.card_checks.types import (
+        PageRun,
+    )
     from policyengine_api.services.v2.published_reports.types import (
-        CardCalculationRow,
         CardChart,
         MarkdownBlock,
         OutputBlock,
@@ -54,54 +56,42 @@ def _household_report_ids(cards: Sequence[OutputBlock]) -> set[UUID]:
     return {card.household.report_id for card in cards if card.household is not None}
 
 
-def _require_card(  # noqa: PLR0913  # the card, the page's report and run, and the rows its checks read
-    card: OutputBlock,
-    *,
-    page_report: Report,
-    page_run_id: UUID,
-    household_report_ids: Collection[UUID],
-    runs: Mapping[UUID, ReportRun],
-    calculations: Mapping[UUID, CardCalculationRow],
-) -> None:
+def _require_card(card: OutputBlock, *, page: PageRun, rows: CardRows) -> None:
     """Raise the first refusal that applies to one card's household and chart."""
     if card.household is None:
-        require_household_report_page(page_report)
-        report_id, run_id = page_report.id, page_run_id
+        require_household_report_page(rows.page_report)
+        report_id, run_id = page.report_id, page.run_id
     else:
         report_id, run_id = card.household.report_id, card.household.run_id
         require_household_on_report(
-            report_id, household_report_ids=household_report_ids
+            report_id, household_report_ids=rows.household_report_ids
         )
-    run = runs.get(run_id)
+    run = rows.runs.get(run_id)
     if run is not None and run.report_id != report_id:
         run = None
     require_succeeded_run(
         None if run is None else run.status, report_id=report_id, run_id=run_id
     )
     if run is not None and card.chart is not None:
-        require_chart_calculations(card.chart, run, calculations)
+        require_chart_calculations(card.chart, run, rows.calculations)
 
 
-def require_cards(  # noqa: PLR0913  # the session, the page's report and run, and its content before and after
+def require_cards(
     session: Session,
+    page: PageRun,
     *,
-    user_report_id: UUID,
-    report_id: UUID,
-    run_id: UUID,
     content: Sequence[MarkdownBlock | OutputBlock],
     stored: Sequence[MarkdownBlock | OutputBlock] = (),
 ) -> None:
     """Check every household and chart of the content a page is to show.
 
-    The page is the saved report ``user_report_id``'s, of the report
-    ``report_id`` at its run ``run_id``; ``stored`` is the content it has now,
-    none for a page being published. A card's household must be on the saved
-    report now, or in the stored content: the page keeps a household that was
-    taken off the report. Its run must be a succeeded run of its household
-    report, and a chart's calculations succeeded ones of that run. A chart
-    without a household is of the page's own run, which only a household
-    report's page may show. Content without a household or a chart is not
-    checked, and reads nothing.
+    ``stored`` is the content the page has now, none for a page being
+    published. A card's household must be on the saved report now, or in the
+    stored content: the page keeps a household that was taken off the report.
+    Its run must be a succeeded run of its household report, and a chart's
+    calculations succeeded ones of that run. A chart without a household is of
+    the page's own run, which only a household report's page may show. Content
+    without a household or a chart is not checked, and reads nothing.
 
     Raise PublicationHouseholdNotFoundError, PublicationRunNotFoundError,
     PublicationRunNotSucceededError, PublicationCalculationNotFoundError,
@@ -111,35 +101,31 @@ def require_cards(  # noqa: PLR0913  # the session, the page's report and run, a
     cards = household_cards(content)
     if not cards:
         return
-    household_report_ids = publication_reads.read_linked_household_report_ids(
-        session, user_report_id=user_report_id
-    ) | _household_report_ids(household_cards(stored))
-    runs = publication_reads.read_report_runs(
-        session,
-        run_ids=[
-            run_id if card.household is None else card.household.run_id
-            for card in cards
-        ],
-    )
-    calculations = publication_reads.read_card_calculations(
-        session,
-        calculation_ids=[
-            calculation_id
-            for card in cards
-            if card.chart is not None
-            for calculation_id in _chart_calculation_ids(card.chart)
-        ],
-    )
-    page_report = require_report_row(
-        publication_reads.read_report_row(session, report_id=report_id),
-        report_id=report_id,
+    rows = CardRows(
+        page_report=require_report_row(
+            publication_reads.read_report_row(session, report_id=page.report_id),
+            report_id=page.report_id,
+        ),
+        household_report_ids=publication_reads.read_linked_household_report_ids(
+            session, user_report_id=page.user_report_id
+        )
+        | _household_report_ids(household_cards(stored)),
+        runs=publication_reads.read_report_runs(
+            session,
+            run_ids=[
+                page.run_id if card.household is None else card.household.run_id
+                for card in cards
+            ],
+        ),
+        calculations=publication_reads.read_card_calculations(
+            session,
+            calculation_ids=[
+                calculation_id
+                for card in cards
+                if card.chart is not None
+                for calculation_id in _chart_calculation_ids(card.chart)
+            ],
+        ),
     )
     for card in cards:
-        _require_card(
-            card,
-            page_report=page_report,
-            page_run_id=run_id,
-            household_report_ids=household_report_ids,
-            runs=runs,
-            calculations=calculations,
-        )
+        _require_card(card, page=page, rows=rows)

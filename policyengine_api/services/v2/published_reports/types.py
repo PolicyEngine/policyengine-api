@@ -172,7 +172,9 @@ class CardChart(StrictPublicationModel):
 
     ``across_earnings`` varies the head's employment income, and
     ``at_own_earnings`` is at the household's own earnings, or None. Each is
-    an extra calculation API v2 stores (``household_run_calculations``).
+    an extra calculation API v2 stores (``household_run_calculations``). A
+    write checks only that the first varies an input and the second has no
+    axes, not which input varies.
     """
 
     variable: Annotated[ListedVariableName, AfterValidator(_without_nul)]
@@ -490,14 +492,14 @@ class CardCalculationRow:
     """An extra calculation of a household's run, as a chart's checks read it.
 
     ``simulation_run_id`` is the side's run it calculates, ``variables`` what
-    it calculates, and ``varies_inputs`` whether it has axes, as a
-    calculation across earnings does. Its result isn't read.
+    it calculates, and ``axes`` how it varies the household's inputs, or None
+    for the household as entered. Its result isn't read.
     """
 
     simulation_run_id: UUID
     status: SimulationStatus
     variables: list[str]
-    varies_inputs: bool
+    axes: list[Any] | None
 
 
 @dataclass(frozen=True)

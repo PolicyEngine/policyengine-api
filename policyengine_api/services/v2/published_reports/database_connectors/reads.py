@@ -206,7 +206,7 @@ def read_card_calculations(
             col(HouseholdRunCalculation.simulation_run_id),
             col(HouseholdRunCalculation.status),
             col(HouseholdRunCalculation.variables),
-            col(HouseholdRunCalculation.axes).is_not(None),
+            col(HouseholdRunCalculation.axes),
         ).where(col(HouseholdRunCalculation.id).in_(calculation_ids))
     )
     return {
@@ -214,9 +214,9 @@ def read_card_calculations(
             simulation_run_id=simulation_run_id,
             status=status,
             variables=variables,
-            varies_inputs=varies_inputs,
+            axes=axes,
         )
-        for calculation_id, simulation_run_id, status, variables, varies_inputs in rows
+        for calculation_id, simulation_run_id, status, variables, axes in rows
     }
 
 
