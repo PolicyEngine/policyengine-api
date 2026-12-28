@@ -531,6 +531,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "owner_chooses_run",
                     "copied_from_user_report_id",
                     "archived",
+                    "show_households",
                 ),
                 patch_fields=(
                     "report_id",
@@ -546,6 +547,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "last_run_at",
                     "current_run_id",
                     "archived",
+                    "show_households",
                 ),
             ),
             # A saved report's ID is its shareable link: anyone can read it,

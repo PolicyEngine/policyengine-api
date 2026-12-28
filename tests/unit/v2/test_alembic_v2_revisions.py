@@ -164,16 +164,21 @@ LOGICAL_PARAMETER_COUNT_REVISION = "d36d7eb200fc"
 CUSTOM_TOTAL_TABLES_DROP_REVISION = "c9a855c46350"
 # The archived user associations revision, on the custom total tables' drop:
 # each user-report, user-policy, user-household and user-dynamic association
-# records whether its owner archived it.
+# records whether its owner archived it. It is the parent of the revision
+# recording whether a report's link shows its households.
 USER_ASSOCIATION_ARCHIVE_REVISION = "0aa7606b7d00"
+# The shown households revision, on the archived user associations revision: a
+# user-report association records whether its link lists its households.
+SHOW_HOUSEHOLDS_REVISION = "c53a2057f664"
 
 
 def test_v2_revision_chain_has_generated_policy_and_user_identity_changes() -> None:
     config = Config(str(REPO / "alembic-v2.ini"))
     script = ScriptDirectory.from_config(config)
     assert script.get_heads() == [V2_ALEMBIC_HEAD_REVISION]
-    assert V2_ALEMBIC_HEAD_REVISION == USER_ASSOCIATION_ARCHIVE_REVISION
+    assert V2_ALEMBIC_HEAD_REVISION == SHOW_HOUSEHOLDS_REVISION
     assert [revision.revision for revision in script.walk_revisions()] == [
+        SHOW_HOUSEHOLDS_REVISION,
         USER_ASSOCIATION_ARCHIVE_REVISION,
         CUSTOM_TOTAL_TABLES_DROP_REVISION,
         LOGICAL_PARAMETER_COUNT_REVISION,

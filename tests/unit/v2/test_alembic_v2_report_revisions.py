@@ -6,8 +6,9 @@ images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
 types (24b571d7d079), team reports (52651be86d9d), who chooses a user
 report's runs (915fb5a82eb3), published reports in one table
 (a514e1cb44b1), published reports' picture credits (05a689b9d2c7), the
-custom total tables' drop (c9a855c46350) and archived user associations
-(0aa7606b7d00). As in
+custom total tables' drop (c9a855c46350), archived user associations
+(0aa7606b7d00) and whether a report's link shows its households
+(c53a2057f664). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -37,6 +38,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     REPORT_TYPES_REVISION,
     SAVED_REPORT_CURRENT_RUNS_REVISION,
     SHARED_REPORTS_REVISION,
+    SHOW_HOUSEHOLDS_REVISION,
     TEAM_REPORTS_REVISION,
     USER_ASSOCIATION_ARCHIVE_REVISION,
     USER_REPORT_RUN_CHOICE_REVISION,
@@ -713,3 +715,45 @@ def test_user_association_archive_revision_is_generated_as_is() -> None:
             rf"""op\.drop_column\(\s*["']{table}["'],\s*["']archived["'],?\s*\)""",
             downgrade,
         ), table
+
+
+def test_the_show_households_revision_is_generated_as_is() -> None:
+    """The revision adds ``user_report_associations.show_households`` and drops it.
+
+    It is generated, with no correction, on the archived user associations
+    revision. It writes no data: every stored association reads the column's
+    default, false, which PostgreSQL gives every row without rewriting the
+    table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == USER_ASSOCIATION_ARCHIVE_REVISION
+    ]
+    assert [child.revision for child in children] == [SHOW_HOUSEHOLDS_REVISION]
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column("]
+    assert re.search(
+        r"""op\.add_column\(\s*["']user_report_associations["'],\s*sa\.Column\("""
+        r"""\s*["']show_households["'],\s*sa\.Boolean\(\),\s*"""
+        r"""server_default=sa\.text\(["']false["']\),\s*nullable=False,?\s*"""
+        r"\),?\s*\)",
+        upgrade,
+    )
+    assert re.findall(r"\bop\.\w+\(", downgrade) == ["op.drop_column("]
+    assert re.search(
+        r"""op\.drop_column\(\s*["']user_report_associations["'],"""
+        r"""\s*["']show_households["'],?\s*\)""",
+        downgrade,
+    )

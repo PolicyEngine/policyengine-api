@@ -378,6 +378,15 @@ class UserReportAssociation(TimestampedModel, table=True):
     when the copy was made (either may be changed later); deleting that
     association sets it to null and leaves the copy's flag.
 
+    ``show_households`` says whether anyone but the owner sees the
+    association's households (its ``user_report_user_households`` rows) at
+    its link: ``GET /v2/shared-reports/{id}`` lists them while it is true.
+    Only the owner sets it, with ``PATCH`` (a team report's server, for a
+    team report), and every association starts false, a copy too. It has no
+    effect on an association that no such row can name: a household
+    report's, a team report's, or one naming only an API v1 report. The
+    published page of a report doesn't depend on it.
+
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
     values. A policy keeps only the yearly values that growth gives, so app v3
@@ -527,6 +536,10 @@ class UserReportAssociation(TimestampedModel, table=True):
     copied_from_user_report_id: UUID | None = Field(default=None, index=True)
     # Whether the owner archived it; see the class docstring.
     archived: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
+    # Whether its link lists its households; see the class docstring.
+    show_households: bool = Field(
         default=False, sa_column_kwargs={"server_default": sa.false()}
     )
     # Retired; see the module docstring.

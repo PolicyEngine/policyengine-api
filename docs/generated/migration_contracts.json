@@ -1180,6 +1180,7 @@
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1213,6 +1214,7 @@
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1259,6 +1261,7 @@
             "result.item.last_run_at",
             "result.item.current_run_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.updated_at"
           ]
         },
@@ -1301,6 +1304,7 @@
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1334,6 +1338,7 @@
             "result.item.owner_chooses_run",
             "result.item.copied_from_user_report_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.created_at",
             "result.item.updated_at"
           ]
@@ -1380,6 +1385,7 @@
             "result.item.last_run_at",
             "result.item.current_run_id",
             "result.item.archived",
+            "result.item.show_households",
             "result.item.updated_at"
           ]
         },

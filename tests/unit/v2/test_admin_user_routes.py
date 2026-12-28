@@ -188,6 +188,7 @@ def _saved_items() -> AccountExport:
                 owner_chooses_run=False,
                 copied_from_user_report_id=None,
                 archived=False,
+                show_households=False,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),

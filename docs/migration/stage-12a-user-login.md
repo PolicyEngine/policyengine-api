@@ -633,8 +633,24 @@ owner_chooses_run, archived, created_at, updated_at, households}`:
   The owner sets it with `PATCH /v2/user-reports/{id}`; saved policies,
   households and dynamics take it the same way, and a team report refuses it
   (400).
-- `households` is always empty: the user-report association's household links
-  are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
+- `households` lists the households linked to the user-report association
+  while its owner shows them (F7 · 1), and is empty otherwise, exactly as for
+  a report with none: nothing in the answer says that a report has households
+  its owner doesn't show. The owner sets `show_households` with
+  `PATCH /v2/user-reports/{id}`. The owner's reads and an admin's read of the
+  owner's saved items answer it, and the read by link leaves it out. Every
+  saved report starts with it false, a copy too. The list holds every linked
+  household, in the order they were added, including ones added after it was
+  turned on, whether or not the report is published. Each entry is the link's
+  `id`, the user-household association's `name`, the `year`, the household
+  report's `report_id`, the `household_id` it calculates, and
+  `current_run_id`, the run of that household report the page shows; the
+  owner's `user_id` and `user_household_id` are left out. An update naming
+  another report keeps the setting. After the owner turns it off, someone who
+  noted a household report's ID can still read that report by its ID, because
+  `GET /v2/reports/{report_id}` needs no credential for any report. The owner
+  reads their own list, whatever the setting, with
+  `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.

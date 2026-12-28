@@ -47,7 +47,10 @@ from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
-from policyengine_api.services.v2.user_reports.types import UserReportCreateFields
+from policyengine_api.services.v2.user_reports.types import (
+    UserReportCreateFields,
+    UserReportUpdateInput,
+)
 from policyengine_api.services.v2.user_reports.validators import (
     UserReportNotFoundError,
 )
@@ -169,7 +172,11 @@ def test_the_link_routes_find_no_team_report(team_store: LinkStore) -> None:
 def test_the_shared_read_of_a_team_report_lists_no_households(
     team_store: LinkStore,
 ) -> None:
-    """Nor does the shared read of a user's association of the same report."""
+    """Whatever its ``show_households`` is, because no link can name it.
+
+    Nor does the shared read of a user's association of the same report,
+    whose household its owner doesn't show.
+    """
     reports = team_store.reports
     team_report_id = team_report(team_store, reports.economy_id)
     users_report_id = user_report(team_store, reports.economy_id)
@@ -179,7 +186,16 @@ def test_the_shared_read_of_a_team_report_lists_no_households(
         user_household(team_store, stored_household(team_store)),
     )
 
-    assert shared_households(team_store, team_report_id) == []
+    hidden = shared_households(team_store, team_report_id)
+    updated = team_store.user_reports.patch_user_report(
+        principal=TEAM_SERVER,
+        country_id="us",
+        association_id=team_report_id,
+        association_input=UserReportUpdateInput(show_households=True),
+    )
+
+    assert updated.show_households is True
+    assert hidden == shared_households(team_store, team_report_id) == []
     assert shared_households(team_store, users_report_id) == []
 
 

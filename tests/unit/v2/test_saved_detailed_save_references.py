@@ -102,8 +102,10 @@ def test_a_saved_simulation_names_a_detailed_save_simulation_or_a_v1_one() -> No
     [
         (UserReportUpdateInput, "report_id"),
         (UserSimulationUpdateInput, "simulation_id"),
+        # Not a reference, but refused the same way: it is true or false.
+        (UserReportUpdateInput, "show_households"),
     ],
-    ids=["report", "simulation"],
+    ids=["report", "simulation", "show-households"],
 )
 def test_a_detailed_save_reference_cannot_be_cleared(model: type, field: str) -> None:
     with pytest.raises(ValidationError, match=f"{field} must not be null"):
