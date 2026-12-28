@@ -210,7 +210,7 @@ def add_yearly_variables(
 
 
 def _input_default(
-    default: bool | int | float | str, variable: dict, points: int | None
+    variable: dict, points: int | None, *, default: bool | float | str
 ) -> object:
     """Keep the metadata type for a single value and the model type on a chart."""
     if points is None:
@@ -256,7 +256,7 @@ def _restore_inputs(prepared: PreparedHouseholdCalculation, household: dict) -> 
     for cell, default in prepared.omitted_inputs.items():
         plural, entity_id, name, period = cell
         variable = prepared.country.metadata["variables"][name]
-        value = _input_default(default, variable, points)
+        value = _input_default(variable, points, default=default)
         if name in stored:
             value = _input_value(prepared, cell, value)
         household[plural][entity_id][name] = {period: value}
