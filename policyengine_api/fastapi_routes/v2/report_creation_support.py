@@ -47,6 +47,16 @@ from policyengine_api.services.v2.stored_reports.economy_results.types import (
 from policyengine_api.services.v2.stored_reports.household_results.types import (
     HouseholdResultUnreadableError,
 )
+from policyengine_api.services.v2.stored_reports.output_files.types import (
+    SimulationOutputColumnMissingError,
+    SimulationOutputGoneError,
+    SimulationOutputStorageError,
+    SimulationOutputUnreadableError,
+)
+from policyengine_api.services.v2.stored_reports.survey_households.validators import (
+    ReportRunNotSucceededError,
+    SurveyHouseholdsNotAvailableError,
+)
 from policyengine_api.services.v2.stored_reports.validators import (
     BudgetWindowYearNotFoundError,
     CliffsNotAvailableError,
@@ -76,6 +86,10 @@ REPORT_REFUSALS: tuple[type[Exception], ...] = (
     CliffsNotAvailableError,
     VariablesNotAvailableError,
     NotABudgetWindowError,
+    SurveyHouseholdsNotAvailableError,
+    SimulationOutputColumnMissingError,
+    ReportRunNotSucceededError,
+    SimulationOutputGoneError,
     *SUBMISSION_REFUSALS,
 )
 REPORT_ERROR_MAPPINGS = (
@@ -92,19 +106,32 @@ REPORT_ERROR_MAPPINGS = (
         (CliffsNotAvailableError, VariablesNotAvailableError, NotABudgetWindowError),
         422,
     ),
+    # A read of a report run's survey households.
+    V2ErrorMapping(
+        (SurveyHouseholdsNotAvailableError, SimulationOutputColumnMissingError),
+        422,
+        code="survey_households_not_available",
+    ),
+    V2ErrorMapping((ReportRunNotSucceededError,), 409, code="report_run_not_succeeded"),
+    V2ErrorMapping((SimulationOutputGoneError,), 410, code="simulation_output_gone"),
     *SUBMISSION_ERROR_MAPPINGS,
     V2ErrorMapping(
         (
             EconomyResultUnreadableError,
             HouseholdResultUnreadableError,
             BudgetWindowResultUnreadableError,
+            SimulationOutputUnreadableError,
         ),
         500,
         "The report's stored result cannot be read",
     ),
     # SUBMISSION_ERROR_MAPPINGS answers a missing v2 database configuration.
     V2ErrorMapping(
-        (ReportStorageError, ReportRunRecordStorageError),
+        (
+            ReportStorageError,
+            ReportRunRecordStorageError,
+            SimulationOutputStorageError,
+        ),
         503,
         "V2 report storage is unavailable",
     ),

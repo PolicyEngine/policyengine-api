@@ -29,7 +29,9 @@ full economy result once it has succeeded. A household report's result is
 instead each of its simulation runs' calculated household
 (``simulation_runs.household_result``), read once its report run has
 succeeded, and each side's failure once it has failed, with the variables
-each side's run calculates (``household_results.services``). Lists name at most 25
+each side's run calculates (``household_results.services``). A US nationwide
+report's run also gives its survey households, read from its two simulation
+runs' output files (``survey_households.services``). Lists name at most 25
 reports and read them as a read without a run does, with any window's
 years, without results: two queries, and with a user three or four more for
 their labels and their newest recorded runs. A search finds the country's
@@ -91,9 +93,7 @@ from policyengine_api.services.v2.stored_reports.database_connectors.reads impor
     search_report_ids,
 )
 from policyengine_api.services.v2.stored_reports.database_connectors.reads_runs import (
-    read_budget_window_run,
     read_budget_window_runs,
-    read_report_run,
     read_report_runs,
 )
 from policyengine_api.services.v2.stored_reports.economy_results import (
@@ -102,8 +102,20 @@ from policyengine_api.services.v2.stored_reports.economy_results import (
 from policyengine_api.services.v2.stored_reports.household_results.services import (
     household_report_outcome,
 )
+from policyengine_api.services.v2.stored_reports.output_files.services import (
+    download_output_file,
+)
 from policyengine_api.services.v2.stored_reports.requester_views.services import (
     requesters_view,
+)
+from policyengine_api.services.v2.stored_reports.run_lookup.services import (
+    as_seen_with_run,
+    as_seen_with_window_year_run,
+    stored_report,
+)
+from policyengine_api.services.v2.stored_reports.survey_households.services import (
+    read_survey_households,
+    survey_household_source,
 )
 from policyengine_api.services.v2.stored_reports.transformations import (
     budget_window_read,
@@ -125,13 +137,9 @@ from policyengine_api.services.v2.stored_reports.validators import (
     ReportStorageError,
     RerunReportUnreadableError,
     require_admin_to_force,
-    require_budget_window_year,
     require_cliffs_available,
     require_reform_run,
-    require_report,
-    require_report_run,
     require_variables_available,
-    require_window_year_run,
 )
 
 if TYPE_CHECKING:
@@ -152,6 +160,9 @@ if TYPE_CHECKING:
     )
     from policyengine_api.services.v2.stored_reports.database_session import (
         StoredReportDatabaseSession,
+    )
+    from policyengine_api.services.v2.stored_reports.survey_households.types import (
+        SurveyHouseholdsRead,
     )
     from policyengine_api.services.v2.stored_reports.types import (
         BudgetWindowReportRead,
@@ -176,74 +187,6 @@ def _storage_failures() -> Iterator[None]:
     except SQLAlchemyError as error:
         msg = "V2 report storage is unavailable"
         raise ReportStorageError(msg) from error
-
-
-def _stored_report(
-    session: Session, *, country_id: str, report_id: UUID
-) -> StoredReportRows:
-    """Return the country's report with its default run (see ``read_report_rows``).
-
-    Raise StoredReportNotFoundError when the country has no such report.
-    """
-    rows = read_report_rows(session, country_id=country_id, report_ids=(report_id,))
-    return require_report(
-        next(iter(rows), None), report_id=report_id, country_id=country_id
-    )
-
-
-def _with_run(
-    session: Session, stored: StoredReportRows, run_id: UUID
-) -> StoredReportRows:
-    """Return the report's rows with its run ``run_id`` in place of the one read.
-
-    A budget window's run is a budget-window run, read with its years; any
-    other report's is one of its own report runs. Raise ReportRunNotFoundError
-    when the report has no such run.
-    """
-    report_id = stored.report.id
-    if stored.report.type == "budget_window":
-        window_run = require_report_run(
-            read_budget_window_run(session, report_id=report_id, run_id=run_id),
-            report_id=report_id,
-            run_id=run_id,
-        )
-        years = read_budget_window_years(session, [window_run.id])
-        return replace(
-            stored,
-            budget_window_run=window_run,
-            budget_window_years=years.get(window_run.id, ()),
-        )
-    run = require_report_run(
-        read_report_run(session, report_id=report_id, run_id=run_id),
-        report_id=report_id,
-        run_id=run_id,
-    )
-    return replace(stored, run=run)
-
-
-def _as_seen_with_run(
-    session: Session,
-    stored: StoredReportRows,
-    *,
-    run_id: UUID | None,
-    requester: AccountPrincipal | None,
-    recorded_user_id: UUID | None = None,
-) -> StoredReportRows:
-    """Return the report as the requester sees it, with the run a read answers.
-
-    That run is ``run_id`` (see ``_with_run``); without it, the requester's
-    newest recorded run, else the report's default run.
-    """
-    (stored,) = requesters_view(
-        session,
-        [stored],
-        requester=requester,
-        recorded_user_id=recorded_user_id,
-        with_requested_runs=run_id is None,
-    )
-    if run_id is None:
-        return stored
-    return _with_run(session, stored, run_id)
 
 
 @dataclass(frozen=True)
@@ -292,6 +235,7 @@ class V2StoredReportService:
         current_versions: Callable[[str], PackageVersions],
         submissions: SimulationServiceClient | None = None,
         run_records: ReportRunRecorder | None = None,
+        download_output_file: Callable[[str], bytes] = download_output_file,
     ) -> None:
         """Read through ``database_session``; create through ``submissions``.
 
@@ -301,12 +245,14 @@ class V2StoredReportService:
         report or running one again raises SubmissionsNotConfiguredError.
         ``run_records`` records each user's request for a run; without it, a
         create or re-run naming its user raises
-        ReportRunRecordsNotConfiguredError.
+        ReportRunRecordsNotConfiguredError. ``download_output_file`` returns
+        the contents of the simulation output file at an address.
         """
         self._database_session = database_session
         self._current_versions = current_versions
         self._submissions = submissions
         self._run_records = run_records
+        self._download_output_file = download_output_file
 
     def _run_recording(
         self, requester: AccountPrincipal | None
@@ -386,9 +332,9 @@ class V2StoredReportService:
         in place, the browser's principal names a signed-in user.
         """
         with _storage_failures(), self._database_session.read() as session:
-            stored = _as_seen_with_run(
+            stored = as_seen_with_run(
                 session,
-                _stored_report(session, country_id=country_id, report_id=report_id),
+                stored_report(session, country_id=country_id, report_id=report_id),
                 run_id=run_id,
                 requester=requester,
                 recorded_user_id=recorded_user_id,
@@ -425,16 +371,47 @@ class V2StoredReportService:
         an economy report.
         """
         with _storage_failures(), self._database_session.read() as session:
-            stored = _stored_report(session, country_id=country_id, report_id=report_id)
-            require_budget_window_year(stored.report, year=year)
-            stored = _as_seen_with_run(
-                session, stored, run_id=run_id, requester=requester
+            stored = as_seen_with_window_year_run(
+                session,
+                stored_report(session, country_id=country_id, report_id=report_id),
+                year=year,
+                run_id=run_id,
+                requester=requester,
             )
-            year_run = require_window_year_run(
-                stored.budget_window_run, stored.budget_window_years, year=year
-            )
-            read = self._economy_report(session, replace(stored, run=year_run))
+            read = self._economy_report(session, stored)
         return replace(read, year=year)
+
+    def get_survey_households(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        run_id: UUID | None = None,
+        year: int | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> SurveyHouseholdsRead:
+        """Return the survey households of a US nationwide report's run.
+
+        The run is the one ``get_report`` reads, or ``get_budget_window_year``
+        with ``year``, and the households come from the output files the
+        workers totalled its result from. Raise
+        SurveyHouseholdsNotAvailableError for any other report (a UK one's
+        households are never given) before a file is read,
+        ReportRunNotSucceededError for a run that hasn't succeeded, the
+        errors of ``read_simulation_output`` for its files, and otherwise what
+        those reads raise for the report and its run.
+        """
+        with _storage_failures(), self._database_session.read() as session:
+            source = survey_household_source(
+                session,
+                country_id=country_id,
+                report_id=report_id,
+                run_id=run_id,
+                year=year,
+                requester=requester,
+            )
+        # The files are downloaded once the database session is closed.
+        return read_survey_households(source, download=self._download_output_file)
 
     def _economy_report(self, session: Session, stored: StoredReportRows) -> ReportRead:
         """Return an economy report with its run's cliffs, and its result if succeeded.
@@ -680,7 +657,7 @@ class V2StoredReportService:
         submissions = self._configured_submissions()
         requested_at = utc_now()
         with _storage_failures(), self._database_session.read() as session:
-            stored = _stored_report(session, country_id=country_id, report_id=report_id)
+            stored = stored_report(session, country_id=country_id, report_id=report_id)
         report_type = stored.report.type
         recording = self._run_recording(requester)
         if force:
@@ -747,7 +724,7 @@ class V2StoredReportService:
         ReportStorageError when the database cannot be read.
         """
         with _storage_failures(), self._database_session.read() as session:
-            stored = _stored_report(session, country_id=country_id, report_id=report_id)
+            stored = stored_report(session, country_id=country_id, report_id=report_id)
             current_versions = self._current_versions(country_id)
             # A type added to ReportType later fails mypy (a missing return)
             # until it has a case here.

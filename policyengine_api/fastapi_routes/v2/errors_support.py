@@ -136,12 +136,14 @@ OperationT = TypeVar("OperationT")
 class V2ErrorMapping(NamedTuple):
     """The API v2 error response for one family of service errors.
 
-    Without a ``message``, the response carries the error's own message.
+    Without a ``message``, the response carries the error's own message. With
+    a ``code``, it also names its reason with it (``V2CodedErrorResponse``).
     """
 
     error_types: tuple[type[Exception], ...]
     status_code: int
     message: str | None = None
+    code: str | None = None
 
 
 def run_v2_operation(
@@ -161,5 +163,9 @@ def run_v2_operation(
         for mapping in error_mappings:
             if isinstance(error, mapping.error_types):
                 message = str(error) if mapping.message is None else mapping.message
+                if mapping.code is not None:
+                    return v2_coded_error_response(
+                        mapping.status_code, message, mapping.code
+                    )
                 return v2_error_response(mapping.status_code, message)
         return v2_error_response(500, fallback_message)

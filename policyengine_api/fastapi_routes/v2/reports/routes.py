@@ -12,7 +12,8 @@ is an economy report, a household report or a budget window, which its
 create and start it, and reads it back. Running a report again checks it as
 a new report of its kind is checked, has the simulation service start its
 new run, and reads the report back; listing its runs reads them, newest
-first.
+first. A US nationwide report's run also gives its survey households, read
+from its simulations' output files.
 """
 
 # No postponed annotations: FastAPI resolves each route's dependency
@@ -64,6 +65,11 @@ from policyengine_api.fastapi_routes.v2.reports.run_models import (
     ReportRunListResponse,
     RerunReportUnreadableResponse,
     report_run_list_result,
+)
+from policyengine_api.fastapi_routes.v2.reports.survey_household_models import (
+    SURVEY_HOUSEHOLD_RESPONSES,
+    SurveyHouseholdsResponse,
+    survey_households_response,
 )
 from policyengine_api.fastapi_routes.v2.simulation_resources_support import (
     created_record_unreadable_answer,
@@ -395,6 +401,72 @@ def _add_report_run_routes(
         return _report_operation(read)
 
 
+def _read_survey_households(
+    service: V2StoredReportResourceService,
+    report_id: UUID,
+    query: ReportDetailQuery,
+    requester: AccountPrincipal | None,
+) -> SurveyHouseholdsResponse | JSONResponse:
+    """Read the run's survey households, for the run a read of the report answers.
+
+    A browser credential naming a signed-in user is refused with a 401.
+    """
+    try:
+        households = service.get_survey_households(
+            country_id=query.country_id,
+            report_id=report_id,
+            run_id=query.run_id,
+            year=query.year,
+            requester=requester,
+        )
+    except StandardUserRequiresSignInError as error:
+        return requester_refused(error)
+    return survey_households_response(households)
+
+
+def _add_survey_household_route(
+    router: APIRouter,
+    service_factory: Callable[[], V2StoredReportResourceService],
+    optional_user: Callable[..., AccountPrincipal | None],
+) -> None:
+    """Add the route that reads a report run's survey households."""
+
+    @router.get(
+        "/reports/{report_id}/survey-households",
+        response_model=SurveyHouseholdsResponse,
+        responses=SURVEY_HOUSEHOLD_RESPONSES,
+        openapi_extra=OPTIONAL_USER_CREDENTIAL,
+        summary="Read a US nationwide report's survey households",
+        description=(
+            "Returns every survey household that one run of a US nationwide "
+            "economy report calculated, as one list per value, each in the same "
+            "household order: its weight (the number of real households it "
+            "stands for), its people, its congressional district, its tenth of "
+            "baseline net income, and its net income before and after the "
+            "reform. Values are not rounded, so their weighted totals are the "
+            "report's. No household ID is given. The run is the one GET "
+            "/v2/reports/{report_id} answers for the same run_id and user "
+            "credential; for a budget window, name one of its years with year, "
+            "and the households are those of that year's report run. Every "
+            "other report is refused with 422: a UK report's survey households "
+            "are never given. A run that has not succeeded answers 409, and one "
+            "whose simulation output no longer exists 410. Reading starts no "
+            "run."
+        ),
+    )
+    def get_survey_households(
+        report_id: UUID,
+        query: ReportDetailQueryDependency,
+        requester: Annotated[AccountPrincipal | None, Depends(optional_user)],
+    ) -> SurveyHouseholdsResponse | JSONResponse:
+        def read() -> SurveyHouseholdsResponse | JSONResponse:
+            return _read_survey_households(
+                service_factory(), report_id, query, requester
+            )
+
+        return _report_operation(read)
+
+
 def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
     """Build the report routes without opening a connection."""
     router = APIRouter(prefix="/v2", responses=REPORT_ERROR_RESPONSES)
@@ -548,5 +620,6 @@ def build_v2_report_router(dependencies: NativeRouteDependencies) -> APIRouter:
 
         return _report_operation(read)
 
+    _add_survey_household_route(router, service_factory, optional_user)
     _add_report_run_routes(router, service_factory, optional_user)
     return router

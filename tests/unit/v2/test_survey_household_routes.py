@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -37,6 +38,9 @@ from tests.unit.v2.stored_report_support import (
     REPORT_RUN_ID,
     FakeReportService,
     report_route_client,
+)
+from tests.unit.v2.test_report_create_routes import (
+    ROUTE_SUPPORT_LOGGER,
 )
 
 if TYPE_CHECKING:
@@ -232,3 +236,23 @@ def test_a_browser_credential_naming_a_signed_in_user_is_refused() -> None:
 
     assert response.status_code == 401
     assert response.headers["WWW-Authenticate"].startswith("Bearer")
+
+
+def test_a_failed_download_is_logged_with_what_caused_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # An Alembic test run in this process may have disabled the logger.
+    monkeypatch.setattr(logging.getLogger(ROUTE_SUPPORT_LOGGER), "disabled", False)
+    failure = SimulationOutputStorageError("a detail")
+    failure.__cause__ = PermissionError("another detail")
+    service = FakeSurveyHouseholdService(error=failure)
+
+    response = report_route_client(reports=service).get(PATH)
+
+    assert response.status_code == 503
+    (record,) = [
+        record for record in caplog.records if record.name == ROUTE_SUPPORT_LOGGER
+    ]
+    attributes = record.policyengine_attributes
+    assert attributes["error_type"] == "SimulationOutputStorageError"
+    assert attributes["error.cause_types"] == "PermissionError"

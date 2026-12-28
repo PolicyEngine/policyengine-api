@@ -181,7 +181,8 @@ def test_a_download_returns_the_objects_contents(
 
         assert output_files.download_output_file(OUTPUT_URI) == b"the file"
 
-    (path,) = requests[1:]
+    # The client also asks for the bucket's details, once, in the background.
+    (path,) = [request for request in requests if request.startswith("/download/")]
     assert path.startswith(
         "/download/storage/v1/b/simulation-outputs/o/"
         "simulation-runs%2Fstaging%2Fus%2Fa-run%2Foutput-abc.parquet?"

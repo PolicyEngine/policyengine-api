@@ -2,9 +2,10 @@
 
 Read this before adding code that aggregates simulation microdata: anything
 that builds a `MicroSeries` or `MicroDataFrame`, or reads per-household or
-per-person columns from an economy result. No module in the package does
-today: the last one, the unused economy comparison, has been removed. The
-rules below keep new code honest.
+per-person columns from an economy result. One module in the package does
+today: `policyengine_api/services/v2/stored_reports/survey_households/transformations.py`
+ranks a report run's survey households into income tenths, weighted by their
+people. The rules below keep new code honest.
 
 ## Weights aren't values
 
