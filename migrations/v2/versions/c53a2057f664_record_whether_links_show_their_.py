@@ -1,14 +1,14 @@
 """record whether links show their households
 
 Revision ID: c53a2057f664
-Revises: c9a855c46350
+Revises: 0aa7606b7d00
 Create Date: 2026-12-28 02:04:38.110613
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id c53a2057f664
 
 The operations are exactly as generated. Generated on d36d7eb200fc; its
-down_revision moved to c9a855c46350 when the custom total tables' drop
-reached master first, and generating it again there gives the same
-operations.
+down_revision moved to 0aa7606b7d00 when the custom total tables' drop and
+the archived user associations revision reached master first, and generating
+it again there gives the same operations.
 
 Adds the not-null user_report_associations.show_households, with the server
 default false: whether GET /v2/shared-reports/{id}, the read of an
@@ -26,7 +26,7 @@ import sqlmodel
 
 
 revision: str = 'c53a2057f664'
-down_revision: Union[str, None] = 'c9a855c46350'
+down_revision: Union[str, None] = '0aa7606b7d00'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

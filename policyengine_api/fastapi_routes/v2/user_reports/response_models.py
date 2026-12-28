@@ -139,6 +139,10 @@ class UserReportItem(StrictUserReportAPIModel):
     ``copied_from_user_report_id`` is the user-report association it was
     copied from; null for one that isn't a copy, whose source was deleted, or
     that was saved before API v1 recorded sources.
+    ``archived`` is true when the owner took the saved report out of their
+    lists in app v3; the association, the report and their links stay, and
+    app v3 shows on the report's page, to every reader, that it is archived.
+    Every saved report starts false, and a team report's is always false.
     ``show_households`` is true while the owner shows the households linked to
     the saved report at its link: ``GET /v2/shared-reports/{id}`` then lists
     them. Every saved report starts false, a copy too. It has no effect on a
@@ -163,6 +167,7 @@ class UserReportItem(StrictUserReportAPIModel):
     current_run_id: UUID | None
     owner_chooses_run: bool
     copied_from_user_report_id: UUID | None
+    archived: bool
     show_households: bool
     created_at: datetime
     updated_at: datetime
@@ -209,8 +214,9 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     on the owner's read. ``households`` are the households linked to the
     user-report association, in the order they were added, while its owner
     shows them, and empty otherwise.
-    ``owner_chooses_run`` is as on the owner's read; the saved report it may
-    be a copy of is left out.
+    ``owner_chooses_run`` and ``archived`` are as on the owner's read: app v3
+    shows an archived report's page to every reader, saying it is archived.
+    The saved report it may be a copy of is left out.
     """
 
     id: UUID
@@ -226,6 +232,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     last_run_at: datetime | None
     current_run_id: UUID | None
     owner_chooses_run: bool
+    archived: bool
     created_at: datetime
     updated_at: datetime
     households: list[SharedReportHouseholdItem]

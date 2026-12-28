@@ -6,8 +6,9 @@ images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
 types (24b571d7d079), team reports (52651be86d9d), who chooses a user
 report's runs (915fb5a82eb3), published reports in one table
 (a514e1cb44b1), published reports' picture credits (05a689b9d2c7), the
-custom total tables' drop (c9a855c46350) and whether a report's link shows its
-households (c53a2057f664). As in
+custom total tables' drop (c9a855c46350), archived user associations
+(0aa7606b7d00) and whether a report's link shows its households
+(c53a2057f664). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -39,6 +40,7 @@ from tests.unit.v2.test_alembic_v2_revisions import (
     SHARED_REPORTS_REVISION,
     SHOW_HOUSEHOLDS_REVISION,
     TEAM_REPORTS_REVISION,
+    USER_ASSOCIATION_ARCHIVE_REVISION,
     USER_REPORT_RUN_CHOICE_REVISION,
     USER_REPORT_USER_HOUSEHOLDS_REVISION,
     WITHHELD_AREA_CODES_REVISION,
@@ -659,11 +661,21 @@ def test_custom_total_tables_drop_revision_is_generated_and_reversible() -> None
     assert sorted(table_creations) == sorted(CUSTOM_TOTAL_TABLES)
 
 
-def test_the_show_households_revision_is_generated_as_is() -> None:
-    """The revision adds ``user_report_associations.show_households`` and drops it.
+# The four tables whose rows are a person's own associations, which the
+# archived user associations revision gives ``archived``.
+ARCHIVED_ASSOCIATION_TABLES = (
+    "user_report_associations",
+    "user_policies",
+    "user_household_associations",
+    "user_dynamics",
+)
 
-    It is generated, with no correction, on the custom total tables' drop. It
-    writes no data: every stored association reads the column's default,
+
+def test_user_association_archive_revision_is_generated_as_is() -> None:
+    """The revision adds ``archived`` to the four association tables and drops it.
+
+    It is generated, with no correction, on the custom total tables' drop.
+    It writes no data: every stored association reads the column's default,
     false, which PostgreSQL gives every row without rewriting the table.
     """
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
@@ -671,6 +683,53 @@ def test_the_show_households_revision_is_generated_as_is() -> None:
         revision
         for revision in script.walk_revisions()
         if revision.down_revision == CUSTOM_TOTAL_TABLES_DROP_REVISION
+    ]
+    assert len(children) == 1
+    assert children[0].revision == USER_ASSOCIATION_ARCHIVE_REVISION
+    assert Path(children[0].path).name == (
+        f"{USER_ASSOCIATION_ARCHIVE_REVISION}_record_whether_users_archived_their_.py"
+    )
+    revision = Path(children[0].path).read_text(encoding="utf-8")
+    upgrade = revision[
+        revision.index("def upgrade()") : revision.index("def downgrade()")
+    ]
+    downgrade = revision[revision.index("def downgrade()") :]
+
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert "Post-generation correction:" not in revision
+    assert "op.execute(" not in revision
+    assert re.findall(r"\bop\.\w+\(", upgrade) == ["op.add_column("] * 4
+    assert re.findall(r"\bop\.\w+\(", downgrade) == ["op.drop_column("] * 4
+    for table in ARCHIVED_ASSOCIATION_TABLES:
+        assert re.search(
+            rf"""op\.add_column\(\s*["']{table}["'],\s*sa\.Column\("""
+            r"""\s*["']archived["'],\s*sa\.Boolean\(\),\s*"""
+            r"""server_default=sa\.text\(["']false["']\),\s*nullable=False,?\s*"""
+            r"\),?\s*\)",
+            upgrade,
+        ), table
+        assert re.search(
+            rf"""op\.drop_column\(\s*["']{table}["'],\s*["']archived["'],?\s*\)""",
+            downgrade,
+        ), table
+
+
+def test_the_show_households_revision_is_generated_as_is() -> None:
+    """The revision adds ``user_report_associations.show_households`` and drops it.
+
+    It is generated, with no correction, on the archived user associations
+    revision. It writes no data: every stored association reads the column's
+    default, false, which PostgreSQL gives every row without rewriting the
+    table.
+    """
+    script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
+    children = [
+        revision
+        for revision in script.walk_revisions()
+        if revision.down_revision == USER_ASSOCIATION_ARCHIVE_REVISION
     ]
     assert [child.revision for child in children] == [SHOW_HOUSEHOLDS_REVISION]
     revision = Path(children[0].path).read_text(encoding="utf-8")

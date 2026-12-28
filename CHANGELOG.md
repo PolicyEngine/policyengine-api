@@ -1,3 +1,10 @@
+## [5.84.0] - 2026-12-28
+
+### Removed
+
+- Remove from API v2's database the two empty tables, and their two types, that were kept for custom totals of a report. Nothing reads or writes them.
+
+
 ## [5.83.5] - 2026-12-27
 
 ### Changed

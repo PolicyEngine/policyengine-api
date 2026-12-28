@@ -296,6 +296,7 @@ def published_saved_report_read(
         validation=shared.validation,
         budget_window_years=shared.budget_window_years,
         baseline_reform=shared.baseline_reform,
+        archived=shared.archived,
     )
 
 
