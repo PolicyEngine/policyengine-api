@@ -1,3 +1,11 @@
+## [5.86.0] - 2026-12-28
+
+### Added
+
+- A saved report's owner can show its households to anyone with its link: `PATCH /v2/user-reports/{id}` takes `show_households`, and `GET /v2/shared-reports/{id}` lists them while it is true.
+- `GET /v2/reports/{report_id}/survey-households` gives every survey household of a US nationwide report's run: its weight, people, congressional district, income tenth, and net income before and after the reform.
+
+
 ## [5.85.0] - 2026-12-28
 
 ### Added

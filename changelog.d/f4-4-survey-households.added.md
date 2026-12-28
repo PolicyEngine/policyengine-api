@@ -1,1 +1,0 @@
-`GET /v2/reports/{report_id}/survey-households` gives every survey household of a US nationwide report's run: its weight, people, congressional district, income tenth, and net income before and after the reform.
