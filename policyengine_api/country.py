@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import logging
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -48,6 +49,10 @@ from policyengine_api.spm import (
 from policyengine_api.utils import get_safe_json
 from policyengine_api.utils.get_current_law import get_current_law_policy_id
 from policyengine_api.utils.household_number_validation import read_number_inputs
+from policyengine_api.utils.household_period_inputs import (
+    find_future_refusals,
+    normalize_household_periods,
+)
 from policyengine_api.utils.household_policy_validation import (
     conversion_type,
     convert_reform_value,
@@ -66,6 +71,7 @@ class PreparedCountryCalculation:
     requested_computations: list[tuple[str, str, str, str]]
     has_axes: bool
     spm_requested: bool
+    warnings: tuple[str, ...] = ()
 
 
 def _serialize_float(value: object) -> float | str:
@@ -74,6 +80,8 @@ def _serialize_float(value: object) -> float | str:
         return "Infinity"
     if serialized == float("-inf"):
         return "-Infinity"
+    if math.isnan(serialized):
+        return "NaN"
     return serialized
 
 
@@ -145,6 +153,22 @@ def _record_calculation_failure(
         period,
         error,
     )
+
+
+def _calculate_prerequisites(
+    simulation: Simulation,
+    system: TaxBenefitSystem,
+    variable: Variable,
+    period: str,
+) -> None:
+    """Calculate the variables core requires before ``variable``, in order."""
+    prerequisites: list[str] = []
+    required_name = variable.requires_computation_after
+    while required_name is not None and required_name not in prerequisites:
+        prerequisites.append(required_name)
+        required_name = system.get_variable(required_name).requires_computation_after
+    for required_name in reversed(prerequisites):
+        simulation.calculate(required_name, period)
 
 
 class PolicyEngineCountry:
@@ -458,7 +482,7 @@ class PolicyEngineCountry:
         has_axes = prepared.has_axes
         requested_computations = prepared.requested_computations
         spm_requested = prepared.spm_requested
-        calculation_warnings: list[str] = []
+        calculation_warnings = list(prepared.warnings)
 
         for (
             entity_plural,
@@ -469,6 +493,7 @@ class PolicyEngineCountry:
             population = simulation.get_population(entity_plural)
             try:
                 variable = system.get_variable(variable_name)
+                _calculate_prerequisites(simulation, system, variable, period)
                 # Core returns an enum result as its member names, as
                 # policyengine-uk already does for every read outside a formula.
                 result = simulation.calculate(variable_name, period, decode_enums=True)
@@ -549,6 +574,7 @@ class PolicyEngineCountry:
             requested_computations=requested_computations,
             has_axes=has_axes,
             spm_requested=spm_requested,
+            warnings=tuple(find_future_refusals(household, system)),
         )
 
     def _create_simulation(
@@ -564,7 +590,9 @@ class PolicyEngineCountry:
             normalized_reform = self._normalize_reform_values(reform, system)
         else:
             system = self.tax_benefit_system
-        household = read_number_inputs(household, system)
+        household = normalize_household_periods(
+            read_number_inputs(household, system), system
+        )
 
         if self._simulation_accepts_tax_benefit_system():
             if normalized_reform:

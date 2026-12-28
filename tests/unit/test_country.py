@@ -26,6 +26,7 @@ from policyengine_api.economy_years import ECONOMY_YEARS, UK_ECONOMY_YEARS
 from policyengine_api.services.economic_impact_request import EconomicImpactRequest
 from policyengine_api.services.economy_service import EconomyService
 from policyengine_api.services.policy_parameter_service import PolicyParameterService
+from tests.fixtures.stand_in_model import stand_in_variable
 
 RECORDED_UK_REGION_OPTIONS_PATH = (
     Path(__file__).parents[1] / "data" / "uk_economy_region_options.json"
@@ -71,9 +72,10 @@ class TestHouseholdCalculation:
             def get_population(self, entity_plural):
                 return SimpleNamespace(get_index=lambda _entity_id: 0)
 
-        variable = SimpleNamespace(value_type=int)
+        variable = stand_in_variable(int)
         system = SimpleNamespace(
             variables={"age": variable},
+            entities=[],
             get_variable=lambda _variable_name: variable,
         )
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
@@ -106,7 +108,7 @@ class TestHouseholdCalculation:
         calculated,
         expected,
     ):
-        variable = SimpleNamespace(value_type=value_type)
+        variable = stand_in_variable(value_type)
         simulation = SimpleNamespace(
             calculate=lambda _variable_name, _period, *, decode_enums=False: calculated,
             get_population=lambda _entity_plural: SimpleNamespace(
@@ -115,6 +117,7 @@ class TestHouseholdCalculation:
         )
         system = SimpleNamespace(
             variables={"example_category": variable},
+            entities=[],
             get_variable=lambda _variable_name: variable,
         )
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
@@ -152,9 +155,10 @@ class TestHouseholdCalculation:
                     get_index=lambda _entity_id: 0, count=axis_point_count
                 )
 
-        variable = SimpleNamespace(value_type=float)
+        variable = stand_in_variable()
         system = SimpleNamespace(
             variables={"age": variable, "employment_income": variable},
+            entities=[],
             get_variable=lambda _variable_name: variable,
         )
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)
@@ -266,14 +270,14 @@ class TestAxisResults:
         values,
         expected,
     ):
-        variable = SimpleNamespace(value_type=value_type)
+        variable = stand_in_variable(value_type)
         result = np.array(values)
 
         assert _serialize_axis_result(result, variable, 0, 1) == expected
 
     def test__serialize_axis_result_writes_enum_names_as_text(self):
         """An enum result, read with decode_enums=True, is already its names."""
-        variable = SimpleNamespace(value_type=Enum)
+        variable = stand_in_variable(Enum)
         result = np.array(["FIRST", "SECOND", "FIRST"])
 
         assert _serialize_axis_result(result, variable, 0, 1) == [
@@ -362,9 +366,10 @@ class TestAxisResults:
             def get_population(self, entity_plural):
                 return SimpleNamespace(count=5)
 
-        variable = SimpleNamespace(value_type=float)
+        variable = stand_in_variable()
         system = SimpleNamespace(
             variables={"employment_income": variable},
+            entities=[],
             get_variable=lambda _variable_name: variable,
         )
         country = PolicyEngineCountry.__new__(PolicyEngineCountry)

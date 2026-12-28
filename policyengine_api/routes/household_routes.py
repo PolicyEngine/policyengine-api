@@ -315,7 +315,9 @@ def _calculation_cache_key(*_args: object, **_kwargs: object) -> str:
             # schemas can hold error responses. Schema 5 started when enum
             # results became their member names instead of null for
             # policyengine-uk: keys of earlier schemas can hold those nulls.
-            "schema": 5,
+            # Schema 6 started when each period key was read by the period it
+            # names: keys of earlier schemas can hold results that lost an input.
+            "schema": 6,
             "path": request.full_path,
             "payload": request.get_json(),
             "spm": g.spm,

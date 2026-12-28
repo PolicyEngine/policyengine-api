@@ -1,0 +1,1 @@
+Read each period key in a household by the period it names, so one entity's yearly or monthly values no longer change or replace another's. Return a 400 when twelve monthly values contradict the yearly total, write results that are not numbers as `"NaN"`, and warn about input that a later release will refuse.
