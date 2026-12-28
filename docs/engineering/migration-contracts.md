@@ -8,7 +8,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | --- | ---: |
 | route group count | 9 |
 | workflow count | 20 |
-| request count | 128 |
+| request count | 129 |
 | db entity count | 6 |
 | sim flow count | 3 |
 
@@ -244,6 +244,7 @@ Generated from `policyengine_api/migration_registry.py` and `tests/contract/regi
 | `POST` | `/v2/reports?country_id=us` | 201 | `report` | none | `status`, `message`, `result.item.id`, `result.item.country_id`, `result.item.kind`, `result.item.status`, `result.item.run`, `result.item.current_versions`, `result.item.result` |
 | `GET` | `/v2/reports?country_id=us&report_id={report_id}` | 200 | `report` | none | `status`, `message`, `result.items` |
 | `GET` | `/v2/reports/{report_id}?country_id=us` | 200 | `report` | none | `status`, `message`, `result.item.id`, `result.item.kind`, `result.item.status`, `result.item.run`, `result.item.current_versions`, `result.item.result` |
+| `GET` | `/v2/reports/{report_id}/survey-households?country_id=us` | 200 | `report` | none | `status`, `message`, `result.report_id`, `result.run_id`, `result.year`, `result.household_count`, `result.household_weight`, `result.household_count_people`, `result.congressional_district_geoid`, `result.household_income_decile`, `result.baseline_household_net_income`, `result.reform_household_net_income` |
 | `POST` | `/v2/reports/{report_id}/runs?country_id=us` | 201 | `report` | none | `status`, `message`, `result.item.id`, `result.item.status`, `result.item.run`, `result.item.current_versions` |
 | `GET` | `/v2/reports/{report_id}/runs?country_id=us` | 200 | `report` | none | `status`, `message`, `result.report_id`, `result.kind`, `result.items`, `result.current_versions` |
 | `POST` | `/v2/reports/{report_id}/runs/{run_id}/household-calculations?country_id=us` | 201 | `report` | none | `status`, `message`, `result.baseline.id`, `result.baseline.status`, `result.baseline.variables`, `result.baseline.axes`, `result.reform` |

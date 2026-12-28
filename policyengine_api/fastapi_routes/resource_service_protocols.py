@@ -65,6 +65,9 @@ if TYPE_CHECKING:
         EconomySimulationCreationInput,
         ReportCreationInput,
     )
+    from policyengine_api.services.v2.stored_reports.survey_households.types import (
+        SurveyHouseholdsRead,
+    )
     from policyengine_api.services.v2.stored_reports.types import (
         ReportRead,
         StoredReportRead,
@@ -305,6 +308,28 @@ class V2StoredReportResourceService(Protocol):
         Raise ``NotABudgetWindowError`` when the report is not a budget window,
         ``BudgetWindowYearNotFoundError`` when ``year`` is outside its window,
         and otherwise what ``get_report`` raises.
+        """
+        ...
+
+    def get_survey_households(
+        self,
+        *,
+        country_id: str,
+        report_id: UUID,
+        run_id: UUID | None = None,
+        year: int | None = None,
+        requester: AccountPrincipal | None = None,
+    ) -> SurveyHouseholdsRead:
+        """Return the survey households of a US nationwide report's run.
+
+        The run is the one ``get_report`` reads, or ``get_budget_window_year``
+        with ``year``. Raise ``SurveyHouseholdsNotAvailableError`` for any other
+        report, ``ReportRunNotSucceededError`` for a run that hasn't succeeded,
+        ``SimulationOutputGoneError`` when its files no longer exist,
+        ``SimulationOutputColumnMissingError`` when one lacks a value,
+        ``SimulationOutputUnreadableError`` or ``SimulationOutputStorageError``
+        when one cannot be read or downloaded, and otherwise what those reads
+        raise for the report and its run.
         """
         ...
 
