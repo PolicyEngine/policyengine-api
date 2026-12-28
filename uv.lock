@@ -3186,7 +3186,7 @@ requires-dist = [
     { name = "policyengine", extras = ["models"], specifier = "==6.25.3" },
     { name = "policyengine-api-simulation-client", specifier = "==0.20261214.506" },
     { name = "policyengine-observability", extras = ["flask", "google", "httpx", "otlp-grpc"], specifier = ">=3.0.3,<4" },
-    { name = "policyengine-simulation-output-files", url = "https://github.com/PolicyEngine/policyengine-sim-api/archive/a4e192b1737d704552237f1edadb9e02a76ffdf1.zip", subdirectory = "libs/policyengine-simulation-output-files" },
+    { name = "policyengine-simulation-output-files", specifier = "==0.20261228.543" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
     { name = "pydantic" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
@@ -3280,25 +3280,17 @@ otlp-grpc = [
 
 [[package]]
 name = "policyengine-simulation-output-files"
-version = "0.1.0"
-source = { url = "https://github.com/PolicyEngine/policyengine-sim-api/archive/a4e192b1737d704552237f1edadb9e02a76ffdf1.zip", subdirectory = "libs/policyengine-simulation-output-files" }
+version = "0.20261228.543"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "pydantic" },
 ]
-sdist = { hash = "sha256:ee5787ff0fe36b3c612228bcd8d447e32313b6429a2a3ebb41b8bc016ed70190" }
-
-[package.metadata]
-requires-dist = [
-    { name = "pandas", specifier = ">=3,<4" },
-    { name = "pyarrow", specifier = ">=20" },
-    { name = "pydantic", specifier = ">=2.12,<3" },
-    { name = "pyright", marker = "extra == 'build'", specifier = ">=1.1.401" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.4" },
-    { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=6.1.1" },
+sdist = { url = "https://files.pythonhosted.org/packages/75/a5/92b1475a60d7db6811ecde995cfec43bc4c80650e4e65c36e9fe4450b7ce/policyengine_simulation_output_files-0.20261228.543.tar.gz", hash = "sha256:55cbc1724ad4744dcf525bea35d05661d3f328536fc05305d1068195c232002a", size = 16518, upload-time = "2026-12-28T17:52:25.473Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/80/82/79e3159c37ced44f7b9992a17474fa2170d41e596e65616050f9f808cb30/policyengine_simulation_output_files-0.20261228.543-py3-none-any.whl", hash = "sha256:cdb4d346788f814b4152933cfa78a0e8f1213955468fdd5a4ff42570f3515d84", size = 17845, upload-time = "2026-12-28T17:52:24.402Z" },
 ]
-provides-extras = ["test", "build"]
 
 [[package]]
 name = "policyengine-uk"

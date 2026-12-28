@@ -76,7 +76,7 @@ dependencies = [
     "policyengine-api-simulation-client==0.20261214.506",
     # The layout and decoder of the simulation service's output files, which
     # its workers read them with too.
-    "policyengine-simulation-output-files @ https://github.com/PolicyEngine/policyengine-sim-api/archive/a4e192b1737d704552237f1edadb9e02a76ffdf1.zip#subdirectory=libs/policyengine-simulation-output-files",
+    "policyengine-simulation-output-files==0.20261228.543",
     "pydantic",
     "pymysql",
     "python-dotenv",
