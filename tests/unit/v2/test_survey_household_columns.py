@@ -55,6 +55,18 @@ def test_the_lists_hold_both_sides_values_unrounded_in_one_household_order() -> 
     )
 
 
+def test_whole_numbers_stored_as_decimals_are_read_as_whole_numbers() -> None:
+    baseline = household_table(
+        household_count_people=[1.0, 3.0, 2.0, 4.0, 2.0, 5.0],
+        congressional_district_geoid=[601.0, 601.0, 4804.0, 4804.0, 3601.0, 200.0],
+    )
+
+    columns = columns_of(baseline, reform_household_table())
+
+    assert columns.household_count_people == [1, 3, 2, 4, 2, 5]
+    assert columns.congressional_district_geoid == [601, 601, 4804, 4804, 3601, 200]
+
+
 def test_income_tenths_are_ranked_over_every_household_of_the_run() -> None:
     # A nationwide run is calculated in groups of states, and its file holds
     # each household's tenth inside its own group: here two groups of five.

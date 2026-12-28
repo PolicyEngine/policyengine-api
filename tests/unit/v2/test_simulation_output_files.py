@@ -135,9 +135,12 @@ def test_a_run_whose_file_was_not_kept_is_gone_without_a_download(
 
 
 @contextmanager
-def storage_server(response_status: int, contents: bytes) -> Iterator[list[str]]:
+def storage_server(
+    response_status: int, contents: bytes, *, unavailable_downloads: int = 0
+) -> Iterator[list[str]]:
     """Serve every Cloud Storage request with one answer, listing their paths.
 
+    The first ``unavailable_downloads`` downloads are answered 503 instead.
     ``output_files``'s client is the caller's to point here: the first item of
     the list is the server's address.
     """
@@ -146,7 +149,8 @@ def storage_server(response_status: int, contents: bytes) -> Iterator[list[str]]
     class Answer(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             requests.append(self.path)
-            self.send_response(response_status)
+            unavailable = 0 < len(downloads_in(requests)) <= unavailable_downloads
+            self.send_response(503 if unavailable else response_status)
             self.send_header("Content-Length", str(len(contents)))
             self.end_headers()
             self.wfile.write(contents)
@@ -162,6 +166,14 @@ def storage_server(response_status: int, contents: bytes) -> Iterator[list[str]]
     finally:
         server.shutdown()
         server.server_close()
+
+
+def downloads_in(requests: list[str]) -> list[str]:
+    """Return the downloads among the requests.
+
+    The client also asks for the bucket's details, once, in the background.
+    """
+    return [request for request in requests if request.startswith("/download/")]
 
 
 def use_storage_at(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
@@ -181,12 +193,36 @@ def test_a_download_returns_the_objects_contents(
 
         assert output_files.download_output_file(OUTPUT_URI) == b"the file"
 
-    # The client also asks for the bucket's details, once, in the background.
-    (path,) = [request for request in requests if request.startswith("/download/")]
+    (path,) = downloads_in(requests)
     assert path.startswith(
         "/download/storage/v1/b/simulation-outputs/o/"
         "simulation-runs%2Fstaging%2Fus%2Fa-run%2Foutput-abc.parquet?"
     )
+
+
+def test_a_download_storage_could_not_serve_at_first_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with storage_server(200, b"the file", unavailable_downloads=1) as requests:
+        use_storage_at(monkeypatch, requests[0])
+
+        assert output_files.download_output_file(OUTPUT_URI) == b"the file"
+
+    assert len(downloads_in(requests)) == 2
+
+
+def test_a_download_is_tried_again_for_a_limited_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(output_files, "DOWNLOAD_RETRY_SECONDS", 0.1)
+    with storage_server(503, b"Unavailable") as requests:
+        use_storage_at(monkeypatch, requests[0])
+
+        with pytest.raises(SimulationOutputStorageError):
+            output_files.download_output_file(OUTPUT_URI)
+
+    # The client's own limit, two minutes, allows many more.
+    assert 1 <= len(downloads_in(requests)) <= 3
 
 
 def test_a_download_of_an_object_that_does_not_exist_is_gone(

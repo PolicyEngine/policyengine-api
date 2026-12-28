@@ -2,8 +2,8 @@
 
 Both read the detailed-save tables and create through the simulation
 service. A failure the caller can act on is answered with its own message;
-any other is logged by type and the locations of its innermost frames, never
-by its message, which can carry bound SQL parameters.
+any other is logged by its type, its causes' types and the locations of its
+innermost frames, never by its message, which can carry bound SQL parameters.
 """
 
 from __future__ import annotations

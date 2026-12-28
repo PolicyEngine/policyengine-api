@@ -264,8 +264,14 @@ def test_a_household_report_is_refused(store: ReportStore) -> None:
 def test_a_budget_windows_year_gives_that_years_households(store: ReportStore) -> None:
     catalog = store.catalog(region_code="us")
     report = store.report(catalog, budget_window_size=2)
+    newer = replace(
+        RUN,
+        created_at=STARTED_AT.replace(day=20),
+        versions={**RUN.versions, "policyengine_version": "6.18.0"},
+    )
     with store.sessions.begin() as session:
         window_run_id = store_budget_window_run(session, catalog, report, RUN)
+        newer_window_run_id = store_budget_window_run(session, catalog, report, newer)
     year_runs = {
         year: store.run(
             catalog,
@@ -274,6 +280,11 @@ def test_a_budget_windows_year_gives_that_years_households(store: ReportStore) -
         )
         for year in (2026, 2027)
     }
+    store.run(
+        catalog,
+        report,
+        replace(newer, budget_window_year=BudgetWindowYear(newer_window_run_id, 2027)),
+    )
     for year, run_ids in year_runs.items():
         baseline = household_table(household_net_income=[float(year)] * 6)
         store.files(run_ids, baseline, reform_household_table())

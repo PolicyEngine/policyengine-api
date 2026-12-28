@@ -41,6 +41,7 @@ from tests.unit.v2.stored_report_support import (
 )
 from tests.unit.v2.test_report_create_routes import (
     ROUTE_SUPPORT_LOGGER,
+    logged_events,
 )
 
 if TYPE_CHECKING:
@@ -181,9 +182,15 @@ def test_a_long_answer_is_compressed() -> None:
         ),
     ],
 )
-def test_a_refusal_names_its_reason_with_a_code(
-    refusal: Exception, status_code: int, code: str
+def test_a_refusal_names_its_reason_with_a_code_and_is_no_logged_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    refusal: Exception,
+    status_code: int,
+    code: str,
 ) -> None:
+    # An Alembic test run in this process may have disabled the logger.
+    monkeypatch.setattr(logging.getLogger(ROUTE_SUPPORT_LOGGER), "disabled", False)
     service = FakeSurveyHouseholdService(error=refusal)
 
     response = report_route_client(reports=service).get(PATH)
@@ -194,6 +201,7 @@ def test_a_refusal_names_its_reason_with_a_code(
         "message": str(refusal),
         "code": code,
     }
+    assert logged_events(caplog) == []
 
 
 @pytest.mark.parametrize(
