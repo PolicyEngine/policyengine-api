@@ -29,6 +29,7 @@ def user_household_read(
         legacy_household_id=association.legacy_household_id,
         name=association.name,
         description=association.description,
+        archived=association.archived,
         created_at=association.created_at,
         updated_at=association.updated_at,
     )

@@ -611,7 +611,7 @@ takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
 legacy_report_id, name, source_note, provisions, validation,
 budget_window_years, baseline_reform, last_run_at, current_run_id,
-owner_chooses_run, created_at, updated_at, households}`:
+owner_chooses_run, archived, created_at, updated_at, households}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -627,6 +627,12 @@ owner_chooses_run, created_at, updated_at, households}`:
   owner chooses (D8 · 6): an author's or admin's saved report, a team report,
   or a copy of one of those. The saved report it may be a copy of
   (`copied_from_user_report_id`, on the owner's reads) is left out.
+- `archived` is true when the owner took the saved report out of their lists
+  in app v3 (F3 · 1), as on the owner's reads. The link still reads the
+  report, and app v3 shows its page to every reader, saying it is archived.
+  The owner sets it with `PATCH /v2/user-reports/{id}`; saved policies,
+  households and dynamics take it the same way, and a team report refuses it
+  (400).
 - `households` is always empty: the user-report association's household links
   are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
@@ -704,7 +710,8 @@ takes `country_id`.
 - **The public read** answers the page's title (the saved report's name),
   summary, author IDs, tags and content; its card image's credit and
   `hide_header_image`; the saved report's source note,
-  validation, budget window and the name of the reform it was compared with;
+  validation, budget window, the name of the reform it was compared with and
+  `archived`, as the shared read gives it;
   the version read and the versions a reader may open, each
   with its run's versions and when the page moved to it; and the report
   with that version's run, as `GET /v2/reports/{id}?run_id=` answers it,

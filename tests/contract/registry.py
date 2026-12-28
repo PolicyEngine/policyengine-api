@@ -328,6 +328,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                 "description",
                 "baseline",
                 "provenance",
+                "archived",
             ),
             patch_fields=(
                 "legacy_policy_id",
@@ -336,6 +337,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                 "description",
                 "baseline",
                 "provenance",
+                "archived",
             ),
         ),
     ),
@@ -346,8 +348,10 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
         requests=_user_association_requests(
             "user-dynamics",
             route_group="policy",
-            item_fields=_association_item_fields("dynamic_id", "name", "description"),
-            patch_fields=("dynamic_id", "name", "description"),
+            item_fields=_association_item_fields(
+                "dynamic_id", "name", "description", "archived"
+            ),
+            patch_fields=("dynamic_id", "name", "description", "archived"),
         ),
     ),
     WorkflowContract(
@@ -471,12 +475,14 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                 "legacy_household_id",
                 "name",
                 "description",
+                "archived",
             ),
             patch_fields=(
                 "legacy_household_id",
                 "household_id",
                 "name",
                 "description",
+                "archived",
             ),
         ),
     ),
@@ -524,6 +530,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "current_run_id",
                     "owner_chooses_run",
                     "copied_from_user_report_id",
+                    "archived",
                 ),
                 patch_fields=(
                     "report_id",
@@ -538,6 +545,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "budget_window_years",
                     "last_run_at",
                     "current_run_id",
+                    "archived",
                 ),
             ),
             # A saved report's ID is its shareable link: anyone can read it,
@@ -562,6 +570,7 @@ APP_V2_WORKFLOW_CONTRACTS: tuple[WorkflowContract, ...] = (
                     "result.item.last_run_at",
                     "result.item.current_run_id",
                     "result.item.owner_chooses_run",
+                    "result.item.archived",
                     "result.item.created_at",
                     "result.item.updated_at",
                     "result.item.households",

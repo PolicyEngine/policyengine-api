@@ -123,6 +123,7 @@ def _saved_items() -> AccountExport:
                 description=None,
                 baseline="current-law",
                 provenance=None,
+                archived=False,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),
@@ -135,6 +136,7 @@ def _saved_items() -> AccountExport:
                 dynamic_id=DYNAMIC_ID,
                 name="Bob's assumptions",
                 description=None,
+                archived=True,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),
@@ -148,6 +150,7 @@ def _saved_items() -> AccountExport:
                 legacy_household_id=10,
                 name=None,
                 description=None,
+                archived=False,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),
@@ -184,6 +187,7 @@ def _saved_items() -> AccountExport:
                 current_run_id=None,
                 owner_chooses_run=False,
                 copied_from_user_report_id=None,
+                archived=False,
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             ),
@@ -332,6 +336,18 @@ def test_admins_read_a_users_saved_items_as_its_own_export_returns_them() -> Non
         ("simulations", str(SAVED_SIMULATION_ID), "us"),
         ("reports", str(SAVED_REPORT_ID), "uk"),
     ]
+    # Each item but a saved simulation says whether its owner archived it.
+    assert [
+        (kind, item.get("archived"))
+        for kind in ("policies", "dynamics", "households", "reports")
+        for item in result[kind]
+    ] == [
+        ("policies", False),
+        ("dynamics", True),
+        ("households", False),
+        ("reports", False),
+    ]
+    assert "archived" not in result["simulations"][0]
     assert service.calls[:2] == [
         (
             "require_minimum_user_type",

@@ -38,11 +38,13 @@ class AssociationCurrentRunConflictError(AssociationReferenceConflictError):
 
 
 class TeamReportReferenceError(AssociationReferenceConflictError):
-    """A team report would name what only a user's association may."""
+    """A team report would name or set what only a user's association may."""
 
 
 # A team report has no user, so no user-policy association is its own.
 TEAM_REPORT_POLICY_LINK_MESSAGE = "A team report can't link to user-policy associations"
+# A team report has no owner whose lists in app v3 it could leave.
+TEAM_REPORT_ARCHIVE_MESSAGE = "A team report can't be archived"
 
 
 class CopySourceNotFoundError(AssociationLinkNotFoundError):

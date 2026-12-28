@@ -48,7 +48,7 @@ SELECT_MAPPED_ASSOCIATION = (
     "user_policies.user_id, user_policies.policy_id, "
     "user_policies.legacy_policy_id, user_policies.country_id, "
     "user_policies.name, user_policies.description, user_policies.baseline, "
-    "user_policies.provenance \nFROM user_policies \n"
+    "user_policies.provenance, user_policies.archived \nFROM user_policies \n"
     "WHERE user_policies.id = %(id_1)s::UUID AND "
     "user_policies.country_id = %(country_id_1)s::VARCHAR"
 )
