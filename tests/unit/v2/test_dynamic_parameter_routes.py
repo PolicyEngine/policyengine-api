@@ -319,6 +319,7 @@ def test_the_catalog_route_serves_the_whole_category_in_one_response() -> None:
         "catalog_format",
         "parameters",
         "node_labels",
+        "node_descriptions",
     }
     parameter = result["parameters"][0]
     assert set(parameter) == SUMMARY_FIELDS | {"values"}
@@ -327,6 +328,7 @@ def test_the_catalog_route_serves_the_whole_category_in_one_response() -> None:
         {"start_date": "2025-01-01T00:00:00Z", "end_date": None, "value": 1000}
     ]
     assert result["node_labels"] == {"simulation": None}
+    assert result["node_descriptions"] == {"simulation": None}
     assert reader.calls == [("get_catalog_dynamic_parameters", ("us", "4.20.3"), {})]
 
 
