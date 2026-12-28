@@ -136,7 +136,7 @@ def build_v2_model_catalog_router(
             "each with its catalog ID, which POST /v2/dynamics takes, its "
             "economy and household flags (a dynamic may set it when either is "
             "true) and its current-law values by date, plus the stored labels "
-            "of their ancestor nodes. It takes no names."
+            "and descriptions of their ancestor nodes. It takes no names."
         ),
     )
     def get_catalog_dynamic_parameters(

@@ -613,7 +613,13 @@ def test_value_and_node_text_reads_return_typed_rows(
         ("gov.example.rate", 0.2),
     ]
     assert [type(row) for row in nodes] == [ParameterNodeTextRow]
-    assert nodes == [("gov.example", "Example policy", "Example policy parameters")]
+    assert nodes == [
+        ParameterNodeTextRow(
+            name="gov.example",
+            label="Example policy",
+            description="Example policy parameters",
+        )
+    ]
 
 
 def test_read_modules_import_no_policyengine_or_v1_metadata_source() -> None:

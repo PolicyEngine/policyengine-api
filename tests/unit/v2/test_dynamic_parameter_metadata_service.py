@@ -514,9 +514,7 @@ def test_the_catalog_read_returns_the_whole_category_with_values_and_labels(
         "simulation": "Simulation settings",
     }
     # The fixture's country package gives none of these folders a description.
-    assert result.model_dump(include={"node_descriptions"}) == {
-        "node_descriptions": dict.fromkeys(result.node_labels)
-    }
+    assert result.node_descriptions == dict.fromkeys(result.node_labels)
 
 
 def test_the_catalog_read_gives_each_folder_its_stored_description(
@@ -536,13 +534,11 @@ def test_the_catalog_read_gives_each_folder_its_stored_description(
     ).dynamic_parameters.get_catalog_dynamic_parameters("us")
 
     # gov.example also has a stored description, but no dynamic below it.
-    assert result.model_dump(include={"node_descriptions"}) == {
-        "node_descriptions": {
-            "gov.simulation": None,
-            "gov.simulation.labor_supply_responses": "How people change their work",
-            "gov.simulation.labor_supply_responses.elasticities": None,
-            "simulation": "Settings of the simulation itself",
-        }
+    assert result.node_descriptions == {
+        "gov.simulation": None,
+        "gov.simulation.labor_supply_responses": "How people change their work",
+        "gov.simulation.labor_supply_responses.elasticities": None,
+        "simulation": "Settings of the simulation itself",
     }
 
 

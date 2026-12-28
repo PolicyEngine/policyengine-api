@@ -244,7 +244,7 @@ def test_postgres_the_catalog_route_serves_the_whole_category(
         "gov.simulation.labor_supply_responses.elasticities": "Elasticities",
         "simulation": "Simulation settings",
     }
-    assert result.get("node_descriptions") == {
+    assert result["node_descriptions"] == {
         "gov.simulation": None,
         "gov.simulation.labor_supply_responses": None,
         "gov.simulation.labor_supply_responses.elasticities": None,
