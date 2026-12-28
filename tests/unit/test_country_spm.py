@@ -366,6 +366,10 @@ def _country_calculating(calculate, *, spm_years=()):
         def get_population(self, _entity):
             return SimpleNamespace(get_index=lambda _entity_id: 0, count=AXIS_POINTS)
 
+        def get_input_variables(self, *, include_computed_variables):
+            assert not include_computed_variables
+            return []
+
         def spm_provenance(self):
             return country_receipt(self.spm_config, spm_years)
 
