@@ -1,5 +1,7 @@
 """Calculated-household result cache tests."""
 
+from dataclasses import asdict
+
 import pytest
 
 from policyengine_api.runtime_cache.core import CacheNamespace, encode_envelope
@@ -79,6 +81,23 @@ def test_receipt_bearing_payload_supersedes_the_receiptless_schema() -> None:
             "household-calculation",
             previous_version,
             {"household": {"people": {}}, "warnings": []},
+        ),
+    )
+
+    assert cache.get(identity) is None
+
+
+def test_results_cached_before_blank_inputs_stayed_blank_are_misses() -> None:
+    """A schema 5 baseline must not stand beside a newly calculated reform."""
+    backend = InMemoryCacheBackend()
+    cache = HouseholdCalculationCache(backend, _namespace())
+    identity = _identity()
+    backend.set(
+        _namespace().key("household-calculation", 5, asdict(identity)),
+        encode_envelope(
+            "household-calculation",
+            5,
+            {"household": {"people": {}}, "warnings": [], "spm_provenance": None},
         ),
     )
 
