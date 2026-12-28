@@ -46,7 +46,9 @@ class SurveyHouseholdsResult(StrictReportAPIModel):
     congressional_district_geoid: list[int] = Field(
         description=(
             "Each household's congressional district: the state's FIPS code "
-            "times 100, plus the district's number."
+            "times 100, plus the district's number. A state's only district has "
+            "number 0 here, and 01 in a report's district results. A value of 0 "
+            "means that the dataset gives the household no district."
         )
     )
     household_income_decile: list[int] = Field(

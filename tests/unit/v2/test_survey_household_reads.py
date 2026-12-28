@@ -18,8 +18,12 @@ from microdf import MicroDataFrame
 from policyengine_api.data.v2.models import (
     Household,
     Region,
+    ReportRunTrigger,
     SimulationRun,
+    User,
+    UserReportRunAssociation,
 )
+from policyengine_api.services.v2.identity.types import UnauthenticatedPrincipal
 from policyengine_api.services.v2.stored_reports.database_session import (
     StoredReportDatabaseSession,
 )
@@ -135,6 +139,22 @@ class ReportStore:
                 simulation_run.output_uri = output_file.output_uri
                 simulation_run.output_sha256 = output_file.output_sha256
 
+    def user_who_asked_for(self, report_run_id: UUID) -> UnauthenticatedPrincipal:
+        """Store a signed-out browser's user who asked for the run; return them."""
+        with self.sessions.begin() as session:
+            user = User(user_type="unauthenticated")
+            session.add(user)
+            session.flush()
+            session.add(
+                UserReportRunAssociation(
+                    user_id=user.id,
+                    report_run_id=report_run_id,
+                    requested_at=STARTED_AT,
+                    trigger=ReportRunTrigger.MANUAL,
+                )
+            )
+            return UnauthenticatedPrincipal(user_id=user.id)
+
 
 @pytest.fixture
 def store(sessions: sessionmaker[Session]) -> ReportStore:
@@ -196,6 +216,7 @@ def test_a_runs_households_add_up_to_its_reports_totals(store: ReportStore) -> N
     [
         pytest.param("uk", "uk", id="the UK"),
         pytest.param("uk", "country/wales", id="a UK nation"),
+        pytest.param("uk", "us", id="the UK, whatever its region"),
         pytest.param("us", "state/ca", id="a state"),
         pytest.param("us", "congressional_district/CA-01", id="a district"),
     ],
@@ -334,6 +355,62 @@ def test_the_run_named_is_read_in_place_of_the_default(store: ReportStore) -> No
     assert run_read(older.report_run_id) == older.report_run_id
     with pytest.raises(ReportRunNotFoundError):
         run_read(uuid4())
+
+
+def test_a_user_reads_the_run_they_asked_for_last(store: ReportStore) -> None:
+    catalog = store.catalog(region_code="us")
+    report = store.report(catalog)
+    requested = store.run(
+        catalog,
+        report,
+        replace(RUN, versions={**RUN.versions, "policyengine_version": "6.0.0"}),
+    )
+    default = store.run(
+        catalog, report, replace(RUN, created_at=STARTED_AT.replace(day=20))
+    )
+    for run_ids in (requested, default):
+        store.files(run_ids, household_table(), reform_household_table())
+    requester = store.user_who_asked_for(requested.report_run_id)
+
+    def run_read(requester: UnauthenticatedPrincipal | None) -> UUID:
+        return store.service.get_survey_households(
+            country_id="us", report_id=report.report_id, requester=requester
+        ).run_id
+
+    assert run_read(requester) == requested.report_run_id
+    assert run_read(None) == default.report_run_id
+
+
+def test_a_user_reads_a_year_of_the_window_run_they_asked_for_last(
+    store: ReportStore,
+) -> None:
+    catalog = store.catalog(region_code="us")
+    report = store.report(catalog, budget_window_size=2)
+    year_runs = []
+    for day in (15, 20):
+        settings = replace(
+            RUN,
+            created_at=STARTED_AT.replace(day=day),
+            versions={**RUN.versions, "policyengine_version": f"6.0.{day}"},
+        )
+        with store.sessions.begin() as session:
+            window_run_id = store_budget_window_run(session, catalog, report, settings)
+        window_year = BudgetWindowYear(window_run_id, 2027)
+        run_ids = store.run(
+            catalog, report, replace(settings, budget_window_year=window_year)
+        )
+        store.files(run_ids, household_table(), reform_household_table())
+        year_runs.append(run_ids.report_run_id)
+    requested_run_id, default_run_id = year_runs
+    requester = store.user_who_asked_for(requested_run_id)
+
+    def run_read(requester: UnauthenticatedPrincipal | None) -> UUID:
+        return store.service.get_survey_households(
+            country_id="us", report_id=report.report_id, year=2027, requester=requester
+        ).run_id
+
+    assert run_read(requester) == requested_run_id
+    assert run_read(None) == default_run_id
 
 
 def test_another_countrys_report_is_not_found(store: ReportStore) -> None:

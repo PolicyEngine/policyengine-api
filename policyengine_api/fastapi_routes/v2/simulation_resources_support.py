@@ -23,6 +23,9 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     v2_missing_parameters_response,
     v2_unknown_variables_response,
 )
+from policyengine_api.fastapi_routes.v2.metadata.read_failure_support import (
+    cause_type_names,
+)
 from policyengine_api.services.v2.dynamics.validators import DynamicNotFoundError
 from policyengine_api.services.v2.household_calculations.validators import (
     HouseholdCalculationCountryError,
@@ -108,13 +111,14 @@ def error_response(description: str) -> dict[str, Any]:
 
 
 def _log_failure(event: str, error: Exception) -> None:
-    """Record a failure's type, its cause's and its innermost frames.
+    """Record a failure's type, its causes' types and its innermost frames.
 
-    Logging never fails a request.
+    ``error.cause_types`` is as the metadata reads record it, and absent for
+    a failure with no cause. Logging never fails a request.
     """
     with contextlib.suppress(Exception):
         frames = traceback.extract_tb(error.__traceback__)[-8:]
-        cause = error.__cause__
+        cause_types = cause_type_names(error)
         logger.error(
             event,
             extra={
@@ -125,12 +129,7 @@ def _log_failure(event: str, error: Exception) -> None:
                         f"in {frame.name}"
                         for frame in frames
                     ),
-                    # The metadata reads' name for it.
-                    **(
-                        {}
-                        if cause is None
-                        else {"error.cause_types": type(cause).__name__}
-                    ),
+                    **({"error.cause_types": cause_types} if cause_types else {}),
                 }
             },
         )

@@ -243,8 +243,11 @@ def test_a_failed_download_is_logged_with_what_caused_it(
 ) -> None:
     # An Alembic test run in this process may have disabled the logger.
     monkeypatch.setattr(logging.getLogger(ROUTE_SUPPORT_LOGGER), "disabled", False)
-    failure = SimulationOutputStorageError("a detail")
-    failure.__cause__ = PermissionError("another detail")
+    refused = PermissionError("a detail")
+    retried = TimeoutError("another detail")
+    retried.__cause__ = refused
+    failure = SimulationOutputStorageError("the last detail")
+    failure.__cause__ = retried
     service = FakeSurveyHouseholdService(error=failure)
 
     response = report_route_client(reports=service).get(PATH)
@@ -255,4 +258,27 @@ def test_a_failed_download_is_logged_with_what_caused_it(
     ]
     attributes = record.policyengine_attributes
     assert attributes["error_type"] == "SimulationOutputStorageError"
-    assert attributes["error.cause_types"] == "PermissionError"
+    assert (
+        attributes["error.cause_types"]
+        == "builtins.TimeoutError, builtins.PermissionError"
+    )
+
+
+def test_openapi_describes_each_coded_refusal() -> None:
+    document = (
+        report_route_client(reports=FakeSurveyHouseholdService())
+        .get("/v2/openapi.json")
+        .json()
+    )
+
+    operation = document["paths"]["/v2/reports/{report_id}/survey-households"]["get"]
+    schemas = {
+        status_code: response["content"]["application/json"]["schema"]
+        for status_code, response in operation["responses"].items()
+    }
+    coded = {"$ref": "#/components/schemas/V2CodedErrorResponse"}
+    uncoded = {"$ref": "#/components/schemas/V2ErrorResponse"}
+    assert schemas["200"] == {"$ref": "#/components/schemas/SurveyHouseholdsResponse"}
+    assert (schemas["409"], schemas["410"]) == (coded, coded)
+    assert schemas["422"]["anyOf"] == [coded, uncoded]
+    assert (schemas["500"], schemas["503"]) == (uncoded, uncoded)
