@@ -14,6 +14,7 @@ from policyengine_api.data.v2.models.published_reports import (
     PublishedImageMediaType,
 )
 from policyengine_api.services.v2.published_reports.types import (
+    CardIdentity,
     ContentBlock,
     MarkdownBlock,
     OutputBlock,
@@ -29,6 +30,8 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedRun,
     PublishedSavedReportRead,
     ShownRun,
+    VersionCard,
+    card_identity,
 )
 
 if TYPE_CHECKING:
@@ -60,6 +63,47 @@ def stored_content(stored: list[dict[str, Any]]) -> list[MarkdownBlock | OutputB
     return _STORED_CONTENT.validate_python(stored)
 
 
+def content_rows(
+    content: Sequence[MarkdownBlock | OutputBlock],
+) -> list[dict[str, Any]]:
+    """Return a page's blocks as its row stores them.
+
+    IDs are text, and a field that is None is left out: reading the row back
+    gives it, and a card without a household or a chart is stored as it was
+    before cards could have them.
+    """
+    return [block.model_dump(mode="json", exclude_none=True) for block in content]
+
+
+def household_cards(
+    content: Sequence[MarkdownBlock | OutputBlock],
+) -> list[OutputBlock]:
+    """Return the cards that name a household or draw a chart, in page order."""
+    return [
+        block
+        for block in content
+        if isinstance(block, OutputBlock)
+        and (block.household is not None or block.chart is not None)
+    ]
+
+
+def version_cards(
+    content: Sequence[MarkdownBlock | OutputBlock],
+) -> list[VersionCard]:
+    """Return the household run and the chart each of a version's cards shows."""
+    return [
+        VersionCard(
+            output=card.output,
+            household_report_id=(
+                None if card.household is None else card.household.report_id
+            ),
+            household_run_id=None if card.household is None else card.household.run_id,
+            chart=card.chart,
+        )
+        for card in household_cards(content)
+    ]
+
+
 def _aware(moment: datetime) -> datetime:
     """Return a stored time in UTC; SQLite returns it without its zone."""
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
@@ -72,7 +116,7 @@ def publication_values(fields: PublicationFields) -> dict[str, Any]:
         "summary": fields.summary,
         "author_ids": list(fields.author_ids),
         "tags": list(fields.tags),
-        "content": [block.model_dump() for block in fields.content],
+        "content": content_rows(fields.content),
         "show_past_versions": fields.show_past_versions,
         "image_credit": fields.image_credit,
         "hide_header_image": fields.hide_header_image,
@@ -87,7 +131,7 @@ def publication_update_values(edit: PublicationUpdateInput) -> dict[str, Any]:
     """
     values = edit.model_dump(include=edit.model_fields_set)
     if "content" in values:
-        values["content"] = [block.model_dump() for block in edit.content or []]
+        values["content"] = content_rows(edit.content or [])
     return values
 
 
@@ -133,21 +177,31 @@ def _current_run(publication: PublishedReport) -> ShownRun:
 
 
 def moved_run_values(
-    publication: PublishedReport, run: PublishedRun, *, moved_at: datetime
+    publication: PublishedReport,
+    run: PublishedRun,
+    *,
+    content: Sequence[MarkdownBlock | OutputBlock] | None,
+    moved_at: datetime,
 ) -> dict[str, Any]:
     """Return the column values that move a page to another run at ``moved_at``.
 
-    The run it shows goes first in ``earlier_runs``, with its time in UTC.
-    The list is a new one: SQLAlchemy doesn't notice a change inside the
-    stored one.
+    ``content`` replaces the page's, or is None to keep it. The run the page
+    shows goes first in ``earlier_runs``, with its time in UTC and the
+    household runs and charts its cards showed. The list is a new one:
+    SQLAlchemy doesn't notice a change inside the stored one.
     """
     current = _current_run(publication)
+    cards = version_cards(stored_content(publication.content))
     return {
         **run_values(run, published_at=moved_at),
+        **({} if content is None else {"content": content_rows(content)}),
         "earlier_runs": [
             {
                 "run_id": str(current.run_id),
                 "published_at": current.published_at.astimezone(UTC).isoformat(),
+                "cards": [
+                    card.model_dump(mode="json", exclude_none=True) for card in cards
+                ],
             },
             *publication.earlier_runs,
         ],
@@ -155,17 +209,67 @@ def moved_run_values(
 
 
 def shown_runs(publication: PublishedReport) -> list[ShownRun]:
-    """Return every run a page shows or has shown, newest first."""
+    """Return every run a page shows or has shown, newest first.
+
+    An earlier run stored before cards could name a household has no
+    ``cards``: its version showed none.
+    """
     return [
         _current_run(publication),
         *(
             ShownRun(
                 run_id=UUID(earlier["run_id"]),
                 published_at=datetime.fromisoformat(earlier["published_at"]),
+                cards=tuple(
+                    VersionCard.model_validate(card)
+                    for card in earlier.get("cards", [])
+                ),
             )
             for earlier in publication.earlier_runs
         ),
     ]
+
+
+def _block_in_version(
+    block: MarkdownBlock | OutputBlock, cards: Mapping[CardIdentity, VersionCard]
+) -> MarkdownBlock | OutputBlock | None:
+    """Return the page's block as an earlier version shows it, or None if it doesn't.
+
+    ``cards`` holds the version's own cards with a household or a chart.
+    """
+    if isinstance(block, MarkdownBlock) or not household_cards([block]):
+        return block
+    card = cards.get(card_identity(block))
+    if card is None:
+        return None
+    household = block.household
+    if household is not None:
+        household = household.model_copy(update={"run_id": card.household_run_id})
+    return block.model_copy(update={"household": household, "chart": card.chart})
+
+
+def version_content(
+    publication: PublishedReport, *, run_id: UUID
+) -> list[MarkdownBlock | OutputBlock]:
+    """Return the content of the page's version that shows the run ``run_id``.
+
+    The newest version's is the page's content. An earlier version has the
+    page's arrangement, texts and household names as they are now, with the
+    household run and the chart that version showed in each card; a card
+    with a household or a chart the version didn't show is left out.
+    """
+    content = stored_content(publication.content)
+    current, *earlier_runs = shown_runs(publication)
+    if run_id == current.run_id:
+        return content
+    cards = {
+        card_identity(card): card
+        for earlier in earlier_runs
+        if earlier.run_id == run_id
+        for card in earlier.cards
+    }
+    blocks = [_block_in_version(block, cards) for block in content]
+    return [block for block in blocks if block is not None]
 
 
 def publication_version_read(
@@ -310,8 +414,8 @@ def published_report_read(
 ) -> PublishedReportRead:
     """Return the published report as anyone reads it.
 
-    The report is labelled with the page's title, and shows none of the
-    owner's notes.
+    The content is the version read's. The report is labelled with the
+    page's title, and shows none of the owner's notes.
     """
     return PublishedReportRead(
         id=page.user_report_id,
@@ -321,7 +425,7 @@ def published_report_read(
         summary=page.summary,
         author_ids=page.author_ids,
         tags=page.tags,
-        content=page.content,
+        content=shown.content,
         show_past_versions=page.show_past_versions,
         saved_report=saved_report,
         version=shown.version,

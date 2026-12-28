@@ -16,4 +16,4 @@ class PublicationPatchRequest(PublicationUpdateInput):
 
 
 class PublicationVersionRequest(PublicationVersionInput):
-    """The run the published report moves to, as its new version."""
+    """The run the published report moves to, as its new version, and its content."""

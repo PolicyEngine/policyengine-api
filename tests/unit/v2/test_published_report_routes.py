@@ -14,7 +14,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -35,7 +35,11 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedSavedReportRead,
 )
 from policyengine_api.services.v2.published_reports.validators import (
+    PublicationCalculationNotFoundError,
+    PublicationCalculationUnusableError,
+    PublicationChartHouseholdMissingError,
     PublicationExistsError,
+    PublicationHouseholdNotFoundError,
     PublicationNotFoundError,
     PublicationRunAlreadyShownError,
     PublicationRunNotFoundError,
@@ -380,6 +384,10 @@ def test_the_owner_routes_need_a_credential(method: str, path: str) -> None:
         (UnpublishableUserReportError("names only a v1 report"), 409),
         (PublicationRunNotSucceededError("still running"), 409),
         (PublicationRunAlreadyShownError("already shown"), 409),
+        (PublicationHouseholdNotFoundError("not on the report"), 404),
+        (PublicationCalculationNotFoundError("not of its run"), 404),
+        (PublicationCalculationUnusableError("still pending"), 409),
+        (PublicationChartHouseholdMissingError("names no household"), 409),
     ],
 )
 def test_the_services_refusals_answer_their_status(
@@ -696,8 +704,16 @@ def test_openapi_lists_each_owner_routes_own_failures() -> None:
     for conflicts in (publish_conflicts, edit_conflicts):
         assert "another published report has the slug" in conflicts.lower()
     assert "published already" not in edit_conflicts
-    assert "run" not in publication["patch"]["responses"]["404"]["description"]
-    assert "run" in versions["post"]["responses"]["404"]["description"]
+    page_run = "run is not one of its report's runs"
+    edit_not_found = publication["patch"]["responses"]["404"]["description"]
+    assert page_run not in edit_not_found
+    assert page_run in versions["post"]["responses"]["404"]["description"]
+    for operation in (publication["post"], publication["patch"], versions["post"]):
+        not_found = operation["responses"]["404"]["description"]
+        conflicts = operation["responses"]["409"]["description"]
+        assert "a card names a household report that isn't on" in not_found
+        assert "a calculation that isn't its run's" in not_found
+        assert "a chart names no household" in conflicts
     for operation in (publication["get"], publication["delete"]):
         assert {"409", "413"}.isdisjoint(operation["responses"])
         assert "author" not in operation["responses"]["403"]["description"]
@@ -730,6 +746,56 @@ def test_openapi_shows_only_the_credit_as_nullable_in_an_edit() -> None:
     assert nullable == {"image_credit"}
     assert all("default" not in field for field in fields.values())
     assert schemas["PublicationPatchRequest"]["minProperties"] == 1
+
+
+def test_openapi_shows_a_new_versions_content_without_null() -> None:
+    client, _publications, _user_types = _client()
+
+    schemas = client.get("/v2/openapi.json").json()["components"]["schemas"]
+    version = schemas["PublicationVersionRequest"]
+
+    assert set(version["properties"]) == {"run_id", "content"}
+    assert version["required"] == ["run_id"]
+    assert "minProperties" not in version
+    content = version["properties"]["content"]
+    assert content["type"] == "array"
+    assert content["maxItems"] == 100
+    assert {"anyOf", "default"}.isdisjoint(content)
+
+
+def test_both_reads_answer_a_cards_household_and_chart() -> None:
+    sides = {"baseline": str(uuid4()), "reform": None}
+    cards = [
+        output_block("budgetary_impact"),
+        output_block(
+            "household_earnings_chart",
+            household={
+                "report_id": str(uuid4()),
+                "run_id": str(uuid4()),
+                "name": "Married couple, two children",
+            },
+            chart={
+                "variable": "marginal_tax_rate",
+                "across_earnings": sides,
+                "at_own_earnings": None,
+            },
+        ),
+    ]
+    blocks: list[MarkdownBlock | OutputBlock] = [
+        OutputBlock.model_validate(card) for card in cards
+    ]
+    owner_client, _publications, _user_types = _client(
+        RecordingService(replace(_publication(), content=blocks))
+    )
+    public_client, _public_user_types = _public_client(
+        RecordingService(replace(_published_report(), content=blocks))
+    )
+
+    owner = owner_client.get(f"{PUBLICATION_PATH}?country_id=us")
+    public = public_client.get(f"{PUBLIC_PATH}?country_id=us")
+
+    assert owner.json()["result"]["item"]["content"] == cards
+    assert public.json()["result"]["item"]["content"] == cards
 
 
 def test_the_owner_read_names_the_card_image() -> None:

@@ -698,7 +698,8 @@ takes `country_id`.
   Running the report again never moves the page. The row names the run the
   page shows now (`report_run_id` or `budget_window_run_id`, and
   `run_published_at`), which can't be deleted; `earlier_runs` lists the ones
-  before it, newest first, which the database doesn't keep. One that is gone
+  before it, newest first, which the database doesn't keep, each with the
+  household runs and charts its cards showed (`cards`). One that is gone
   is left out of the page's versions.
 - **Fields:** `summary` is 1 to 300 characters; `author_ids` are 1 to 10 IDs
   from the website's `authors.json`, and `tags` up to 20 of its topic and
@@ -706,9 +707,11 @@ takes `country_id`.
   form only. `content` is an ordered list of at most 100 blocks, Markdown
   (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
   rendered without raw HTML) or an output card
-  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once);
-  a card left out is removed. One content serves every version. Request
-  bodies are at most 16 MiB.
+  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once
+  for the report itself, for each household and for each variable a chart
+  draws); a card left out is removed. The arrangement, the texts, the captions
+  and the households' names serve every version; the household runs and charts
+  belong to one version each. Request bodies are at most 16 MiB.
 - **A card's layout** (E9 · 1) is in its block: `width` is `full`, the width
   of the page's text and the default, or `half`; `side_text`, the Markdown
   beside a half-width card (at most 20,000 characters, not only blanks), is
@@ -716,9 +719,48 @@ takes `country_id`.
   Markdown below the card, is at most 500 characters and not only blanks.
   Every read gives all three; a block stored without them reads as `full`
   with two nulls. A Markdown block takes none of them.
+- **A card's household** (F7 · 3): `household` shows one of the saved report's
+  households, by its household report (`report_id`), a succeeded run of that
+  report (`run_id`), and what the page calls it (`name`, 1 to 255 characters,
+  not only blanks). The page shows a household only when its author adds a
+  card for it, whatever the saved report's link shows, and it keeps the
+  household, its run and its name as they are until the author changes the
+  card: renaming the household, running it again, editing its inputs, taking
+  it off the saved report or deleting it changes nothing on the page. An edit
+  or a new version may keep a household the page already names; any other must
+  be on the saved report now.
+- **A card's chart** (F7 · 3): `chart` draws one `variable` of the household's
+  run, or of the page's own run on a published household report, whose charts
+  name no household. `across_earnings` names each side's calculation with the
+  head's employment income varied, and `at_own_earnings` each side's at the
+  household's own earnings, or is null. Each has `baseline` and `reform`,
+  which is null for a report without a reform. They are IDs of
+  `household_run_calculations`, which `POST
+  /v2/reports/{report_id}/runs/{run_id}/household-calculations` started:
+  publishing starts no calculation and copies no result.
+- **What a card's IDs are checked for:** they are inside JSON, where no foreign
+  key holds them, so publishing, an edit that sends `content` and a new
+  version check them, and the database's API role can't delete what they name.
+  404 for a household report that is neither on the saved report nor on the
+  page, a run that isn't that report's, and a calculation that isn't of its
+  run's side; 409 for a run or a calculation that hasn't succeeded, a
+  calculation without the chart's variable, one without an axis where the
+  chart is across earnings, one with axes where it shows the household's own,
+  a chart without the reform of a run that has one, and a chart that names no
+  household on a society-wide report's page. Which input a calculation across
+  earnings varies, and whether both sides' axes are the same, isn't checked:
+  the caller names calculations that vary the head's employment income alike.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
-  be read.
+  be read. An earlier version answers the page's content as it is now, with
+  the household run and chart it showed in each card that is the same card
+  (the same key, household report and variable), and without a household's
+  card or a chart it didn't show. A card taken off the page is in no version.
+- **A new version's content** (F7 · 3): `POST …/publication/versions` may send
+  `content`, never null, which replaces the page's in the same transaction,
+  such as with each household's newer run and charts. Without it, the page
+  keeps its content. That is refused (404) for a published household report
+  whose page has a chart, which would be of the run before.
 - **Refusals:** a saved report is published once (409). One that names only
   a v1 report output, or has no name (the page's title) or only blanks,
   can't be published (409). An edit sends at least one field, none as null

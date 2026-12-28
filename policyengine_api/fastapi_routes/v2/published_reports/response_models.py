@@ -45,13 +45,55 @@ class MarkdownBlockItem(StrictPublishedReportAPIModel):
     markdown: str
 
 
+class CardHouseholdItem(StrictPublishedReportAPIModel):
+    """The household a card shows.
+
+    ``report_id`` is its household report's ID, ``run_id`` the run of that
+    report whose results the card shows (``GET
+    /v2/reports/{report_id}?run_id=``), and ``name`` what the page calls it.
+    """
+
+    report_id: UUID
+    run_id: UUID
+    name: str
+
+
+class SideCalculationsItem(StrictPublishedReportAPIModel):
+    """The calculation of each side of a household's run, by ID.
+
+    ``GET /v2/household-run-calculations/{calculation_id}`` reads one.
+    ``reform`` is null for a household report without a reform.
+    """
+
+    baseline: UUID
+    reform: UUID | None
+
+
+class CardChartItem(StrictPublishedReportAPIModel):
+    """The chart a card draws of a household's run.
+
+    ``variable`` is the variable drawn, ``across_earnings`` the calculations
+    with the head's employment income varied, and ``at_own_earnings`` those
+    at the household's own earnings, or null. API v2 checks that the first
+    have axes and the second none, not which input varies or that both sides'
+    axes are the same.
+    """
+
+    variable: str
+    across_earnings: SideCalculationsItem
+    at_own_earnings: SideCalculationsItem | None
+
+
 class OutputBlockItem(StrictPublishedReportAPIModel):
     """One of the report's output cards, by app v3's key, and its layout.
 
     ``width`` is the width of the page's text, or half of it with the
     Markdown ``side_text`` beside the card; ``side_text`` is null for a
     full-width card. ``caption`` is a line of Markdown below the card, or
-    null.
+    null. ``household`` is the household the card shows, or null for a card
+    of the published report itself. ``chart`` is the chart it draws, of the
+    household's run or, on a published household report, of the page's own
+    run; it is null for a card that draws none.
     """
 
     type: Literal["output"]
@@ -59,6 +101,8 @@ class OutputBlockItem(StrictPublishedReportAPIModel):
     width: Literal["full", "half"]
     caption: str | None
     side_text: str | None
+    household: CardHouseholdItem | None
+    chart: CardChartItem | None
 
 
 ContentBlockItem = Annotated[

@@ -51,8 +51,13 @@ class PublishedReport(SQLModel, table=True):
     ``summary``, ``author_ids`` (IDs from the website's ``authors.json``),
     ``tags`` (the website's topic and location tags) and ``content`` (an
     ordered list of Markdown and output-card blocks; a card left out is
-    removed) are the page's own; one content serves every version.
-    ``show_past_versions`` says whether readers may open earlier versions.
+    removed) are the page's own; its arrangement and texts serve every
+    version. A card may name a household of the saved report (its household
+    report, a run of that report, and what the page calls it) and a chart of
+    that run (its variable and the extra calculations it draws). Those are
+    the newest version's, and the publishing service checks their IDs, which
+    no foreign key holds. ``show_past_versions`` says whether readers may
+    open earlier versions.
 
     ``slug`` is the last part of the page's address, which no other page has,
     and ``earlier_slugs`` the ones it had before, newest first. The database
@@ -63,9 +68,12 @@ class PublishedReport(SQLModel, table=True):
     of an economy or household report, or the budget-window run
     ``budget_window_run_id`` of a budget window. It moved to that run at
     ``run_published_at``, and the run can't be deleted. ``earlier_runs``
-    lists the runs it showed before, newest first, each as ``run_id`` and
-    ``published_at``, when the page moved to it; the database doesn't keep
-    those runs.
+    lists the runs it showed before, newest first, each as ``run_id``;
+    ``published_at``, when the page moved to it; and ``cards``, the
+    household run and the chart each card with either then showed, as
+    ``output``, ``household_report_id``, ``household_run_id`` and ``chart``,
+    each left out when there is none. An entry stored before cards could name
+    a household has no ``cards``. The database doesn't keep those runs.
 
     ``image_data`` is the bytes of the page's card image, which the research
     page's listing shows, at most 1 MiB; ``image_media_type`` is
@@ -141,7 +149,7 @@ class PublishedReport(SQLModel, table=True):
     report_run_id: UUID | None = Field(default=None, index=True)
     budget_window_run_id: UUID | None = Field(default=None, index=True)
     run_published_at: datetime = Field(sa_type=sa.DateTime(timezone=True))
-    earlier_runs: list[dict[str, str]] = Field(
+    earlier_runs: list[dict[str, Any]] = Field(
         default_factory=list, sa_type=_jsonb_type()
     )
     summary: str = Field(max_length=MAXIMUM_PUBLISHED_SUMMARY_LENGTH)
