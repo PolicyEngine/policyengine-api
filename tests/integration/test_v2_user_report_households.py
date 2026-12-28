@@ -84,6 +84,7 @@ from policyengine_api.services.v2.user_reports.database_session import (
     UserReportDatabaseSession,
 )
 from policyengine_api.services.v2.user_reports.services import V2UserReportService
+from tests.fixtures.database_sessions import before_first_statement
 from tests.fixtures.economy_results import us_economy_result
 from tests.integration.stored_report_rows import (
     STARTED_AT,
@@ -826,6 +827,36 @@ def test_the_shared_read_lists_the_households_only_while_their_owner_shows_them(
     assert listed_items(client, user_report_id) == [
         response.json()["result"]["item"] for response in (created, added)
     ]
+
+
+def test_a_shared_read_lists_no_household_added_after_its_owner_hid_them(
+    catalog: CatalogRows,
+    services: LinkServices,
+    publishable: PublishableReport,
+    runtime_sessions: sessionmaker[Session],
+) -> None:
+    """The owner hides them and adds one just before the read's own link query."""
+    client, user_report_id = publishable.client, publishable.user_report_id
+    household_id = stored_household(services, catalog, {"age": {"2026": 40}})
+    user_household_id = user_household(client, household_id)
+    shown = send_households_shown(client, user_report_id, shown=True)
+    assert shown.status_code == 200, shown.text
+    reader = V2UserReportService(UserReportDatabaseSession(runtime_sessions))
+    statuses: list[int] = []
+
+    def hide_and_link() -> None:
+        hidden = send_households_shown(client, user_report_id, shown=False)
+        added = link(client, user_report_id, user_household_id)
+        statuses.extend((hidden.status_code, added.status_code))
+
+    with before_first_statement(
+        runtime_sessions, "FROM user_report_user_households", hide_and_link
+    ):
+        households = shared_households(reader, user_report_id)
+
+    assert statuses == [200, 201]
+    assert len(listed_items(client, user_report_id)) == 1
+    assert households == ()
 
 
 def test_deleting_a_user_report_association_deletes_its_links_only(

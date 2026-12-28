@@ -389,6 +389,22 @@ def test_report_patch_accepts_only_contract_fields() -> None:
     }
 
 
+@pytest.mark.parametrize("not_a_boolean", ["yes", "false", 1, 0, None])
+def test_show_households_takes_only_true_or_false(
+    not_a_boolean: str | int | None,
+) -> None:
+    """A value that only reads like true or false doesn't change who sees them."""
+    client, _simulations, reports = _clients()
+
+    refused = client.patch(
+        f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+        json={"show_households": not_a_boolean},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert reports.calls == []
+
+
 def test_report_validation_echoes_stored_keys_with_contract_nulls() -> None:
     sparse_validation = {"matched_at": "2026-02-01T12:00:00Z", "map_model_version": "1"}
     reports = RecordingService(
