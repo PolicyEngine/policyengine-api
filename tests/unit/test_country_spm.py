@@ -689,7 +689,7 @@ def test_http_tax_only_result_carries_a_receipt_that_measured_no_year(http_clien
 def test_http_full_calculation_adds_omitted_variables_under_the_chosen_measurement(
     http_client_for,
 ):
-    """`/calculate-full` asks the country for every yearly variable left out."""
+    """The full result includes calculated values and the omitted input defaults."""
     calculations = []
 
     def calculate(variable, period, *, decode_enums=False):
@@ -721,6 +721,20 @@ def test_http_full_calculation_adds_omitted_variables_under_the_chosen_measureme
     assert [chosen["geography_kind"] for chosen in selections] == ["national"]
     assert response.json["spm_provenance"]["geography_kind"] == "national"
     assert response.json["spm_provenance"]["years"] == ["2024"]
+
+
+def test_http_full_calculation_rejects_a_list_in_place_of_a_person(http_client_for):
+    country, selections = _country_calculating(_calculate_any_variable)
+    household = requested_household()
+    household["people"]["you"] = ["Alex"]
+
+    response = http_client_for(country).post(
+        "/us/calculate-full", json={"household": household}
+    )
+
+    assert response.status_code == 400
+    assert response.json["message"].startswith("Invalid household payload")
+    assert selections == []
 
 
 def test_http_stored_household_replays_its_saved_selection_once_then_from_the_cache(
@@ -757,6 +771,7 @@ def test_http_stored_household_replays_its_saved_selection_once_then_from_the_ca
 
     assert response.status_code == 200, response.json
     assert cached.json == response.json
+    assert cached.json["result"]["people"]["you"]["employment_income"] == {"2024": 0}
     assert selections == [stored]
     unit = response.json["result"]["spm_units"]["spm_unit"]
     assert unit["spm_unit_spm_threshold"]["2024"] == CALCULATED_VALUE

@@ -107,7 +107,7 @@ def _harness(monkeypatch, country_id: str) -> CalculationHarness:
     # are about the policy.
     monkeypatch.setattr(
         "policyengine_api.services.household_calculation_service.add_yearly_variables",
-        lambda household, _country_id, _countries=None: household,
+        lambda household, _country_id, _countries=None: (household, {}),
     )
     app = Flask(__name__)
     app.config.update(TESTING=True, CACHE_TYPE="NullCache")

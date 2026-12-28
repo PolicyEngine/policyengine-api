@@ -92,7 +92,7 @@ class RecordingCountry:
         self.requests.append((deepcopy(household), deepcopy(policy), options))
         receipt = SPM_RECEIPT if options.get("spm") is not None else None
         return CalculationResult(
-            household={"calculated": household},
+            household=household,
             warnings=("calculated with a fallback",),
             spm_provenance=receipt,
         )
@@ -123,13 +123,13 @@ def test_default_calculation_sends_the_household_unchanged(service, country):
 
     assert country.requests == [(HOUSEHOLD, {}, {})]
     assert result == HouseholdCalculationResult(
-        household={"calculated": HOUSEHOLD},
+        household=HOUSEHOLD,
         warnings=("calculated with a fallback",),
     )
 
 
-def test_add_missing_fills_yearly_and_monthly_variables(service, country):
-    service.calculate_household(
+def test_add_missing_returns_the_monthly_default_without_sending_it(service, country):
+    result = service.calculate_household(
         "us",
         deepcopy(HOUSEHOLD),
         {},
@@ -143,7 +143,6 @@ def test_add_missing_fills_yearly_and_monthly_variables(service, country):
                     "you": {
                         "age": {"2026": 40},
                         "income_tax": {"2026": None},
-                        "pay_period_income": {"2026": 12.5},
                     }
                 }
             },
@@ -151,6 +150,7 @@ def test_add_missing_fills_yearly_and_monthly_variables(service, country):
             {},
         )
     ]
+    assert result.household["people"]["you"]["pay_period_income"] == {"2026": 12.5}
 
 
 @pytest.mark.parametrize("spm_requested", [True, False])
@@ -189,10 +189,10 @@ def test_prepared_calculation_keeps_every_option(service, country):
                 "you": {
                     "age": {"2026": 40},
                     "income_tax": {"2026": None},
-                    "pay_period_income": {"2026": 12.5},
                 }
             }
         },
+        omitted_inputs={("people", "you", "pay_period_income", "2026"): 12.5},
         policy_json={},
         spm=SPM_CONFIG,
         spm_requested=True,

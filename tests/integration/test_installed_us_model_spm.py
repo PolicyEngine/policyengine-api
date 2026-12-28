@@ -1,7 +1,7 @@
-"""Check canonical SPM household calculations against the installed US model.
+"""Check household calculations against the installed US model.
 
 tests/unit/test_country_spm.py checks every case with stand-in simulations that
-raise the installed model's errors and report its receipts. These two tests run
+raise the installed model's errors and report its receipts. These tests run
 the policyengine-us and spm-calculator versions the bundle installs, to show
 that the model, its forecast and the API still agree on those errors and
 receipts. Which code the model raises for each missing input is
@@ -156,3 +156,43 @@ def test_a_state_only_household_is_rejected_only_when_it_chose_the_measurement(
     error = chosen.json["errors"][0]
     assert error["code"] == "SPM_GEOGRAPHY_REQUIRED"
     assert "County selection has no county FIPS input" in error["message"]
+
+
+def test_full_calculation_agrees_with_the_households_own_entries(client):
+    """Compare three households in one run with the same homes asking for less."""
+    groups = ("households", "families", "tax_units", "spm_units", "marital_units")
+    household = {group: {} for group in ("people", *groups)}
+    for person, age, pay, state, county in (
+        ("you", 66, 10_000, "FL", "12086"),
+        ("Alex", 40, 30_000, "TX", "48201"),
+        ("Jo", 35, 42_000, "CA", LOS_ANGELES_COUNTY),
+    ):
+        household["people"][person] = {
+            "age": {"2026": age},
+            "employment_income": {"2026": pay},
+        }
+        for group in groups:
+            household[group][person] = {"members": [person]}
+        household["households"][person]["state_name"] = {"2026": state}
+        household["households"][person]["county_fips"] = {"2026": county}
+
+    full = client.post("/us/calculate-full", json={"household": household})
+    assert full.status_code == 200, full.json
+    outputs = (
+        ("households", "household_net_income"),
+        ("tax_units", "income_tax"),
+        ("tax_units", "eitc"),
+        ("spm_units", "snap"),
+    )
+    for group, name in outputs:
+        for home in household[group].values():
+            home[name] = {"2026": None}
+    requested = client.post("/us/calculate", json={"household": household})
+    assert requested.status_code == 200, requested.json
+
+    expected = requested.json["result"]
+    result = full.json["result"]
+    for group, name in outputs:
+        for person, home in expected[group].items():
+            assert home[name]["2026"] is not None
+            assert result[group][person][name] == home[name]

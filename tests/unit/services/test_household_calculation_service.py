@@ -5,9 +5,12 @@ from types import SimpleNamespace
 from typing import ClassVar
 from unittest.mock import MagicMock, Mock
 
+import numpy as np
 import pytest
+from policyengine_core.model_api import Enum
 
 from policyengine_api.constants import COUNTRY_PACKAGE_VERSIONS, POLICYENGINE_VERSION
+from policyengine_api.country import PolicyEngineCountry
 from policyengine_api.data.v1_models import (
     Household,
     Policy,
@@ -138,6 +141,181 @@ def test_calculate_household_preserves_calculation_warnings():
     result = service.calculate_household("us", household, {})
 
     assert result.warnings == ("employment_income could not be calculated",)
+
+
+def _full_calculation(monkeypatch, household, values, *, input_variables):
+    """Use the country adapter with a record of each model read."""
+    fields = {
+        "age": (int, 0),
+        "employment_income": (float, 0.0),
+        "employment_income_before_lsr": (float, 0.0),
+        "first_name": (str, None),
+        "monthly_benefit": (float, -1),
+        "monthly_hours": (int, 999),
+        "savings": (float, 0),
+        "limit": (float, float("inf")),
+        "filing_status": (Enum, "SINGLE"),
+        "is_student": (bool, False),
+        "income_tax": (float, 0.0),
+    }
+    country = PolicyEngineCountry.__new__(PolicyEngineCountry)
+    country.metadata = {
+        "entities": {"person": {"plural": "people", "roles": {}}},
+        "variables": {
+            name: {
+                "name": name,
+                "entity": "person",
+                "definitionPeriod": "month" if name.startswith("monthly") else "year",
+                "valueType": kind.__name__,
+                "defaultValue": default,
+                "isInputVariable": name != "income_tax",
+            }
+            for name, (kind, default) in fields.items()
+        },
+    }
+    variables = {
+        name: SimpleNamespace(value_type=kind, requires_computation_after=None)
+        for name, (kind, _) in fields.items()
+    }
+    system = SimpleNamespace(
+        variables=variables, entities=[], get_variable=variables.__getitem__
+    )
+    reads = []
+
+    def calculate(name, period, *, decode_enums):
+        reads.append((name, period))
+        return np.array(values[name])
+
+    population = SimpleNamespace(
+        count=len(values["income_tax"]), get_index=list(household["people"]).index
+    )
+    simulation = SimpleNamespace(
+        input_variables=input_variables,
+        calculate=calculate,
+        get_known_periods=lambda _: ["2026-01"],
+        get_array=lambda name, _: np.array(values[name]),
+        get_population=lambda _: population,
+    )
+    build = Mock(return_value=(simulation, system))
+    monkeypatch.setattr(country, "_create_simulation", build)
+    service = HouseholdCalculationService(
+        cache=_cache(), country_provider=lambda: {"uk": country}
+    )
+    result = service.calculate_household(
+        "uk", household, {}, options=HouseholdCalculationOptions(add_missing=True)
+    )
+    return build.call_args.args[0], reads, result
+
+
+def test_full_result_shows_carried_pay_after_calculating_the_tax(monkeypatch):
+    person = {
+        "age": {"2026": 40},
+        "employment_income": {"2024": 30_000},
+        "is_student": {"2026": False},
+    }
+    request, reads, result = _full_calculation(
+        monkeypatch,
+        {"people": {"you": person}},
+        {
+            "employment_income_before_lsr": [30_000.0],
+            "first_name": ["Alex"],
+            "income_tax": [2_500.5],
+        },
+        input_variables=["age", "employment_income", "employment_income_before_lsr"],
+    )
+
+    assert request["people"]["you"] == {
+        **person,
+        "first_name": {"2026": None},
+        "income_tax": {"2026": None},
+    }
+    assert reads == [
+        ("first_name", "2026"),
+        ("income_tax", "2026"),
+        ("employment_income_before_lsr", "2026"),
+    ]
+    answer = result.household["people"]["you"]
+    assert answer["employment_income"] == {"2024": 30_000}
+    assert answer["employment_income_before_lsr"] == {"2026": 30_000.0}
+    assert answer["first_name"] == {"2026": "Alex"}
+    assert answer["income_tax"] == {"2026": 2_500.5}
+    assert answer["filing_status"] == {"2026": "SINGLE"}
+    assert answer["monthly_benefit"] == {"2026": -1}
+    assert type(answer["monthly_benefit"]["2026"]) is int
+    assert answer["monthly_hours"] == {"2026": 999}
+    assert answer["limit"] == {"2026": "Infinity"}
+    assert answer["savings"] == {"2026": 0}
+    assert result.warnings == ()
+
+
+def test_one_persons_monthly_entry_leaves_the_other_persons_default(monkeypatch):
+    people = {
+        "you": {"age": {"2026": 40}, "savings": {"2026": 0}},
+        "partner": {"age": {"2026": 38}, "monthly_benefit": {"2026-01": 100}},
+    }
+    request, reads, result = _full_calculation(
+        monkeypatch,
+        {"people": people},
+        {
+            "first_name": ["Alex", "Jo"],
+            "income_tax": [500.0, 800.0],
+            "monthly_benefit": [-1, 100],
+        },
+        input_variables=["age", "monthly_benefit"],
+    )
+
+    assert request["people"]["you"]["savings"] == {"2026": 0}
+    assert "monthly_benefit" not in request["people"]["you"]
+    assert ("monthly_benefit", "2026") not in reads
+    assert result.household["people"]["you"]["monthly_benefit"] == {"2026": -1}
+    assert result.household["people"]["partner"]["monthly_benefit"] == {"2026-01": 100}
+
+
+def test_full_chart_returns_each_input_once_per_point(monkeypatch):
+    axis = {
+        "name": "employment_income",
+        "period": "2026",
+        "min": 20_000,
+        "max": 30_000,
+        "count": 2,
+    }
+    request, reads, result = _full_calculation(
+        monkeypatch,
+        {"people": {"you": {"age": {"2026": 40}}}, "axes": [[axis]]},
+        {
+            "age": [40, 40],
+            "employment_income": [20_000.0, 30_000.0],
+            "first_name": ["Alex", "Alex"],
+            "monthly_benefit": [-1, -1],
+            "monthly_hours": [80, 120],
+            "limit": [5_000.0],
+            "income_tax": [1_000.0, 2_500.5],
+        },
+        # The model knows about savings, but cannot return its value.
+        input_variables=[
+            "age",
+            "employment_income",
+            "monthly_benefit",
+            "monthly_hours",
+            "savings",
+            "limit",
+        ],
+    )
+
+    assert "employment_income" not in request["people"]["you"]
+    answer = result.household["people"]["you"]
+    assert answer["employment_income"] == {"2026": [20_000.0, 30_000.0]}
+    assert answer["monthly_benefit"] == {"2026": [-1.0, -1.0]}
+    assert type(answer["monthly_benefit"]["2026"][0]) is float
+    assert ("monthly_benefit", "2026") not in reads
+    assert answer["monthly_hours"] == {"2026": [80, 120]}
+    assert answer["limit"] == {"2026": ["Infinity", "Infinity"]}
+    assert answer["filing_status"] == {"2026": ["SINGLE", "SINGLE"]}
+    assert answer["is_student"]["2026"][0] is False
+    assert answer["is_student"]["2026"][1] is False
+    assert ("savings", "2026") in reads
+    assert answer["savings"] == {"2026": [0.0, 0.0]}
+    assert result.warnings == ()
 
 
 def test_parsed_country_calculation_is_reused_for_calculation():

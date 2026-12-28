@@ -5,7 +5,7 @@ from policyengine_api.services.household_calculation_service import (
     add_yearly_variables,
 )
 
-TEST_YEAR = "2023"
+TEST_YEAR = "2026"
 
 
 def fake_country_metadata():
@@ -50,6 +50,14 @@ def fake_country_metadata():
                 "isInputVariable": True,
                 "defaultValue": "",
             },
+            "birth_date": {
+                "definitionPeriod": "eternity",
+                "entity": "person",
+                "name": "birth_date",
+                "valueType": "date",
+                "isInputVariable": True,
+                "defaultValue": None,
+            },
             "daily_value": {
                 "definitionPeriod": "day",
                 "entity": "person",
@@ -67,7 +75,7 @@ def fake_countries():
     )
 
 
-def test_add_yearly_variables_fills_missing_year_month_and_eternity_values():
+def test_add_yearly_variables_requests_results_and_saves_input_defaults():
     household = {
         "people": {
             "you": {
@@ -78,13 +86,15 @@ def test_add_yearly_variables_fills_missing_year_month_and_eternity_values():
         "households": {"your household": {"members": ["you"]}},
     }
 
-    result = add_yearly_variables(
+    result, omitted = add_yearly_variables(
         copy.deepcopy(household), "test", countries=fake_countries()
     )
 
     assert result["people"]["you"]["employment_income"] == {TEST_YEAR: 10_000}
     assert result["people"]["you"]["monthly_benefit"] == {TEST_YEAR: None}
-    assert result["people"]["you"]["person_id"] == {TEST_YEAR: ""}
+    assert result["people"]["you"]["birth_date"] == {TEST_YEAR: None}
+    assert "person_id" not in result["people"]["you"]
+    assert omitted == {("people", "you", "person_id", TEST_YEAR): ""}
     assert "daily_value" not in result["people"]["you"]
     assert result["households"]["your household"]["household_net_income"] == {
         TEST_YEAR: None
@@ -100,9 +110,13 @@ def test_add_yearly_variables_ignores_entities_missing_from_household():
         }
     }
 
-    result = add_yearly_variables(
+    result, omitted = add_yearly_variables(
         copy.deepcopy(household), "test", countries=fake_countries()
     )
 
     assert "households" not in result
-    assert result["people"]["you"]["employment_income"] == {TEST_YEAR: 0}
+    assert "employment_income" not in result["people"]["you"]
+    assert omitted == {
+        ("people", "you", "employment_income", TEST_YEAR): 0,
+        ("people", "you", "person_id", TEST_YEAR): "",
+    }

@@ -1,27 +1,43 @@
-from policyengine_api.country import COUNTRIES
+from policyengine_api.runtime_cache.core import CacheNamespace
+from policyengine_api.runtime_cache.fake import InMemoryCacheBackend
+from policyengine_api.runtime_cache.household_calculations import (
+    HouseholdCalculationCache,
+)
+from policyengine_api.services.household_calculation_service import (
+    HouseholdCalculationOptions,
+    HouseholdCalculationService,
+)
 from tests.fixtures.integration.simulations import (
     SMALL_AXES_COUNT,
     TEST_COUNTRY_ID,
     TEST_STATE,
     TEST_YEAR,
     create_base_household,
+    create_household_with_axes,
     create_small_axes,
-    setup_small_axes_household,
 )
 
 
 class TestSimsWithAxes:
-    def test__given_any_number_of_axes__sim_returns_valid_arrays(
-        self,
-    ):  # , patched_add_yearly_variables, patched_countries_get):
+    def test__given_any_number_of_axes__sim_returns_valid_arrays(self):
         """Calculate a household with small axes, which keeps the test fast."""
         base_household = create_base_household()
         small_axes_config = create_small_axes()
-        household_with_axes = setup_small_axes_household(
+        household_with_axes = create_household_with_axes(
             base_household, small_axes_config
         )
-        country = COUNTRIES.get(TEST_COUNTRY_ID)
-        result = country.calculate(household_with_axes, {}).household
+        service = HouseholdCalculationService(
+            cache=HouseholdCalculationCache(
+                InMemoryCacheBackend(), CacheNamespace("test", "installed-us-axes")
+            )
+        )
+        calculation = service.calculate_household(
+            TEST_COUNTRY_ID,
+            household_with_axes,
+            {},
+            options=HouseholdCalculationOptions(add_missing=True),
+        )
+        result = calculation.household
 
         # This variable does not function like others; it is a list of member
         # names and is not calculated.

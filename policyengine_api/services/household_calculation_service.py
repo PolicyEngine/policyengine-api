@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
+from math import prod
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -31,6 +33,7 @@ from policyengine_api.spm import (
     resolved_spm_configuration,
     validate_spm_calculation_provenance,
 )
+from policyengine_api.utils import get_safe_json
 from policyengine_api.utils.deprecated_inputs import drop_deprecated_inputs
 from policyengine_api.utils.household_policy_validation import (
     find_unreadable_policy_inputs,
@@ -66,7 +69,7 @@ class HouseholdCalculationResult:
 class HouseholdCalculationOptions:
     """How to calculate a request-supplied household.
 
-    ``add_missing`` adds every yearly, monthly and eternal variable the household
+    ``add_missing`` returns every yearly, monthly and eternal variable the household
     leaves out, ``spm`` is the SPM selection to calculate with, and
     ``spm_requested`` says whether the caller sent that selection rather than
     relying on the bundle's default.
@@ -78,6 +81,9 @@ class HouseholdCalculationOptions:
 
 
 DEFAULT_CALCULATION_OPTIONS = HouseholdCalculationOptions()
+
+# Entity plural, entity ID, variable and period in the finished answer.
+InputDefaults = dict[tuple[str, str, str, str], bool | int | float | str]
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,23 @@ class PreparedHouseholdCalculation:
     spm_requested: bool
     warnings: tuple[str, ...]
     country_calculation: Any | None = None
+    omitted_inputs: InputDefaults = field(default_factory=dict)
+
+    def spm_options(self) -> dict:
+        """Return the country model's options for the chosen measurement."""
+        if self.spm is None:
+            return {}
+        return {"spm": self.spm, "spm_requested": self.spm_requested}
+
+    def parse(self) -> PreparedHouseholdCalculation:
+        """Build the simulation once for calculation and input lookup."""
+        prepare = getattr(self.country, "prepare_calculation", None)
+        if self.country_calculation is not None or not callable(prepare):
+            return self
+        calculation = prepare(
+            self.household_json, self.policy_json, **self.spm_options()
+        )
+        return replace(self, country_calculation=calculation)
 
 
 class HouseholdNotFoundError(LookupError):
@@ -147,13 +170,12 @@ def add_yearly_variables(
     household: dict,
     country_id: str,
     countries: dict | None = None,
-) -> dict:
-    """Add every yearly, monthly and eternal variable the household's entities lack.
+) -> tuple[dict, InputDefaults]:
+    """Request missing results in place and return blank inputs for the answer.
 
-    Input variables get their default value and computed variables get None, which
-    asks the model to calculate them, for the household's year. The household is
-    changed in place and returned; a group or entity that is not an object is
-    left for the input checks to refuse.
+    Formulas and inputs without a metadata default, including text and dates,
+    get None for the household's year. Keep existing entries in their own
+    periods and leave malformed groups and entities for the input checks.
     """
     if countries is None:
         from policyengine_api.country import (  # noqa: PLC0415  # country imports this module and loads every country model
@@ -165,23 +187,79 @@ def add_yearly_variables(
     variables = metadata["variables"]
     entities = metadata["entities"]
     household_year = get_household_year(household)
+    omitted_inputs: InputDefaults = {}
 
     for variable in variables.values():
         if variable["definitionPeriod"] not in ("year", "month", "eternity"):
             continue
-        entity_group = household.get(entities[variable["entity"]]["plural"], {})
+        plural = entities[variable["entity"]]["plural"]
+        entity_group = household.get(plural, {})
         if not isinstance(entity_group, dict):
             continue
-        for entity in entity_group.values():
-            if isinstance(entity, dict) and variable["name"] not in entity:
-                entity[variable["name"]] = {
-                    household_year: (
-                        variable["defaultValue"]
-                        if variable["isInputVariable"]
-                        else None
-                    )
-                }
-    return household
+        name = variable["name"]
+        for entity_id, entity in entity_group.items():
+            if not isinstance(entity, dict) or name in entity:
+                continue
+            if variable["isInputVariable"] and variable["defaultValue"] is not None:
+                # The country adapter writes period keys as JSON strings.
+                key = (plural, entity_id, name, str(household_year))
+                omitted_inputs[key] = variable["defaultValue"]
+            else:
+                entity[name] = {household_year: None}
+    return household, omitted_inputs
+
+
+def _input_default(
+    default: bool | int | float | str, variable: dict, points: int | None
+) -> object:
+    """Keep the metadata type for a single value and the model type on a chart."""
+    if points is None:
+        return get_safe_json(default)
+    value_type = variable.get("valueType")
+    if value_type == "float":
+        default = float(default)
+    elif value_type == "int":
+        default = int(default)
+    elif value_type == "bool":
+        default = bool(default)
+    return [get_safe_json(default)] * points
+
+
+def _input_value(
+    prepared: PreparedHouseholdCalculation,
+    cell: tuple[str, str, str, str],
+    default: object,
+) -> object:
+    """Keep the default and its type unless the model used a different value."""
+    with suppress(Exception):
+        used = prepared.country.read_input(prepared.country_calculation, cell)
+        if isinstance(default, list) and (
+            not isinstance(used, list) or len(used) != len(default) or None in used
+        ):
+            return default
+        if used is not None and used != default:
+            return used
+    return default
+
+
+def _restore_inputs(prepared: PreparedHouseholdCalculation, household: dict) -> None:
+    """Return blank inputs after the last calculation that can observe an entry."""
+    if not prepared.omitted_inputs:
+        return
+    calculation = prepared.country_calculation
+    simulation = getattr(calculation, "simulation", None)
+    # Core records the inputs present at construction, including those set
+    # by the country model and by axes. Later calculations also store values.
+    stored = set(getattr(simulation, "input_variables", ()))
+    axes = household.get("axes") or []
+    points = prod(group[0]["count"] for group in axes) if "axes" in household else None
+    for cell, default in prepared.omitted_inputs.items():
+        plural, entity_id, name, period = cell
+        variable = prepared.country.metadata["variables"][name]
+        value = _input_default(default, variable, points)
+        if name in stored:
+            value = _input_value(prepared, cell, value)
+        household[plural][entity_id][name] = {period: value}
 
 
 class HouseholdCalculationService:
@@ -258,14 +336,13 @@ class HouseholdCalculationService:
     def _store_result(
         self,
         identity: HouseholdCalculationIdentity,
-        calculation: CalculationResult,
-        warnings: tuple[str, ...],
+        calculation: HouseholdCalculationResult,
     ) -> None:
         self._cache.set(
             identity,
             CachedHouseholdCalculation(
                 household=calculation.household,
-                warnings=warnings,
+                warnings=calculation.warnings,
                 spm_provenance=calculation.spm_provenance,
             ),
         )
@@ -330,37 +407,19 @@ class HouseholdCalculationService:
         with observability_runtime.span(
             HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_INPUT_NORMALIZATION)
         ):
-            countries = self._countries()
-            country = countries.get(country_id)
-            household_json = add_yearly_variables(
-                household_inputs,
+            prepared = self._prepare_inputs(
                 country_id,
-                countries,
-            )
-            deprecated_inputs = drop_deprecated_inputs(household_json)
-            household_json = deprecated_inputs.household
-            invalid_inputs = find_invalid_inputs(
-                household_json,
+                household_inputs,
                 policy.policy_json,
-                country.metadata,
+                HouseholdCalculationOptions(
+                    add_missing=True, spm=spm, spm_requested=saved_spm is not None
+                ),
+                stored=True,
             )
-        if invalid_inputs:
-            raise InvalidHouseholdInputsError(invalid_inputs)
 
         calculation_started_at = time.perf_counter()
         try:
-            with observability_runtime.span(
-                HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_CALCULATION)
-            ):
-                raw_calculation = country.calculate(
-                    household_json,
-                    policy.policy_json,
-                    **(
-                        {"spm": spm, "spm_requested": saved_spm is not None}
-                        if spm is not None
-                        else {}
-                    ),
-                )
+            calculation = self.calculate_prepared_household(prepared)
         except Exception:
             record_cache_event(
                 family="household-calculation",
@@ -369,47 +428,13 @@ class HouseholdCalculationService:
                 severity="WARNING",
             )
             raise
-        if isinstance(raw_calculation, CalculationResult):
-            calculation = raw_calculation
-        elif hasattr(raw_calculation, "household"):
-            calculation = CalculationResult(
-                household=raw_calculation.household,
-                warnings=tuple(getattr(raw_calculation, "warnings", ())),
-                spm_provenance=getattr(raw_calculation, "spm_provenance", None),
-            )
-        else:
-            # Temporary compatibility for test doubles and country packages
-            # that have not yet adopted CalculationResult.
-            calculation = CalculationResult(
-                household=raw_calculation,
-            )
-        spm_provenance = _validated_spm_provenance(
-            calculation.spm_provenance,
-            spm,
-        )
-        calculation = replace(
-            calculation,
-            spm_provenance=spm_provenance,
-        )
         record_cache_event(
             family="household-calculation",
             event="recompute",
             started_at=calculation_started_at,
         )
-        response_warnings = (
-            tuple(warning.message for warning in deprecated_inputs.warnings)
-            + calculation.warnings
-        )
-        self._store_result(
-            cache_identity,
-            calculation,
-            response_warnings,
-        )
-        return HouseholdCalculationResult(
-            household=calculation.household,
-            warnings=response_warnings,
-            spm_provenance=calculation.spm_provenance,
-        )
+        self._store_result(cache_identity, calculation)
+        return calculation
 
     def prepare_household_calculation(
         self,
@@ -420,12 +445,30 @@ class HouseholdCalculationService:
         options: HouseholdCalculationOptions = DEFAULT_CALCULATION_OPTIONS,
     ) -> PreparedHouseholdCalculation:
         """Validate request inputs before accepting a calculation."""
+        spm = normalize_spm_selection(country_id, options.spm)
+        return self._prepare_inputs(
+            country_id,
+            deepcopy(household_json),
+            policy_json,
+            replace(options, spm=spm),
+            stored=False,
+        )
+
+    def _prepare_inputs(
+        self,
+        country_id: str,
+        household_json: dict,
+        policy_json: dict,
+        options: HouseholdCalculationOptions,
+        *,
+        stored: bool,
+    ) -> PreparedHouseholdCalculation:
+        """Prepare a copy of a saved or request-supplied household for the model."""
         countries = self._countries()
         country = countries.get(country_id)
-        spm = normalize_spm_selection(country_id, options.spm)
-        household_json = deepcopy(household_json)
+        omitted_inputs: InputDefaults = {}
         if options.add_missing:
-            household_json = add_yearly_variables(
+            household_json, omitted_inputs = add_yearly_variables(
                 household_json,
                 country_id,
                 countries,
@@ -433,19 +476,15 @@ class HouseholdCalculationService:
 
         deprecated_inputs = drop_deprecated_inputs(household_json)
         household_json = deprecated_inputs.household
-        # The axes are checked as policyengine-core receives them, after the
-        # deprecated ones are dropped. The policy's shape, period keys and
-        # values are checked here, before parsing copies the model's
-        # tax-benefit system; a stored policy, which the caller didn't send,
-        # isn't (calculate_stored_household).
-        invalid_inputs = [
-            *find_invalid_inputs(
-                household_json,
-                policy_json,
-                country.metadata,
-            ),
-            *find_unreadable_policy_inputs(policy_json, country.metadata, country_id),
-        ]
+        # Check axes after dropping deprecated ones. Only a policy supplied
+        # with the request needs its shape, period keys and values checked.
+        invalid_inputs = find_invalid_inputs(
+            household_json, policy_json, country.metadata
+        )
+        if not stored:
+            invalid_inputs.extend(
+                find_unreadable_policy_inputs(policy_json, country.metadata, country_id)
+            )
         if invalid_inputs:
             raise InvalidHouseholdInputsError(invalid_inputs)
 
@@ -453,9 +492,10 @@ class HouseholdCalculationService:
             country=country,
             household_json=household_json,
             policy_json=policy_json,
-            spm=spm,
+            spm=options.spm,
             spm_requested=options.spm_requested,
             warnings=tuple(warning.message for warning in deprecated_inputs.warnings),
+            omitted_inputs=omitted_inputs,
         )
 
     def calculate_prepared_household(
@@ -466,14 +506,9 @@ class HouseholdCalculationService:
         with observability_runtime.span(
             HOUSEHOLD_STAGES.name(Stage.HOUSEHOLD_CALCULATION)
         ):
-            calculation_options = (
-                {
-                    "spm": prepared.spm,
-                    "spm_requested": prepared.spm_requested,
-                }
-                if prepared.spm is not None
-                else {}
-            )
+            if prepared.omitted_inputs:
+                prepared = prepared.parse()
+            calculation_options = prepared.spm_options()
             if prepared.country_calculation is not None:
                 calculation_options["prepared"] = prepared.country_calculation
             raw_calculation = prepared.country.calculate(
@@ -491,6 +526,7 @@ class HouseholdCalculationService:
             getattr(raw_calculation, "spm_provenance", None),
             prepared.spm,
         )
+        _restore_inputs(prepared, household)
         return HouseholdCalculationResult(
             household=household,
             warnings=(prepared.warnings + calculation_warnings),
@@ -507,26 +543,12 @@ class HouseholdCalculationService:
         on_accepted: Callable[[], object] | None = None,
     ) -> PreparedHouseholdCalculation:
         """Parse a prepared situation without performing requested calculations."""
-        prepare_calculation = getattr(prepared.country, "prepare_calculation", None)
-        country_calculation = prepared.country_calculation
-        if callable(prepare_calculation):
-            country_calculation = prepare_calculation(
-                prepared.household_json,
-                prepared.policy_json,
-                **(
-                    {
-                        "spm": prepared.spm,
-                        "spm_requested": prepared.spm_requested,
-                    }
-                    if prepared.spm is not None
-                    else {}
-                ),
-            )
+        prepared = prepared.parse()
         if on_accepted is not None:
             # Situation parsing succeeded. Bind before this stage span ends so
             # it participates in the accepted calculation's identifier query.
             on_accepted()
-        return replace(prepared, country_calculation=country_calculation)
+        return prepared
 
     def calculate_household(
         self,
