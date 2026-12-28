@@ -1,3 +1,10 @@
+## [5.88.0] - 2026-12-28
+
+### Added
+
+- A published report's page can show the report's households and charts of them across earnings.
+
+
 ## [5.87.0] - 2026-12-28
 
 ### Added
