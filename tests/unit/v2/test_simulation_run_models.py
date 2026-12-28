@@ -87,8 +87,6 @@ SIMULATION_SIDE_TABLES = frozenset(
         "household_jobs",
         "household_run_variables",
         "household_run_calculations",
-        "aggregates",
-        "change_aggregates",
         *PER_SIMULATION_RESULT_TABLES,
         *COMPARISON_RESULT_TABLES,
     }
@@ -617,17 +615,6 @@ def test_comparison_results_name_the_two_simulation_runs_they_compare() -> None:
         assert {"baseline_simulation_run_id", "reform_simulation_run_id"}.isdisjoint(
             unique_columns
         ), table_name
-
-
-def test_custom_totals_keep_their_simulation_references() -> None:
-    """``aggregates`` and ``change_aggregates`` stay unchanged until they return."""
-    assert _foreign_key("aggregates", "simulation_id").target == "simulations.id"
-    for column_name in ("baseline_simulation_id", "reform_simulation_id"):
-        assert _foreign_key("change_aggregates", column_name).target == (
-            "simulations.id"
-        )
-    for table_name in ("aggregates", "change_aggregates"):
-        assert _foreign_key(table_name, "report_run_id").target == "report_runs.id"
 
 
 def test_simulation_tables_keep_foreign_keys_to_the_rows_they_name() -> None:
