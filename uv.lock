@@ -3186,7 +3186,7 @@ requires-dist = [
     { name = "policyengine", extras = ["models"], specifier = "==6.25.3" },
     { name = "policyengine-api-simulation-client", specifier = "==0.20261214.506" },
     { name = "policyengine-observability", extras = ["flask", "google", "httpx", "otlp-grpc"], specifier = ">=3.0.3,<4" },
-    { name = "policyengine-simulation-output-files", git = "https://github.com/PolicyEngine/policyengine-sim-api?subdirectory=libs%2Fpolicyengine-simulation-output-files&rev=d7595bc2155c95eb972a3e3c1546e81709629200" },
+    { name = "policyengine-simulation-output-files", url = "https://github.com/PolicyEngine/policyengine-sim-api/archive/a4e192b1737d704552237f1edadb9e02a76ffdf1.zip", subdirectory = "libs/policyengine-simulation-output-files" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
     { name = "pydantic" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
@@ -3281,12 +3281,24 @@ otlp-grpc = [
 [[package]]
 name = "policyengine-simulation-output-files"
 version = "0.1.0"
-source = { git = "https://github.com/PolicyEngine/policyengine-sim-api?subdirectory=libs%2Fpolicyengine-simulation-output-files&rev=d7595bc2155c95eb972a3e3c1546e81709629200#d7595bc2155c95eb972a3e3c1546e81709629200" }
+source = { url = "https://github.com/PolicyEngine/policyengine-sim-api/archive/a4e192b1737d704552237f1edadb9e02a76ffdf1.zip", subdirectory = "libs/policyengine-simulation-output-files" }
 dependencies = [
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "pydantic" },
 ]
+sdist = { hash = "sha256:ee5787ff0fe36b3c612228bcd8d447e32313b6429a2a3ebb41b8bc016ed70190" }
+
+[package.metadata]
+requires-dist = [
+    { name = "pandas", specifier = ">=3,<4" },
+    { name = "pyarrow", specifier = ">=20" },
+    { name = "pydantic", specifier = ">=2.12,<3" },
+    { name = "pyright", marker = "extra == 'build'", specifier = ">=1.1.401" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.4" },
+    { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=6.1.1" },
+]
+provides-extras = ["test", "build"]
 
 [[package]]
 name = "policyengine-uk"
