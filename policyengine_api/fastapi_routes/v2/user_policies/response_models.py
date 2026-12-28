@@ -42,7 +42,9 @@ class PolicyProvenanceItem(BaseModel):
 class UserPolicyItem(StrictUserPolicyAPIModel):
     """A policy saved by a v2 user, with the user's name and description for it.
 
-    Unlike policies, associations can be renamed or deleted.
+    Unlike policies, associations can be renamed or deleted. ``archived`` is
+    true when the user took the policy out of their lists in app v3; the
+    association and the policy stay, and every association starts false.
     """
 
     id: UUID
@@ -54,6 +56,7 @@ class UserPolicyItem(StrictUserPolicyAPIModel):
     description: str | None
     baseline: UserPolicyBaseline | None
     provenance: PolicyProvenanceItem | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

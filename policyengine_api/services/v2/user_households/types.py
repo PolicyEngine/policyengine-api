@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 
 from policyengine_api.query_parameters import CountryId, ResourceId, UserId
 from policyengine_api.services.v2.associations.types import (
@@ -47,22 +47,38 @@ class UserHouseholdUpdateInput(StrictUserHouseholdInput):
 
     At least one field must be supplied. ``household_id`` points the association
     at another v2 household and clears its v1 reference, which no longer
-    describes the saved household. It can't be set to null.
+    describes the saved household. It can't be set to null. ``archived`` true
+    takes the household out of the owner's lists in app v3 and false brings
+    it back; it can't be set to null either.
     """
 
     household_id: ResourceId | None = None
     name: AssociationName | None = None
     description: AssociationDescription | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "True takes the saved household out of its owner's lists in app v3, and "
+            "false brings it back; null is refused."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserHouseholdUpdateInput:
-        """Require a supplied field, and reject an explicit null household_id."""
+        """Require a supplied field, and reject an explicit null id or flag."""
         if not self.model_fields_set:
-            msg = "At least one of household_id, name, or description must be supplied"
+            msg = (
+                "At least one of household_id, name, description, or archived "
+                "must be supplied"
+            )
             raise ValueError(msg)
-        if "household_id" in self.model_fields_set and self.household_id is None:
-            msg = "household_id must not be null"
-            raise ValueError(msg)
+        for non_null_field in ("archived", "household_id"):
+            if (
+                non_null_field in self.model_fields_set
+                and getattr(self, non_null_field) is None
+            ):
+                msg = f"{non_null_field} must not be null"
+                raise ValueError(msg)
         return self
 
 
@@ -77,6 +93,7 @@ class UserHouseholdRead:
     legacy_household_id: int | None
     name: str | None
     description: str | None
+    archived: bool
     created_at: datetime
     updated_at: datetime
 

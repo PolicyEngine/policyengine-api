@@ -8,7 +8,6 @@ belong to a simulation run.
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -24,23 +23,6 @@ from policyengine_api.data.v2.models.simulations import (
     SimulationRun,
     SimulationStatus,
 )
-
-
-class OutputStatus(StrEnum):
-    """Lifecycle state of one computed output row of a report run."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-
-
-class AggregateType(StrEnum):
-    """How an aggregate combines a variable's values."""
-
-    SUM = "sum"
-    MEAN = "mean"
-    COUNT = "count"
 
 
 class DecileType(StrEnum):
@@ -121,87 +103,6 @@ class LaborSupplyDecileResponse(IdentifiedModel, table=True):
     relative_substitution_effect: float | None = None
 
     report_run: ReportRun = Relationship(back_populates="labor_supply_decile_responses")
-
-
-class AggregateOutput(IdentifiedModel, table=True):
-    """A sum, mean or count of one variable in one simulation of a report run.
-
-    ``filter_config`` optionally restricts which entities are included.
-    """
-
-    __tablename__ = "aggregates"
-    __table_args__ = (
-        sa.Index("ix_aggregates_report_run_status", "report_run_id", "status"),
-    )
-
-    report_run_id: UUID = Field(
-        foreign_key="report_runs.id",
-        ondelete="CASCADE",
-    )
-    simulation_id: UUID = Field(
-        foreign_key="simulations.id",
-        ondelete="RESTRICT",
-    )
-    variable: str = Field(max_length=512)
-    aggregate_type: AggregateType = Field(
-        sa_type=enum_type(AggregateType, "v2_aggregate_type")
-    )
-    entity: str | None = Field(default=None, max_length=128)
-    filter_config: dict[str, Any] = Field(default_factory=dict, sa_type=sa.JSON)
-    status: OutputStatus = Field(
-        default=OutputStatus.PENDING,
-        sa_type=enum_type(OutputStatus, "v2_output_status"),
-    )
-    error_message: str | None = None
-    result: float | None = None
-
-    report_run: ReportRun = Relationship(back_populates="aggregates")
-
-
-class ChangeAggregate(IdentifiedModel, table=True):
-    """An aggregate of a variable's change from baseline to reform in a report run.
-
-    ``change_geq`` and ``change_leq`` optionally restrict it to entities whose
-    change falls within those bounds.
-    """
-
-    __tablename__ = "change_aggregates"
-    __table_args__ = (
-        sa.Index(
-            "ix_change_aggregates_report_run_status",
-            "report_run_id",
-            "status",
-        ),
-    )
-
-    report_run_id: UUID = Field(
-        foreign_key="report_runs.id",
-        ondelete="CASCADE",
-    )
-    baseline_simulation_id: UUID = Field(
-        foreign_key="simulations.id",
-        ondelete="RESTRICT",
-    )
-    reform_simulation_id: UUID = Field(
-        foreign_key="simulations.id",
-        ondelete="RESTRICT",
-    )
-    variable: str = Field(max_length=512)
-    aggregate_type: AggregateType = Field(
-        sa_type=enum_type(AggregateType, "v2_aggregate_type"),
-    )
-    entity: str | None = Field(default=None, max_length=128)
-    filter_config: dict[str, Any] = Field(default_factory=dict, sa_type=sa.JSON)
-    change_geq: float | None = None
-    change_leq: float | None = None
-    status: OutputStatus = Field(
-        default=OutputStatus.PENDING,
-        sa_type=enum_type(OutputStatus, "v2_output_status"),
-    )
-    error_message: str | None = None
-    result: float | None = None
-
-    report_run: ReportRun = Relationship(back_populates="change_aggregates")
 
 
 class BudgetSummary(IdentifiedModel, table=True):

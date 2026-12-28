@@ -143,6 +143,10 @@ def build_v2_user_policy_router(
         "/user-policies",
         response_model=UserPolicyPageResponse,
         summary="List the current user's saved policies",
+        description=(
+            "Archived saved policies are listed too; each item's archived says "
+            "whether the user archived it."
+        ),
     )
     def get_user_policies(
         query: UserPolicyCollectionQueryDependency,
@@ -174,6 +178,9 @@ def build_v2_user_policy_router(
             "the row at that v2 policy, which must exist in the same country, and "
             "clears legacy_policy_id. Supplied together, both are stored, and "
             "policy_id must be the mirror copy of legacy_policy_id when one exists. "
+            "archived true takes the saved policy out of the user's lists in app "
+            "v3 and false brings it back; the row, its policy and its links stay, "
+            "and archived can't be null. "
             "Rows maintained by the v1 saved-policy mirror return 409."
         ),
     )
