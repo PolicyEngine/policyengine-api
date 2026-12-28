@@ -1,1 +1,0 @@
-A UK policy or dynamic sent with an old path of a National Insurance rate or threshold, or with the US spelling of the labour-supply responses, is stored under the parameter's current path, on every route that creates one. One that sets a parameter under both names, with values that conflict, answers 400 and names both paths.

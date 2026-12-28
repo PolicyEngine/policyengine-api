@@ -1,3 +1,14 @@
+## [5.87.0] - 2026-12-28
+
+### Added
+
+- `scripts/rewrite_stored_policies.py paths` gives stored UK policies their parameters' current paths, with a dry run, a closing check and an undo.
+
+### Changed
+
+- A UK policy or dynamic sent with an old path of a National Insurance rate or threshold, or with the US spelling of the labour-supply responses, is stored under the parameter's current path, on every route that creates one. One that sets a parameter under both names, with values that conflict, answers 400 and names both paths.
+
+
 ## [5.86.0] - 2026-12-28
 
 ### Added
