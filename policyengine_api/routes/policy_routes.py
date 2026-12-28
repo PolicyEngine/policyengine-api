@@ -185,10 +185,13 @@ def set_policy(country_id: str) -> Response:
     """Store a policy, or return the ID of an identical one already stored.
 
     A policy is identical when its country, content hash and label all match;
-    that case returns 200, a new policy returns 201. An invalid payload gives
-    400, as does a new policy whose ``data`` names paths that are not parameters
-    in the country model, or holds period keys or values that simulations cannot
-    read; that 400 lists every such path, period key and value. An unavailable
+    that case returns 200, a new policy returns 201. An old parameter path in
+    ``data`` is replaced by the current one before the policy is compared and
+    stored. An invalid payload gives 400, as does a policy that sets one
+    parameter under its old and its current path with values that conflict, which
+    names both, and a new policy whose ``data`` names paths that are not
+    parameters in the country model, or holds period keys or values that
+    simulations cannot read, which lists every one. An unavailable
     write configuration gives 503. Under dual-write, a failed v2 copy is logged
     and does not change the response.
 

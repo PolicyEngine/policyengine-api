@@ -36,6 +36,7 @@ from policyengine_api.services.v2.policies.transformations import (
     canonical_policy_document,
     canonicalize_policy,
     checked_policy_read,
+    current_names_of_old_parameters,
     policy_missing_parameters,
     policy_page,
     policy_parameter_values_by_policy,
@@ -43,11 +44,13 @@ from policyengine_api.services.v2.policies.transformations import (
     split_legacy_policy,
     stored_policy_creation_input,
     translate_legacy_policy,
+    with_current_parameter_ids,
 )
 from policyengine_api.services.v2.policies.types import (
     CanonicalPolicyContent,
     CheckedPolicyPage,
     CheckedPolicyRead,
+    LegacyPolicyCopy,
     LegacyPolicyMappingInput,
     LegacyPolicyPersistenceResult,
     LegacyPolicySnapshot,
@@ -80,6 +83,7 @@ if TYPE_CHECKING:
     from policyengine_api.services.v2.policies.database_session import (
         PolicyDatabaseSession,
     )
+    from policyengine_api.services.v2.policies.types import LegacyPolicyTranslation
 
 
 def resolve_policy_creation_input(
@@ -91,11 +95,14 @@ def resolve_policy_creation_input(
 ) -> ResolvedPolicyCreationInput:
     """Bind policy content to the selected catalog's model version.
 
-    Its parameter IDs name the version's policy parameters. Raise
-    PolicyCatalogValidationError if the model or any parameter id is in
-    neither of the version's parameter tables, and
+    Its parameter IDs name the version's policy parameters, and the ID of a
+    parameter's old name is replaced by the ID of its current name in the
+    same version. Raise PolicyCatalogValidationError if the model or any
+    parameter id is in neither of the version's parameter tables,
     PolicySetsDynamicParametersError, naming them, if any is one of its
-    dynamic parameters, which only a dynamic may hold.
+    dynamic parameters, which only a dynamic may hold, and
+    ParameterNamesConflictError if the content sets one parameter under both
+    names with different values.
     """
     selected = read_policy_catalog(
         session,
@@ -122,7 +129,17 @@ def resolve_policy_creation_input(
         resolved_parameter_ids={*parameter_names, *dynamic_parameter_names},
     )
     refuse_dynamic_parameters(dynamic_parameter_names.values())
-    return resolved
+    return with_current_parameter_ids(
+        resolved,
+        parameter_names=parameter_names,
+        current_parameters=read_parameters_by_name(
+            session,
+            model_version_id=selected.model_version.id,
+            names=current_names_of_old_parameters(
+                policy_input.country_id, parameter_names.values()
+            ),
+        ),
+    )
 
 
 def create_resolved_policy(
@@ -313,53 +330,17 @@ def parameters_missing_from_running_catalog(
     )
 
 
-def mirror_legacy_policy_in_session(
+def translated_legacy_policy(
     session: Session,
     snapshot: LegacyPolicySnapshot,
     *,
     running_policyengine_version: str = POLICYENGINE_VERSION,
-) -> LegacyPolicyPersistenceResult:
-    """Copy one committed v1 policy into v2 and map its v1 id to the result.
+) -> LegacyPolicyTranslation:
+    """Translate a v1 policy against the running catalog, writing nothing.
 
-    The policy is translated against the running catalog, whichever country
-    package version it was saved under. Its model assumptions (every
-    ``gov.simulation.`` value, the US's ``simulation.`` and the UK's
-    ``gov.dynamic.``) are copied into
-    a dynamic, with the UK's old labour-supply spelling rewritten, and the
-    rest into the policy, which is empty when nothing else remains; the
-    mapping names both. A v1 policy that sets no assumptions maps to no
-    dynamic. A v1 policy that already has a v2 copy returns that copy without
-    being translated again, so writing it again after a PolicyEngine.py or
-    country package upgrade still succeeds. A copy made before the split
-    existed maps to no dynamic; operator step C1 · 49 moved its assumptions
-    into a dynamic before revision 7f7335f0eb31, after which no policy can
-    hold one. Raise
-    LegacyPolicyMappingIntegrityError if the v1 id is already mapped with a
-    different source hash.
+    Raise LegacyPolicyTranslationError, with a fixed reason, when the running
+    catalog can't hold it.
     """
-    from policyengine_api.services.v2.dynamics.services import (
-        create_resolved_dynamic,
-    )
-
-    existing = read_legacy_policy_mapping(
-        session,
-        country_id=snapshot.country_id,
-        legacy_policy_id=snapshot.legacy_policy_id,
-        lock=True,
-    )
-    if existing is not None:
-        # v1 policies never change, so the same source hash means the mapped
-        # v2 policy is still the copy, whichever catalog is running now.
-        verify_legacy_policy_mapping(
-            existing, source_policy_hash=snapshot.source_policy_hash
-        )
-        return LegacyPolicyPersistenceResult(
-            policy_id=existing.policy_id,
-            policy_created=False,
-            mapping_created=False,
-            dynamic_id=existing.dynamic_id,
-        )
-
     selected = read_policy_catalog(
         session,
         snapshot.country_id,
@@ -380,11 +361,20 @@ def mirror_legacy_policy_in_session(
             names=set(split.dynamic_values),
         ),
     }
-    translation = translate_legacy_policy(
-        snapshot,
-        selected=selected,
-        parameters=parameters,
+    return translate_legacy_policy(snapshot, selected=selected, parameters=parameters)
+
+
+def store_translated_legacy_policy(
+    session: Session, translation: LegacyPolicyTranslation
+) -> LegacyPolicyCopy:
+    """Store a translated v1 policy's policy and dynamic, or find them stored.
+
+    It maps no v1 ID to them.
+    """
+    from policyengine_api.services.v2.dynamics.services import (
+        create_resolved_dynamic,
     )
+
     policy_result = create_resolved_policy(session, translation.policy)
     dynamic_result = (
         None
@@ -393,24 +383,82 @@ def mirror_legacy_policy_in_session(
             session, dynamic_creation_input(translation.dynamic)
         )
     )
-    dynamic_id = None if dynamic_result is None else dynamic_result.dynamic_id
+    return LegacyPolicyCopy(
+        policy_id=policy_result.policy_id,
+        policy_created=policy_result.created,
+        dynamic_id=None if dynamic_result is None else dynamic_result.dynamic_id,
+        dynamic_created=dynamic_result is not None and dynamic_result.created,
+    )
+
+
+def mirror_legacy_policy_in_session(
+    session: Session,
+    snapshot: LegacyPolicySnapshot,
+    *,
+    running_policyengine_version: str = POLICYENGINE_VERSION,
+) -> LegacyPolicyPersistenceResult:
+    """Copy one committed v1 policy into v2 and map its v1 id to the result.
+
+    The policy is translated against the running catalog, whichever country
+    package version it was saved under. Its model assumptions (every
+    ``gov.simulation.`` value, the US's ``simulation.`` and the UK's
+    ``gov.dynamic.``) are copied into
+    a dynamic, and the rest into the policy, which is empty when nothing else
+    remains, each under its current name (``canonical_parameter_name``); the
+    mapping names both. A v1 policy that sets no assumptions maps to no
+    dynamic. A v1 policy that already has a v2 copy returns that copy without
+    being translated again, so writing it again after a PolicyEngine.py or
+    country package upgrade still succeeds. A copy made before the split
+    existed maps to no dynamic; operator step C1 · 49 moved its assumptions
+    into a dynamic before revision 7f7335f0eb31, after which no policy can
+    hold one. Raise
+    LegacyPolicyMappingIntegrityError if the v1 id is already mapped with a
+    different source hash.
+    """
+    existing = read_legacy_policy_mapping(
+        session,
+        country_id=snapshot.country_id,
+        legacy_policy_id=snapshot.legacy_policy_id,
+        lock=True,
+    )
+    if existing is not None:
+        # The same source hash means the mapped v2 policy is still the copy,
+        # whichever catalog is running now (verify_legacy_policy_mapping).
+        verify_legacy_policy_mapping(
+            existing, source_policy_hash=snapshot.source_policy_hash
+        )
+        return LegacyPolicyPersistenceResult(
+            policy_id=existing.policy_id,
+            policy_created=False,
+            mapping_created=False,
+            dynamic_id=existing.dynamic_id,
+        )
+
+    copied = store_translated_legacy_policy(
+        session,
+        translated_legacy_policy(
+            session,
+            snapshot,
+            running_policyengine_version=running_policyengine_version,
+        ),
+    )
     mapping_id = create_legacy_policy_mapping(
         session,
         LegacyPolicyMappingInput(
             country_id=snapshot.country_id,
             legacy_policy_id=snapshot.legacy_policy_id,
             source_policy_hash=snapshot.source_policy_hash,
-            policy_id=policy_result.policy_id,
-            dynamic_id=dynamic_id,
+            policy_id=copied.policy_id,
+            dynamic_id=copied.dynamic_id,
         ),
     )
     if mapping_id is not None:
         return LegacyPolicyPersistenceResult(
-            policy_id=policy_result.policy_id,
-            policy_created=policy_result.created,
+            policy_id=copied.policy_id,
+            policy_created=copied.policy_created,
             mapping_created=True,
-            dynamic_id=dynamic_id,
-            dynamic_created=dynamic_result is not None and dynamic_result.created,
+            dynamic_id=copied.dynamic_id,
+            dynamic_created=copied.dynamic_created,
         )
     concurrent = read_legacy_policy_mapping(
         session,

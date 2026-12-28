@@ -164,6 +164,21 @@ class LegacyPolicyTranslation:
 
 
 @dataclass(frozen=True)
+class LegacyPolicyCopy:
+    """The v2 policy and dynamic that hold a translated v1 policy.
+
+    ``dynamic_id`` is None when the v1 policy sets no model assumptions. The
+    other two say which of them this copy inserted; one it didn't was already
+    stored with the same content.
+    """
+
+    policy_id: UUID
+    policy_created: bool
+    dynamic_id: UUID | None
+    dynamic_created: bool
+
+
+@dataclass(frozen=True)
 class LegacyPolicyMappingInput:
     """The mapping a copy records from a v1 policy to its v2 policy and dynamic."""
 

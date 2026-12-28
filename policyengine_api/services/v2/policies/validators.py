@@ -35,6 +35,29 @@ class PolicyCatalogValidationError(ValueError):
     """Raised when policy content does not belong to the selected catalog."""
 
 
+class ParameterNamesConflictError(PolicyCatalogValidationError):
+    """Raised when content sets one parameter's two IDs to different values.
+
+    A country package that renames a parameter can keep the old name beside
+    the current one, so its catalog has an ID for each
+    (``policyengine_api.dynamic_parameters``). ``parameter_names`` holds the
+    old name, then the current one.
+    """
+
+    def __init__(self, old_name: str, current_name: str) -> None:
+        """Name the parameter's two names."""
+        self.parameter_names = (old_name, current_name)
+        super().__init__(old_name, current_name)
+
+    def __str__(self) -> str:
+        """Name both paths."""
+        old_name, current_name = self.parameter_names
+        return (
+            "parameter_values set one parameter under its old and its current "
+            f"name, with values that conflict: {old_name}, {current_name}"
+        )
+
+
 class PolicyNotFoundError(LookupError):
     """Raised when a policy UUID is absent from the selected country."""
 
@@ -252,8 +275,10 @@ def verify_legacy_policy_mapping(
 ) -> None:
     """Require an existing mapping to come from the same v1 content, without SQL.
 
-    v1 policies never change, so a mapping with the same source hash is the
-    copy whichever catalog version translated it.
+    A v1 policy's content changes only when scripts/rewrite_stored_policies.py
+    replaces its old parameter names, which gives the mapping the new hash too.
+    So a mapping with the same source hash is the copy, whichever catalog
+    version translated it.
     """
     if mapping.source_policy_hash != source_policy_hash:
         msg = "legacy policy identity was presented with a different source hash"
