@@ -1,7 +1,7 @@
 """record whether users archived their associations
 
 Revision ID: 0aa7606b7d00
-Revises: d36d7eb200fc
+Revises: c9a855c46350
 Create Date: 2026-12-24 02:29:44.170435
 Generation: uv run alembic -c alembic-v2.ini revision --autogenerate --rev-id 0aa7606b7d00
 
@@ -22,7 +22,7 @@ import sqlmodel
 
 
 revision: str = "0aa7606b7d00"
-down_revision: Union[str, None] = "d36d7eb200fc"
+down_revision: Union[str, None] = "c9a855c46350"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

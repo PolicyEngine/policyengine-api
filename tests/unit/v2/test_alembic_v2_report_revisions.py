@@ -5,8 +5,9 @@ reports (94dc43079186), published reports (8c867f67f87f), published report
 images (50430a2da57f), saved reports' current runs (7dcd2cd14330), report
 types (24b571d7d079), team reports (52651be86d9d), who chooses a user
 report's runs (915fb5a82eb3), published reports in one table
-(a514e1cb44b1), published reports' picture credits (05a689b9d2c7) and
-archived user associations (0aa7606b7d00). As in
+(a514e1cb44b1), published reports' picture credits (05a689b9d2c7), the
+custom total tables' drop (c9a855c46350) and archived user associations
+(0aa7606b7d00). As in
 ``test_alembic_v2_revisions``, where the chain's order is checked, these tests
 read each revision file and check the operations it runs.
 """
@@ -18,8 +19,12 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 from policyengine_api.constants import REPO
+from policyengine_api.data.v2.models import V2_TABLE_NAMES
 from tests.unit.v2.test_alembic_v2_revisions import (
     COMPARISON_TABLES_DROP_REVISION,
+    CUSTOM_TOTAL_ENUM_TYPES,
+    CUSTOM_TOTAL_TABLES,
+    CUSTOM_TOTAL_TABLES_DROP_REVISION,
     HOUSEHOLD_RUN_TABLES_REVISION,
     INLINE_HOUSEHOLD_JOBS_REVISION,
     LOGICAL_PARAMETER_COUNT_REVISION,
@@ -605,6 +610,55 @@ def test_picture_credits_revision_adds_only_its_two_columns() -> None:
         )
 
 
+def test_custom_total_tables_drop_revision_is_generated_and_reversible() -> None:
+    """The revision drops the two custom total tables, then their two types.
+
+    It is generated and writes no data. Its downgrade creates both tables
+    again, empty, and changes no other table.
+    """
+    assert CUSTOM_TOTAL_TABLES.isdisjoint(V2_TABLE_NAMES)
+    paths = list(
+        (REPO / "migrations/v2/versions").glob(
+            f"{CUSTOM_TOTAL_TABLES_DROP_REVISION}_*.py"
+        )
+    )
+    assert len(paths) == 1
+    revision = paths[0].read_text(encoding="utf-8")
+    upgrade, downgrade = revision[revision.index("def upgrade()") :].split(
+        "def downgrade()"
+    )
+
+    assert (
+        f"down_revision: Union[str, None] = '{LOGICAL_PARAMETER_COUNT_REVISION}'"
+        in revision
+    )
+    assert (
+        "Generation: uv run alembic -c alembic-v2.ini revision --autogenerate"
+        in revision
+    )
+    assert set(re.findall(r"\bop\.\w+\(", upgrade)) == {
+        "op.drop_index(",
+        "op.drop_table(",
+        "op.f(",
+        "op.get_bind(",
+    }
+    table_drops = re.findall(r"op\.drop_table\('(\w+)'\)", upgrade)
+    assert sorted(table_drops) == sorted(CUSTOM_TOTAL_TABLES)
+    type_drops = re.findall(
+        r"sa\.Enum\(name='(\w+)'\)\.drop\(op\.get_bind\(\)\)",
+        upgrade[upgrade.rindex("op.drop_table(") :],
+    )
+    assert sorted(type_drops) == sorted(CUSTOM_TOTAL_ENUM_TYPES)
+    assert upgrade.count("op.get_bind(") == len(type_drops)
+    assert set(re.findall(r"\bop\.\w+\(", downgrade)) == {
+        "op.create_index(",
+        "op.create_table(",
+        "op.f(",
+    }
+    table_creations = re.findall(r"op\.create_table\('(\w+)'", downgrade)
+    assert sorted(table_creations) == sorted(CUSTOM_TOTAL_TABLES)
+
+
 # The four tables whose rows are a person's own associations, which the
 # archived user associations revision gives ``archived``.
 ARCHIVED_ASSOCIATION_TABLES = (
@@ -618,16 +672,15 @@ ARCHIVED_ASSOCIATION_TABLES = (
 def test_user_association_archive_revision_is_generated_as_is() -> None:
     """The revision adds ``archived`` to the four association tables and drops it.
 
-    It is generated, with no correction, on the logical parameter count
-    revision. It writes no data: every stored association reads the
-    column's default, false, which PostgreSQL gives every row without
-    rewriting the table.
+    It is generated, with no correction, on the custom total tables' drop.
+    It writes no data: every stored association reads the column's default,
+    false, which PostgreSQL gives every row without rewriting the table.
     """
     script = ScriptDirectory.from_config(Config(str(REPO / "alembic-v2.ini")))
     children = [
         revision
         for revision in script.walk_revisions()
-        if revision.down_revision == LOGICAL_PARAMETER_COUNT_REVISION
+        if revision.down_revision == CUSTOM_TOTAL_TABLES_DROP_REVISION
     ]
     assert len(children) == 1
     assert children[0].revision == USER_ASSOCIATION_ARCHIVE_REVISION

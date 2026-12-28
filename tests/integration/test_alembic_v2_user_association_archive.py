@@ -1,6 +1,6 @@
 """Check the revision that records whether a person archived a user association.
 
-Revision 0aa7606b7d00, on d36d7eb200fc, adds ``archived`` to each of
+Revision 0aa7606b7d00, on c9a855c46350, adds ``archived`` to each of
 ``user_report_associations``, ``user_policies``, ``user_household_associations``
 and ``user_dynamics`` (F3 · 1): required, false unless set, through a server
 default that PostgreSQL stores without rewriting a table. It has no data step,
@@ -42,8 +42,8 @@ if TYPE_CHECKING:
 
     from tests.integration.stored_report_rows import CatalogRows
 
-# The revision before it: parameter tree folders' logical parameter counts.
-PREVIOUS_REVISION = "d36d7eb200fc"
+# The revision before it: the custom total tables' drop.
+PREVIOUS_REVISION = "c9a855c46350"
 ARCHIVE_REVISION = "0aa7606b7d00"
 ARCHIVED_TABLES = (
     "user_report_associations",
