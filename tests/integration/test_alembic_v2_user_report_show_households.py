@@ -1,6 +1,6 @@
 """Check the revision that records whether a report's link shows its households.
 
-Revision c53a2057f664, on d36d7eb200fc (F7 · 1), adds
+Revision c53a2057f664, on c9a855c46350 (F7 · 1), adds
 ``user_report_associations.show_households``, not null with a server default
 of false: whether the read of a user-report association by its link lists the
 households linked to it. The revision writes no row, so every association
@@ -30,8 +30,8 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
-# The revision before it: the parameter tree folders' logical parameter counts.
-PREVIOUS_REVISION = "d36d7eb200fc"
+# The revision before it: the custom total tables' drop.
+PREVIOUS_REVISION = "c9a855c46350"
 SHOW_HOUSEHOLDS_REVISION = "c53a2057f664"
 USER_REPORT_ASSOCIATIONS = "user_report_associations"
 SERVER_CLIENT_ID = "AllowedServerClient0000000000001"

@@ -94,8 +94,6 @@ SIMULATION_SIDE_TABLES = (
     CHANGED_TABLES
     | NEW_TABLES
     | {
-        "aggregates",
-        "change_aggregates",
         "withheld_area_codes",
         "cliff_impacts",
         "household_run_variables",
