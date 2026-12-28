@@ -59,11 +59,15 @@ class CurrentLawValueRow(NamedTuple):
     end_date: datetime | None
 
 
-class ParameterNodeLabelRow(NamedTuple):
-    """A parameter node's name and its stored label (None when it has none)."""
+class ParameterNodeTextRow(NamedTuple):
+    """A parameter node's name, stored label and stored description.
+
+    The label and the description are each None when the node has none.
+    """
 
     name: str
     label: str | None
+    description: str | None
 
 
 @dataclass(frozen=True)
@@ -295,9 +299,8 @@ class MetadataParameterChild(StrictResponseModel):
     explorer shows them in. The latter is the same in both views, and null for
     a node of a version whose stored tree was written without counts. A
     parameter leaf carries the parameter's summary, which holds its
-    description, and null counts. description is a node's of
-    the policy parameter tree, null when the country package states none; it
-    is null for every parameter leaf and in the dynamic parameter tree.
+    description, and null counts. description is a node's, null when the
+    country package states none; it is null for every parameter leaf.
     """
 
     path: str

@@ -31,11 +31,11 @@ from policyengine_api.services.v2.metadata.types import (
     MetadataCatalogParameter,
     MetadataDatedValue,
     MetadataParameterChild,
-    ParameterNodeLabelRow,
+    ParameterNodeTextRow,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from policyengine_api.data.v2.catalog.catalog_selection_validation import (
         SelectedCatalog,
@@ -81,16 +81,16 @@ def ancestor_node_names(parameters: Sequence[DynamicParameter]) -> set[str]:
 def dynamic_parameter_tree(
     *,
     parameters: Sequence[DynamicParameter],
-    node_rows: Sequence[ParameterNodeLabelRow],
+    node_rows: Sequence[ParameterNodeTextRow],
     enum_value_lists: Sequence[Sequence[CatalogEnumValue]],
 ) -> tuple[ParameterTreeChildRow, ...]:
     """Build a version's dynamic parameter tree.
 
-    ``node_rows`` are the stored labels of the parameters' ancestor nodes,
-    so the tree holds only the dynamic parameters and the nodes above them,
-    and ``enum_value_lists`` the enum values of each of the version's enum
-    variables. The rows' ``reform_*`` fields describe the parameters a dynamic
-    may set.
+    ``node_rows`` are the parameters' ancestor nodes, so the tree holds only
+    the dynamic parameters and the nodes above them. It takes the nodes'
+    labels, not their descriptions. ``enum_value_lists`` are the enum values
+    of each of the version's enum variables. The rows' ``reform_*`` fields
+    describe the parameters a dynamic may set.
     """
     return build_parameter_tree(
         nodes=[TreeNodeSource(name=row.name, label=row.label) for row in node_rows],
@@ -117,17 +117,18 @@ def dynamic_parameter_children(
     tree_rows: Sequence[ParameterTreeChildRow],
     *,
     parameters: Sequence[DynamicParameter],
+    node_descriptions: Mapping[str, str | None],
     level: DynamicParameterTreeLevel,
-    offset: int,
-    limit: int,
 ) -> list[MetadataParameterChild]:
-    """Return up to limit + 1 children of the level, from offset on.
+    """Return every child of the level, in the level's order.
 
     Without ``settable``, every child in tree order (path order, with a
     schedule's brackets in bracket order); with it, only the children a
     dynamic may set, in label order, with child counts that count only those.
-    A node's count of logical parameters is the same in both views. A
-    parameter leaf carries the same summary as the parameter routes.
+    A node's count of logical parameters is the same in both views, and its
+    description is the one node_descriptions gives its path, null when it gives
+    none. A parameter leaf carries the same summary as the parameter routes,
+    which holds its description.
     """
     siblings = [row for row in tree_rows if row.parent_path == level.parent_path]
     if level.settable:
@@ -142,8 +143,9 @@ def dynamic_parameter_children(
         MetadataParameterChild(
             path=row.path,
             label=row.label,
-            # The dynamic parameter tree gives no folder's description.
-            description=None,
+            description=(
+                node_descriptions.get(row.path) if row.parameter_id is None else None
+            ),
             type=row.child_type,
             child_count=(row.reform_child_count if level.settable else row.child_count),
             logical_parameter_count=row.logical_parameter_count,
@@ -153,7 +155,7 @@ def dynamic_parameter_children(
                 else metadata_parameter(parameters_by_id[row.parameter_id])
             ),
         )
-        for row in ordered[offset : offset + limit + 1]
+        for row in ordered
     ]
 
 
@@ -162,13 +164,13 @@ def metadata_catalog_dynamic_parameters(
     *,
     parameters: Sequence[DynamicParameter],
     values_by_name: dict[str, list[MetadataDatedValue]],
-    node_rows: Sequence[ParameterNodeLabelRow],
+    node_rows: Sequence[ParameterNodeTextRow],
 ) -> MetadataCatalogDynamicParametersResult:
     """Build the version's whole dynamic parameter category.
 
     values_by_name maps each parameter's name to its current-law values
     (``dated_values_by_parameter_name``), and node_rows are the stored labels
-    of the parameters' ancestor nodes.
+    and descriptions of the parameters' ancestor nodes.
     """
     return MetadataCatalogDynamicParametersResult(
         policyengine_version=selected.policyengine_version,
@@ -181,4 +183,5 @@ def metadata_catalog_dynamic_parameters(
             for parameter in parameters
         ],
         node_labels={row.name: row.label for row in node_rows},
+        node_descriptions={row.name: row.description for row in node_rows},
     )

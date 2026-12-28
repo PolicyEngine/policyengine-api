@@ -40,7 +40,7 @@ from policyengine_api.services.v2.metadata.types import (
     CurrentLawValueRow,
     MetadataEntity,
     ParameterFilter,
-    ParameterNodeLabelRow,
+    ParameterNodeTextRow,
     ParameterValueFilter,
 )
 from policyengine_api.services.v2.metadata.validators import (
@@ -601,7 +601,7 @@ def test_value_and_node_text_reads_return_typed_rows(
         model_version_id=model_version.id,
         parameter_names={"gov.example.rate"},
     )
-    nodes = reads_parameter_nodes.read_parameter_node_labels(
+    nodes = reads_parameter_nodes.read_parameter_node_texts(
         catalog_session,
         model_version_id=model_version.id,
         node_names={"gov.example", "gov.absent"},
@@ -612,7 +612,7 @@ def test_value_and_node_text_reads_return_typed_rows(
         ("gov.example.rate", 0.1),
         ("gov.example.rate", 0.2),
     ]
-    assert [type(row) for row in nodes] == [ParameterNodeLabelRow]
+    assert [type(row) for row in nodes] == [ParameterNodeTextRow]
     assert nodes == [("gov.example", "Example policy", "Example policy parameters")]
 
 

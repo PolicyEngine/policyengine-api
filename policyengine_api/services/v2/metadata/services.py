@@ -16,7 +16,7 @@ from policyengine_api.services.v2.metadata.database_connectors.reads_datasets im
     read_input_datasets,
 )
 from policyengine_api.services.v2.metadata.database_connectors.reads_parameter_nodes import (  # noqa: E501  # a dotted module path cannot be wrapped
-    read_parameter_node_labels,
+    read_parameter_node_texts,
 )
 from policyengine_api.services.v2.metadata.database_connectors.reads_parameter_search_file import (  # noqa: E501  # a dotted module path cannot be wrapped
     read_parameter_search_file,
@@ -738,7 +738,7 @@ class V2MetadataService:
         self._catalogs.require_unpruned(
             selected, rows_found=bool(value_rows) or not found_names
         )
-        node_rows = read_parameter_node_labels(
+        node_rows = read_parameter_node_texts(
             session,
             model_version_id=model_version_id,
             node_names={

@@ -33,10 +33,13 @@ class MetadataCatalogDynamicParametersResult(StrictResponseModel):
     order. node_labels maps each ancestor of a parameter that the version
     stores as a parameter node to the node's stored label (null when it has
     none), for breadcrumbs and grouping; a bracket index such as ``rates[0]``
-    counts as a child of its schedule ``rates``.
+    counts as a child of its schedule ``rates``. node_descriptions has
+    node_labels' keys, each mapped to the node's stored description (null when
+    the country package gives none).
     """
 
     policyengine_version: str
     catalog_format: int | None
     parameters: list[MetadataCatalogParameter]
     node_labels: dict[str, str | None]
+    node_descriptions: dict[str, str | None]
