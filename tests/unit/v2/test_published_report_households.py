@@ -44,6 +44,8 @@ from tests.unit.v2.published_report_support import (
     output_block,
     publication_body,
     published_report_service,
+    store_budget_window_run,
+    store_report,
     store_report_run,
     store_saved_report,
 )
@@ -156,18 +158,21 @@ def _store_calculation(
     sessions: sessionmaker[Session],
     simulation_run_id: UUID,
     *,
-    across_earnings: bool = True,
+    axes: list[Any] | None = EARNINGS_VARIATION,
     status: SimulationStatus = SimulationStatus.SUCCEEDED,
     variable: str = MARGINAL_TAX_RATE,
 ) -> str:
-    """Store an extra calculation of one side's run and return its ID as text."""
+    """Store an extra calculation of one side's run and return its ID as text.
+
+    ``axes`` is None for one at the household's own earnings.
+    """
     finished = status in {SimulationStatus.SUCCEEDED, SimulationStatus.FAILED}
     with sessions.begin() as session:
         calculation = HouseholdRunCalculation(
             simulation_run_id=simulation_run_id,
             simulation_id=uuid4(),
             variables=["employment_income", variable],
-            axes=EARNINGS_VARIATION if across_earnings else None,
+            axes=axes,
             key_version=1,
             calculation_key=hashlib.sha256(uuid4().bytes).hexdigest(),
             status=status,
@@ -198,7 +203,7 @@ def _chart(sessions: sessionmaker[Session], household: HouseholdRun) -> dict[str
     return {
         "variable": MARGINAL_TAX_RATE,
         "across_earnings": _sides(sessions, household),
-        "at_own_earnings": _sides(sessions, household, across_earnings=False),
+        "at_own_earnings": _sides(sessions, household, axes=None),
     }
 
 
@@ -222,20 +227,24 @@ def _card(
 
 
 def _store_society_report(
-    sessions: sessionmaker[Session],
+    sessions: sessionmaker[Session], *, budget_window_size: int | None = None
 ) -> tuple[SavedReportRows, UUID]:
-    """Save a society-wide report with a succeeded run."""
+    """Save a report of the economy, or of a budget window, with a succeeded run."""
     with sessions.begin() as session:
-        saved = store_saved_report(session)
-        assert saved.report_id is not None
-        return saved, store_report_run(session, saved.report_id)
+        report_id = store_report(session, budget_window_size=budget_window_size)
+        saved = store_saved_report(session, report_id=report_id)
+        if budget_window_size is None:
+            return saved, store_report_run(session, report_id)
+        return saved, store_budget_window_run(session, report_id)
 
 
 def _society_report_with_household(
-    sessions: sessionmaker[Session],
+    sessions: sessionmaker[Session], *, budget_window_size: int | None = None
 ) -> tuple[SavedReportRows, UUID, HouseholdRun]:
     """Save a society-wide report with a succeeded run and a linked household."""
-    saved, run_id = _store_society_report(sessions)
+    saved, run_id = _store_society_report(
+        sessions, budget_window_size=budget_window_size
+    )
     household = _store_household_run(sessions)
     _link(sessions, saved, household)
     return saved, run_id, household
@@ -424,7 +433,7 @@ def test_a_household_run_that_has_not_succeeded_is_refused(sessions, status) -> 
             "it doesn't calculate marginal_tax_rate",
         ),
         ("one at own earnings", AssociationConflictError, "it isn't across earnings"),
-        ("own earnings across them", AssociationConflictError, "it is across earnings"),
+        ("own earnings across them", AssociationConflictError, "it has axes"),
         ("no reform's", AssociationConflictError, "names no calculation of its reform"),
     ],
 )
@@ -468,14 +477,69 @@ def test_a_chart_is_refused_unless_its_calculations_are_its_runs(
         )
 
 
-def test_a_chart_without_a_household_is_refused_on_a_society_wide_report(
-    sessions,
+@pytest.mark.parametrize(
+    ("columns", "refusal"),
+    [
+        ({"status": SimulationStatus.PENDING}, "it is pending"),
+        ({"variable": "household_net_income"}, "it doesn't calculate marginal_tax"),
+    ],
+)
+@pytest.mark.parametrize("side", ["baseline", "reform"])
+def test_a_charts_calculations_at_own_earnings_are_checked_too(
+    sessions, side: str, columns: dict[str, Any], refusal: str
 ) -> None:
     saved, run_id, household = _society_report_with_household(sessions)
     chart = _chart(sessions, household)
+    chart["at_own_earnings"][side] = _sides(sessions, household, axes=None, **columns)[
+        side
+    ]
+
+    with pytest.raises(AssociationConflictError, match=refusal):
+        _publish(
+            sessions, saved, run_id, [_card(household, output=CHART_CARD, chart=chart)]
+        )
+
+
+@pytest.mark.parametrize(
+    ("part", "refusal"),
+    [
+        ("across_earnings", "it isn't across earnings"),
+        ("at_own_earnings", "it has axes"),
+    ],
+)
+def test_a_calculation_with_an_empty_axes_list_fits_no_part_of_a_chart(
+    sessions, part: str, refusal: str
+) -> None:
+    """It varies nothing, yet its values are lists, as with any axes."""
+    saved, run_id, household = _society_report_with_household(sessions)
+    chart = {
+        **_chart(sessions, household),
+        part: _sides(sessions, household, axes=[]),
+    }
+
+    with pytest.raises(AssociationConflictError, match=refusal):
+        _publish(
+            sessions, saved, run_id, [_card(household, output=CHART_CARD, chart=chart)]
+        )
+
+
+@pytest.mark.parametrize("budget_window_size", [None, 3])
+def test_a_chart_without_a_household_is_refused_on_a_society_wide_report(
+    sessions, budget_window_size
+) -> None:
+    """On a budget window's page too, where the household's own chart may show."""
+    saved, run_id, household = _society_report_with_household(
+        sessions, budget_window_size=budget_window_size
+    )
+    chart = _chart(sessions, household)
+    of_the_household = [_card(household, output=CHART_CARD, chart=chart)]
 
     with pytest.raises(AssociationConflictError, match="must name its household"):
         _publish(sessions, saved, run_id, [output_block(CHART_CARD, chart=chart)])
+
+    assert _shown(_publish(sessions, saved, run_id, of_the_household)) == (
+        of_the_household
+    )
 
 
 def test_a_reforms_calculation_is_refused_for_a_run_without_a_reform(sessions) -> None:
@@ -592,10 +656,17 @@ def test_a_published_page_keeps_a_household_taken_off_the_report(sessions) -> No
     with_text = [{"type": "markdown", "markdown": "## A family"}, *content]
     edited = _edit(sessions, saved, with_text)
     moved = _move(sessions, saved, _add_society_run(sessions, saved))
+    moved_with_content = _move(
+        sessions,
+        saved,
+        _add_society_run(sessions, saved, days_later=2),
+        content=content,
+    )
 
     assert _shown(unedited) == content
     assert _shown(edited) == with_text
     assert _shown(moved) == with_text
+    assert _shown(moved_with_content) == content
 
 
 def test_a_new_household_card_must_be_on_the_report_now(sessions) -> None:
@@ -653,6 +724,36 @@ def test_moving_a_household_report_without_content_refuses_the_earlier_runs_char
     _move(sessions, saved, newer.run_id, content=second)
     assert _shown(_public_page(sessions, saved)) == second
     assert _shown(_public_page(sessions, saved, household.run_id)) == first
+
+
+def test_an_edit_of_a_household_report_page_charts_only_its_newest_run(
+    sessions,
+) -> None:
+    """The run before keeps no chart, because it showed none."""
+    household = _store_household_run(sessions)
+    with sessions.begin() as session:
+        saved = store_saved_report(session, report_id=household.report_id)
+    without_chart = [output_block(NET_INCOME_CARD)]
+    _publish(sessions, saved, household.run_id, without_chart)
+    newer = _store_household_run(sessions, household.report_id, days_later=1)
+    _move(sessions, saved, newer.run_id)
+    of_the_newest = [
+        output_block(NET_INCOME_CARD),
+        output_block(CHART_CARD, chart=_chart(sessions, newer)),
+    ]
+
+    with pytest.raises(
+        AssociationNotFoundError, match=f"Run {newer.run_id} has no calculation"
+    ):
+        _edit(
+            sessions,
+            saved,
+            [output_block(CHART_CARD, chart=_chart(sessions, household))],
+        )
+    edited = _edit(sessions, saved, of_the_newest)
+
+    assert _shown(edited) == of_the_newest
+    assert _shown(_public_page(sessions, saved, household.run_id)) == without_chart
 
 
 def test_an_edit_changes_only_the_newest_versions_household_runs(sessions) -> None:

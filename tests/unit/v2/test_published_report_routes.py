@@ -35,7 +35,11 @@ from policyengine_api.services.v2.published_reports.types import (
     PublishedSavedReportRead,
 )
 from policyengine_api.services.v2.published_reports.validators import (
+    PublicationCalculationNotFoundError,
+    PublicationCalculationUnusableError,
+    PublicationChartHouseholdMissingError,
     PublicationExistsError,
+    PublicationHouseholdNotFoundError,
     PublicationNotFoundError,
     PublicationRunAlreadyShownError,
     PublicationRunNotFoundError,
@@ -379,6 +383,10 @@ def test_the_owner_routes_need_a_credential(method: str, path: str) -> None:
         (UnpublishableUserReportError("names only a v1 report"), 409),
         (PublicationRunNotSucceededError("still running"), 409),
         (PublicationRunAlreadyShownError("already shown"), 409),
+        (PublicationHouseholdNotFoundError("not on the report"), 404),
+        (PublicationCalculationNotFoundError("not of its run"), 404),
+        (PublicationCalculationUnusableError("still pending"), 409),
+        (PublicationChartHouseholdMissingError("names no household"), 409),
     ],
 )
 def test_the_services_refusals_answer_their_status(
