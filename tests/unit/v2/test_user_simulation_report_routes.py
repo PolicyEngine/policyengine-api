@@ -293,7 +293,11 @@ def test_report_create_rejects_invalid_v3_payloads(changes: dict) -> None:
 
 
 def test_a_new_report_cannot_show_its_households() -> None:
-    """Only an update sets ``show_households``; a new report answers it false."""
+    """A create refuses ``show_households``, and its answer has the stored value.
+
+    That a new report's stored value is false is checked on PostgreSQL, by
+    ``test_an_owner_shows_and_hides_a_reports_households``.
+    """
     client, _simulations, reports = _clients()
     body = {"country_id": "us", "legacy_report_id": 615}
 

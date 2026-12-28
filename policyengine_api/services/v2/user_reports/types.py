@@ -513,7 +513,8 @@ class SharedUserReportRead:
     ``provisions`` the growth settings of each indexed change in its reform.
     ``households`` are the households linked to the user-report association,
     in the order they were added, while its owner shows them at its link, and
-    empty otherwise.
+    empty otherwise. A published report's read, which answers no
+    ``households``, leaves them empty here whatever the owner chose.
     ``owner_chooses_run`` says that its runs change only when its owner
     chooses; the association it may be a copy of stays private.
     """
