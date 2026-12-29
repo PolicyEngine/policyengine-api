@@ -4,12 +4,11 @@ They read dynamic parameters and values only from ``dynamic_parameters``
 and the current-law rows of ``dynamic_parameter_values`` (C1 · 50), so a
 policy parameter or a dynamic's own value is never listed or returned
 (C1 · 51). The tree and the whole-category read also read the stored labels
-of the shared ``parameter_nodes``, and the tree the ``enum_values`` of
-``variables``. Each read selects the
-catalog version as the policy reads do. The reads of current-law values and
-of the tree answer a pruned version with CatalogValuesPrunedError, as their
-policy counterparts do (C1 · 46, Q3); the reads of parameter rows, which
-pruning keeps, don't.
+and descriptions of the shared ``parameter_nodes``, and the tree the
+``enum_values`` of ``variables``. Each read selects the catalog version as the
+policy reads do. The reads of current-law values and of the tree answer a
+pruned version with CatalogValuesPrunedError, as their policy counterparts do
+(C1 · 46, Q3); the reads of parameter rows, which pruning keeps, don't.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from policyengine_api.services.v2.metadata.database_connectors.reads_parameter_nodes import (  # noqa: E501  # a dotted module path cannot be wrapped
-    read_parameter_node_labels,
+    read_parameter_node_texts,
 )
 from policyengine_api.services.v2.metadata.database_connectors.reads_parameters import (
     read_all_dynamic_parameters,
@@ -164,12 +163,12 @@ class DynamicParameterMetadataService:
         """Return a page of one level of the version's dynamic parameter tree.
 
         The tree is built on this request from the version's dynamic
-        parameters, the stored labels of their ancestor nodes and the labels
-        of its enum variables' values: three reads after the version's
-        selection. The level's parent path "" lists the top level (``gov``,
-        plus ``simulation`` for the US); an unknown path has no children.
-        With the level's ``settable``, only the children a dynamic may set
-        are listed, sorted by label. A pruned version raises
+        parameters, the stored labels and descriptions of their ancestor
+        nodes and the labels of its enum variables' values: three reads after
+        the version's selection. The level's parent path "" lists the top
+        level (``gov``, plus ``simulation`` for the US); an unknown path has
+        no children. With the level's ``settable``, only the children a
+        dynamic may set are listed, sorted by label. A pruned version raises
         CatalogValuesPrunedError, as the policy tree's read does; the tree's
         own rows are never pruned, so a selection the process kept from
         before the pruning still answers with them.
@@ -187,26 +186,27 @@ class DynamicParameterMetadataService:
         parameters = read_all_dynamic_parameters(
             session, model_version_id=model_version_id
         )
+        node_rows = read_parameter_node_texts(
+            session,
+            model_version_id=model_version_id,
+            node_names=ancestor_node_names(parameters),
+        )
         tree_rows = dynamic_parameter_tree(
             parameters=parameters,
-            node_rows=read_parameter_node_labels(
-                session,
-                model_version_id=model_version_id,
-                node_names=ancestor_node_names(parameters),
-            ),
+            node_rows=node_rows,
             enum_value_lists=read_variable_enum_values(
                 session, model_version_id=model_version_id
             ),
         )
+        children = dynamic_parameter_children(
+            tree_rows,
+            parameters=parameters,
+            node_descriptions={row.name: row.description for row in node_rows},
+            level=selected_level,
+        )
         return page_result(
             selected,
-            dynamic_parameter_children(
-                tree_rows,
-                parameters=parameters,
-                level=selected_level,
-                offset=offset,
-                limit=limit,
-            ),
+            children[offset : offset + limit + 1],
             offset=offset,
             limit=limit,
         )
@@ -287,7 +287,7 @@ class DynamicParameterMetadataService:
         """Return every dynamic parameter of the selected version, in name order.
 
         Each carries its current-law values, and the result carries the
-        stored labels of their ancestor nodes.
+        stored labels and descriptions of their ancestor nodes.
         """
         selected = self._catalogs.select(
             country_id, policyengine_version, reads_pruned_data=True
@@ -310,7 +310,7 @@ class DynamicParameterMetadataService:
                 value_rows,
                 parameter_names={parameter.name for parameter in parameters},
             ),
-            node_rows=read_parameter_node_labels(
+            node_rows=read_parameter_node_texts(
                 session,
                 model_version_id=model_version_id,
                 node_names=ancestor_node_names(parameters),

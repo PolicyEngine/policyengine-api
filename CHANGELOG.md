@@ -1,3 +1,43 @@
+## [5.89.0] - 2026-12-28
+
+### Added
+
+- `GET /v2/model-catalog/dynamic-parameters` gives each folder's description in `node_descriptions`, and `GET /v2/dynamic-parameters/children` gives a folder its description.
+
+
+## [5.88.0] - 2026-12-28
+
+### Added
+
+- A published report's page can show the report's households and charts of them across earnings.
+
+
+## [5.87.0] - 2026-12-28
+
+### Added
+
+- `scripts/rewrite_stored_policies.py paths` gives stored UK policies their parameters' current paths, with a dry run, a closing check and an undo.
+
+### Changed
+
+- A UK policy or dynamic sent with an old path of a National Insurance rate or threshold, or with the US spelling of the labour-supply responses, is stored under the parameter's current path, on every route that creates one. One that sets a parameter under both names, with values that conflict, answers 400 and names both paths.
+
+
+## [5.86.0] - 2026-12-28
+
+### Added
+
+- A saved report's owner can show its households to anyone with its link: `PATCH /v2/user-reports/{id}` takes `show_households`, and `GET /v2/shared-reports/{id}` lists them while it is true.
+- `GET /v2/reports/{report_id}/survey-households` gives every survey household of a US nationwide report's run: its weight, people, congressional district, income tenth, and net income before and after the reform.
+
+
+## [5.85.0] - 2026-12-28
+
+### Added
+
+- API v2 records whether a person archived each of their user-report, user-policy, user-household and user-dynamic associations: `PATCH` takes `archived`, every read and list answers it, and a saved report's shared and published reads say it. A team report can't be archived.
+
+
 ## [5.84.0] - 2026-12-28
 
 ### Removed

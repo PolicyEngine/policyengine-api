@@ -8,7 +8,6 @@ DEP002 assertpy
 DEP002 click
 DEP002 faiss-cpu
 DEP002 markupsafe
-DEP002 microdf_python
 DEP002 openai
 DEP002 rq
 DEP002 streamlit

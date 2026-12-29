@@ -2,7 +2,8 @@
 
 Authors and tags are IDs from the website's ``authors.json`` and tag lists,
 checked for form only; output cards are named by keys v3 defines, each at
-most once. A page holds at most 100 blocks, each Markdown block at most
+most once for the report itself, for each household and for each variable a
+household's chart draws. A page holds at most 100 blocks, each Markdown block at most
 20,000 characters, and a summary of 1 to 300 characters. Its slug, the last
 part of its address, is 1 to 100 lower-case letters and digits in words
 joined by single hyphens. An output card takes the page's full width, or half
@@ -22,6 +23,7 @@ from pydantic import ValidationError
 from policyengine_api.services.v2.published_reports.types import (
     PublicationCreateInput,
     PublicationUpdateInput,
+    PublicationVersionInput,
 )
 from tests.unit.v2.published_report_support import (
     output_block,
@@ -64,6 +66,41 @@ MALFORMED_LAYOUTS = [
     {"caption": "Source:\u2028PolicyEngine"},
     {"caption": "A \x00 caption"},
     {"height": "half"},
+]
+HOUSEHOLD = {
+    "report_id": "00000000-0000-0000-0000-0000000000a1",
+    "run_id": "00000000-0000-0000-0000-0000000000b1",
+    "name": "Married couple, two children",
+}
+OTHER_HOUSEHOLD = {**HOUSEHOLD, "report_id": "00000000-0000-0000-0000-0000000000a2"}
+SIDES = {
+    "baseline": "00000000-0000-0000-0000-0000000000c1",
+    "reform": "00000000-0000-0000-0000-0000000000c2",
+}
+CHART = {
+    "variable": "marginal_tax_rate",
+    "across_earnings": SIDES,
+    "at_own_earnings": SIDES,
+}
+MALFORMED_HOUSEHOLD_CARDS = [
+    {"household": {}},
+    {"household": {**HOUSEHOLD, "report_id": "615"}},
+    {"household": {**HOUSEHOLD, "run_id": None}},
+    {"household": {**HOUSEHOLD, "name": ""}},
+    {"household": {**HOUSEHOLD, "name": "   "}},
+    {"household": {**HOUSEHOLD, "name": "n" * 256}},
+    {"household": {**HOUSEHOLD, "name": "The \x00 Lees"}},
+    {"household": {**HOUSEHOLD, "name": None}},
+    {"household": {**HOUSEHOLD, "income": 40_000}},
+    {"chart": {}},
+    {"chart": {**CHART, "variable": ""}},
+    {"chart": {**CHART, "variable": "v" * 256}},
+    {"chart": {**CHART, "variable": "marginal\x00tax_rate"}},
+    {"chart": {**CHART, "across_earnings": None}},
+    {"chart": {**CHART, "across_earnings": {"baseline": None}}},
+    {"chart": {**CHART, "across_earnings": {"reform": SIDES["reform"]}}},
+    {"chart": {**CHART, "at_own_earnings": {**SIDES, "baseline": "615"}}},
+    {"chart": {**CHART, "values": [0.0, 0.3]}},
 ]
 LONGEST_CREDIT = "c" * 300
 MALFORMED_CREDITS = [
@@ -330,6 +367,99 @@ def test_the_limits_themselves_are_accepted() -> None:
 def test_a_malformed_publication_is_refused(changes: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         PublicationCreateInput.model_validate({**publication_body(uuid4()), **changes})
+
+
+def _checked_contents(content: list[dict[str, Any]]) -> list[list[Any]]:
+    """Check the content as a publication, an edit and a new version send it."""
+    version = PublicationVersionInput.model_validate(
+        {"run_id": str(uuid4()), "content": content}
+    )
+    edit = PublicationUpdateInput.model_validate({"content": content})
+    publication = PublicationCreateInput.model_validate(
+        publication_body(uuid4(), content=content)
+    )
+    contents = [publication.content, edit.content, version.content]
+    return [
+        [block.model_dump(mode="json") for block in sent or []] for sent in contents
+    ]
+
+
+def test_two_households_may_have_the_same_card() -> None:
+    """A card may repeat for the report, another household and another variable."""
+    content = [
+        output_block("net_income"),
+        output_block("net_income", household=HOUSEHOLD),
+        output_block("net_income", household=OTHER_HOUSEHOLD),
+        output_block("earnings_chart", household=HOUSEHOLD, chart=CHART),
+        output_block(
+            "earnings_chart",
+            household=HOUSEHOLD,
+            chart={**CHART, "variable": "household_net_income"},
+        ),
+    ]
+
+    assert _checked_contents(content) == [content] * 3
+
+
+@pytest.mark.parametrize(
+    ("layout", "named"),
+    [
+        ({}, "net_income"),
+        ({"household": HOUSEHOLD}, HOUSEHOLD["report_id"]),
+        ({"household": HOUSEHOLD, "chart": CHART}, "marginal_tax_rate"),
+        ({"chart": CHART}, "marginal_tax_rate"),
+    ],
+)
+def test_a_repeated_household_card_is_refused(
+    layout: dict[str, Any], named: str
+) -> None:
+    """Another run, name or calculation of the household makes no other card."""
+    card = output_block("net_income", **layout)
+    repeated = {**card, "caption": "Again"}
+    if "household" in layout:
+        repeated["household"] = {
+            **HOUSEHOLD,
+            "run_id": str(uuid4()),
+            "name": "The Lees",
+        }
+    if "chart" in layout:
+        repeated["chart"] = {**CHART, "at_own_earnings": None}
+    fields = {"content": [card, repeated]}
+
+    refusal = f"output cards may name each at most once.*{named}"
+    with pytest.raises(ValidationError, match=refusal):
+        PublicationCreateInput.model_validate(publication_body(uuid4(), **fields))
+    with pytest.raises(ValidationError, match=refusal):
+        PublicationUpdateInput.model_validate(fields)
+    with pytest.raises(ValidationError, match=refusal):
+        PublicationVersionInput.model_validate({"run_id": str(uuid4()), **fields})
+
+
+@pytest.mark.parametrize("layout", MALFORMED_HOUSEHOLD_CARDS)
+def test_a_malformed_household_or_chart_is_refused(layout: dict[str, Any]) -> None:
+    well_formed = output_block("earnings_chart", household=HOUSEHOLD, chart=CHART)
+    malformed = {**well_formed, **layout}
+
+    assert _checked_contents([well_formed]) == [[well_formed]] * 3
+    with pytest.raises(ValidationError, match=next(iter(layout))):
+        PublicationCreateInput.model_validate(
+            publication_body(uuid4(), content=[malformed])
+        )
+
+
+def test_a_new_version_keeps_the_content_unless_it_sends_some() -> None:
+    """Null would clear the page's content, so it is refused, as in an edit."""
+    kept = PublicationVersionInput.model_validate({"run_id": str(uuid4())})
+    emptied = PublicationVersionInput.model_validate(
+        {"run_id": str(uuid4()), "content": []}
+    )
+
+    assert kept.content is None
+    assert emptied.content == []
+    with pytest.raises(ValidationError, match="content cannot be null"):
+        PublicationVersionInput.model_validate(
+            {"run_id": str(uuid4()), "content": None}
+        )
 
 
 def test_an_edit_takes_only_the_fields_sent() -> None:

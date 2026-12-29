@@ -100,6 +100,19 @@ def _add_us_dynamic_parameter(
     return parameter
 
 
+def _describe_us_node(session: Session, name: str, description: str) -> None:
+    """Store a description for one of the US version's parameter nodes."""
+    node = session.exec(
+        select(ParameterNode).where(
+            col(ParameterNode.name) == name,
+            col(ParameterNode.tax_benefit_model_version_id) == _us_version_id(session),
+        )
+    ).one()
+    node.description = description
+    session.add(node)
+    session.commit()
+
+
 def _add_us_dynamic(session: Session) -> Dynamic:
     version = stored_model_version(session, "policyengine-us")
     dynamic = Dynamic(
@@ -500,6 +513,63 @@ def test_the_catalog_read_returns_the_whole_category_with_values_and_labels(
         "gov.simulation.labor_supply_responses.elasticities": "Elasticities",
         "simulation": "Simulation settings",
     }
+    # The fixture's country package gives none of these folders a description.
+    assert result.node_descriptions == dict.fromkeys(result.node_labels)
+
+
+def test_the_catalog_read_gives_each_folder_its_stored_description(
+    dynamic_catalog_session: Session,
+) -> None:
+    _describe_us_node(
+        dynamic_catalog_session, "simulation", "Settings of the simulation itself"
+    )
+    _describe_us_node(
+        dynamic_catalog_session,
+        "gov.simulation.labor_supply_responses",
+        "How people change their work",
+    )
+
+    result = catalog_service(
+        dynamic_catalog_session
+    ).dynamic_parameters.get_catalog_dynamic_parameters("us")
+
+    # gov.example also has a stored description, but no dynamic below it.
+    assert result.node_descriptions == {
+        "gov.simulation": None,
+        "gov.simulation.labor_supply_responses": "How people change their work",
+        "gov.simulation.labor_supply_responses.elasticities": None,
+        "simulation": "Settings of the simulation itself",
+    }
+
+
+def test_a_dynamic_folder_child_has_its_stored_description(
+    dynamic_catalog_session: Session,
+) -> None:
+    _describe_us_node(
+        dynamic_catalog_session, "simulation", "Settings of the simulation itself"
+    )
+
+    top_level, statements = recorded_statements(
+        dynamic_catalog_session, lambda: _children(dynamic_catalog_session)
+    )
+    settable_top_level = _children(dynamic_catalog_session, settable=True)
+    leaf = _children(dynamic_catalog_session, "simulation").items[0]
+
+    # The version stores no node for gov, so it has no description.
+    for level in (top_level, settable_top_level):
+        assert [(child.path, child.description) for child in level.items] == [
+            ("gov", None),
+            ("simulation", "Settings of the simulation itself"),
+        ]
+    # The descriptions come with the labels, in one read.
+    node_reads = [
+        statement for statement in statements if "from parameter_nodes" in statement
+    ]
+    assert len(node_reads) == 1
+    # A leaf's description is in its parameter.
+    assert leaf.description is None
+    assert leaf.parameter is not None
+    assert leaf.parameter.description == f"The model assumption {US_TAX_RATE_DELTA}"
 
 
 def test_the_catalog_read_of_the_uk_holds_its_gov_dynamic_assumption(

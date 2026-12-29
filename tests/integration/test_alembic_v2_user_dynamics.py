@@ -25,6 +25,7 @@ from tests.integration.simulation_rows import (
     delete_public_api_rows,
     insert_public_api_rows,
     refused,
+    stored_table_class,
 )
 
 if TYPE_CHECKING:
@@ -129,9 +130,10 @@ def _insert_saved_dynamic(
     country_id: str = "us",
 ) -> UUID:
     saved_dynamic_id = uuid4()
+    # The table as stored: a test at this revision has no later columns.
     add_row(
         session,
-        UserDynamic,
+        stored_table_class(session, "user_dynamics"),
         id=saved_dynamic_id,
         user_id=user_id,
         dynamic_id=dynamic_id,

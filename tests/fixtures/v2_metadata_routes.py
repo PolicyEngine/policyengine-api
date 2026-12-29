@@ -275,6 +275,7 @@ def resource_results() -> tuple[dict[str, object], dict[str, object]]:
                     )
                 ],
                 node_labels={"simulation": None},
+                node_descriptions={"simulation": None},
             ),
             "get_catalog_variables": MetadataCatalogVariablesResult(
                 policyengine_version=version,

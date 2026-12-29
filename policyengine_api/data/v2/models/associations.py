@@ -54,6 +54,11 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
     ``user_report_user_households`` row's key to its user-household
     association refers to (``UserReportUserHousehold``), so the row and the
     association have one owner and one country.
+
+    ``archived`` says whether the owner took the household out of their lists
+    in app v3; the row, its ID and its links to other rows stay, among them
+    its links to society-wide user-report associations. Only its owner sets
+    it, with ``PATCH``, and every association starts false.
     """
 
     __tablename__ = "user_household_associations"
@@ -112,6 +117,10 @@ class UserHouseholdAssociation(TimestampedModel, table=True):
     )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
+    # Whether the owner archived it; see the class docstring.
+    archived: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
 
     user: User = Relationship(back_populates="household_associations")
     household: Household | None = Relationship(back_populates="user_associations")
@@ -122,6 +131,11 @@ class UserPolicy(TimestampedModel, table=True):
 
     Deleted with the user, together with any v1 mapping it was mirrored from; a
     policy that users have saved cannot be deleted.
+
+    ``archived`` says whether the owner took the reform out of their lists in
+    app v3; the row, its ID and its links to other rows stay, and the
+    user-report associations naming it keep their own ``archived``. Only its
+    owner sets it, with ``PATCH``, and every association starts false.
     """
 
     __tablename__ = "user_policies"
@@ -180,6 +194,10 @@ class UserPolicy(TimestampedModel, table=True):
     description: str | None = Field(default=None, sa_type=sa.Text)
     baseline: str | None = Field(default=None, max_length=16)
     provenance: dict[str, Any] | None = Field(default=None, sa_type=_jsonb_type())
+    # Whether the owner archived it; see the class docstring.
+    archived: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
 
     user: User = Relationship(back_populates="policy_associations")
     policy: Policy | None = Relationship(back_populates="user_associations")
@@ -196,6 +214,10 @@ class UserDynamic(TimestampedModel, table=True):
     report's model assumptions with no name, and a user's saved dynamic names
     it. Deleted with the user; a dynamic that users have saved cannot be
     deleted.
+
+    ``archived`` says whether the owner took the dynamic out of their lists in
+    app v3; the row and its ID stay. Only its owner sets it, with ``PATCH``,
+    and every association starts false.
     """
 
     __tablename__ = "user_dynamics"
@@ -239,6 +261,10 @@ class UserDynamic(TimestampedModel, table=True):
     )
     name: str | None = Field(default=None, max_length=255)
     description: str | None = Field(default=None, sa_type=sa.Text)
+    # Whether the owner archived it; see the class docstring.
+    archived: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
 
     user: User = Relationship(back_populates="dynamic_associations")
     dynamic: Dynamic = Relationship(back_populates="user_associations")
@@ -352,6 +378,15 @@ class UserReportAssociation(TimestampedModel, table=True):
     when the copy was made (either may be changed later); deleting that
     association sets it to null and leaves the copy's flag.
 
+    ``show_households`` says whether anyone but the owner sees the
+    association's households (its ``user_report_user_households`` rows) at
+    its link: ``GET /v2/shared-reports/{id}`` lists them while it is true.
+    Only the owner sets it, with ``PATCH`` (a team report's server, for a
+    team report), and every association starts false, a copy too. It has no
+    effect on an association that no such row can name: a household
+    report's, a team report's, or one naming only an API v1 report. The
+    published page of a report doesn't depend on it.
+
     ``provisions`` holds the growth settings of each indexed change in the
     report's reform: the parameter's ``path`` and its ``growth`` keys, without
     values. A policy keeps only the yearly values that growth gives, so app v3
@@ -359,6 +394,12 @@ class UserReportAssociation(TimestampedModel, table=True):
     before D1 · 5 hold full copies of the reform's changes, which reads return
     as those settings. The column is a temporary home: project 17 moves the
     settings into policies, and a later revision drops it.
+
+    ``archived`` says whether the owner took the report out of their lists in
+    app v3; the row, its ID and its links to other rows stay, its shareable
+    link still reads it, and its shared and published reads say it is
+    archived. Only its owner sets it, with ``PATCH``, and every association
+    starts false; a team report has no owner, so it is never archived.
     """
 
     __tablename__ = "user_report_associations"
@@ -493,6 +534,14 @@ class UserReportAssociation(TimestampedModel, table=True):
         default=False, sa_column_kwargs={"server_default": sa.false()}
     )
     copied_from_user_report_id: UUID | None = Field(default=None, index=True)
+    # Whether the owner archived it; see the class docstring.
+    archived: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
+    # Whether its link lists its households; see the class docstring.
+    show_households: bool = Field(
+        default=False, sa_column_kwargs={"server_default": sa.false()}
+    )
     # Retired; see the module docstring.
     country: str | None = Field(default=None, max_length=16)
     label: str | None = Field(default=None, max_length=255)

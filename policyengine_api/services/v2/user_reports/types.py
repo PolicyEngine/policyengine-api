@@ -11,6 +11,7 @@ from pydantic import (
     AwareDatetime,
     Field,
     JsonValue,
+    StrictBool,
     StringConstraints,
     model_validator,
 )
@@ -390,7 +391,11 @@ class UserReportUpdateInput(_ReportPresentationFields):
     null, and so is ``current_run_id``, the run of the detailed-save report
     the page shows.
     ``provisions`` replaces the growth settings the saved report keeps, and
-    null clears them.
+    null clears them. ``archived`` true takes the saved report out of its
+    owner's lists in app v3 and false brings it back; it can't be set to null,
+    and a team report, which has no owner, refuses it. ``show_households``
+    says whether the saved report's link lists its households, and can't be
+    set to null.
     """
 
     report_id: ResourceId | None = None
@@ -398,10 +403,26 @@ class UserReportUpdateInput(_ReportPresentationFields):
     user_policy_id: ResourceId | None = None
     baseline_user_policy_id: ResourceId | None = None
     current_run_id: ResourceId | None = None
+    archived: bool | None = Field(
+        default=None,
+        description=(
+            "True takes the saved report out of its owner's lists in app v3, and "
+            "false brings it back; null is refused. A team report can't be "
+            "archived (400)."
+        ),
+    )
+    show_households: StrictBool | None = Field(
+        default=None,
+        description=(
+            "True lists the households linked to the saved report at its link, "
+            "to anyone who has it (GET /v2/shared-reports/{association_id}), and "
+            "false hides them; null is refused."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_valid_supplied_field(self) -> UserReportUpdateInput:
-        """Require a supplied field and reject a null report reference."""
+        """Require a supplied field and reject a null report reference or flag."""
         mutable_fields = {
             "report_id",
             "legacy_report_id",
@@ -415,14 +436,21 @@ class UserReportUpdateInput(_ReportPresentationFields):
             "budget_window_years",
             "last_run_at",
             "current_run_id",
+            "archived",
+            "show_households",
         }
         supplied = self.model_fields_set.intersection(mutable_fields)
         if not supplied:
             msg = "At least one mutable user-report field must be supplied"
             raise ValueError(msg)
-        for reference in ("report_id", "legacy_report_id"):
-            if reference in supplied and getattr(self, reference) is None:
-                msg = f"{reference} must not be null"
+        for non_null_field in (
+            "archived",
+            "legacy_report_id",
+            "report_id",
+            "show_households",
+        ):
+            if non_null_field in supplied and getattr(self, non_null_field) is None:
+                msg = f"{non_null_field} must not be null"
                 raise ValueError(msg)
         return self
 
@@ -439,7 +467,9 @@ class UserReportRead:
     report's reform (``indexed_growth_settings``), or None.
     ``owner_chooses_run`` says that its runs change only when its owner
     chooses, and ``copied_from_user_report_id`` names the association it is a
-    copy of, or None.
+    copy of, or None. ``archived`` says whether its owner took it out of their
+    lists in app v3; a team report's is always false. ``show_households`` says
+    whether its link lists the households linked to it.
     """
 
     id: UUID
@@ -459,6 +489,8 @@ class UserReportRead:
     current_run_id: UUID | None
     owner_chooses_run: bool
     copied_from_user_report_id: UUID | None
+    archived: bool
+    show_households: bool
     created_at: datetime
     updated_at: datetime
 
@@ -471,6 +503,26 @@ class SharedBaselineReformRead:
 
 
 @dataclass(frozen=True)
+class SharedReportHouseholdRead:
+    """A household linked to a user-report association, as its link's reader sees it.
+
+    ``id`` is the link row's. ``name`` is the user-household association's
+    name and ``year`` the year the household is calculated in.
+    ``report_id`` is the household report calculated for the link,
+    ``household_id`` the household that report calculates, and
+    ``current_run_id`` the run of it the page shows. The owner's user and
+    user-household association IDs are left out.
+    """
+
+    id: UUID
+    name: str | None
+    year: int
+    report_id: UUID
+    household_id: UUID
+    current_run_id: UUID
+
+
+@dataclass(frozen=True)
 class SharedUserReportRead:
     """What anyone holding a saved report's link may read.
 
@@ -478,10 +530,13 @@ class SharedUserReportRead:
     report was compared with is named instead of linked. ``current_run_id`` is
     the run of the detailed-save report the saved report's page shows, and
     ``provisions`` the growth settings of each indexed change in its reform.
-    ``households`` is always empty: only the owner reads the households linked
-    to the user-report association.
+    ``households`` are the households linked to the user-report association,
+    in the order they were added, while its owner shows them at its link, and
+    empty otherwise. A published report's read, which answers no
+    ``households``, leaves them empty here whatever the owner chose.
     ``owner_chooses_run`` says that its runs change only when its owner
-    chooses; the association it may be a copy of stays private.
+    chooses, and ``archived`` whether its owner took it out of their lists in
+    app v3; the association it may be a copy of stays private.
     """
 
     id: UUID
@@ -497,9 +552,10 @@ class SharedUserReportRead:
     last_run_at: datetime | None
     current_run_id: UUID | None
     owner_chooses_run: bool
+    archived: bool
     created_at: datetime
     updated_at: datetime
-    households: tuple[()] = ()
+    households: tuple[SharedReportHouseholdRead, ...] = ()
 
 
 @dataclass(frozen=True)

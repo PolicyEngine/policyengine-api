@@ -2,8 +2,8 @@
 
 Both read the detailed-save tables and create through the simulation
 service. A failure the caller can act on is answered with its own message;
-any other is logged by type and the locations of its innermost frames, never
-by its message, which can carry bound SQL parameters.
+any other is logged by its type, its causes' types and the locations of its
+innermost frames, never by its message, which can carry bound SQL parameters.
 """
 
 from __future__ import annotations
@@ -22,6 +22,9 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     run_v2_operation,
     v2_missing_parameters_response,
     v2_unknown_variables_response,
+)
+from policyengine_api.fastapi_routes.v2.metadata.read_failure_support import (
+    cause_type_names,
 )
 from policyengine_api.services.v2.dynamics.validators import DynamicNotFoundError
 from policyengine_api.services.v2.household_calculations.validators import (
@@ -108,9 +111,14 @@ def error_response(description: str) -> dict[str, Any]:
 
 
 def _log_failure(event: str, error: Exception) -> None:
-    """Record a failure's type and innermost frames; logging never fails a request."""
+    """Record a failure's type, its causes' types and its innermost frames.
+
+    ``error.cause_types`` is as the metadata reads record it, and absent for
+    a failure with no cause. Logging never fails a request.
+    """
     with contextlib.suppress(Exception):
         frames = traceback.extract_tb(error.__traceback__)[-8:]
+        cause_types = cause_type_names(error)
         logger.error(
             event,
             extra={
@@ -121,6 +129,7 @@ def _log_failure(event: str, error: Exception) -> None:
                         f"in {frame.name}"
                         for frame in frames
                     ),
+                    **({"error.cause_types": cause_types} if cause_types else {}),
                 }
             },
         )

@@ -1164,6 +1164,23 @@ wheels = [
 ]
 
 [[package]]
+name = "google-cloud-storage"
+version = "3.18.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core" },
+    { name = "google-auth" },
+    { name = "google-cloud-core" },
+    { name = "google-crc32c" },
+    { name = "google-resumable-media" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/43/32b078a4c2ff5f4583c072486e8b517eea81558f8620f71e2818b0030504/google_cloud_storage-3.18.2.tar.gz", hash = "sha256:18ca009b2b2d620a392651b66417d52e8111a6a14ecfdf5374f237d3463bca14", size = 17376960, upload-time = "2026-12-17T06:48:00.546Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/eb/36/11ae311d08766f056e3619a6609273765bdf21c55b2683e6a5b009bc779d/google_cloud_storage-3.18.2-py3-none-any.whl", hash = "sha256:dd34504c126b0bbbd6111b2377dd61aa338a95d31347b523a644821a1b634467", size = 350742, upload-time = "2026-12-17T06:47:58.83Z" },
+]
+
+[[package]]
 name = "google-crc32c"
 version = "1.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3069,7 +3086,7 @@ models = [
 
 [[package]]
 name = "policyengine-api"
-version = "5.84.0"
+version = "5.89.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2wsgi" },
@@ -3084,6 +3101,7 @@ dependencies = [
     { name = "flask-cors" },
     { name = "google-cloud-logging" },
     { name = "google-cloud-secret-manager" },
+    { name = "google-cloud-storage" },
     { name = "gunicorn" },
     { name = "h5py" },
     { name = "httpcore" },
@@ -3096,6 +3114,7 @@ dependencies = [
     { name = "policyengine", extra = ["models"] },
     { name = "policyengine-api-simulation-client" },
     { name = "policyengine-observability", extra = ["flask", "google", "httpx", "otlp-grpc"] },
+    { name = "policyengine-simulation-output-files" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -3151,6 +3170,7 @@ requires-dist = [
     { name = "flask-cors", specifier = ">=5,<6" },
     { name = "google-cloud-logging", specifier = ">=3,<4" },
     { name = "google-cloud-secret-manager", specifier = ">=2,<3" },
+    { name = "google-cloud-storage", specifier = ">=3,<4" },
     { name = "gunicorn" },
     { name = "h5py", specifier = ">=3.16,<4" },
     { name = "httpcore", specifier = ">=1.0.9,<2" },
@@ -3166,6 +3186,7 @@ requires-dist = [
     { name = "policyengine", extras = ["models"], specifier = "==6.25.3" },
     { name = "policyengine-api-simulation-client", specifier = "==0.20261214.506" },
     { name = "policyengine-observability", extras = ["flask", "google", "httpx", "otlp-grpc"], specifier = ">=3.0.3,<4" },
+    { name = "policyengine-simulation-output-files", specifier = "==0.20261228.543" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<4" },
     { name = "pydantic" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10,<3" },
@@ -3255,6 +3276,20 @@ otlp-grpc = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-sdk" },
+]
+
+[[package]]
+name = "policyengine-simulation-output-files"
+version = "0.20261228.543"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pandas" },
+    { name = "pyarrow" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/75/a5/92b1475a60d7db6811ecde995cfec43bc4c80650e4e65c36e9fe4450b7ce/policyengine_simulation_output_files-0.20261228.543.tar.gz", hash = "sha256:55cbc1724ad4744dcf525bea35d05661d3f328536fc05305d1068195c232002a", size = 16518, upload-time = "2026-12-28T17:52:25.473Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/80/82/79e3159c37ced44f7b9992a17474fa2170d41e596e65616050f9f808cb30/policyengine_simulation_output_files-0.20261228.543-py3-none-any.whl", hash = "sha256:cdb4d346788f814b4152933cfa78a0e8f1213955468fdd5a4ff42570f3515d84", size = 17845, upload-time = "2026-12-28T17:52:24.402Z" },
 ]
 
 [[package]]

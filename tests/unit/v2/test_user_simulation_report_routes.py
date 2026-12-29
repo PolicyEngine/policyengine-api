@@ -132,6 +132,8 @@ def _report_read() -> UserReportRead:
         current_run_id=None,
         owner_chooses_run=False,
         copied_from_user_report_id=None,
+        archived=False,
+        show_households=False,
         created_at=CREATED_AT,
         updated_at=CREATED_AT + timedelta(seconds=1),
     )
@@ -291,6 +293,33 @@ def test_report_create_rejects_invalid_v3_payloads(changes: dict) -> None:
     assert reports.calls == []
 
 
+def test_a_new_report_cannot_show_its_households() -> None:
+    """A create refuses ``show_households``, and its answer has the stored value.
+
+    That a new report's stored value is false is checked on PostgreSQL, by
+    ``test_an_owner_shows_and_hides_a_reports_households``.
+    """
+    client, _simulations, reports = _clients()
+    body = {"country_id": "us", "legacy_report_id": 615}
+
+    created = client.post("/v2/user-reports?country_id=us", json=body)
+    refused = [
+        client.post(
+            "/v2/user-reports?country_id=us", json={**body, "show_households": shown}
+        )
+        for shown in (True, False)
+    ]
+    schemas = client.get("/v2/openapi.json").json()["components"]["schemas"]
+
+    assert created.status_code == 201, created.text
+    assert created.json()["result"]["item"].get("show_households") is False
+    assert [response.status_code for response in refused] == [422, 422]
+    assert len(reports.calls) == 1
+    assert "show_households" in schemas["UserReportItem"]["required"]
+    assert "show_households" in schemas["UserReportPatchRequest"]["properties"]
+    assert "show_households" not in schemas["UserReportCreateRequest"]["properties"]
+
+
 def test_report_create_takes_growth_settings_without_values_or_labels() -> None:
     client, _simulations, reports = _clients()
 
@@ -343,6 +372,7 @@ def test_report_patch_accepts_only_contract_fields() -> None:
             "provisions": None,
             "budget_window_years": None,
             "last_run_at": "2026-03-01T00:00:00+00:00",
+            "show_households": True,
         },
     )
     rejected = client.patch(
@@ -360,7 +390,86 @@ def test_report_patch_accepts_only_contract_fields() -> None:
         "provisions",
         "budget_window_years",
         "last_run_at",
+        "show_households",
     }
+
+
+def test_report_patch_archives_a_saved_report_and_brings_it_back() -> None:
+    """``archived`` reaches the service on its own, and the answer gives it."""
+    reports = RecordingService(
+        lambda _name, kwargs: replace(
+            _report_read(), archived=kwargs["association_input"].archived
+        )
+    )
+    client, flask_calls = user_route_client(
+        v2_user_report_service_factory=lambda: reports
+    )
+
+    responses = [
+        client.patch(
+            f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (True, False)
+    ]
+
+    assert [response.status_code for response in responses] == [200, 200]
+    assert [
+        response.json()["result"]["item"]["archived"] for response in responses
+    ] == [
+        True,
+        False,
+    ]
+    assert [
+        (name, kwargs["association_input"].model_fields_set)
+        for name, kwargs in reports.calls
+    ] == [("patch_user_report", {"archived"})] * 2
+    assert flask_calls["count"] == 0
+
+
+def test_report_patch_refuses_a_null_archived() -> None:
+    """``archived`` is true or false: null is refused before the service runs."""
+    client, _simulations, reports = _clients()
+
+    refused, accepted = (
+        client.patch(
+            f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+            json={"archived": archived},
+        )
+        for archived in (None, False)
+    )
+
+    assert (refused.status_code, accepted.status_code) == (422, 200)
+    assert [name for name, _kwargs in reports.calls] == ["patch_user_report"]
+
+
+def test_report_create_refuses_archived() -> None:
+    """A saved report is created not archived: the create body has no ``archived``."""
+    client, _simulations, reports = _clients()
+
+    response = client.post(
+        "/v2/user-reports?country_id=us",
+        json={"country_id": "us", "legacy_report_id": 615, "archived": True},
+    )
+
+    assert response.status_code == 422
+    assert reports.calls == []
+
+
+@pytest.mark.parametrize("not_a_boolean", ["yes", "false", 1, 0, None])
+def test_show_households_takes_only_true_or_false(
+    not_a_boolean: str | int | None,
+) -> None:
+    """A value that only reads like true or false doesn't change who sees them."""
+    client, _simulations, reports = _clients()
+
+    refused = client.patch(
+        f"/v2/user-reports/{REPORT_ASSOCIATION_ID}?country_id=us",
+        json={"show_households": not_a_boolean},
+    )
+
+    assert refused.status_code == 422, refused.text
+    assert reports.calls == []
 
 
 def test_report_validation_echoes_stored_keys_with_contract_nulls() -> None:

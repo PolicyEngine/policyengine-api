@@ -8,7 +8,9 @@ report, refuses two pages with one slug, and keeps the run a page shows,
 which is one of its own report's. A page's card image is on its row, and the
 database refuses an image that isn't a PNG, JPEG or WebP of at most 1 MiB
 with its SHA-256, and stores the picture's credit, of at most 300
-characters, and whether it shows only on the research page's card. The
+characters, and whether it shows only on the research page's card. A page
+shows the households linked to its saved report, and charts of their runs'
+extra calculations. The
 revisions themselves are tested in ``test_alembic_v2_published_reports``,
 ``test_alembic_v2_published_report_images``,
 ``test_alembic_v2_published_reports_one_table`` and
@@ -31,13 +33,18 @@ from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
+    HouseholdRunCalculation,
     PublishedReport,
     ReportRun,
+    SimulationRun,
     User,
+    UserHouseholdAssociation,
     UserReportAssociation,
+    UserReportUserHousehold,
 )
 from policyengine_api.services.v2.associations.validators import (
     AssociationConflictError,
+    AssociationNotFoundError,
 )
 from policyengine_api.services.v2.published_reports.database_session import (
     PublishedReportDatabaseSession,
@@ -76,6 +83,11 @@ from tests.integration.stored_report_rows import (
     store_catalog,
     store_report,
     store_report_run,
+)
+from tests.integration.test_v2_household_reports import (
+    store_household,
+    store_household_report,
+    succeeded_document,
 )
 from tests.integration.user_report_run_support import (
     CURRENT_VERSIONS,
@@ -1117,3 +1129,141 @@ def test_the_listing_orders_and_pages_the_countrys_cards(
     ]
     assert first_two.has_more
     assert len(first_two.items) == 2
+
+
+EARNINGS_VARIATION = [
+    [{"name": "employment_income", "count": 401, "min": 0, "max": 200_000}]
+]
+CALCULATED_HOUSEHOLD = {"people": {"you": {"marginal_tax_rate": {"2026": [0.0, 0.3]}}}}
+
+
+def _store_calculation(
+    session: Session, simulation_run_id: UUID, *, across_earnings: bool
+) -> str:
+    """Store a succeeded extra calculation of a side's run, and return its ID."""
+    run = session.get(SimulationRun, simulation_run_id)
+    assert run is not None
+    calculation = HouseholdRunCalculation(
+        simulation_run_id=run.id,
+        simulation_id=run.simulation_id,
+        variables=["employment_income", "marginal_tax_rate"],
+        axes=EARNINGS_VARIATION if across_earnings else None,
+        key_version=1,
+        calculation_key=hashlib.sha256(uuid4().bytes).hexdigest(),
+        status="succeeded",
+        result=succeeded_document(CALCULATED_HOUSEHOLD),
+        started_at=STARTED_AT,
+        completed_at=STARTED_AT + timedelta(minutes=1),
+    )
+    session.add(calculation)
+    session.flush()
+    return str(calculation.id)
+
+
+def _store_household_chart_card(
+    session: Session, catalog: CatalogRows, published: dict[str, Any]
+) -> dict[str, Any]:
+    """Link a household to the published saved report, and return its chart's card."""
+    household_id = store_household(session, catalog)
+    household = store_household_report(session, catalog, household_id)
+    user_household_id = uuid4()
+    owner = {"user_id": published["user_id"], "country_id": "us"}
+    add_row(
+        session,
+        UserHouseholdAssociation,
+        id=user_household_id,
+        household_id=household_id,
+        **owner,
+    )
+    add_row(
+        session,
+        UserReportUserHousehold,
+        id=uuid4(),
+        user_report_id=published["user_report_id"],
+        user_household_id=user_household_id,
+        year=2026,
+        report_id=household.report_id,
+        current_report_run_id=household.report_run_id,
+        **owner,
+    )
+    run = session.get(ReportRun, household.report_run_id)
+    assert run is not None
+    assert run.reform_simulation_run_id is not None
+    side_runs = {
+        "baseline": run.baseline_simulation_run_id,
+        "reform": run.reform_simulation_run_id,
+    }
+    across_earnings, at_own_earnings = (
+        {
+            side: _store_calculation(session, run_id, across_earnings=across)
+            for side, run_id in side_runs.items()
+        }
+        for across in (True, False)
+    )
+    return {
+        "type": "output",
+        "output": "household_earnings_chart",
+        "width": "full",
+        "caption": None,
+        "side_text": None,
+        "household": {
+            "report_id": str(household.report_id),
+            "run_id": str(household.report_run_id),
+            "name": "Married couple, two children",
+        },
+        "chart": {
+            "variable": "marginal_tax_rate",
+            "across_earnings": across_earnings,
+            "at_own_earnings": at_own_earnings,
+        },
+    }
+
+
+def test_a_page_shows_a_household_and_its_chart_in_every_version_that_had_them(
+    owner_sessions: sessionmaker[Session],
+    runtime_sessions: sessionmaker[Session],
+    catalog: CatalogRows,
+    published: dict[str, Any],
+) -> None:
+    """The checks read the links, runs and calculations, but no result, as API v1."""
+    service = _service(runtime_sessions)
+    page = {"country_id": "us", "user_report_id": published["user_report_id"]}
+    owned_page = {"principal": published["principal"], **page}
+    with owner_sessions.begin() as session:
+        card = _store_household_chart_card(session, catalog, published)
+        unlinked = store_household_report(
+            session, catalog, store_household(session, catalog)
+        )
+    edit = PublicationUpdateInput.model_validate(
+        {"content": [card], "show_past_versions": True}
+    )
+    unlinked_household = {
+        "report_id": str(unlinked.report_id),
+        "run_id": str(unlinked.report_run_id),
+        "name": "The Lees",
+    }
+
+    with recorded_statements(runtime_sessions) as statements:
+        service.update_publication(**owned_page, publication_input=edit)
+    service.add_publication_version(
+        **owned_page,
+        version_input=PublicationVersionInput(run_id=published["newer_run_id"]),
+    )
+    with pytest.raises(AssociationNotFoundError, match="isn't on this saved report"):
+        service.update_publication(
+            **owned_page,
+            publication_input=PublicationUpdateInput.model_validate(
+                {"content": [{**card, "household": unlinked_household}]}
+            ),
+        )
+
+    for run_id in (published["newer_run_id"], published["run_id"]):
+        version = service.get_published_report(**page, run_id=run_id)
+        assert [block.model_dump(mode="json") for block in version.content] == [card]
+    calculation_reads = [
+        statement
+        for statement in statements
+        if "household_run_calculations" in statement
+    ]
+    assert len(calculation_reads) == 1
+    assert "household_run_calculations.result" not in calculation_reads[0]

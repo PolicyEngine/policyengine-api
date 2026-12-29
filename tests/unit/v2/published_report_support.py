@@ -234,13 +234,15 @@ def publication_body(run_id: UUID, **changes: Any) -> dict[str, Any]:
 
 
 def output_block(key: str, **layout: Any) -> dict[str, Any]:
-    """Return an output card as it is stored and read: full width by default."""
+    """Return an output card as it is read: full width, of the report itself."""
     return {
         "type": "output",
         "output": key,
         "width": "full",
         "caption": None,
         "side_text": None,
+        "household": None,
+        "chart": None,
         **layout,
     }
 

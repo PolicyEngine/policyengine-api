@@ -145,11 +145,15 @@ The copy splits off the v1 policy's model assumptions: every value under
 C1 · 48's deploy). It stores them as a v2 dynamic,
 hashed and deduplicated as a policy is, and keeps the rest in the v2 policy,
 which is empty when the v1 policy set nothing else. Before looking up the
-parameters it rewrites the UK's old spelling
-`gov.simulation.labor_supply_responses.` to
-`gov.simulation.labour_supply_responses.`, the only one the UK catalog has; a
-v1 policy that sets one parameter under both spellings with different values
-fails as `conflicting_values`. The mapping in `legacy_policy_mappings` names the
+parameters it replaces the UK's old names by the current ones
+(`canonical_parameter_name`): `gov.simulation.labor_supply_responses.` by
+`gov.simulation.labour_supply_responses.`, the only one the UK catalog has, and
+ten National Insurance rates and thresholds by the scale brackets that hold
+them. The create routes replace them too, so policies stored since then name
+current paths only, and
+[Rewriting stored policies](stored-policy-rewrite.md) moves the ones stored
+before. A v1 policy that sets one parameter under both names, with values that
+conflict, fails as `conflicting_values`. The mapping in `legacy_policy_mappings` names the
 policy and the dynamic (`dynamic_id`), or no dynamic when the v1 policy sets no
 assumptions. A v1 policy copied before the split existed keeps its copy: its
 assumptions stayed policy values and its mapping names no dynamic, and a UK

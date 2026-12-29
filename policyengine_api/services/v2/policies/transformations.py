@@ -16,6 +16,7 @@ from policyengine_core.periods import (  # type: ignore[import-untyped]
 from policyengine_api.dynamic_parameters import (
     ConflictingParameterSpellingsError,
     LegacyPolicySplit,
+    canonical_parameter_name,
     split_legacy_policy_json,
 )
 from policyengine_api.services.v2.policies.types import (
@@ -34,12 +35,13 @@ from policyengine_api.services.v2.policies.types import (
 from policyengine_api.services.v2.policies.validators import (
     MAXIMUM_POLICY_PARAMETER_VALUES,
     LegacyPolicyTranslationError,
+    ParameterNamesConflictError,
     parameters_missing_from_model,
     validate_policy_catalog,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Mapping
+    from collections.abc import Container, Iterable, Mapping
     from uuid import UUID
 
     from policyengine_api.data.v2.catalog.catalog_selection_validation import (
@@ -69,9 +71,13 @@ def _canonical_number(value: float) -> str:
     return rendered
 
 
-def _canonical_json(
+def canonical_json(
     value: Any,  # noqa: ANN401  # exact type() dispatch that mypy cannot narrow
 ) -> str:
+    """Render a JSON value the one way a policy's content hash covers it.
+
+    Equal numbers are written alike, ``1`` and ``1.0`` too, and keys are sorted.
+    """
     if value is None:
         return "null"
     if type(value) is bool:
@@ -81,10 +87,10 @@ def _canonical_json(
     if type(value) is str:
         return json.dumps(value, ensure_ascii=True, allow_nan=False)
     if type(value) is list:
-        return "[" + ",".join(_canonical_json(item) for item in value) + "]"
+        return "[" + ",".join(canonical_json(item) for item in value) + "]"
     if type(value) is dict:
         members = (
-            f"{json.dumps(key, ensure_ascii=True)}:{_canonical_json(value[key])}"
+            f"{json.dumps(key, ensure_ascii=True)}:{canonical_json(value[key])}"
             for key in sorted(value)
         )
         return "{" + ",".join(members) + "}"
@@ -131,7 +137,7 @@ def canonical_policy_document(policy_input: ResolvedPolicyCreationInput) -> byte
             for value in parameter_values
         ],
     }
-    return _canonical_json(document).encode("ascii")
+    return canonical_json(document).encode("ascii")
 
 
 def canonicalize_policy(
@@ -170,6 +176,115 @@ def stored_policy_creation_input(
                 }
                 for value in values
             ],
+        }
+    )
+
+
+def current_names_of_old_parameters(
+    country_id: SupportedCountryId, parameter_names: Iterable[str]
+) -> set[str]:
+    """Return the current name of each parameter given under an old one."""
+    return {
+        current_name
+        for name in parameter_names
+        if (current_name := canonical_parameter_name(country_id, name)) != name
+    }
+
+
+def _share_a_date(
+    first: PolicyParameterValueInput, second: PolicyParameterValueInput
+) -> bool:
+    return (second.end_date is None or first.start_date <= second.end_date) and (
+        first.end_date is None or second.start_date <= first.end_date
+    )
+
+
+def _longer_value(
+    first: PolicyParameterValueInput, second: PolicyParameterValueInput
+) -> PolicyParameterValueInput:
+    """Return whichever of two values with one start date ends later."""
+    if first.end_date is None or second.end_date is None:
+        return first if first.end_date is None else second
+    return first if first.end_date >= second.end_date else second
+
+
+def _merged_parameter_values(
+    old_id_values: list[PolicyParameterValueInput],
+    current_id_values: list[PolicyParameterValueInput],
+) -> list[PolicyParameterValueInput] | None:
+    """Merge the values one parameter gets under two IDs; None when they disagree.
+
+    They do when they give a date different values, or when a value with no end
+    date shares dates with one from another start date: under one ID, the later
+    of the two would end the earlier.
+    """
+    old_values = [(value, canonical_json(value.value)) for value in old_id_values]
+    current_values = [
+        (value, canonical_json(value.value)) for value in current_id_values
+    ]
+    if any(
+        _share_a_date(old_value, current_value)
+        and (
+            old_json != current_json
+            or (
+                old_value.start_date != current_value.start_date
+                and None in (old_value.end_date, current_value.end_date)
+            )
+        )
+        for old_value, old_json in old_values
+        for current_value, current_json in current_values
+    ):
+        return None
+    merged = {value.start_date: value for value in current_id_values}
+    for value in old_id_values:
+        # Two values with one start date share it, so they are equal here.
+        same_start = merged.get(value.start_date)
+        merged[value.start_date] = (
+            value if same_start is None else _longer_value(same_start, value)
+        )
+    return list(merged.values())
+
+
+def with_current_parameter_ids(
+    content: ResolvedPolicyCreationInput,
+    *,
+    parameter_names: Mapping[UUID, str],
+    current_parameters: Mapping[str, Parameter | DynamicParameter],
+) -> ResolvedPolicyCreationInput:
+    """Replace the ID of each parameter given under an old name by the current one's.
+
+    ``parameter_names`` holds the names of the content's parameters by ID, and
+    ``current_parameters`` the parameters of the same catalog version that
+    have the current names of the old ones (``current_names_of_old_parameters``),
+    by name. An old parameter keeps its ID when the version has no parameter
+    with its current name. A parameter set under both IDs gets the values of
+    both, and two equal values with one start date become the one that ends
+    later. Raise ParameterNamesConflictError when the two IDs' values can't be
+    merged without changing one.
+    """
+    values_by_parameter: dict[UUID, list[PolicyParameterValueInput]] = {}
+    for value in content.parameter_values:
+        values_by_parameter.setdefault(value.parameter_id, []).append(value)
+    for old_id, old_name in parameter_names.items():
+        current_name = canonical_parameter_name(content.country_id, old_name)
+        if current_name == old_name or current_name not in current_parameters:
+            continue
+        current_id = current_parameters[current_name].id
+        merged = _merged_parameter_values(
+            [
+                value.model_copy(update={"parameter_id": current_id})
+                for value in values_by_parameter.pop(old_id)
+            ],
+            values_by_parameter.get(current_id, []),
+        )
+        if merged is None:
+            raise ParameterNamesConflictError(old_name, current_name)
+        values_by_parameter[current_id] = merged
+    return content.model_copy(
+        update={
+            "parameter_values": [
+                value for values in values_by_parameter.values() for value in values
+            ]
         }
     )
 
@@ -310,10 +425,10 @@ def parse_legacy_period(value: str) -> tuple[datetime, datetime]:
 def split_legacy_policy(snapshot: LegacyPolicySnapshot) -> LegacyPolicySplit:
     """Split a v1 policy's values into the policy's and its model assumptions.
 
-    The split is ``split_legacy_policy_json``'s, which also rewrites the UK's
-    old labour-supply spelling. Raise LegacyPolicyTranslationError, with
+    The split is ``split_legacy_policy_json``'s, which also gives the UK's
+    parameters their current names. Raise LegacyPolicyTranslationError, with
     reason ``conflicting_values``, when a UK policy sets one parameter under
-    both spellings and they disagree.
+    both its names and they disagree.
     """
     policy_json = snapshot.policy_json
     if not isinstance(policy_json, dict):
@@ -322,7 +437,7 @@ def split_legacy_policy(snapshot: LegacyPolicySnapshot) -> LegacyPolicySplit:
     try:
         return split_legacy_policy_json(snapshot.country_id, policy_json)
     except ConflictingParameterSpellingsError as error:
-        msg = "legacy parameter spellings conflict"
+        msg = "legacy parameter names conflict"
         raise LegacyPolicyTranslationError(
             msg, reason=LegacyPolicyTranslationReason.CONFLICTING_VALUES
         ) from error
@@ -406,8 +521,8 @@ def translate_legacy_policy(
 
     The v1 policy's model assumptions (``policyengine_api.dynamic_parameters``)
     become the dynamic's content, None when it sets none, and the rest the
-    policy's, which may be empty. The UK's old labour-supply spelling is
-    rewritten first (``split_legacy_policy``).
+    policy's, which may be empty. The UK's old parameter names are replaced
+    first (``split_legacy_policy``).
 
     The country package version the v1 policy was saved under is not compared:
     API v1 simulates an old policy with the running package, so the copy
@@ -418,7 +533,7 @@ def translate_legacy_policy(
     values and its dynamic parameters for the model assumptions. Raise
     LegacyPolicyTranslationError, with a fixed reason, if the v1 policy sets a
     parameter the catalog lacks, sets no value for a parameter, or has invalid
-    or conflicting periods or spellings.
+    or conflicting periods or names.
     """
     split = split_legacy_policy(snapshot)
     if parameters_missing_from_model(

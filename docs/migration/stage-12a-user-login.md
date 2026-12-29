@@ -611,7 +611,7 @@ takes no credential and sits outside the authenticated user-report router. It
 never provisions a user. Its item is `{id, country_id, report_id,
 legacy_report_id, name, source_note, provisions, validation,
 budget_window_years, baseline_reform, last_run_at, current_run_id,
-owner_chooses_run, created_at, updated_at, households}`:
+owner_chooses_run, archived, created_at, updated_at, households}`:
 
 - `user_id`, `user_policy_id`, and `baseline_user_policy_id` are left out;
   the owner and the owner's saved reforms stay private.
@@ -627,8 +627,30 @@ owner_chooses_run, created_at, updated_at, households}`:
   owner chooses (D8 · 6): an author's or admin's saved report, a team report,
   or a copy of one of those. The saved report it may be a copy of
   (`copied_from_user_report_id`, on the owner's reads) is left out.
-- `households` is always empty: the user-report association's household links
-  are the owner's, who reads them with `GET /v2/user-reports/{id}/households`.
+- `archived` is true when the owner took the saved report out of their lists
+  in app v3 (F3 · 1), as on the owner's reads. The link still reads the
+  report, and app v3 shows its page to every reader, saying it is archived.
+  The owner sets it with `PATCH /v2/user-reports/{id}`; saved policies,
+  households and dynamics take it the same way, and a team report refuses it
+  (400).
+- `households` lists the households linked to the user-report association
+  while its owner shows them (F7 · 1), and is empty otherwise, exactly as for
+  a report with none: nothing in the answer says that a report has households
+  its owner doesn't show. The owner sets `show_households` with
+  `PATCH /v2/user-reports/{id}`. The owner's reads and an admin's read of the
+  owner's saved items answer it, and the read by link leaves it out. Every
+  saved report starts with it false, a copy too. The list holds every linked
+  household, in the order they were added, including ones added after it was
+  turned on, whether or not the report is published. Each entry is the link's
+  `id`, the user-household association's `name`, the `year`, the household
+  report's `report_id`, the `household_id` it calculates, and
+  `current_run_id`, the run of that household report the page shows; the
+  owner's `user_id` and `user_household_id` are left out. An update naming
+  another report keeps the setting. After the owner turns it off, someone who
+  noted a household report's ID can still read that report by its ID, because
+  `GET /v2/reports/{report_id}` needs no credential for any report. The owner
+  reads their own list, whatever the setting, with
+  `GET /v2/user-reports/{id}/households`.
 - Anyone holding the ID can read the report's name, source note, and the
   growth settings of its reform's indexed changes (`provisions`). There is no
   shared list or search, and the owner routes stay owner-scoped.
@@ -676,7 +698,8 @@ takes `country_id`.
   Running the report again never moves the page. The row names the run the
   page shows now (`report_run_id` or `budget_window_run_id`, and
   `run_published_at`), which can't be deleted; `earlier_runs` lists the ones
-  before it, newest first, which the database doesn't keep. One that is gone
+  before it, newest first, which the database doesn't keep, each with the
+  household runs and charts its cards showed (`cards`). One that is gone
   is left out of the page's versions.
 - **Fields:** `summary` is 1 to 300 characters; `author_ids` are 1 to 10 IDs
   from the website's `authors.json`, and `tags` up to 20 of its topic and
@@ -684,9 +707,11 @@ takes `country_id`.
   form only. `content` is an ordered list of at most 100 blocks, Markdown
   (`{"type": "markdown", "markdown": ...}`, at most 20,000 characters,
   rendered without raw HTML) or an output card
-  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once);
-  a card left out is removed. One content serves every version. Request
-  bodies are at most 16 MiB.
+  (`{"type": "output", "output": <key>}`, by app v3's key, each at most once
+  for the report itself, for each household and for each variable a chart
+  draws); a card left out is removed. The arrangement, the texts, the captions
+  and the households' names serve every version; the household runs and charts
+  belong to one version each. Request bodies are at most 16 MiB.
 - **A card's layout** (E9 · 1) is in its block: `width` is `full`, the width
   of the page's text and the default, or `half`; `side_text`, the Markdown
   beside a half-width card (at most 20,000 characters, not only blanks), is
@@ -694,9 +719,48 @@ takes `country_id`.
   Markdown below the card, is at most 500 characters and not only blanks.
   Every read gives all three; a block stored without them reads as `full`
   with two nulls. A Markdown block takes none of them.
+- **A card's household** (F7 · 3): `household` shows one of the saved report's
+  households, by its household report (`report_id`), a succeeded run of that
+  report (`run_id`), and what the page calls it (`name`, 1 to 255 characters,
+  not only blanks). The page shows a household only when its author adds a
+  card for it, whatever the saved report's link shows, and it keeps the
+  household, its run and its name as they are until the author changes the
+  card: renaming the household, running it again, editing its inputs, taking
+  it off the saved report or deleting it changes nothing on the page. An edit
+  or a new version may keep a household the page already names; any other must
+  be on the saved report now.
+- **A card's chart** (F7 · 3): `chart` draws one `variable` of the household's
+  run, or of the page's own run on a published household report, whose charts
+  name no household. `across_earnings` names each side's calculation with the
+  head's employment income varied, and `at_own_earnings` each side's at the
+  household's own earnings, or is null. Each has `baseline` and `reform`,
+  which is null for a report without a reform. They are IDs of
+  `household_run_calculations`, which `POST
+  /v2/reports/{report_id}/runs/{run_id}/household-calculations` started:
+  publishing starts no calculation and copies no result.
+- **What a card's IDs are checked for:** they are inside JSON, where no foreign
+  key holds them, so publishing, an edit that sends `content` and a new
+  version check them, and the database's API role can't delete what they name.
+  404 for a household report that is neither on the saved report nor on the
+  page, a run that isn't that report's, and a calculation that isn't of its
+  run's side; 409 for a run or a calculation that hasn't succeeded, a
+  calculation without the chart's variable, one without an axis where the
+  chart is across earnings, one with axes where it shows the household's own,
+  a chart without the reform of a run that has one, and a chart that names no
+  household on a society-wide report's page. Which input a calculation across
+  earnings varies, and whether both sides' axes are the same, isn't checked:
+  the caller names calculations that vary the head's employment income alike.
 - **Past versions:** with `show_past_versions`, readers may open the page's
   earlier versions; turned off, those stay stored and only the newest can
-  be read.
+  be read. An earlier version answers the page's content as it is now, with
+  the household run and chart it showed in each card that is the same card
+  (the same key, household report and variable), and without a household's
+  card or a chart it didn't show. A card taken off the page is in no version.
+- **A new version's content** (F7 · 3): `POST …/publication/versions` may send
+  `content`, never null, which replaces the page's in the same transaction,
+  such as with each household's newer run and charts. Without it, the page
+  keeps its content. That is refused (404) for a published household report
+  whose page has a chart, which would be of the run before.
 - **Refusals:** a saved report is published once (409). One that names only
   a v1 report output, or has no name (the page's title) or only blanks,
   can't be published (409). An edit sends at least one field, none as null
@@ -704,7 +768,8 @@ takes `country_id`.
 - **The public read** answers the page's title (the saved report's name),
   summary, author IDs, tags and content; its card image's credit and
   `hide_header_image`; the saved report's source note,
-  validation, budget window and the name of the reform it was compared with;
+  validation, budget window, the name of the reform it was compared with and
+  `archived`, as the shared read gives it;
   the version read and the versions a reader may open, each
   with its run's versions and when the page moved to it; and the report
   with that version's run, as `GET /v2/reports/{id}?run_id=` answers it,

@@ -383,6 +383,34 @@ def test_a_readers_copy_takes_its_sources_flag(
     assert "copied_from_user_report_id" not in shared
 
 
+def test_a_copy_hides_its_households_when_its_source_shows_them(
+    case: RunChoiceCase,
+) -> None:
+    """A copy takes ``owner_chooses_run`` from its source, not ``show_households``."""
+    author = case.owner_client("author")
+    source = created_item(author.post(f"{USER_REPORTS}{COUNTRY}", json=case.body()))
+    shown = author.patch(
+        f"{USER_REPORTS}/{source['id']}{COUNTRY}", json={"show_households": True}
+    )
+    assert read_item(shown)["show_households"] is True
+    reader = case.owner_client("browser")
+
+    copy = created_item(
+        reader.post(
+            f"{USER_REPORTS}{COUNTRY}",
+            json=case.body(copied_from_user_report_id=source["id"]),
+        )
+    )
+
+    assert [
+        (read["owner_chooses_run"], read["show_households"])
+        for read in [copy, *owner_reads(reader, copy["id"])]
+    ] == [(True, False)] * 3
+    assert [read["show_households"] for read in owner_reads(author, source["id"])] == [
+        True
+    ] * 2
+
+
 def test_a_copy_of_a_team_report_or_of_a_copy_follows_its_source(
     case: RunChoiceCase,
 ) -> None:

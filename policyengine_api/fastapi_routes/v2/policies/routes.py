@@ -165,7 +165,10 @@ def build_v2_policy_router(
         description=(
             "Binds the policy to the catalog of policyengine_version, or of the "
             "running PolicyEngine.py version when it names none, and stores it "
-            "once per content hash. A policy may not set the model's "
+            "once per content hash. The ID of a parameter's old name is stored "
+            "as the ID of its current name in the same version; a policy that "
+            "sets one parameter under both names with values that conflict "
+            "answers 400. A policy may not set the model's "
             "assumptions, the parameters under gov.simulation (plus simulation "
             "in the US and gov.dynamic in the UK): those answer 422 with code "
             "dynamic_parameters, and "

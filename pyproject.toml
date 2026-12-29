@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "policyengine-api"
-version = "5.84.0"
+version = "5.89.0"
 description = "PolicyEngine API"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -33,6 +33,9 @@ dependencies = [
     "Flask-Caching>=2,<3",
     "google-cloud-logging>=3,<4",
     "google-cloud-secret-manager>=2,<3",
+    # A report run's survey households are read from its simulations' output
+    # files in Cloud Storage.
+    "google-cloud-storage>=3,<4",
     "gunicorn",
     # Catalog publication reads certified HDF5 artifacts from Hugging Face.
     "h5py>=3.16,<4",
@@ -71,6 +74,9 @@ dependencies = [
     # tests/unit/libs/test_simulation_reports_without_runs.py and
     # tests/unit/libs/test_simulation_requests_name_versions.py.
     "policyengine-api-simulation-client==0.20261214.506",
+    # The layout and decoder of the simulation service's output files, which
+    # its workers read them with too.
+    "policyengine-simulation-output-files==0.20261228.543",
     "pydantic",
     "pymysql",
     "python-dotenv",
@@ -410,12 +416,14 @@ showcontent = true
 # registers an exit hook at import, the v2 database sessions and services load
 # persistence only when a default factory runs, the household calculation
 # client of the simulation service loads only when a calculation is submitted,
-# Auth0 Management and the Google Secret Manager client load only when a
+# the Cloud Storage client only when an output file is downloaded, Auth0
+# Management and the Google Secret Manager client load only when a
 # secret is read, and Postmark only when an email is sent. Ruff's PLC0415
 # accepts in-function imports of these without a suppression. A module belongs
 # here only if no application module imports it at module level.
 banned-module-level-imports = [
     "google.cloud.secretmanager",
+    "google.cloud.storage",
     "policyengine",
     "policyengine_api.data.v2.database",
     "policyengine_api.libs.auth0_management",

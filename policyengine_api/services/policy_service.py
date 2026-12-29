@@ -1,8 +1,9 @@
 """v1 policy storage: lookup, label search and deduplicated creation.
 
-A new policy may set only parameters that the running country model defines,
-with period keys and values that simulations can read; re-saving a policy
-identical to a stored one returns the stored policy.
+A policy is stored and hashed under its parameters' current names, whichever
+names it is sent with. A new policy may set only parameters that the running
+country model defines, with period keys and values that simulations can read;
+re-saving a policy identical to a stored one returns the stored policy.
 """
 
 from __future__ import annotations
@@ -20,6 +21,10 @@ from policyengine_api.constants import (
 )
 from policyengine_api.data.orm import get_v1_session_factory
 from policyengine_api.data.v1_models import Policy
+from policyengine_api.dynamic_parameters import (
+    ConflictingParameterSpellingsError,
+    with_current_parameter_names,
+)
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.policies.validators import (
     parameters_missing_from_model,
@@ -70,6 +75,8 @@ class InvalidPolicyDataError(ValueError):
     group, scale or scale bracket rather than a parameter that holds values.
     ``invalid_entries`` are the period keys and values that simulations cannot
     read (see policyengine_api.utils.policy_data_validation).
+    ``conflicting_names`` are the old and the current name of a parameter that
+    the policy sets under both, with different values; it is empty otherwise.
     """
 
     def __init__(
@@ -77,12 +84,20 @@ class InvalidPolicyDataError(ValueError):
         country_id: str,
         parameter_paths: tuple[str, ...],
         invalid_entries: tuple[InvalidPolicyEntry, ...] = (),
+        *,
+        conflicting_names: tuple[str, ...] = (),
     ) -> None:
         """Keep the refused paths, sorted, and the refused entries for the 400."""
         self.country_id = country_id
         self.parameter_paths = tuple(sorted(parameter_paths))
         self.invalid_entries = invalid_entries
+        self.conflicting_names = conflicting_names
         message_parts = []
+        if self.conflicting_names:
+            message_parts.append(
+                "Policy data sets one parameter under its old and its current "
+                "name, with values that conflict: " + ", ".join(self.conflicting_names)
+            )
         if self.parameter_paths:
             package_name = _COUNTRY_PACKAGE_NAME_BY_COUNTRY_ID[country_id].replace(
                 "_", "-"
@@ -103,6 +118,18 @@ class InvalidPolicyDataError(ValueError):
     def error_entries(self) -> list[dict]:
         """Return the 400 response's ``errors``: refused paths, then refused entries."""
         return [
+            *(
+                {
+                    "type": "policy_parameter_conflict",
+                    "name": parameter_path,
+                    "path": f"data.{parameter_path}",
+                    "message": (
+                        f"Policy parameter `{parameter_path}` is one of two names "
+                        "the policy gives different values for the same parameter."
+                    ),
+                }
+                for parameter_path in self.conflicting_names
+            ),
             *(
                 UnrecognizedInput(
                     input_type="policy_parameter",
@@ -229,8 +256,11 @@ class PolicyService:
     ) -> PolicySetResult:
         """Store a policy, or return the existing one with the same content and label.
 
-        Raise ValueError for an unknown country, and InvalidPolicyDataError when
-        a new policy names paths that are not settable parameters, or holds
+        Each old parameter name is first replaced by the current one, so the
+        stored policy and its hash name current paths only. Raise ValueError
+        for an unknown country, and InvalidPolicyDataError when the policy
+        sets one parameter under two names with different values, or when a
+        new policy names paths that are not settable parameters, or holds
         period keys or values that simulations cannot read. An existing
         identical policy is returned without checking its data. With
         ``prepare_for_mirroring`` the result carries a snapshot of the stored row,
@@ -241,13 +271,19 @@ class PolicyService:
             msg = f"Invalid country_id: {country_id}"
             raise ValueError(msg)
 
-        policy_hash = hash_object(policy_json)
+        try:
+            current_policy_json = with_current_parameter_names(country_id, policy_json)
+        except ConflictingParameterSpellingsError as error:
+            raise InvalidPolicyDataError(
+                country_id, (), conflicting_names=error.parameter_names
+            ) from error
+        policy_hash = hash_object(current_policy_json)
         with self._sessions.begin() as session:
             policy, message, is_existing_policy = self._set_policy(
                 session,
                 country_id,
                 label,
-                policy_json,
+                current_policy_json,
                 policy_hash,
             )
             # Mirroring must use the database representation of the committed
@@ -327,10 +363,19 @@ class PolicyService:
         policy_hash: str,
         label: str | None,
     ) -> Policy | None:
+        """Return the stored policy with this content and label, or None.
+
+        Two may exist: scripts/rewrite_stored_policies.py can give a policy
+        stored under an old parameter name the content of a later one. The
+        one with the lowest ID is returned.
+        """
         return session.scalar(
-            select(Policy).where(
+            select(Policy)
+            .where(
                 Policy.country_id == country_id,
                 Policy.policy_hash == policy_hash,
                 Policy.label == label,
             )
+            .order_by(Policy.id)
+            .limit(1)
         )

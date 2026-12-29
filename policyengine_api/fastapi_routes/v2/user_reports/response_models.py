@@ -139,6 +139,15 @@ class UserReportItem(StrictUserReportAPIModel):
     ``copied_from_user_report_id`` is the user-report association it was
     copied from; null for one that isn't a copy, whose source was deleted, or
     that was saved before API v1 recorded sources.
+    ``archived`` is true when the owner took the saved report out of their
+    lists in app v3; the association, the report and their links stay, and
+    app v3 shows on the report's page, to every reader, that it is archived.
+    Every saved report starts false, and a team report's is always false.
+    ``show_households`` is true while the owner shows the households linked to
+    the saved report at its link: ``GET /v2/shared-reports/{id}`` then lists
+    them. Every saved report starts false, a copy too. It has no effect on a
+    household report, a team report, or one naming only a v1 report output,
+    which have no linked households.
     """
 
     id: UUID
@@ -158,6 +167,8 @@ class UserReportItem(StrictUserReportAPIModel):
     current_run_id: UUID | None
     owner_chooses_run: bool
     copied_from_user_report_id: UUID | None
+    archived: bool
+    show_households: bool
     created_at: datetime
     updated_at: datetime
 
@@ -176,13 +187,13 @@ class SharedBaselineReformItem(StrictUserReportAPIModel):
 class SharedReportHouseholdItem(StrictUserReportAPIModel):
     """A household linked to a user-report association, without the owner's IDs.
 
-    No shared report lists one now; the type stays so that clients' generated
-    types keep the field's shape. ``id`` is the link's. ``name`` is the
-    user-household association's name and ``year`` the year the household is
-    calculated in: the economy report's year, or one year of the budget
-    window. ``report_id`` is the household report calculated for the link,
-    which ``GET /v2/reports/{report_id}`` reads, ``household_id`` the household
-    that report calculates, and ``current_run_id`` the run of it the page shows.
+    A shared report lists them while its owner shows them. ``id`` is the
+    link's. ``name`` is the user-household association's name and ``year`` the
+    year the household is calculated in: the economy report's year, or one
+    year of the budget window. ``report_id`` is the household report
+    calculated for the link, which ``GET /v2/reports/{report_id}`` reads,
+    ``household_id`` the household that report calculates, and
+    ``current_run_id`` the run of it the page shows.
     """
 
     id: UUID
@@ -200,10 +211,12 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     ``legacy_report_id`` the v1 report output; one of them is set.
     ``current_run_id`` is the run of the detailed-save report its page shows,
     and ``provisions`` the growth settings of its reform's indexed changes, as
-    on the owner's read. ``households`` is always empty: only the owner reads
-    the households linked to the user-report association.
-    ``owner_chooses_run`` is as on the owner's read; the saved report it may
-    be a copy of is left out.
+    on the owner's read. ``households`` are the households linked to the
+    user-report association, in the order they were added, while its owner
+    shows them, and empty otherwise.
+    ``owner_chooses_run`` and ``archived`` are as on the owner's read: app v3
+    shows an archived report's page to every reader, saying it is archived.
+    The saved report it may be a copy of is left out.
     """
 
     id: UUID
@@ -219,6 +232,7 @@ class SharedUserReportItem(StrictUserReportAPIModel):
     last_run_at: datetime | None
     current_run_id: UUID | None
     owner_chooses_run: bool
+    archived: bool
     created_at: datetime
     updated_at: datetime
     households: list[SharedReportHouseholdItem]

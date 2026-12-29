@@ -65,9 +65,7 @@ def read_failure_attributes(
         "failure_category": failure_category,
     }
     if causes:
-        attributes["error.cause_types"] = ", ".join(
-            _class_name(cause) for cause in causes
-        )
+        attributes["error.cause_types"] = cause_type_names(error)
     chain = (error, *causes)
     sqlstate = next(
         (
@@ -92,6 +90,15 @@ def read_failure_attributes(
     if invalidated is not None:
         attributes["database.connection_invalidated"] = invalidated
     return attributes
+
+
+def cause_type_names(error: BaseException) -> str:
+    """Return the class of each error in the ``__cause__`` chain, joined by ", ".
+
+    They are outermost first, each as ``module.QualifiedName``, and at most
+    ``MAX_NAMED_CAUSES``. An error with no cause gives an empty string.
+    """
+    return ", ".join(_class_name(cause) for cause in _cause_chain(error))
 
 
 def _cause_chain(error: BaseException) -> list[BaseException]:

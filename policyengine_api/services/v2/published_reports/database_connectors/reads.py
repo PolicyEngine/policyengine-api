@@ -10,12 +10,15 @@ from sqlmodel import Session, col
 
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
+    HouseholdRunCalculation,
     PublishedReport,
     Report,
     ReportRun,
     UserReportAssociation,
+    UserReportUserHousehold,
 )
 from policyengine_api.services.v2.published_reports.types import (
+    CardCalculationRow,
     PublishedImageRow,
     PublishedImageSummaryRow,
     PublishedReportCardRow,
@@ -175,6 +178,46 @@ def read_budget_window_run_status(
             col(BudgetWindowRun.report_id) == report_id,
         )
     )
+
+
+def read_linked_household_report_ids(
+    session: Session, *, user_report_id: UUID
+) -> set[UUID]:
+    """Return the household reports of the households on the saved report now."""
+    return set(
+        session.scalars(
+            select(col(UserReportUserHousehold.report_id)).where(
+                col(UserReportUserHousehold.user_report_id) == user_report_id
+            )
+        )
+    )
+
+
+def read_card_calculations(
+    session: Session, *, calculation_ids: Sequence[UUID]
+) -> dict[UUID, CardCalculationRow]:
+    """Return the extra calculations with these IDs, by ID; one not stored is left out.
+
+    Their results, which may be large, aren't read.
+    """
+    rows = session.execute(
+        select(
+            col(HouseholdRunCalculation.id),
+            col(HouseholdRunCalculation.simulation_run_id),
+            col(HouseholdRunCalculation.status),
+            col(HouseholdRunCalculation.variables),
+            col(HouseholdRunCalculation.axes),
+        ).where(col(HouseholdRunCalculation.id).in_(calculation_ids))
+    )
+    return {
+        calculation_id: CardCalculationRow(
+            simulation_run_id=simulation_run_id,
+            status=status,
+            variables=variables,
+            axes=axes,
+        )
+        for calculation_id, simulation_run_id, status, variables, axes in rows
+    }
 
 
 def read_published_image_summary(

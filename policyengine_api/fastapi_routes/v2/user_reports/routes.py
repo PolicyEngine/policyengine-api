@@ -82,7 +82,8 @@ SAVED_REPORT_WRITE_RESPONSES: dict[int | str, dict[str, Any]] = {
             "else one of its report runs), or the saved report names no "
             "detailed-save report. Or, on a create, the user-report "
             "association named by copied_from_user_report_id names another "
-            "report."
+            "report. Or an update of a team report sends archived: a team "
+            "report can't be archived."
         ),
     },
 }
@@ -321,6 +322,10 @@ def build_v2_user_report_router(
         "/user-reports",
         response_model=UserReportPageResponse,
         summary="List the current user's saved reports",
+        description=(
+            "Archived saved reports are listed too; each item's archived says "
+            "whether the user archived it."
+        ),
     )
     def get_user_reports(
         query: UserReportCollectionQueryDependency,
@@ -380,7 +385,14 @@ def build_v2_user_report_router(
             "shows, which must be one of the runs of the report the update "
             "leaves named (400 otherwise), and null clears it; an update naming "
             "another report clears it unless it gives one of that report's "
-            "runs. Only the owner can change it. A published "
+            "runs. Only the owner can change it. archived true takes the saved "
+            "report out of the user's lists in app v3 and false brings it back; "
+            "the row, its report and its links stay, its shared and published "
+            "reads say it, and archived can't be null. show_households true lists "
+            "the households linked to the saved report at its link (GET "
+            "/v2/shared-reports/{association_id}), including ones added later, "
+            "and false hides them; it can't be null, and an update naming "
+            "another report keeps it. A published "
             "saved report (/v2/user-reports/{id}/publication) can't name another "
             "report, or have its name, the page's title, cleared, until the page "
             "is withdrawn (409). An update naming another report moves the "
@@ -497,7 +509,9 @@ def build_v2_team_report_router(
         summary="Update or repoint a team report",
         description=(
             f"{TEAM_REPORT_CALLER} Otherwise the same as "
-            "PATCH /v2/user-reports/{id}, for team reports only."
+            "PATCH /v2/user-reports/{id}, for team reports only, except that a "
+            "team report can't be archived: an update sending archived is "
+            "refused with 400."
         ),
     )
     def patch_team_report(
@@ -550,13 +564,20 @@ def build_v2_shared_report_router(
             "holding it can read the report. The owner and the owner's "
             "saved-reform IDs are left out; the reform the report was compared "
             "with is named instead. current_run_id is the run of the "
-            "detailed-save report the page shows. households is always "
-            "empty: only the owner reads the households linked to the "
-            "user-report association, with GET "
-            "/v2/user-reports/{association_id}/households. "
+            "detailed-save report the page shows. households lists the "
+            "households linked to the user-report association, in the order "
+            "they were added, while its owner shows them (show_households, "
+            "which PATCH /v2/user-reports/{association_id} sets), and is empty "
+            "otherwise: each link's id, the user-household association's name, "
+            "the year, the household report's report_id, the household_id it "
+            "calculates, and current_run_id, the run of that household report "
+            "the page shows. The owner's user_id and user_household_id are left "
+            "out. "
             "owner_chooses_run is true when the "
             "saved report's runs change only when its owner chooses, and the "
-            "user-report association it may be a copy of is left out."
+            "user-report association it may be a copy of is left out. archived "
+            "is true when the owner archived the saved report: app v3 still "
+            "shows its page to anyone holding the link, saying it is archived."
         ),
     )
     def get_shared_report(
