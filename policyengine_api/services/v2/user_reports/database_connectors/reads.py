@@ -125,14 +125,14 @@ def _includes_user_household(
 ) -> ColumnElement[bool]:
     """Select the associations that include the user's user-household association.
 
-    An association includes it when one of its ``user_report_user_households``
-    rows names it (a society-wide report the household was added to), or when
-    it names a household report of the association's household
-    (``reports.household_id``, which ``ck_reports_type`` sets exactly for
-    household reports). Both conditions name the listing's user, so another
-    user's user-household association, or an unknown ID, matches nothing. The
-    household report is read through the association's own ``report_id``, so
-    only the user's reports are read.
+    A user-report association includes it when one of its
+    ``user_report_user_households`` rows names it (a society-wide report the
+    household was added to), or when it names a household report of the
+    user-household association's household (``reports.household_id``, which
+    ``ck_reports_type`` requires exactly for household reports). Both
+    conditions name the listing's user, so another user's user-household
+    association, or an unknown ID, matches nothing. The household report is
+    read through the user-report association's own ``report_id``.
     """
     linked_user_reports = select(UserReportUserHousehold.user_report_id).where(
         UserReportUserHousehold.user_household_id == user_household_id,

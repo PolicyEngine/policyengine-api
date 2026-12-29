@@ -585,9 +585,9 @@ class UserReportListing:
     country_id: str
     user_id: UUID
     legacy_report_id: int | None
+    user_household_id: UUID | None
     offset: int
     limit: int
-    user_household_id: UUID | None = None
 
 
 @dataclass(frozen=True)

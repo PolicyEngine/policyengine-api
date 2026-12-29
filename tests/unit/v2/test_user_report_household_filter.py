@@ -52,6 +52,7 @@ from policyengine_api.services.v2.user_reports.services import V2UserReportServi
 from policyengine_api.services.v2.user_reports.types import (
     UserReportCreateFields,
     UserReportPage,
+    UserReportUpdateInput,
 )
 from tests.unit.v2.sqlite_report_rows import report_service
 from tests.unit.v2.test_user_report_household_service import (
@@ -88,7 +89,7 @@ TEAM_SERVER = TeamReportPrincipal(client_id="AllowedServerClient0000000000001")
 
 @pytest.fixture
 def filter_store() -> Iterator[LinkStore]:
-    """Yield the link tests' store, with a user-report service for team reports."""
+    """Yield the link tests' store, built as their ``link_store`` fixture builds it."""
     with v2_store() as store:
         reports, model_id, version_id = store_reports(store)
         creator = StoringHouseholdReportCreator(
@@ -108,9 +109,7 @@ def filter_store() -> Iterator[LinkStore]:
                 households=households,
             ),
             user_reports=V2UserReportService(
-                UserReportDatabaseSession(store.sessions),
-                default_legacy_references(),
-                reports=creator,
+                UserReportDatabaseSession(store.sessions), default_legacy_references()
             ),
             user_households=V2UserHouseholdService(
                 UserHouseholdDatabaseSession(store.sessions)
@@ -210,7 +209,8 @@ def test_the_household_filter_lists_household_reports_of_its_household(
     """Each association naming the household's household report is listed.
 
     So is a report of current law alone, which has no reform simulation, and
-    another saved household naming the same household lists the same reports.
+    an archived association, as the list without the filter lists it; another
+    saved household naming the same household lists the same reports.
     """
     household_id = stored_household(filter_store)
     saved_household = user_household(filter_store, household_id)
@@ -218,8 +218,17 @@ def test_the_household_filter_lists_household_reports_of_its_household(
     reform_report = user_report(
         filter_store, household_report(filter_store, household_id)
     )
+    other_household_id = stored_household(filter_store, {"age": {"2026": 41}})
+    user_report(filter_store, household_report(filter_store, other_household_id))
+    user_report(filter_store, filter_store.reports.economy_id)
     current_law_report = user_report(
         filter_store, household_report(filter_store, household_id, with_reform=False)
+    )
+    filter_store.user_reports.patch_user_report(
+        principal=ALICE,
+        country_id="us",
+        association_id=current_law_report,
+        association_input=UserReportUpdateInput(archived=True),
     )
     client = client_for(filter_store)
 
@@ -235,10 +244,9 @@ def test_the_household_filter_lists_household_reports_of_its_household(
             if item["id"] in {str(reform_report), str(current_law_report)}
         ],
     }
-    assert [item["id"] for item in response.json()["result"]["items"]] == [
-        str(reform_report),
-        str(current_law_report),
-    ]
+    assert [
+        (item["id"], item["archived"]) for item in response.json()["result"]["items"]
+    ] == [(str(reform_report), False), (str(current_law_report), True)]
     assert listed_ids(client, same_household_saved_again) == [
         str(reform_report),
         str(current_law_report),
@@ -255,6 +263,7 @@ def test_the_household_filter_lists_society_wide_reports_linked_to_it(
     """
     saved_household = user_household(filter_store, stored_household(filter_store))
     economy_report = user_report(filter_store, filter_store.reports.economy_id)
+    user_report(filter_store, filter_store.reports.later_economy_id)
     budget_window = user_report(
         filter_store, filter_store.reports.window_id, budget_window_years=3
     )
@@ -290,6 +299,9 @@ def test_the_household_filter_leaves_out_other_reports(
     user_household(filter_store, household_id, principal=BOB)
     user_report(filter_store, its_household_report, principal=BOB)
     team_report(filter_store, its_household_report)
+    # Alice's saved household naming only an API v1 household, which names
+    # no household that a household report could calculate.
+    api_v1_saved_household = user_household(filter_store, None)
     # Alice's UK household and its report.
     uk_saved_household = filter_store.user_households.create_user_household(
         principal=ALICE,
@@ -306,6 +318,7 @@ def test_the_household_filter_leaves_out_other_reports(
     client = client_for(filter_store)
 
     assert listed_ids(client, saved_household) == [str(included)]
+    assert listed_ids(client, api_v1_saved_household) == []
     assert listed_ids(client, saved_household, country_id="uk") == []
     assert listed_ids(client, uk_saved_household) == []
     assert listed_ids(client, uk_saved_household, country_id="uk") == [str(uk_report)]
@@ -368,6 +381,9 @@ def test_the_household_filter_keeps_the_page_order_and_limit(
 
     first_page = filtered(client, saved_household, page="&limit=2")
     second_page = filtered(client, saved_household, page="&offset=2&limit=2")
+    # Both filters hold: the API v1 report's association isn't linked to the
+    # saved household, and the household's reports name no API v1 report.
+    both_filters = filtered(client, saved_household, page="&legacy_report_id=615")
 
     assert [first_page.status_code, second_page.status_code] == [200, 200]
     pages: list[dict[str, Any]] = [
@@ -381,6 +397,8 @@ def test_the_household_filter_keeps_the_page_order_and_limit(
         (0, 2, True),
         (2, 2, False),
     ]
+    assert both_filters.status_code == 200, both_filters.text
+    assert both_filters.json()["result"]["items"] == []
 
 
 @pytest.mark.parametrize("malformed_id", ["not-a-uuid", "12345"])

@@ -352,9 +352,9 @@ class V2UserReportResourceService(Protocol):
     ) -> UserReportPage:
         """Return a page of the caller's associations.
 
-        ``legacy_report_id`` keeps those naming one v1 report output, and
-        ``user_household_id`` those that include one of the caller's
-        user-household associations.
+        ``legacy_report_id`` keeps those naming that v1 report output, and
+        ``user_household_id`` those that include that user-household
+        association of the caller's.
         """
         ...
 
