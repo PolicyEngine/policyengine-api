@@ -518,20 +518,25 @@ class V2UserReportService:
                 ),
             )
 
-    def list_user_reports(
+    def list_user_reports(  # noqa: PLR0913  # the caller and country, then each filter and the page
         self,
         *,
         principal: AccountPrincipal,
         country_id: str,
         legacy_report_id: int | None = None,
+        user_household_id: UUID | None = None,
         offset: int = 0,
         limit: int = 100,
     ) -> UserReportPage:
         """Return a page of the principal's saved reports in this country.
 
         With ``legacy_report_id``, only saves of that v1 report output are listed.
-        A signed-out browser that has never saved anything gets an empty page and
-        is not provisioned.
+        With ``user_household_id``, only those that include that user-household
+        association of the principal's: those naming a household report of its
+        household, and the society-wide ones it is linked to; another
+        person's association, or an unknown ID, lists none. A signed-out
+        browser that has never saved anything gets an empty page and is not
+        provisioned.
         """
         with self._database_session.transaction() as session:
             owner = resolve_principal_user_for_read_in_session(
@@ -545,6 +550,7 @@ class V2UserReportService:
                     country_id=country_id,
                     user_id=owner.user_id,
                     legacy_report_id=legacy_report_id,
+                    user_household_id=user_household_id,
                     offset=offset,
                     limit=limit,
                 ),

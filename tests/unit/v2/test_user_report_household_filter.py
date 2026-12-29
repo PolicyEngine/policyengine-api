@@ -450,9 +450,8 @@ def test_the_openapi_document_declares_the_household_filter() -> None:
     household_filter = parameters["user_household_id"]
     assert household_filter["in"] == "query"
     assert household_filter["required"] is False
-    assert household_filter["schema"]["anyOf"] == [
-        {"type": "string", "format": "uuid"},
-        {"type": "null"},
-    ]
+    uuid_schema, null_schema = household_filter["schema"]["anyOf"]
+    assert (uuid_schema["type"], uuid_schema["format"]) == ("string", "uuid")
+    assert null_schema == {"type": "null"}
     assert "society-wide" in household_filter["description"]
     assert "user_household_id" in operation["description"]

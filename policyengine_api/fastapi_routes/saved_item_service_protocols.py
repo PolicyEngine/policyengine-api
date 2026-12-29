@@ -340,16 +340,22 @@ class V2UserReportResourceService(Protocol):
         """
         ...
 
-    def list_user_reports(
+    def list_user_reports(  # noqa: PLR0913  # the caller and country, then each filter and the page
         self,
         *,
         principal: AccountPrincipal,
         country_id: str,
         legacy_report_id: int | None = None,
+        user_household_id: UUID | None = None,
         offset: int = 0,
         limit: int = 100,
     ) -> UserReportPage:
-        """Return a page of the caller's associations, optionally for one v1 report."""
+        """Return a page of the caller's associations.
+
+        ``legacy_report_id`` keeps those naming one v1 report output, and
+        ``user_household_id`` those that include one of the caller's
+        user-household associations.
+        """
         ...
 
     def patch_user_report(

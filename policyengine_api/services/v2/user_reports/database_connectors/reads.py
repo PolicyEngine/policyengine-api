@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from sqlmodel import Session, col, select
 
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
     Report,
     ReportRun,
+    UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
+    UserReportUserHousehold,
 )
 from policyengine_api.services.v2.identity.types import TeamReportPrincipal
 from policyengine_api.services.v2.user_reports.types import NamedReport
@@ -118,6 +120,48 @@ def lock_copy_source_row(
     ).one_or_none()
 
 
+def _includes_user_household(
+    listing: UserReportListing, user_household_id: UUID
+) -> ColumnElement[bool]:
+    """Select the associations that include the user's user-household association.
+
+    An association includes it when one of its ``user_report_user_households``
+    rows names it (a society-wide report the household was added to), or when
+    it names a household report of the association's household
+    (``reports.household_id``, which ``ck_reports_type`` sets exactly for
+    household reports). Both conditions name the listing's user, so another
+    user's user-household association, or an unknown ID, matches nothing. The
+    household report is read through the association's own ``report_id``, so
+    only the user's reports are read.
+    """
+    linked_user_reports = select(UserReportUserHousehold.user_report_id).where(
+        UserReportUserHousehold.user_household_id == user_household_id,
+        UserReportUserHousehold.user_id == listing.user_id,
+    )
+    saved_household_id = (
+        select(UserHouseholdAssociation.household_id)
+        .where(
+            UserHouseholdAssociation.id == user_household_id,
+            UserHouseholdAssociation.user_id == listing.user_id,
+            UserHouseholdAssociation.country_id == listing.country_id,
+        )
+        .scalar_subquery()
+    )
+    names_a_household_report_of_it = (
+        select(Report.id)
+        .where(
+            Report.id == UserReportAssociation.report_id,
+            Report.type == "household",
+            Report.household_id == saved_household_id,
+        )
+        .exists()
+    )
+    return or_(
+        col(UserReportAssociation.id).in_(linked_user_reports),
+        names_a_household_report_of_it,
+    )
+
+
 def read_user_report_rows(
     session: Session,
     listing: UserReportListing,
@@ -125,8 +169,9 @@ def read_user_report_rows(
     """Return up to ``limit + 1`` of a user's associations in creation order.
 
     With the listing's ``legacy_report_id``, only associations to that v1 report
-    output are returned. The extra row lets the caller report whether another
-    page exists.
+    output are returned; with its ``user_household_id``, only those that
+    include that user-household association of the user's. The extra row lets
+    the caller report whether another page exists.
     """
     statement = select(UserReportAssociation).where(
         UserReportAssociation.country_id == listing.country_id,
@@ -135,6 +180,10 @@ def read_user_report_rows(
     if listing.legacy_report_id is not None:
         statement = statement.where(
             UserReportAssociation.legacy_report_id == listing.legacy_report_id
+        )
+    if listing.user_household_id is not None:
+        statement = statement.where(
+            _includes_user_household(listing, listing.user_household_id)
         )
     return list(
         session.exec(

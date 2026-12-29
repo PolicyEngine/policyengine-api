@@ -484,9 +484,22 @@ class UserSimulationCollectionQuery(CountryQuery, PaginationQuery):
 
 
 class UserReportCollectionQuery(CountryQuery, PaginationQuery):
-    """Query contract for the signed-in user's report associations."""
+    """Query contract for the signed-in user's report associations.
+
+    ``user_household_id`` keeps only the associations that include that
+    user-household association of the user's: those naming a household report
+    of its household, and the society-wide ones it is linked to.
+    """
 
     legacy_report_id: LegacyResourceId | None = None
+    user_household_id: ResourceId | None = Field(
+        default=None,
+        description=(
+            "Only the reports that include this user-household association: "
+            "the household reports of its household, and the society-wide "
+            "reports it is linked to"
+        ),
+    )
 
 
 class ReportCreateQuery(CountryQuery):
