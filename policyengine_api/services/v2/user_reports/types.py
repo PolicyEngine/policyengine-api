@@ -575,11 +575,17 @@ class NamedReport:
 
 @dataclass(frozen=True)
 class UserReportListing:
-    """One page of a user's associations to read, optionally for one v1 report."""
+    """One page of a user's associations to read.
+
+    ``legacy_report_id`` keeps only those naming that v1 report output, and
+    ``user_household_id`` only those that include that user-household
+    association of the user's.
+    """
 
     country_id: str
     user_id: UUID
     legacy_report_id: int | None
+    user_household_id: UUID | None
     offset: int
     limit: int
 

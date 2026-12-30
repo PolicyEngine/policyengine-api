@@ -324,7 +324,13 @@ def build_v2_user_report_router(
         summary="List the current user's saved reports",
         description=(
             "Archived saved reports are listed too; each item's archived says "
-            "whether the user archived it."
+            "whether the user archived it. With user_household_id, only the "
+            "user-report associations that include that user-household "
+            "association of the user's are listed: those naming a household "
+            "report of its household, and the society-wide ones it is linked "
+            "to (/v2/user-reports/{user_report_id}/households). Another "
+            "person's user-household association, or an unknown ID, lists "
+            "none."
         ),
     )
     def get_user_reports(
@@ -336,6 +342,7 @@ def build_v2_user_report_router(
                 principal=principal,
                 country_id=query.country_id,
                 legacy_report_id=query.legacy_report_id,
+                user_household_id=query.user_household_id,
                 offset=query.offset,
                 limit=query.limit,
             )
