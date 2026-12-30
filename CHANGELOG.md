@@ -1,3 +1,11 @@
+## [5.89.1] - 2026-12-30
+
+### Fixed
+
+- US marginal tax rates from `/calculate` now count a household's pay, self-employment income and long-term capital gains. Before, many households with earnings and children, or with long-term gains, got rates that were far off, often below zero. Full calculations (`/calculate-full` and `/household/{id}/policy/{id}`) now leave unanswered inputs blank instead of counting them as answers, and still return them. They now also count a PIP or DLA award entered in Scotland, and the refundable earned income credits that a reform adds in Alabama, Kentucky, Mississippi, North Dakota or Ohio. They now also carry over pay, self-employment income and capital gains entered only for an earlier year, and other amounts entered for one person in a household of several. One-off amounts, such as a capital gain, therefore count again in later years unless the household enters zero for them.
+- US results for 2027 now keep Medicaid for adults who don't meet the new federal work rules in the 31 states and D.C. that put off ending or refusing coverage for it. The model counts these adults as covered for all of 2027, although states can end coverage later in the year. Medicaid results for 2026 and 2028 don't change. This came with the PolicyEngine bundle 6.25.3 (policyengine-us 2.2.5), live since 5.83.5.
+
+
 ## [5.89.0] - 2026-12-28
 
 ### Added
