@@ -320,7 +320,7 @@ class V2StoredReportResourceService(Protocol):
         year: int | None = None,
         requester: AccountPrincipal | None = None,
     ) -> SurveyHouseholdsRead:
-        """Return the survey households of a US nationwide report's run.
+        """Return the survey households of a US nationwide or state report's run.
 
         The run is the one ``get_report`` reads, or ``get_budget_window_year``
         with ``year``. Raise ``SurveyHouseholdsNotAvailableError`` for any other

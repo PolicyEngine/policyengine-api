@@ -29,8 +29,8 @@ if TYPE_CHECKING:
 class SurveyHouseholdsResult(StrictReportAPIModel):
     """The survey households a report run calculated, one list for each value.
 
-    A survey household is one record of the national dataset, with a weight:
-    the number of real households it stands for. Every list has
+    A survey household is one record of the dataset the report calculates,
+    with a weight: the number of real households it stands for. Every list has
     ``household_count`` items and is in the same household order. ``run_id``
     is the report run the households are of: for a budget window, its year's.
     """
@@ -101,9 +101,9 @@ SURVEY_HOUSEHOLD_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {
         "model": V2CodedErrorResponse | V2ErrorResponse,
         "description": (
-            "The report isn't a US nationwide economy report or a budget window "
-            "of one, a budget window's year isn't named, or the run's simulation "
-            "output lacks a value, which the message names (code "
+            "The report isn't a US nationwide or state economy report or a "
+            "budget window of one, a budget window's year isn't named, or the "
+            "run's simulation output lacks a value, which the message names (code "
             "survey_households_not_available). Or the request does not match "
             "the schema, or names a year of a report that isn't a budget window "
             "(no code)."

@@ -1,1 +1,1 @@
-"""The survey households of a US nationwide report's run, from its output files."""
+"""The survey households of a US nationwide or state report's run, from its files."""

@@ -30,8 +30,8 @@ instead each of its simulation runs' calculated household
 (``simulation_runs.household_result``), read once its report run has
 succeeded, and each side's failure once it has failed, with the variables
 each side's run calculates (``household_results.services``). A US nationwide
-report's run also gives its survey households, read from its two simulation
-runs' output files (``survey_households.services``). Lists name at most 25
+or state report's run also gives its survey households, read from its two
+simulation runs' output files (``survey_households.services``). Lists name at most 25
 reports and read them as a read without a run does, with any window's
 years, without results: two queries, and with a user three or four more for
 their labels and their newest recorded runs. A search finds the country's
@@ -390,7 +390,7 @@ class V2StoredReportService:
         year: int | None = None,
         requester: AccountPrincipal | None = None,
     ) -> SurveyHouseholdsRead:
-        """Return the survey households of a US nationwide report's run.
+        """Return the survey households of a US nationwide or state report's run.
 
         The run is the one ``get_report`` reads, or ``get_budget_window_year``
         with ``year``, and the households come from the output files the
