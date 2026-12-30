@@ -32,6 +32,7 @@ from policyengine_api.data.v2.models import (
     Simulation,
     User,
     UserPolicy,
+    UserReportAssociation,
 )
 from policyengine_api.services.v2.dynamics.services import create_resolved_dynamic
 from policyengine_api.services.v2.dynamics.transformations import (
@@ -133,6 +134,7 @@ V2_TABLES = (
     ParameterValue,
     Dynamic,
     DynamicParameterValue,
+    UserReportAssociation,
 )
 
 
