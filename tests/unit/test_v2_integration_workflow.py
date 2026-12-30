@@ -139,8 +139,9 @@ def test_the_job_runs_the_stored_policy_rewrite_tests() -> None:
     """The tests of current names in stored policies run (public core API 2.6 · 6).
 
     They create policies on every route, and run and undo the command that
-    rewrites older ones, in MySQL and in PostgreSQL as policyengine_v2_runtime,
-    after the schema upgrades and the role grants.
+    rewrites older ones and moves saved reports without runs (2.6 · 6a), in
+    MySQL and in PostgreSQL as policyengine_v2_runtime, after the schema
+    upgrades and the role grants.
     """
     commands = _step_commands(_runtime_job())
     grants_verified = commands.index(
@@ -149,6 +150,7 @@ def test_the_job_runs_the_stored_policy_rewrite_tests() -> None:
     for test_file in (
         "tests/integration/test_rewrite_stored_policies.py",
         "tests/integration/test_stored_policies_saved_during_a_rewrite.py",
+        "tests/integration/test_saved_report_moves.py",
     ):
         (command,) = [command for command in commands if test_file in command]
 

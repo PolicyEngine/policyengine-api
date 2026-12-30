@@ -39,6 +39,8 @@ from scripts.stored_policy_paths import PolicyDatabases
 from scripts.stored_row_rewrites import BackupFile, backed_up_transaction, restore
 from tests.integration.saved_report_rows import (
     SavedReportRows,
+    new_copy_id,
+    saved_report_columns,
     store_saved_reports,
 )
 from tests.integration.stored_old_path_rows import (
@@ -375,21 +377,6 @@ def saved_reports(
     )
 
 
-def _saved_reports(
-    stored_content: Callable[[], StoredContent],
-) -> dict[UUID, dict[str, Any]]:
-    """Return every saved report's columns, by its ID."""
-    return {row["id"]: row for row in stored_content()["v2.user_report_associations"]}
-
-
-def _new_copy_id(document: dict[str, Any], api_v1_policy_id: int) -> UUID:
-    return next(
-        UUID(copy["policy_id"])
-        for copy in document["api_v2_policies"]["new_copies"]
-        if copy["api_v1_policy_id"] == api_v1_policy_id
-    )
-
-
 def _policy_values(
     v2_sessions: sessionmaker[Session], policy_id: UUID
 ) -> dict[str, list[float]]:
@@ -583,10 +570,10 @@ def test_a_new_copy_takes_only_its_own_policys_saved_policies(
     assert exit_code == 0, document
     old_copy_id = stored_rows.copies[SAVED_AND_REPORTED].policy_id
     mappings = copies_mapped(runtime_sessions)
-    new_copy_id = mappings[SAVED_AND_REPORTED][0]
-    assert new_copy_id != old_copy_id
-    assert mappings[SAME_CONTENT_OTHER_LABEL][0] == new_copy_id
-    assert _policy_values(runtime_sessions, new_copy_id) == {
+    copy_id = mappings[SAVED_AND_REPORTED][0]
+    assert copy_id != old_copy_id
+    assert mappings[SAME_CONTENT_OTHER_LABEL][0] == copy_id
+    assert _policy_values(runtime_sessions, copy_id) == {
         MAIN_RATE: [0.1, 0.11],
         PERSONAL_ALLOWANCE: [15000],
     }
@@ -599,8 +586,8 @@ def test_a_new_copy_takes_only_its_own_policys_saved_policies(
         mappings[OLD_ADDITIONAL_RATE_POLICY][0] == mappings[CURRENT_ADDITIONAL_RATE][0]
     )
     assert saved_policy_ids(runtime_sessions) == {
-        stored_rows.saved_by_legacy_id: new_copy_id,
-        stored_rows.saved_by_mirror: new_copy_id,
+        stored_rows.saved_by_legacy_id: copy_id,
+        stored_rows.saved_by_mirror: copy_id,
         stored_rows.saved_without_v1: old_copy_id,
         stored_rows.saved_of_left_policy: stored_rows.copies[
             BOTH_NAMES_DIFFERENT_VALUES
@@ -1040,8 +1027,8 @@ def test_a_saved_report_without_runs_moves_to_the_new_copy(
     assert exit_code == 0, document
     assert document["closing_check"]["passed"] is True
     assert document["closing_check"]["saved_reports_without_runs_on_an_old_copy"] == {}
-    new_copy_id = _new_copy_id(document, SAVED_AND_REPORTED)
-    saved = _saved_reports(stored_content)
+    copy_id = new_copy_id(document, SAVED_AND_REPORTED)
+    saved = saved_report_columns(stored_content)
     economy_id = saved[saved_reports.economy_saved]["report_id"]
     window_id = saved[saved_reports.budget_window_saved]["report_id"]
     assert saved[saved_reports.team_saved]["report_id"] == economy_id
@@ -1056,7 +1043,7 @@ def test_a_saved_report_without_runs_moves_to_the_new_copy(
             None,
         )
         assert _definition(runtime_sessions, new_report_id) == old_definition | {
-            "reform": (new_copy_id, None)
+            "reform": (copy_id, None)
         }
     old_copy_id = str(saved_reports.service.catalog.policy_id)
     assert sorted(
@@ -1067,7 +1054,7 @@ def test_a_saved_report_without_runs_moves_to_the_new_copy(
             str(saved_id),
             str(old_report.report_id),
             str(new_report_id),
-            [{"old_policy_id": old_copy_id, "policy_id": str(new_copy_id)}],
+            [{"old_policy_id": old_copy_id, "policy_id": str(copy_id)}],
         )
         for saved_id, old_report, new_report_id in (
             (saved_reports.economy_saved, saved_reports.economy, economy_id),
@@ -1087,14 +1074,14 @@ def test_a_saved_report_with_a_run_keeps_its_report(
 
     The one whose runs all failed is listed.
     """
-    before = _saved_reports(stored_content)
+    before = saved_report_columns(stored_content)
 
     exit_code, document = run_paths(
         "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
     )
 
     assert exit_code == 0, document
-    after = _saved_reports(stored_content)
+    after = saved_report_columns(stored_content)
     for saved_id in (saved_reports.calculated_saved, saved_reports.failed_saved):
         assert after[saved_id] == before[saved_id]
     assert after[saved_reports.calculated_saved]["current_report_run_id"] == (
@@ -1119,7 +1106,7 @@ def test_a_moved_saved_report_keeps_its_id_and_settings(
     run_paths: Callable[..., CommandRun],
 ) -> None:
     """Only its report changes: its name, settings, owner and times stay."""
-    before = _saved_reports(stored_content)
+    before = saved_report_columns(stored_content)
     assert before[saved_reports.economy_saved]["provisions"]
 
     exit_code, document = run_paths(
@@ -1127,7 +1114,7 @@ def test_a_moved_saved_report_keeps_its_id_and_settings(
     )
 
     assert exit_code == 0, document
-    after = _saved_reports(stored_content)
+    after = saved_report_columns(stored_content)
     assert after.keys() == before.keys()
     for saved_id in saved_reports.without_runs:
         assert after[saved_id]["report_id"] != before[saved_id]["report_id"]
@@ -1236,7 +1223,7 @@ def test_a_saved_report_the_service_does_not_answer_for_moves_in_a_later_run(
     assert {row["detail"]["error"] for row in left.values()} == {
         "ReportSubmissionUnavailableError"
     }
-    after_first_run = _saved_reports(stored_content)
+    after_first_run = saved_report_columns(stored_content)
     saved_reports.service.unavailable = False
 
     exit_code, second = run_paths(
@@ -1248,10 +1235,10 @@ def test_a_saved_report_the_service_does_not_answer_for_moves_in_a_later_run(
     assert {
         UUID(row["id"]) for row in second["user_report_associations"]["moved"]
     } == set(saved_reports.without_runs)
-    new_copy_id = str(_new_copy_id(first, SAVED_AND_REPORTED))
+    copy_id = str(new_copy_id(first, SAVED_AND_REPORTED))
     for row in second["user_report_associations"]["moved"]:
-        assert row["new_copies"][0]["policy_id"] == new_copy_id
-    after = _saved_reports(stored_content)
+        assert row["new_copies"][0]["policy_id"] == copy_id
+    after = saved_report_columns(stored_content)
     for saved_id in saved_reports.without_runs:
         assert after[saved_id]["report_id"] != after_first_run[saved_id]["report_id"]
 

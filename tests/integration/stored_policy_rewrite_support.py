@@ -32,6 +32,7 @@ from policyengine_api.data.v2.models import (
     Parameter,
     ParameterValue,
     Policy,
+    Region,
     Report,
     Simulation,
     TaxBenefitModel,
@@ -124,33 +125,46 @@ def _store_uk_catalog(session: Session) -> StoredCatalog:
 
 
 def _remove_v2_rows(session: Session, catalog: StoredCatalog) -> None:
-    """Delete the catalog and every UK row that names one of its policies."""
+    """Delete the model, each catalog version of it, and every UK row naming them.
+
+    A test may publish another catalog version of the model, as when API v1
+    moves to a later .py version.
+    """
     policies = select(Policy.id).where(
         col(Policy.tax_benefit_model_id) == catalog.model_id
     )
     dynamics = select(Dynamic.id).where(
         col(Dynamic.tax_benefit_model_id) == catalog.model_id
     )
-    version_id = catalog.version_id
+    version_ids = select(TaxBenefitModelVersion.id).where(
+        col(TaxBenefitModelVersion.model_id) == catalog.model_id
+    )
     for model, condition in (
         (LegacyUserPolicyMapping, col(LegacyUserPolicyMapping.country_id) == "uk"),
         (UserPolicy, col(UserPolicy.country_id) == "uk"),
         (User, col(User.primary_country) == "uk"),
         (LegacyPolicyMapping, col(LegacyPolicyMapping.country_id) == "uk"),
         (Report, col(Report.tax_benefit_model_id) == catalog.model_id),
-        (HouseholdJob, col(HouseholdJob.tax_benefit_model_version_id) == version_id),
-        (Simulation, col(Simulation.tax_benefit_model_version_id) == version_id),
-        (Dataset, col(Dataset.tax_benefit_model_version_id) == version_id),
+        (
+            HouseholdJob,
+            col(HouseholdJob.tax_benefit_model_version_id).in_(version_ids),
+        ),
+        (Simulation, col(Simulation.tax_benefit_model_version_id).in_(version_ids)),
+        (Region, col(Region.tax_benefit_model_version_id).in_(version_ids)),
+        (Dataset, col(Dataset.tax_benefit_model_version_id).in_(version_ids)),
         (ParameterValue, col(ParameterValue.policy_id).in_(policies)),
         (DynamicParameterValue, col(DynamicParameterValue.dynamic_id).in_(dynamics)),
         (Dynamic, col(Dynamic.tax_benefit_model_id) == catalog.model_id),
         (Policy, col(Policy.tax_benefit_model_id) == catalog.model_id),
-        (Parameter, col(Parameter.tax_benefit_model_version_id) == version_id),
+        (Parameter, col(Parameter.tax_benefit_model_version_id).in_(version_ids)),
         (
             DynamicParameter,
-            col(DynamicParameter.tax_benefit_model_version_id) == version_id,
+            col(DynamicParameter.tax_benefit_model_version_id).in_(version_ids),
         ),
-        (TaxBenefitModelVersion, col(TaxBenefitModelVersion.id) == version_id),
+        (
+            TaxBenefitModelVersion,
+            col(TaxBenefitModelVersion.model_id) == catalog.model_id,
+        ),
         (TaxBenefitModel, col(TaxBenefitModel.id) == catalog.model_id),
     ):
         session.execute(delete(model).where(condition))
