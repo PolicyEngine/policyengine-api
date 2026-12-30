@@ -51,6 +51,7 @@ from tests.integration.stored_policy_rewrite_runs import paths_runner
 from tests.integration.stored_policy_rewrite_support import (
     FIRST_PERIOD,
     INCOME_ELASTICITY,
+    MAIN_RATE,
     OLD_MAIN_RATE,
     StoredCatalog,
     emptied_v1_sessions,
@@ -72,6 +73,9 @@ if TYPE_CHECKING:
 
 # The API v1 ID of a policy whose copy's dynamic sets other values than it does.
 OTHER_DYNAMIC_POLICY = 30
+# The API v1 ID of a policy whose new copy has the values of an old copy that
+# no API v1 policy names.
+ANOTHER_POLICY_WITH_ITS_VALUES = 31
 
 
 @pytest.fixture
@@ -173,6 +177,46 @@ def saved_on_a_copy_with_another_dynamic(
             )
         )
         report_id = store_report_on(session, saved_reports.service.catalog, policy_id)
+        return add_saved_report(session, report_id)
+
+
+@pytest.fixture
+def saved_on_a_copy_another_policy_replaces(
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    stored_rows: StoredRows,
+    saved_reports: SavedReportRows,
+) -> UUID:
+    """Store a saved report on an old copy that no API v1 policy names.
+
+    Another API v1 policy sets the same value under the old path. Its own old
+    copy names the parameter under both names, so it is another policy, and
+    the run gives it a new copy with the saved report's old copy's values.
+    Return the saved report's ID.
+    """
+    policy_json = {OLD_MAIN_RATE: {FIRST_PERIOD: 0.3}}
+    with policy_sessions.begin() as session:
+        add_v1_policy(session, ANOTHER_POLICY_WITH_ITS_VALUES, policy_json)
+    with v2_owner_sessions.begin() as session:
+        session.add(
+            LegacyPolicyMapping(
+                country_id="uk",
+                legacy_policy_id=ANOTHER_POLICY_WITH_ITS_VALUES,
+                policy_id=add_v2_policy(
+                    session,
+                    uk_catalog,
+                    {
+                        OLD_MAIN_RATE: {FIRST_PERIOD: 0.3},
+                        MAIN_RATE: {FIRST_PERIOD: 0.3},
+                    },
+                ),
+                source_policy_hash=hash_object(policy_json),
+            )
+        )
+        report_id = store_report_on(
+            session, saved_reports.service.catalog, stored_rows.unmapped_policy_id
+        )
         return add_saved_report(session, report_id)
 
 
@@ -309,6 +353,32 @@ def test_a_dry_run_lists_a_move_whose_old_copys_dynamic_has_other_values(
         "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
     )
     assert saved_on_a_copy_with_another_dynamic in _moved(applied)
+    assert _moved(planned).keys() == _moved(applied).keys()
+
+
+def test_a_dry_run_lists_a_move_to_the_new_copy_of_another_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    saved_on_a_copy_another_policy_replaces: UUID,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The run moves it to any new copy with its old copy's values.
+
+    So a dry run counts the new copy of every API v1 policy that a run copies,
+    not only those of the old copy's own API v1 policies.
+    """
+    monkeypatch.chdir(tmp_path)
+
+    exit_code, planned = run_paths("--dry-run")
+
+    assert exit_code == 0, planned
+    assert _moved(planned)[saved_on_a_copy_another_policy_replaces]["new_copies"][0][
+        "new_copy_of_api_v1_policy_ids"
+    ] == [ANOTHER_POLICY_WITH_ITS_VALUES]
+    exit_code, applied = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+    assert saved_on_a_copy_another_policy_replaces in _moved(applied)
     assert _moved(planned).keys() == _moved(applied).keys()
 
 
