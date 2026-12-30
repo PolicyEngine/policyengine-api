@@ -280,8 +280,9 @@ def test_other_reports_are_refused_before_any_file_is_read(
     assert store.bucket.downloads == []
 
 
-def test_a_household_report_is_refused(store: ReportStore) -> None:
-    catalog = store.catalog(region_code="us")
+@pytest.mark.parametrize("region_code", ["us", "state/mt"])
+def test_a_household_report_is_refused(store: ReportStore, region_code: str) -> None:
+    catalog = store.catalog(region_code=region_code)
     household_id = uuid4()
     with store.sessions.begin() as session:
         session.add(

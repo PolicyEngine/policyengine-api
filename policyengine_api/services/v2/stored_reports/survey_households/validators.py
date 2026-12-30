@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 # state and district populace_us_2024_acs_local, are in the public Hugging
 # Face repository policyengine/populace-us, so a US nationwide or state
 # report's households may be given one by one. UK survey households are never
-# given (Anthony, 2026-12-22).
+# given: the UK's dataset is private.
 SURVEY_HOUSEHOLD_COUNTRY = "us"
 NATIONWIDE_REGION = "us"
 STATE_REGION_PREFIX = "state/"
@@ -41,9 +41,10 @@ class ReportRunNotSucceededError(ValueError):
 def require_survey_households_report(
     stored: StoredReportRows, *, year: int | None
 ) -> None:
-    """Allow only a US nationwide or state economy report, or a year of a budget window.
+    """Allow only a US nationwide or state economy report, or a year of such a window.
 
-    A state report's region code starts with ``state/``. Raise
+    A budget window is allowed on the same regions as an economy report. A state
+    report's region code starts with ``state/``. Raise
     SurveyHouseholdsNotAvailableError for any other report, and for a budget
     window read without a ``year``.
     """

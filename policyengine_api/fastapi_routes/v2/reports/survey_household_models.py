@@ -53,8 +53,10 @@ class SurveyHouseholdsResult(StrictReportAPIModel):
     )
     household_income_decile: list[int] = Field(
         description=(
-            "Each household's person-weighted tenth of baseline net income, 1 "
-            "to 10, and -1 when that income is negative."
+            "Each household's person-weighted tenth of baseline net income "
+            "among the run's households, 1 to 10, and -1 when that income is "
+            "negative. A state report's households are ranked among its "
+            "state's."
         )
     )
     baseline_household_net_income: list[float]
