@@ -10,27 +10,38 @@ it the report that the simulation service finds or creates, through
 with each old copy replaced by its new copy. Only the saved report's
 ``report_id`` changes, so its ID and links stay. The old report stays too.
 
-An old copy's new copy is the policy on the running .py version's catalog
-whose values, under their current names, are the old copy's: the copy that
-this run, or an earlier one, made or found for the old copy's API v1
-policies. So a moved report calculates what the old one would have, and a run
-moves what an earlier one couldn't. A dry run, which stores no copy, names
-instead the API v1 policies whose new copy would replace it.
+An old copy's new copy is a UK policy whose values, under their current
+names, are the old copy's: the copy that this run, or an earlier one, made or
+found for the old copy's API v1 policies. One on the running .py version's
+catalog comes first, then, in a dry run, which stores no copy, the API v1
+policies whose new copy would replace it, and then one on the newest other
+catalog version: an earlier run's, before API v1 moved to this .py version.
+The simulation service reads a policy's values by their names, so a moved
+report calculates what the old one would have, and a run moves what an
+earlier one couldn't.
 
 A saved report whose report uses an old copy is left, and listed with one of
 these reasons, when its report:
 
 - ``every_run_failed``: has runs, which all failed. It keeps its report;
 - ``definition_not_rebuilt``: can't be sent again as an
-  ``ApiV2ReportDefinition`` (``scripts/saved_reports_on_old_copies.py``);
-- ``no_new_copy``: uses an old copy whose values no policy on the running
-  catalog has under current names, or ``several_new_copies``: more than one;
+  ``ApiV2ReportDefinition`` (``scripts/saved_reports_on_old_copies.py``), or
+  names the old copy only as its own policy, which neither simulation uses
+  (``no_side_uses_the_old_copy``);
+- ``no_new_copy``: uses an old copy whose values no policy has under current
+  names, which no run replaces, or ``several_new_copies``: more than one;
 - ``failed``: the simulation service didn't give a report, or the saved
   report couldn't be written;
 - ``changed_since``: was calculated, or the saved report changed or was
   deleted, after the run read it.
 
 A saved report whose report has a run that didn't fail keeps it, unlisted.
+So do a moved saved report's household links (``user_report_user_households``):
+each names a household report that has a run.
+
+The simulation service is reached as API v1's simulation client reaches it:
+``SIM_ENTRYPOINT``, ``SIMULATION_ENTRYPOINT_URL`` and the ``GATEWAY_AUTH_*``
+credentials.
 """
 
 from __future__ import annotations
@@ -47,6 +58,7 @@ from policyengine_api.data.v2.models import (
     Parameter,
     ParameterValue,
     Policy,
+    TaxBenefitModelVersion,
     UserReportAssociation,
 )
 from policyengine_api.dynamic_parameters import canonical_parameter_name
@@ -81,6 +93,7 @@ from scripts.stored_row_rewrites import backed_up_transaction
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterator, Mapping
+    from datetime import datetime
     from uuid import UUID
 
     from sqlmodel import Session
@@ -95,14 +108,22 @@ if TYPE_CHECKING:
     from scripts.stored_policy_paths import PolicyDatabases, StoredOldPaths
     from scripts.stored_row_rewrites import BackupFile, RowChanges
 
+    # What a left saved report's ``detail`` holds: which part of the
+    # definition can't be sent, the policies with the old copy's values, or
+    # the error.
+    LeftDetail = str | list[UUID] | dict[str, str] | None
+
 EVERY_RUN_FAILED = "every_run_failed"
 DEFINITION_NOT_REBUILT = "definition_not_rebuilt"
 NO_NEW_COPY = "no_new_copy"
 SEVERAL_NEW_COPIES = "several_new_copies"
 FAILED = "failed"
 CHANGED_SINCE = "changed_since"
-# Why a definition with its old copies replaced is the report's own.
+# Why a definition with its old copies replaced would be the report's own.
 NO_SIDE_USES_IT = "no_side_uses_the_old_copy"
+# The reasons that don't fail the closing check: no policy replaces the old
+# copy, so nothing a later run could do would move the saved report.
+KEPT_ON_THE_OLD_COPY = frozenset({NO_NEW_COPY})
 
 
 @dataclass(frozen=True)
@@ -141,7 +162,7 @@ class LeftSavedReport:
     saved_report: SavedReport
     old_policy_ids: tuple[UUID, ...]
     reason: str
-    detail: Any = None
+    detail: LeftDetail = None
 
 
 @dataclass
@@ -151,7 +172,9 @@ class SavedReportOutcome:
     moved: list[SavedReportMove] = field(default_factory=list)
     left: list[LeftSavedReport] = field(default_factory=list)
 
-    def leave(self, report: ReportOnOldCopies, reason: str, detail: Any = None) -> None:  # noqa: ANN401  # detail of any JSON type
+    def leave(
+        self, report: ReportOnOldCopies, reason: str, detail: LeftDetail = None
+    ) -> None:
         """Leave each of the report's saved reports, for one reason."""
         self.left.extend(
             LeftSavedReport(saved, report.old_policy_ids, reason, detail)
@@ -159,10 +182,29 @@ class SavedReportOutcome:
         )
 
 
+def running_catalog_version_id(databases: PolicyDatabases) -> UUID:
+    """Return the ID of the UK catalog version of the running .py version."""
+    with databases.v2_sessions() as session:
+        return read_policy_catalog(
+            session,
+            UK,
+            running_policyengine_version=databases.running_policyengine_version,
+        ).model_version.id
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """A policy with an old copy's values, and the catalog version it is on."""
+
+    policy_id: UUID
+    version_id: UUID
+    version_created_at: datetime
+
+
 def _policies_with_values(
-    session: Session, model_version_id: UUID, old_policy_id: UUID
-) -> list[UUID]:
-    """Return the catalog version's policies with the old copy's values, renamed.
+    session: Session, model_id: UUID, old_policy_id: UUID
+) -> list[_Candidate]:
+    """Return the model's policies with the old copy's values, renamed.
 
     A policy's values count by their parameters' names, so policies of
     different catalog versions compare.
@@ -175,34 +217,62 @@ def _policies_with_values(
     if not old_values:
         return []
     name, start, *_ = min(old_values, key=lambda value: (value[0], value[1]))
-    candidate_ids = session.scalars(
-        select(col(ParameterValue.policy_id))
+    rows = session.execute(
+        select(
+            col(Policy.id),
+            col(TaxBenefitModelVersion.id),
+            col(TaxBenefitModelVersion.created_at),
+        )
+        .join(ParameterValue, col(ParameterValue.policy_id) == col(Policy.id))
         .join(Parameter, col(Parameter.id) == col(ParameterValue.parameter_id))
-        .join(Policy, col(Policy.id) == col(ParameterValue.policy_id))
+        .join(
+            TaxBenefitModelVersion,
+            col(TaxBenefitModelVersion.id) == col(Policy.tax_benefit_model_version_id),
+        )
         .where(
-            col(Policy.tax_benefit_model_version_id) == model_version_id,
+            col(Policy.tax_benefit_model_id) == model_id,
+            col(Policy.id) != old_policy_id,
             col(Parameter.name) == name,
             col(ParameterValue.start_date) == start,
         )
         .distinct()
-    ).all()
-    candidates = copies_values(
+    ).tuples()
+    candidates = {row[0]: _Candidate(*row) for row in rows}
+    values = copies_values(
         session,
-        [
-            CopyMapping(policy_id, None, "")
-            for policy_id in candidate_ids
-            if policy_id is not None
-        ],
+        [CopyMapping(policy_id, None, "") for policy_id in candidates],
         str,
     )
     return sorted(
         (
-            policy_id
-            for policy_id, values in candidates.items()
-            if values == old_values and policy_id != old_policy_id
+            candidates[policy_id]
+            for policy_id, policy_values in values.items()
+            if policy_values == old_values
         ),
-        key=str,
+        key=lambda candidate: str(candidate.policy_id),
     )
+
+
+def _on_newest_version(candidates: Collection[_Candidate]) -> list[UUID]:
+    """Return the candidates on the most recently stored catalog version."""
+    if not candidates:
+        return []
+    newest = max(
+        candidates,
+        key=lambda candidate: (candidate.version_created_at, str(candidate.version_id)),
+    ).version_id
+    return [
+        candidate.policy_id
+        for candidate in candidates
+        if candidate.version_id == newest
+    ]
+
+
+def _chosen(old_policy_id: UUID, policy_ids: list[UUID]) -> NewCopy | list[UUID]:
+    """Return the one new copy, or every policy when there are none or several."""
+    if len(policy_ids) == 1:
+        return NewCopy(old_policy_id, policy_ids[0])
+    return policy_ids
 
 
 def _planned_copies(
@@ -238,6 +308,7 @@ def _new_copies(
     stored: StoredOldPaths,
     old_policy_ids: Collection[UUID],
     copied_ids: Collection[int] | None,
+    running_version_id: UUID,
 ) -> dict[UUID, NewCopy | list[UUID]]:
     """Return each old copy's new copy, or the list of policies with its values.
 
@@ -245,37 +316,43 @@ def _new_copies(
     give a new copy; a run has made its copies already, and passes None.
     """
     with databases.v2_sessions() as session:
-        model_version_id = read_policy_catalog(
-            session,
-            UK,
-            running_policyengine_version=databases.running_policyengine_version,
-        ).model_version.id
+        model_id = session.get_one(TaxBenefitModelVersion, running_version_id).model_id
         found = {
-            old_policy_id: _policies_with_values(
-                session, model_version_id, old_policy_id
-            )
+            old_policy_id: _policies_with_values(session, model_id, old_policy_id)
             for old_policy_id in old_policy_ids
         }
+    on_running = {
+        old_policy_id: [
+            candidate.policy_id
+            for candidate in candidates
+            if candidate.version_id == running_version_id
+        ]
+        for old_policy_id, candidates in found.items()
+    }
     planned = (
         {}
         if copied_ids is None
         else _planned_copies(
             databases,
             stored,
-            [old_id for old_id, policy_ids in found.items() if not policy_ids],
+            [old_id for old_id, policy_ids in on_running.items() if not policy_ids],
             copied_ids,
         )
     )
     new_copies: dict[UUID, NewCopy | list[UUID]] = {}
-    for old_policy_id, policy_ids in found.items():
-        if len(policy_ids) == 1:
-            new_copies[old_policy_id] = NewCopy(old_policy_id, policy_ids[0])
-        elif not policy_ids and old_policy_id in planned:
+    for old_policy_id, candidates in found.items():
+        if on_running[old_policy_id]:
+            new_copies[old_policy_id] = _chosen(
+                old_policy_id, on_running[old_policy_id]
+            )
+        elif old_policy_id in planned:
             new_copies[old_policy_id] = NewCopy(
                 old_policy_id, None, planned[old_policy_id]
             )
         else:
-            new_copies[old_policy_id] = policy_ids
+            new_copies[old_policy_id] = _chosen(
+                old_policy_id, _on_newest_version(candidates)
+            )
     return new_copies
 
 
@@ -288,6 +365,18 @@ class _ReportMove:
     new_copies: tuple[NewCopy, ...]
 
 
+def _old_copies_in_sides(
+    report: ReportOnOldCopies, definition: ApiV2ReportDefinition
+) -> tuple[UUID, ...]:
+    """Return the old copies that the definition's sides use."""
+    sides = [
+        definition.baseline,
+        *([] if definition.reform is None else [definition.reform]),
+    ]
+    used = {side.policy_id for side in sides}
+    return tuple(policy_id for policy_id in report.old_policy_ids if policy_id in used)
+
+
 def _plan(
     databases: PolicyDatabases,
     stored: StoredOldPaths,
@@ -298,36 +387,41 @@ def _plan(
     ``copied_ids`` is as for ``_new_copies``.
     """
     outcome = SavedReportOutcome()
+    running_version_id = running_catalog_version_id(databases)
     reports = [
         report
-        for report in reports_on_old_copies(databases.v2_sessions, stored.old_copies)
+        for report in reports_on_old_copies(
+            databases.v2_sessions, stored.old_copies, running_version_id
+        )
         if report.saved_reports
         and (not report.runs.has_runs or report.runs.every_run_failed)
     ]
-    new_copies = _new_copies(
-        databases,
-        stored,
-        {
-            old_policy_id
-            for report in reports
-            if not report.runs.has_runs and report.definition is not None
-            for old_policy_id in report.old_policy_ids
-        },
-        copied_ids,
-    )
-    to_move = []
+    to_send: list[
+        tuple[ReportOnOldCopies, ApiV2ReportDefinition, tuple[UUID, ...]]
+    ] = []
     for report in reports:
         if report.runs.has_runs:
             outcome.leave(report, EVERY_RUN_FAILED)
-            continue
-        if report.definition is None:
+        elif report.definition is None:
             outcome.leave(report, DEFINITION_NOT_REBUILT, report.not_rebuilt)
-            continue
-        found = [new_copies[old_policy_id] for old_policy_id in report.old_policy_ids]
+        elif used := _old_copies_in_sides(report, report.definition):
+            to_send.append((report, report.definition, used))
+        else:
+            outcome.leave(report, DEFINITION_NOT_REBUILT, NO_SIDE_USES_IT)
+    new_copies = _new_copies(
+        databases,
+        stored,
+        {old_policy_id for _, _, used in to_send for old_policy_id in used},
+        copied_ids,
+        running_version_id,
+    )
+    to_move = []
+    for report, definition, used in to_send:
+        found = [new_copies[old_policy_id] for old_policy_id in used]
         replacements = tuple(copy for copy in found if isinstance(copy, NewCopy))
         several = [ids for ids in found if isinstance(ids, list) and ids]
         if len(replacements) == len(found):
-            to_move.append(_ReportMove(report, report.definition, replacements))
+            to_move.append(_ReportMove(report, definition, replacements))
         elif several:
             outcome.leave(report, SEVERAL_NEW_COPIES, several[0])
         else:
@@ -390,7 +484,15 @@ def _move(
 
 
 def _error_detail(error: Exception) -> dict[str, str]:
-    detail = {"error": type(error).__name__, "message": str(error)}
+    """Name the error, and give its message and code when the command wrote them.
+
+    A database error's message holds its statement, its values and the
+    database's own text, so only its class is named.
+    """
+    detail = {"error": type(error).__name__}
+    if isinstance(error, SQLAlchemyError):
+        return detail
+    detail["message"] = str(error)
     if isinstance(error, ReportSubmissionRefusedError):
         detail["code"] = error.code
     return detail
@@ -406,9 +508,6 @@ def _move_report(
     """Give the report's saved reports the report with its new copies."""
     report = move.report
     definition = _with_new_copies(move.definition, move.new_copies)
-    if definition == move.definition:
-        outcome.leave(report, DEFINITION_NOT_REBUILT, NO_SIDE_USES_IT)
-        return
     try:
         report_id = submitter.find_or_create_report(definition)
     except (ReportSubmissionRefusedError, ReportSubmissionUnavailableError) as error:

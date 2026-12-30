@@ -6,7 +6,8 @@ simulations' policies. A saved report is a row of ``user_report_associations``
 that names the report; one report is shared by everyone who asked for the same
 definition. ``rewrite_stored_policies.py paths`` reads them here, to list them
 and to move those whose report has no run (``scripts/saved_report_moves.py``).
-Every function here only reads.
+A report's definition is read as the simulation service would find or create
+it on the running .py version's catalog. Every function here only reads.
 """
 
 from __future__ import annotations
@@ -14,12 +15,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
     BudgetWindowRun,
+    Dataset,
     Region,
     Report,
     ReportRun,
@@ -37,11 +39,16 @@ if TYPE_CHECKING:
     from collections.abc import Collection
     from uuid import UUID
 
+    from sqlalchemy.engine import Row
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
 # Why a report's definition can't be sent again as ``ApiV2ReportDefinition``,
-# which names no SPM selection and no dataset: the region's own is used.
+# which names no SPM selection and no dataset: the simulation service uses the
+# running catalog's region of the report's region code, and that region's own
+# dataset. A report without a region, or whose region code the running catalog
+# lacks, is ``region_missing``; one whose dataset isn't, by name, the running
+# catalog's region's own is ``dataset_not_the_regions_own``.
 SPM_SELECTION = "spm_selection"
 OTHER_DATASET = "dataset_not_the_regions_own"
 NO_REGION = "region_missing"
@@ -149,7 +156,7 @@ def _side(policy_id: UUID | None, dynamic_id: UUID | None) -> PolicySide:
     return PolicySide(policy_id=policy_id, dynamic_id=dynamic_id)
 
 
-def _definition(row: Any) -> tuple[ApiV2ReportDefinition | None, str | None]:  # noqa: ANN401  # a row of the statement in reports_on_old_copies
+def _definition(row: Row[Any]) -> tuple[ApiV2ReportDefinition | None, str | None]:
     """Return a report's definition as ``ApiV2ReportDefinition``, or why it can't be.
 
     Each side is its simulation's policy and dynamic. ``reports.inputs`` holds
@@ -179,9 +186,9 @@ def _definition(row: Any) -> tuple[ApiV2ReportDefinition | None, str | None]:  #
             budget_window_size=None,
             household_id=row.household_id,
         ), None
-    if row.region_code is None:
+    if row.region_code is None or row.running_region_code is None:
         return None, NO_REGION
-    if row.dataset_id != row.default_dataset_id:
+    if row.dataset_name is None or row.dataset_name != row.running_dataset_name:
         return None, OTHER_DATASET
     return ApiV2ReportDefinition(
         country_id=row.country,
@@ -196,12 +203,20 @@ def _definition(row: Any) -> tuple[ApiV2ReportDefinition | None, str | None]:  #
 
 
 def reports_on_old_copies(
-    v2_sessions: sessionmaker[Session], old_policy_ids: Collection[UUID]
+    v2_sessions: sessionmaker[Session],
+    old_policy_ids: Collection[UUID],
+    running_version_id: UUID,
 ) -> list[ReportOnOldCopies]:
-    """Return every report that uses one of these old copies, by report ID."""
+    """Return every report that uses one of these old copies, by report ID.
+
+    ``running_version_id`` is the running catalog version's, whose region and
+    dataset a definition sent again would get.
+    """
     if not old_policy_ids:
         return []
     baseline, reform = aliased(Simulation), aliased(Simulation)
+    running_region = aliased(Region)
+    report_dataset, running_dataset = aliased(Dataset), aliased(Dataset)
     statement = (
         select(
             col(Report.id),
@@ -212,17 +227,30 @@ def reports_on_old_copies(
             col(Report.budget_window_size),
             col(Report.household_id),
             col(Report.inputs),
-            col(Report.dataset_id),
             col(Report.baseline_simulation_id),
             col(Report.reform_simulation_id),
             col(Region.code).label("region_code"),
-            col(Region.default_dataset_id),
+            col(report_dataset.name).label("dataset_name"),
+            col(running_region.code).label("running_region_code"),
+            col(running_dataset.name).label("running_dataset_name"),
             col(baseline.policy_id).label("baseline_policy_id"),
             col(baseline.dynamic_id).label("baseline_dynamic_id"),
             col(reform.policy_id).label("reform_policy_id"),
             col(reform.dynamic_id).label("reform_dynamic_id"),
         )
         .outerjoin(Region, col(Region.id) == col(Report.region_id))
+        .outerjoin(report_dataset, col(report_dataset.id) == col(Report.dataset_id))
+        .outerjoin(
+            running_region,
+            and_(
+                col(running_region.code) == col(Region.code),
+                col(running_region.tax_benefit_model_version_id) == running_version_id,
+            ),
+        )
+        .outerjoin(
+            running_dataset,
+            col(running_dataset.id) == col(running_region.default_dataset_id),
+        )
         .outerjoin(baseline, col(baseline.id) == col(Report.baseline_simulation_id))
         .outerjoin(reform, col(reform.id) == col(Report.reform_simulation_id))
         .where(

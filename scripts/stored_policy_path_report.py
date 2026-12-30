@@ -11,6 +11,10 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
+from scripts.saved_report_moves import (
+    KEPT_ON_THE_OLD_COPY,
+    running_catalog_version_id,
+)
 from scripts.saved_reports_on_old_copies import reports_on_old_copies
 from scripts.stored_policy_paths import (
     UK,
@@ -318,7 +322,9 @@ def _saved_reports_check(
             Counter(
                 reasons.get(saved.id, "unexpected")
                 for report in reports_on_old_copies(
-                    databases.v2_sessions, old_policy_ids
+                    databases.v2_sessions,
+                    old_policy_ids,
+                    running_catalog_version_id(databases),
                 )
                 if not report.runs.has_runs
                 for saved in report.saved_reports
@@ -419,7 +425,8 @@ def closing_check(  # noqa: PLR0913  # the databases, what was read before the r
     """Check both databases after a run.
 
     ``records_before``, ``stored`` and ``hash_plan`` were read before it.
-    No saved report whose report has no run may still use an old copy.
+    No saved report whose report has no run may still use an old copy, unless
+    no policy replaces that copy (``KEPT_ON_THE_OLD_COPY``).
     """
     now = read_stored_old_paths(databases)
     reasons = left_reasons(stored, outcome)
@@ -454,7 +461,7 @@ def closing_check(  # noqa: PLR0913  # the databases, what was read before the r
             or mappings["wrong"]
             or any(counts["changed_policy"] for counts in records.values())
             or any(unexpected.values())
-            or without_runs
+            or without_runs.keys() - KEPT_ON_THE_OLD_COPY
         ),
         "records_by_policy": records,
         "mappings": mappings,

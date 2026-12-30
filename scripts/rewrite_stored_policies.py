@@ -39,8 +39,8 @@ API v1's runtime role can't delete policies. Each can be run again.
 It prints one JSON document. After ``--apply`` that holds a closing check, and
 the exit code is 0 only when every check passes: no record changed its policy,
 every mapping changed has its API v1 policy's hash and values, no row failed,
-and no saved report without runs is left on an old copy. ``--restore`` exits
-0 when every changed row has its old values back.
+and no saved report without runs is left on an old copy that a policy with its
+values replaces. ``--restore`` exits 0 when every changed row is put back.
 docs/migration/stored-policy-rewrite.md has the steps to run it.
 
 Run it from a checkout of the commit deployed in that environment, since new
@@ -54,8 +54,8 @@ deployed API v1 does:
   ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
   and ``V2_SUPABASE_ENVIRONMENT``. A dry run's transactions there are read only;
 - the simulation service, only when a saved report moves, as API v1's
-  simulation client does: ``SIMULATION_ENTRYPOINT_URL`` and the
-  ``GATEWAY_AUTH_*`` credentials.
+  simulation client does: ``SIM_ENTRYPOINT``, ``SIMULATION_ENTRYPOINT_URL``
+  and the ``GATEWAY_AUTH_*`` credentials.
 """
 
 from __future__ import annotations

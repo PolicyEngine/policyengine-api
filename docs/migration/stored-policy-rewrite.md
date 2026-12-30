@@ -46,12 +46,18 @@ the same kind, year, region, budget window, household and dynamics. The
 command asks the simulation service for that report through
 `POST /reports/without-run`, which finds or creates it and starts no run: app
 v3 starts its first run when someone opens it. Each report is asked for once,
-however many saved reports name it. The old report stays.
+however many saved reports name it. The old report stays. A moved saved
+report's household links (`user_report_user_households`) keep their household
+reports: each has a run, so it keeps its policy, as every calculated report
+does.
 
-An old copy's new copy is the policy of the installed .py version's catalog
-that sets the old copy's values under their current names. The run makes it
-for the old copy's API v1 policies, or an earlier run did, so a later run
-moves the saved reports that an earlier one couldn't.
+An old copy's new copy is a UK policy that sets the old copy's values under
+their current names. The run makes it for the old copy's API v1 policies, or
+an earlier run did, so a later run moves the saved reports that an earlier one
+couldn't. One on the installed .py version's catalog comes first; after API v1
+moves to a later .py version, the earlier run's copy on its own catalog
+version is used. The simulation service reads a policy's values by their
+names, so it calculates the same.
 
 It leaves these rows, and lists each with its reason:
 
@@ -71,9 +77,9 @@ keeps its report, and isn't listed. It leaves and lists, under
 | Reason | What it is |
 |---|---|
 | `every_run_failed` | Has runs, which all failed. It keeps its report: its owner can run it again while API v1's .py version reads the old names. It doesn't fail the closing check. |
-| `definition_not_rebuilt` | Can't be asked for again as it is: `detail` says why. `spm_selection`: it has an SPM selection, which the command doesn't send; `dataset_not_the_regions_own`: its dataset isn't its region's own; `region_missing` or `simulation_missing`: it lacks one. |
-| `no_new_copy` | Uses an old copy that has no new copy: its API v1 policy was left, or has none. `several_new_copies`: more than one policy sets its values (`detail` lists them). |
-| `failed` | Wasn't moved: the simulation service refused the report or didn't answer, or the row couldn't be written. `detail` has the class of the error, the message and the service's code. The next run tries again. |
+| `definition_not_rebuilt` | Can't be asked for again as it is: `detail` says why. The service gives a new report the installed catalog's region of the same code, and that region's own dataset. `spm_selection`: it has an SPM selection, which the command doesn't send; `dataset_not_the_regions_own`: its dataset's name isn't that of the installed catalog region's own; `region_missing`: it has no region, or the installed catalog has none of its code; `simulation_missing`: it lacks a simulation; `no_side_uses_the_old_copy`: it names the old copy only as its own policy, and neither simulation uses it. |
+| `no_new_copy` | Uses an old copy whose values no policy sets under current names, so no run replaces it: it has no API v1 policy, or its API v1 policy's values are others. It doesn't fail the closing check. `several_new_copies`: more than one policy on one catalog version sets its values (`detail` lists them). |
+| `failed` | Wasn't moved: the simulation service refused the report or didn't answer, or the row couldn't be written. `detail` has the class of the error and, from the simulation service, the message and the service's code; a database error's message, which holds its statement and values, isn't printed. The next run tries again. |
 | `changed_since` | Was calculated, changed to another report or deleted after the run read it. |
 
 ## Preconditions
@@ -122,11 +128,11 @@ them stops before it writes anything; a dry run doesn't read them.
 
 | Variable | What it is | Where its value comes from |
 |---|---|---|
-| `SIMULATION_ENTRYPOINT_URL` | The simulation service of that environment | The GitHub Actions environment secret of that name |
-| `SIM_ENTRYPOINT` | Which service API v1's simulation client calls: set it to `cloud_run_simulation_entrypoint` | The GitHub Actions environment variable of that name holds the deployed value |
-| `GATEWAY_AUTH_ISSUER`, `GATEWAY_AUTH_AUDIENCE`, `GATEWAY_AUTH_CLIENT_ID` | The Auth0 credentials API v1 calls the service with | The GitHub organization secrets of those names |
-| `GATEWAY_AUTH_CLIENT_SECRET_RESOURCE` | The Secret Manager version that holds the client's secret | The GitHub organization secret of that name |
-| `GATEWAY_AUTH_REQUIRED` | Set it to `1`, as the deployed API v1's image does, so that missing credentials stop the run | Set by the person running it |
+| `SIMULATION_ENTRYPOINT_URL` | The simulation service of that environment | The deployed service's own setting. Deploys set it from the GitHub Actions environment secret of that name. |
+| `SIM_ENTRYPOINT` | Which service API v1's simulation client calls: `cloud_run_simulation_entrypoint` | The deployed service's own setting. Deploys set it from the GitHub Actions environment variable of that name. |
+| `GATEWAY_AUTH_ISSUER`, `GATEWAY_AUTH_AUDIENCE`, `GATEWAY_AUTH_CLIENT_ID` | The Auth0 credentials API v1 calls the service with | The deployed service's own settings. Deploys set them from the GitHub organization secrets of those names. |
+| `GATEWAY_AUTH_CLIENT_SECRET_RESOURCE` | The Secret Manager version that holds the client's secret | The deployed service's own setting. Deploys set it from the GitHub organization secret of that name. |
+| `GATEWAY_AUTH_REQUIRED` | `1`, so that missing credentials stop the run | The deployed service's own setting, which deploys and its image set to `1` |
 
 The Cloud SQL connector and Secret Manager use the person's Application Default
 Credentials. The person needs the Cloud SQL Client role
@@ -290,7 +296,7 @@ It lists each row that it leaves, with one of these reasons:
 | `role_may_not_delete` | A new API v2 copy. Each stays: it names current paths, and the runtime role can't delete policies. It doesn't change the exit code. |
 | `changed_since` | A mapping or saved policy that something else has changed since the run. |
 | `missing` | A changed row that isn't there any more: a saved policy that its owner has deleted since, or an API v1 policy whose content has changed since, because its hash is part of its key. |
-| `failed` | A row the database refused to change. `detail` has the class of the error. |
+| `failed` | A row the database refused to change. `detail` has the class of the error. A moved saved report that has been calculated since, so that it names a run of the report it moved to, or published, is one: it keeps that report and its results. |
 
 The undo only knows the rows that its run changed. Two more lists have the rows
 stored after the run that no longer match what it put back:
