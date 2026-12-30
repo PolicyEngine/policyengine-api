@@ -12,14 +12,13 @@ with each old copy replaced by its new copy. Only the saved report's
 
 An old copy's new copy is a UK policy whose values, under their current
 names, are the old copy's, such as the copy that this run, or an earlier one,
-made or found for the old copy's API v1 policies. One on the running .py
-version's catalog comes first, then, in a dry run, which stores no copy, the
-API v1 policies whose new copy would replace it, and then one on the newest
-other catalog version: an earlier run's, before API v1 moved to this .py
-version.
-The simulation service reads a policy's values by their names, so a moved
-report calculates what the old one would have, and a run moves what an
-earlier one couldn't.
+made or found for an API v1 policy with those values, the old copy's own or
+another. One on the running .py version's catalog comes first, then, in a dry
+run, which stores no copy, the API v1 policies whose new copy would replace
+it, and then one on the newest other catalog version: an earlier run's,
+before API v1 moved to this .py version. The simulation service reads a
+policy's values by their names, so a moved report calculates what the old one
+would have, and a run moves what an earlier one couldn't.
 
 A saved report whose report uses an old copy is left, and listed with one of
 these reasons, when its report:
@@ -110,7 +109,11 @@ if TYPE_CHECKING:
         ApiV2ReportDefinition,
         PolicySide,
     )
-    from scripts.stored_policy_paths import PolicyDatabases, StoredOldPaths
+    from scripts.stored_policy_paths import (
+        PolicyDatabases,
+        PolicyValues,
+        StoredOldPaths,
+    )
     from scripts.stored_row_rewrites import BackupFile, RowChanges
 
     # What a left saved report's ``detail`` holds: which part of the
@@ -282,43 +285,43 @@ def _chosen(old_policy_id: UUID, policy_ids: list[UUID]) -> NewCopy | list[UUID]
 
 def _planned_copies(
     databases: PolicyDatabases,
-    stored: StoredOldPaths,
     old_policy_ids: Collection[UUID],
     copied_ids: Collection[int],
 ) -> dict[UUID, tuple[int, ...]]:
-    """Return the API v1 policies of each old copy that a run gives a new copy.
+    """Return, for each old copy, the API v1 policies whose new copy has its values.
 
-    Only those whose policy values, under current names, are the old copy's
-    count: the new copy's policy then has them, as the run finds it. The
-    values of a dynamic don't count, as a moved report's sides keep theirs.
+    A run gives each API v1 policy in ``copied_ids`` a new copy whose policy
+    has its values under current names, one copy for equal values, and takes
+    any policy with an old copy's values: so each counts, not only the old
+    copy's own. The values of a dynamic don't count, as a moved report's sides
+    keep theirs.
     """
-    old_copy_of = {
-        policy_id: old_policy_id
-        for old_policy_id in old_policy_ids
-        for policy_id in stored.old_copies.get(old_policy_id, ())
-        if policy_id in copied_ids
-    }
-    policies = read_v1_policies(databases.v1_sessions, UK, old_copy_of)
+    if not old_policy_ids:
+        return {}
+    policies_with: dict[PolicyValues, list[int]] = {}
+    policies = read_v1_policies(databases.v1_sessions, UK, copied_ids)
+    for policy_id in sorted(policies):
+        values = values_of_v1_policy(UK, policies[policy_id].policy_json)
+        if values is not None:
+            policy_values = frozenset(
+                value for value in values if not is_dynamic_parameter(UK, value[0])
+            )
+            policies_with.setdefault(policy_values, []).append(policy_id)
     with databases.v2_sessions() as session:
         old_values = copies_values(
             session,
-            [CopyMapping(old_id, None, "") for old_id in set(old_copy_of.values())],
+            [CopyMapping(old_policy_id, None, "") for old_policy_id in old_policy_ids],
             lambda name: canonical_parameter_name(UK, name),
         )
-    planned: dict[UUID, tuple[int, ...]] = {}
-    for policy_id in sorted(policies):
-        values = values_of_v1_policy(UK, policies[policy_id].policy_json)
-        old_policy_id = old_copy_of[policy_id]
-        if values is not None and old_values[old_policy_id] == {
-            value for value in values if not is_dynamic_parameter(UK, value[0])
-        }:
-            planned[old_policy_id] = (*planned.get(old_policy_id, ()), policy_id)
-    return planned
+    return {
+        old_policy_id: tuple(policies_with[old_values[old_policy_id]])
+        for old_policy_id in old_policy_ids
+        if old_values[old_policy_id] in policies_with
+    }
 
 
 def _new_copies(
     databases: PolicyDatabases,
-    stored: StoredOldPaths,
     old_policy_ids: Collection[UUID],
     copied_ids: Collection[int] | None,
     running_version_id: UUID,
@@ -347,7 +350,6 @@ def _new_copies(
         if copied_ids is None
         else _planned_copies(
             databases,
-            stored,
             [old_id for old_id, policy_ids in on_running.items() if not policy_ids],
             copied_ids,
         )
@@ -424,7 +426,6 @@ def _plan(
         looked_up.append((report, used, used or report.old_policy_ids))
     new_copies = _new_copies(
         databases,
-        stored,
         {old_policy_id for _, _, ids in looked_up for old_policy_id in ids},
         copied_ids,
         running_version_id,

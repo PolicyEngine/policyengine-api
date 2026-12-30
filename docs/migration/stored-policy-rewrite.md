@@ -52,9 +52,9 @@ reports: each has a run, so it keeps its policy, as every calculated report
 does.
 
 An old copy's new copy is a UK policy that sets the old copy's values under
-their current names: usually the copy that the run makes for the old copy's
-API v1 policies, or an earlier run made, so a later run moves the saved
-reports that an earlier one couldn't. One on the installed .py version's catalog comes first; after API v1
+their current names: usually the copy that the run makes, or an earlier run
+made, for an API v1 policy with those values, the old copy's own or another,
+so a later run moves the saved reports that an earlier one couldn't. One on the installed .py version's catalog comes first; after API v1
 moves to a later .py version, the earlier run's copy on its own catalog
 version is used. The simulation service reads a policy's values by their
 names, so it calculates the same.
@@ -78,7 +78,7 @@ keeps its report, and isn't listed. It leaves and lists, under
 |---|---|
 | `every_run_failed` | Has runs, which all failed. It keeps its report: its owner can run it again while API v1's .py version reads the old names. It doesn't fail the closing check. |
 | `definition_not_rebuilt` | Can't be asked for again as it is: `detail` says why. The service gives a new report the installed catalog's region of the same code, and that region's own dataset. `spm_selection`: it has an SPM selection, which the command doesn't send; `dataset_not_the_regions_own`: its dataset's name isn't that of the installed catalog region's own; `region_missing`: it has no region, or the installed catalog has none of its code; `simulation_missing`: it lacks a simulation; `no_side_uses_the_old_copy`: it names the old copy only as its own policy, and neither simulation uses it. |
-| `no_new_copy` | Uses an old copy whose values no policy sets under current names, so no run replaces it: for example, it has no API v1 policy and no other policy has its values, or its API v1 policy's values are others. It comes before the other reasons, and doesn't fail the closing check. `several_new_copies`: more than one policy on one catalog version sets its values (`detail` lists them). |
+| `no_new_copy` | Uses an old copy whose values no policy sets under current names, so no run replaces it: for example, it has no API v1 policy and no other policy has its values, or its API v1 policy's values are others. It comes before every other reason but `every_run_failed`, and doesn't fail the closing check. `several_new_copies`: more than one policy on one catalog version sets its values (`detail` lists them). |
 | `failed` | Wasn't moved: the simulation service refused the report or didn't answer, or the row couldn't be written. `detail` has the class of the error and, from the simulation service, the message and the service's code; a database error's message, which holds its statement and values, isn't printed. The next run tries again. |
 | `changed_since` | Was calculated, changed to another report or deleted after the run read it. |
 
@@ -267,7 +267,10 @@ rewritten and whose hash wasn't written. Keep both backup files.
      `saved_reports_without_runs_on_an_old_copy` counts them by their reason
      in `user_report_associations.left`, or `unexpected` for one saved after
      the run read them. Correct what the reason names, or for `failed` and
-     `unexpected` just run the command again, with new names for both files.
+     `unexpected` run the command again, with new names for both files. A
+     `failed` saved report whose `detail` has the simulation service's code
+     was refused, and is refused again until what the code names is
+     corrected.
 2. `closing_check.still_naming_an_old_path` has the counts that the dry run's
    lists predict. `replaced_by_a_new_copy` counts the old copies that stay for
    the reports that use them.
