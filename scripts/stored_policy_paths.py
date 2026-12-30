@@ -10,7 +10,7 @@ says which API v1 policies it is the copy of, possibly none.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 
 from sqlalchemy import JSON, func, or_, select, true
@@ -56,6 +56,11 @@ from policyengine_api.services.v2.policies.validators import (
     LegacyPolicyTranslationError,
 )
 from policyengine_api.utils import hash_object
+from scripts.saved_reports_on_old_copies import (
+    RunCounts,
+    run_counts,
+    saved_reports_naming,
+)
 from scripts.stored_row_rewrites import RewriteDatabase
 
 if TYPE_CHECKING:
@@ -438,7 +443,7 @@ def _last_ending(values: Iterable[PolicyValue]) -> PolicyValues:
     )
 
 
-def _copies_values(
+def copies_values(
     session: Session, mappings: Collection[CopyMapping], name_of: Callable[[str], str]
 ) -> dict[UUID, PolicyValues]:
     """Return the values of each copy's policy and dynamic, by its ID.
@@ -490,7 +495,7 @@ def policies_with_their_copys_values(
         part = {policy_id: mappings[policy_id] for policy_id in legacy_policy_ids}
         policies = read_v1_policies(databases.v1_sessions, country_id, part)
         with databases.v2_sessions() as session:
-            values = _copies_values(session, part.values(), name_of)
+            values = copies_values(session, part.values(), name_of)
         for policy_id, policy in policies.items():
             mapping = part[policy_id]
             copied_values = values[mapping.policy_id]
@@ -667,7 +672,9 @@ def records_naming(
 ) -> dict[str, list[dict[str, Any]]]:
     """List the reports, simulations and household jobs that use these policies.
 
-    A report uses its own policy and its two simulations'.
+    A report uses its own policy and its two simulations'. Each report also
+    gives how many runs of each kind it has, how many of them failed, and the
+    saved reports that name it.
     """
     baseline, reform = aliased(Simulation), aliased(Simulation)
     reports = (
@@ -694,8 +701,17 @@ def records_naming(
         .order_by(col(Report.id))
     )
     with v2_sessions() as session:
+        named_reports = _records_naming(session.execute(reports).tuples(), policy_ids)
+        report_ids = [report["id"] for report in named_reports]
+        counts = run_counts(session, report_ids)
+        saved = saved_reports_naming(session, report_ids)
         return {
-            "reports": _records_naming(session.execute(reports).tuples(), policy_ids),
+            "reports": [
+                report
+                | asdict(counts.get(report["id"], RunCounts()))
+                | {"user_report_ids": [row.id for row in saved.get(report["id"], ())]}
+                for report in named_reports
+            ],
             **{
                 name: _records_naming(
                     session.execute(

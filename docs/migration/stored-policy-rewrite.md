@@ -30,12 +30,28 @@ version's catalog has only the current ones.
 | API v2 (Supabase) | `legacy_policy_mappings` | `source_policy_hash`, for every rewritten policy that has a copy. `policy_id` and `dynamic_id` too, where the copy named an old path. |
 | API v2 | `policies`, `dynamics` and their values | New rows only: a new copy of each API v1 policy whose copy named an old path, unless a policy with that content is stored already. No stored one is edited or deleted. |
 | API v2 | `user_policies` | `policy_id`, for the saved policies that belong to an API v1 policy with a new copy. |
+| API v2 | `user_report_associations` | `report_id`, for the saved reports whose report has no run and uses an old copy. Its ID, owner, name, settings and times stay. |
+| API v2 | `reports`, `simulations` | New rows only, stored by the simulation service: the report each of those saved reports moves to, with its two simulations, unless the service has one with that definition already. |
 
 Reports, simulations and household jobs keep the policy they have, because its
 ID is part of what identifies them. A report made from an old copy still opens
 with its stored results. Once API v1 runs a .py version whose catalog lacks the
 old path, that report can't be run again, so read the dry run's list of them
 before the run.
+
+A report that has never been calculated has no results to keep. A saved report
+(a row of `user_report_associations`) that names one, and whose report uses an
+old copy, moves to the report with the old copy's new copy in its place, with
+the same kind, year, region, budget window, household and dynamics. The
+command asks the simulation service for that report through
+`POST /reports/without-run`, which finds or creates it and starts no run: app
+v3 starts its first run when someone opens it. Each report is asked for once,
+however many saved reports name it. The old report stays.
+
+An old copy's new copy is the policy of the installed .py version's catalog
+that sets the old copy's values under their current names. The run makes it
+for the old copy's API v1 policies, or an earlier run did, so a later run
+moves the saved reports that an earlier one couldn't.
 
 It leaves these rows, and lists each with its reason:
 
@@ -48,6 +64,18 @@ It leaves these rows, and lists each with its reason:
 | `copy_failed` | An API v1 policy that can't be copied again, such as one that sets a parameter the running catalog lacks (`errors` has the reason), or a saved policy that would have moved with it. |
 | `failed` | An API v1 policy or a saved policy whose row couldn't be written (`error` has the class of the error). The others are. |
 
+A saved report whose report uses an old copy and has a run that didn't fail
+keeps its report, and isn't listed. It leaves and lists, under
+`user_report_associations.left`, a saved report whose report:
+
+| Reason | What it is |
+|---|---|
+| `every_run_failed` | Has runs, which all failed. It keeps its report: its owner can run it again while API v1's .py version reads the old names. It doesn't fail the closing check. |
+| `definition_not_rebuilt` | Can't be asked for again as it is: `detail` says why. `spm_selection`: it has an SPM selection, which the command doesn't send; `dataset_not_the_regions_own`: its dataset isn't its region's own; `region_missing` or `simulation_missing`: it lacks one. |
+| `no_new_copy` | Uses an old copy that has no new copy: its API v1 policy was left, or has none. `several_new_copies`: more than one policy sets its values (`detail` lists them). |
+| `failed` | Wasn't moved: the simulation service refused the report or didn't answer, or the row couldn't be written. `detail` has the class of the error, the message and the service's code. The next run tries again. |
+| `changed_since` | Was calculated, changed to another report or deleted after the run read it. |
+
 ## Preconditions
 
 1. The deployed API v1 has the create routes that store current names. If it
@@ -56,15 +84,22 @@ It leaves these rows, and lists each with its reason:
    dependencies (`uv sync --frozen --extra dev`). New copies are bound to the
    catalog of the .py version that is installed, which must be the version
    that API v1 runs there.
-3. Nothing else that writes `legacy_policy_mappings` or `user_policies` in
-   bulk, such as `scripts/migrate_saved_records_to_api_v2.py`, is running or
-   may still have to go back to an earlier snapshot of them.
+3. Nothing else that writes `legacy_policy_mappings`, `user_policies` or
+   `user_report_associations` in bulk, such as
+   `scripts/migrate_saved_records_to_api_v2.py`, is running or may still have
+   to go back to an earlier snapshot of them.
 4. Both databases have a backup from that day:
    - API v1: Cloud SQL's newest automatic backup, or one made with
      `gcloud sql backups create` by a person with the Cloud SQL Editor role;
    - API v2: `pg_dump --table` of `policies`, `dynamics`, `parameter_values`,
-     `dynamic_parameter_values`, `legacy_policy_mappings` and `user_policies`.
-5. The person running it has the access below.
+     `dynamic_parameter_values`, `legacy_policy_mappings`, `user_policies` and
+     `user_report_associations`.
+5. When the dry run lists a saved report to move: the simulation service of
+   that environment has `POST /reports/without-run`, and calculates on the .py
+   version that API v1 is deployed with. Each request names that version, and
+   the service refuses one it has no worker for; the saved report is then
+   listed as `failed`.
+6. The person running it has the access below.
 
 ## Access and settings
 
@@ -81,10 +116,23 @@ name the Cloud SQL instance, so don't paste either into an issue or a chat.
 | `V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE`, or `V2_RUNTIME_DATABASE_URL` | API v2's database, as the runtime role | The deployed service's own setting |
 | `V2_SUPABASE_PROJECT_REF`, `V2_SUPABASE_ENVIRONMENT` | The project and environment that the URL must match | The deployed service's own settings |
 
+When the dry run lists a saved report to move, a run also calls the simulation
+service, as API v1's simulation client does, and needs these. A run that lacks
+them stops before it writes anything; a dry run doesn't read them.
+
+| Variable | What it is | Where its value comes from |
+|---|---|---|
+| `SIMULATION_ENTRYPOINT_URL` | The simulation service of that environment | The GitHub Actions environment secret of that name |
+| `SIM_ENTRYPOINT` | Which service API v1's simulation client calls: set it to `cloud_run_simulation_entrypoint` | The GitHub Actions environment variable of that name holds the deployed value |
+| `GATEWAY_AUTH_ISSUER`, `GATEWAY_AUTH_AUDIENCE`, `GATEWAY_AUTH_CLIENT_ID` | The Auth0 credentials API v1 calls the service with | The GitHub organization secrets of those names |
+| `GATEWAY_AUTH_CLIENT_SECRET_RESOURCE` | The Secret Manager version that holds the client's secret | The GitHub organization secret of that name |
+| `GATEWAY_AUTH_REQUIRED` | Set it to `1`, as the deployed API v1's image does, so that missing credentials stop the run | Set by the person running it |
+
 The Cloud SQL connector and Secret Manager use the person's Application Default
 Credentials. The person needs the Cloud SQL Client role
 (`roles/cloudsql.client`) in the project, and read access to the secrets that
-hold the password and, when it is named by its resource, the URL.
+hold the password, the gateway client's secret and, when it is named by its
+resource, the URL.
 
 Make a folder for the files of each environment's run, outside the checkout,
 that only its owner can open:
@@ -134,7 +182,16 @@ it:
     copy;
   - `failed`: in a run, the mappings whose new hash couldn't be written;
 - `named_by`: each report, simulation and household job whose API v2 policy
-  names an old path;
+  names an old path. Each report also has how many runs it has
+  (`report_runs`, `budget_window_runs`, and `failed_runs` of both) and the
+  saved reports that name it (`user_report_ids`);
+- `user_report_associations.moved`: the saved reports that a run moves, each
+  with its report (`old_report_id`) and, for each old copy its report uses,
+  the new copy that replaces it: the policy (`policy_id`) when it is stored
+  already, or the API v1 policies that the run gives it to
+  (`new_copy_of_api_v1_policy_ids`). A dry run doesn't call the simulation
+  service, so it names no new report. `user_report_associations.left` has
+  those it leaves, with their reasons;
 - `dynamics_naming_an_old_path`: expected to be empty, because the catalog has
   only ever had the current labour-supply names;
 - `naming_a_payroll_cap`: the US policies and dynamics that name
@@ -160,7 +217,8 @@ private, and delete it once an undo is no longer wanted.
 
 A run makes the dry run's checks again before it writes anything. It stops
 there, with an error and no document, when no catalog is published for the
-installed .py version.
+installed .py version, or when a saved report is to move and the simulation
+service's settings are missing.
 
 API v1's policies change 200 to a transaction, and each new copy has a
 transaction of its own. API v1 keeps serving meanwhile. For a moment after each
@@ -174,6 +232,10 @@ It sends one statement for each changed row, and an undo two for each row of
 API v1, one after the other. The time is therefore mostly the network's: at
 50 ms for each statement, 9,000 rewritten policies take about 8 minutes, and
 their undo about 15.
+
+Saved reports move last, each in a transaction of its own, after one
+`POST /reports/without-run` for each report they name. A saved report whose
+report is calculated meanwhile stays (`changed_since`).
 
 If the command stops part way, run it again with new names for both files. It
 goes on from what is left, including a mapping whose API v1 policy was
@@ -194,12 +256,17 @@ rewritten and whose hash wasn't written. Keep both backup files.
    - a row still names an old path and isn't one of those the run left
      (`unexpected` lists its ID). A saved policy listed there was saved in the
      run's last moments: run the command again, with new names for both files,
-     and it moves.
+     and it moves;
+   - a saved report names a report that has no run and uses an old copy.
+     `saved_reports_without_runs_on_an_old_copy` counts them by their reason
+     in `user_report_associations.left`, or `unexpected` for one saved after
+     the run read them. Correct what the reason names, or for `failed` and
+     `unexpected` just run the command again, with new names for both files.
 2. `closing_check.still_naming_an_old_path` has the counts that the dry run's
    lists predict. `replaced_by_a_new_copy` counts the old copies that stay for
    the reports that use them.
-3. Run the dry run again, into another file. It rewrites no policy, makes no new copy and moves no
-   saved policy.
+3. Run the dry run again, into another file. It rewrites no policy, makes no
+   new copy, and moves no saved policy and no saved report.
 4. Open a few UK reports whose API v1 policy changed, and watch API v1's error
    log for an hour.
 
@@ -210,7 +277,8 @@ uv run --frozen python scripts/rewrite_stored_policies.py paths --restore "$RUN_
 ```
 
 It puts every changed row back as it was, in both databases, newest change
-first. If there were two runs, restore the second one's file first. It refuses
+first. A moved saved report gets its old report back; the report it moved to
+stays, unlisted, as the simulation service stored it. If there were two runs, restore the second one's file first. It refuses
 a file from another environment, or from another Cloud SQL instance, before it
 changes anything. The exit code is 0 when every changed row has
 its old values again, and it can be run again.

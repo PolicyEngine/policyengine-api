@@ -20,6 +20,9 @@ Every route that creates a policy already does so
   ``legacy_policy_mappings`` then names the new copy, and so do the saved
   policies (``user_policies``) that belong to that API v1 policy. Reports,
   simulations and household jobs keep the old copy.
+- A saved report (``user_report_associations``) whose report has no run and
+  uses an old copy gets the report on the new copy from the simulation
+  service, which starts no run (``scripts/saved_report_moves.py``).
 
 It leaves and lists an API v1 policy that gives one parameter different values
 under its two names, an API v2 policy that names an old path and has no API v1
@@ -35,8 +38,9 @@ API v1's runtime role can't delete policies. Each can be run again.
 
 It prints one JSON document. After ``--apply`` that holds a closing check, and
 the exit code is 0 only when every check passes: no record changed its policy,
-every mapping changed has its API v1 policy's hash and values, and no row
-failed. ``--restore`` exits 0 when every changed row has its old values back.
+every mapping changed has its API v1 policy's hash and values, no row failed,
+and no saved report without runs is left on an old copy. ``--restore`` exits
+0 when every changed row has its old values back.
 docs/migration/stored-policy-rewrite.md has the steps to run it.
 
 Run it from a checkout of the commit deployed in that environment, since new
@@ -48,7 +52,10 @@ deployed API v1 does:
   ``POLICYENGINE_DB_INSTANCE_CONNECTION_NAME``;
 - API v2's as the runtime role: ``V2_RUNTIME_DATABASE_URL`` (or
   ``V2_RUNTIME_DATABASE_URL_SECRET_RESOURCE``), ``V2_SUPABASE_PROJECT_REF``
-  and ``V2_SUPABASE_ENVIRONMENT``. A dry run's transactions there are read only.
+  and ``V2_SUPABASE_ENVIRONMENT``. A dry run's transactions there are read only;
+- the simulation service, only when a saved report moves, as API v1's
+  simulation client does: ``SIMULATION_ENTRYPOINT_URL`` and the
+  ``GATEWAY_AUTH_*`` credentials.
 """
 
 from __future__ import annotations
@@ -97,6 +104,11 @@ from policyengine_api.services.v2.policies.validators import (
     PolicyCreationIntegrityError,
 )
 from policyengine_api.utils import hash_object
+from scripts.saved_report_moves import (
+    move_saved_reports_without_runs,
+    planned_saved_report_moves,
+    report_submitter_for,
+)
 from scripts.stored_policy_path_report import (
     NewCopy,
     PathOutcome,
@@ -105,6 +117,7 @@ from scripts.stored_policy_path_report import (
     left_reasons,
     listed,
     outcome_document,
+    saved_reports_document,
 )
 from scripts.stored_policy_paths import (
     UK,
@@ -594,23 +607,37 @@ def rewrite_paths(
             for name, ids in policies_naming_a_payroll_cap(databases).items()
         },
     }
-    # A run plans first too: a catalog that isn't published stops it here,
+    # A run plans first too: a catalog that isn't published, or settings the
+    # simulation service needs for a saved report to move, stop it here,
     # before it writes anything.
     outcome = _plan(databases, stored, hash_plan)
+    planned = planned_saved_report_moves(
+        databases, stored, {copy.api_v1_policy_id for copy in outcome.new_copies}
+    )
     if backup is None:
         reasons = left_reasons(stored, outcome)
-        return document | outcome_document(stored, hash_plan, outcome, reasons) | found
+        return (
+            document
+            | outcome_document(stored, hash_plan, outcome, reasons)
+            | saved_reports_document(planned)
+            | found
+        )
     records_before = records_by_policy(databases)
-    outcome = _apply(databases, stored, hash_plan, backup)
+    with report_submitter_for(planned) as report_submitter:
+        outcome = _apply(databases, stored, hash_plan, backup)
+        saved_reports = move_saved_reports_without_runs(
+            databases, backup, stored, report_submitter
+        )
     reasons = left_reasons(stored, outcome)
     return (
         document
         | {"backup_file": str(backup.path)}
         | outcome_document(stored, hash_plan, outcome, reasons)
+        | saved_reports_document(saved_reports)
         | found
         | {
             "closing_check": closing_check(
-                databases, records_before, stored, hash_plan, outcome
+                databases, records_before, stored, hash_plan, outcome, saved_reports
             )
         }
     )

@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
 
+from scripts.saved_reports_on_old_copies import reports_on_old_copies
 from scripts.stored_policy_paths import (
     UK,
     policies_with_their_copys_values,
@@ -25,6 +26,12 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
     from uuid import UUID
 
+    from scripts.saved_report_moves import (
+        LeftSavedReport,
+        SavedReportMove,
+        SavedReportOutcome,
+    )
+    from scripts.saved_reports_on_old_copies import SavedReport
     from scripts.stored_policy_paths import (
         HashPlan,
         PolicyDatabases,
@@ -250,6 +257,76 @@ def outcome_document(
     }
 
 
+def _saved_report(saved: SavedReport) -> dict[str, Any]:
+    """Name a saved report, its report, and its user or the server that created it."""
+    owner = (
+        {"user_id": saved.user_id}
+        if saved.user_id is not None
+        else {"created_by_client_id": saved.created_by_client_id}
+    )
+    return {"id": saved.id, "old_report_id": saved.report_id} | owner
+
+
+def _moved_saved_report(move: SavedReportMove) -> dict[str, Any]:
+    new_copies = [
+        {"old_policy_id": copy.old_policy_id}
+        | (
+            {"policy_id": copy.policy_id}
+            if copy.policy_id is not None
+            else {"new_copy_of_api_v1_policy_ids": list(copy.api_v1_policy_ids)}
+        )
+        for copy in move.new_copies
+    ]
+    return (
+        _saved_report(move.saved_report)
+        | ({} if move.report_id is None else {"report_id": move.report_id})
+        | {"new_copies": new_copies}
+    )
+
+
+def _left_saved_report(left: LeftSavedReport) -> dict[str, Any]:
+    return (
+        _saved_report(left.saved_report)
+        | {"old_policy_ids": list(left.old_policy_ids), "reason": left.reason}
+        | ({} if left.detail is None else {"detail": left.detail})
+    )
+
+
+def saved_reports_document(outcome: SavedReportOutcome) -> dict[str, Any]:
+    """Describe the saved reports a run moved and left, or would."""
+    return {
+        "user_report_associations": {
+            "moved": [_moved_saved_report(move) for move in outcome.moved],
+            "left": [_left_saved_report(left) for left in outcome.left],
+        }
+    }
+
+
+def _saved_reports_check(
+    databases: PolicyDatabases,
+    old_policy_ids: Collection[UUID],
+    outcome: SavedReportOutcome,
+) -> dict[str, int]:
+    """Count the saved reports whose report has no run and uses an old copy.
+
+    Each counts under the reason the run left it for, or ``unexpected`` when
+    the run didn't see it.
+    """
+    reasons = {left.saved_report.id: left.reason for left in outcome.left}
+    return dict(
+        sorted(
+            Counter(
+                reasons.get(saved.id, "unexpected")
+                for report in reports_on_old_copies(
+                    databases.v2_sessions, old_policy_ids
+                )
+                if not report.runs.has_runs
+                for saved in report.saved_reports
+            ).items()
+        )
+    )
+
+
 def _records_check(
     before: dict[str, dict[Any, Any]], after: dict[str, dict[Any, Any]]
 ) -> dict[str, dict[str, Any]]:
@@ -331,16 +408,18 @@ def _saved_reasons_now(
     }
 
 
-def closing_check(
+def closing_check(  # noqa: PLR0913  # the databases, what was read before the run, then what it did
     databases: PolicyDatabases,
     records_before: dict[str, dict[Any, Any]],
     stored: StoredOldPaths,
     hash_plan: HashPlan,
     outcome: PathOutcome,
+    saved_reports: SavedReportOutcome,
 ) -> dict[str, Any]:
     """Check both databases after a run.
 
     ``records_before``, ``stored`` and ``hash_plan`` were read before it.
+    No saved report whose report has no run may still use an old copy.
     """
     now = read_stored_old_paths(databases)
     reasons = left_reasons(stored, outcome)
@@ -366,6 +445,7 @@ def closing_check(
             *(copy.api_v1_policy_id for copy in outcome.new_copies),
         },
     )
+    without_runs = _saved_reports_check(databases, now.old_copies, saved_reports)
     return {
         "passed": not (
             outcome.errors
@@ -374,6 +454,7 @@ def closing_check(
             or mappings["wrong"]
             or any(counts["changed_policy"] for counts in records.values())
             or any(unexpected.values())
+            or without_runs
         ),
         "records_by_policy": records,
         "mappings": mappings,
@@ -386,4 +467,5 @@ def closing_check(
             for name, (ids, known) in named_now.items()
         },
         "unexpected": unexpected,
+        "saved_reports_without_runs_on_an_old_copy": without_runs,
     }

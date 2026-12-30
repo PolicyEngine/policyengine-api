@@ -314,7 +314,7 @@ def test_the_report_clients_log_records_leave_the_document_alone_on_stdout() -> 
     result = _run_in_a_new_process(
         "import logging\n"
         "from scripts import migrate_saved_records_to_api_v2 as command\n"
-        "command._report_submitter_from_environment().close()\n"
+        "command.report_submitter_from_environment().close()\n"
         "logging.getLogger('migration').warning('a record after loading')\n"
         "print('the document')\n",
         SIM_ENTRYPOINT="cloud_run_simulation_entrypoint",
@@ -367,7 +367,7 @@ def test_the_report_client_without_required_gateway_credentials_names_them() -> 
     result = _run_in_a_new_process(
         "from scripts import migrate_saved_records_to_api_v2 as command\n"
         "try:\n"
-        "    command._report_submitter_from_environment()\n"
+        "    command.report_submitter_from_environment()\n"
         "except command.MissingSettingError as error:\n"
         "    print(error)\n",
         SIM_ENTRYPOINT="cloud_run_simulation_entrypoint",
@@ -411,7 +411,7 @@ def recorded_resources(monkeypatch) -> RecordedResources:
 
     resources = RecordedResources()
     monkeypatch.setattr(
-        command, "_report_submitter_from_environment", resources.report_submitter
+        command, "report_submitter_from_environment", resources.report_submitter
     )
     monkeypatch.setattr(
         command,
