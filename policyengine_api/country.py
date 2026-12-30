@@ -108,6 +108,27 @@ class _HouseholdCell(NamedTuple):
     period: str
 
 
+def _serialize_result(
+    prepared: PreparedCountryCalculation,
+    cell: _HouseholdCell,
+    population: Population,
+    variable: Variable,
+    result: ArrayLike,
+) -> object:
+    """Return one entity's value or its series of chart values."""
+    if prepared.has_axes:
+        entities = prepared.household[cell.entity_plural]
+        return _serialize_axis_result(
+            result, variable, list(entities).index(cell.entity_id), len(entities)
+        )
+    index = population.get_index(cell.entity_id)
+    if variable.value_type is float:
+        return _serialize_float(result[index])
+    if variable.value_type in (str, Enum):
+        return str(result[index])
+    return result.tolist()[index]
+
+
 def _record_calculation_failure(
     household: dict,
     calculation_warnings: list[str],
@@ -145,6 +166,26 @@ def _record_calculation_failure(
         period,
         error,
     )
+
+
+def _list_moved_inputs(simulation: Simulation) -> None:
+    """Add the inputs that the simulation holds but doesn't list.
+
+    The US model moves pay to another input after core has listed the inputs.
+    Marginal tax rates keep only listed inputs, so they would lose that pay.
+    """
+    listed = getattr(simulation, "input_variables", None)
+    if listed is None:
+        return
+    known = set(listed)
+    moved = [
+        name
+        for name in simulation.get_input_variables(include_computed_variables=False)
+        if name not in known
+    ]
+    if moved:
+        # A branch or a baseline can share the old list, so make a new one.
+        simulation.input_variables = [*listed, *moved]
 
 
 class PolicyEngineCountry:
@@ -473,33 +514,15 @@ class PolicyEngineCountry:
                 # policyengine-uk already does for every read outside a formula.
                 result = simulation.calculate(variable_name, period, decode_enums=True)
 
-                if has_axes:
-                    count_entities = len(household[entity_plural])
-                    entity_index = 0
-                    for _entity_id in household[entity_plural]:
-                        if _entity_id == entity_id:
-                            break
-                        entity_index += 1
-                    household[entity_plural][entity_id][variable_name][period] = (
-                        _serialize_axis_result(
-                            result,
-                            variable,
-                            entity_index,
-                            count_entities,
-                        )
+                household[entity_plural][entity_id][variable_name][period] = (
+                    _serialize_result(
+                        prepared,
+                        _HouseholdCell(entity_plural, entity_id, variable_name, period),
+                        population,
+                        variable,
+                        result,
                     )
-                else:
-                    entity_index = population.get_index(entity_id)
-                    if variable.value_type is float:
-                        entity_result = _serialize_float(result[entity_index])
-                    elif variable.value_type in (str, Enum):
-                        entity_result = str(result[entity_index])
-                    else:
-                        entity_result = result.tolist()[entity_index]
-
-                    household[entity_plural][entity_id][variable_name][period] = (
-                        entity_result
-                    )
+                )
             except Exception as error:
                 detail = spm_error_detail(error)
                 # A chosen measurement reports its missing primitives. An
@@ -525,6 +548,34 @@ class PolicyEngineCountry:
             **calculation_spm_receipt(simulation),
         )
 
+    def read_input(
+        self, prepared: PreparedCountryCalculation, cell: tuple[str, str, str, str]
+    ) -> object:
+        """Read an input the model set, using the same format as calculated results."""
+        plural, entity_id, name, period = cell
+        simulation = prepared.simulation
+        variable = self.metadata["variables"][name]
+        default = variable["defaultValue"]
+        if variable["definitionPeriod"] == "month" and default:
+            # Another member's entry creates a whole array. Don't add up
+            # twelve untouched defaults for this member in a yearly read.
+            entities = prepared.household[plural]
+            index = list(entities).index(entity_id)
+            if not any(
+                value != default
+                for known in simulation.get_known_periods(name)
+                for value in simulation.get_array(name, known)[index :: len(entities)]
+            ):
+                return None
+        result = simulation.calculate(name, period, decode_enums=True)
+        return _serialize_result(
+            prepared,
+            _HouseholdCell(*cell),
+            simulation.get_population(plural),
+            prepared.system.get_variable(name),
+            result,
+        )
+
     def prepare_calculation(
         self,
         household: dict,
@@ -535,6 +586,7 @@ class PolicyEngineCountry:
     ) -> PreparedCountryCalculation:
         """Parse a situation before the API accepts it as a calculation."""
         simulation, system = self._create_simulation(household, reform, spm=spm)
+        _list_moved_inputs(simulation)
         household = json.loads(json.dumps(household))
         has_axes = "axes" in household
         requested_computations = get_requested_computations(

@@ -15,9 +15,9 @@ from policyengine_api.spm import (
     validate_spm_calculation_provenance,
 )
 
-# Schema 5 started when enum results became their member names instead of
-# null for policyengine-uk: keys of earlier schemas can hold those nulls.
-HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 5
+# Schema 6 started when full calculations stopped filling in blank inputs:
+# keys of earlier schemas can hold results that counted them as answers.
+HOUSEHOLD_CALCULATION_SCHEMA_VERSION = 6
 HOUSEHOLD_CALCULATION_TTL_SECONDS = 86_400
 
 

@@ -183,6 +183,38 @@ def test_an_error_the_previous_release_cached_is_not_served(
     assert calculation_service.calculate_prepared_household.call_count == 1
 
 
+@pytest.mark.parametrize("path", CALCULATION_PATHS)
+def test_a_result_cached_before_blank_inputs_stayed_blank_is_not_served(
+    client: FlaskClient,
+    calculation_service: MagicMock,
+    path: str,
+) -> None:
+    """The cache key's schema changed when blank inputs stayed blank.
+
+    The release before it cached results under schema 5 keys that counted blank
+    inputs as answers, and its instances share the Redis cache during a rollout.
+    """
+    calculation_service.calculate_prepared_household.return_value = SUCCESS
+    previous_release_key = hash_object(
+        {
+            "schema": 5,
+            "path": f"{path}?",
+            "payload": PAYLOAD,
+            "spm": normalize_spm_selection("us", None),
+            "country_version": COUNTRY_PACKAGE_VERSIONS["us"],
+            "policyengine_version": POLICYENGINE_VERSION,
+        }
+    )
+    with client.application.test_request_context():
+        cache.set(previous_release_key, {"status": "ok", "result": {"old": True}})
+
+    response = client.post(path, json=PAYLOAD)
+
+    assert response.status_code == 200
+    assert response.get_json()["result"] == SUCCESS.household
+    assert calculation_service.calculate_prepared_household.call_count == 1
+
+
 @pytest.mark.parametrize(
     "view_result",
     [{"status": "ok"}, Response(status=200), Response(status=299)],

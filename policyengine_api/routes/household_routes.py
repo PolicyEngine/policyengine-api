@@ -315,7 +315,10 @@ def _calculation_cache_key(*_args: object, **_kwargs: object) -> str:
             # schemas can hold error responses. Schema 5 started when enum
             # results became their member names instead of null for
             # policyengine-uk: keys of earlier schemas can hold those nulls.
-            "schema": 5,
+            # Schema 6 started when full calculations stopped filling in blank
+            # inputs and US marginal tax rates began to count moved pay: keys
+            # of earlier schemas can hold results from before that.
+            "schema": 6,
             "path": request.full_path,
             "payload": request.get_json(),
             "spm": g.spm,
@@ -594,5 +597,5 @@ def get_calculate(country_id: str) -> dict | Response:  # noqa: ARG001  # Flask 
     response_filter=_is_successful_calculation_result,
 )
 def get_calculate_full(country_id: str) -> dict | Response:  # noqa: ARG001  # Flask passes the <country_id> URL variable by keyword
-    """Calculate a household after adding omitted yearly variables."""
+    """Calculate a household and return every variable that it leaves out."""
     return _calculate()

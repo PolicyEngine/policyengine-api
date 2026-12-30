@@ -1,9 +1,5 @@
 """Households, axes configurations and builders for the axes calculation tests."""
 
-from policyengine_api.services.household_calculation_service import (
-    add_yearly_variables,
-)
-
 STANDARD_AXES_COUNT = (
     401  # Not formally defined anywhere, but this value is used throughout the API
 )
@@ -14,15 +10,15 @@ TEST_COUNTRY_ID = "us"
 
 BASE_HOUSEHOLD = {
     "people": {
-        "adult": {
+        "you": {
             "age": {TEST_YEAR: 40},
             "employment_income": {TEST_YEAR: 30000},
         },
     },
-    "tax_units": {"unit": {"members": ["adult"]}},
+    "tax_units": {"unit": {"members": ["you"]}},
     "households": {
         "household": {
-            "members": ["adult"],
+            "members": ["you"],
             "state_name": {TEST_YEAR: TEST_STATE},
         }
     },
@@ -63,9 +59,3 @@ def create_household_with_axes(base_household, axes_config):
     household = copy.deepcopy(base_household)
     household["axes"] = axes_config
     return household
-
-
-def setup_small_axes_household(base_household, small_axes_config):
-    """Add the axes and the test country's yearly variables to a base household."""
-    household_with_axes = create_household_with_axes(base_household, small_axes_config)
-    return add_yearly_variables(household_with_axes, TEST_COUNTRY_ID)

@@ -326,18 +326,23 @@ def test__create_simulation__gives_the_model_numbers(takes_system):
 
 
 @pytest.mark.parametrize("country_id", sorted(COUNTRIES))
-def test__country_defaults_are_readable(country_id):
-    """Every default the API adds to a household passes, in each country model."""
+def test__full_calculation_inputs_are_readable(country_id):
+    """Check the model request and the defaults kept for the answer."""
     country = COUNTRIES[country_id]
     groups = {
         entity["plural"]: {"one": {"members": ["you"]}}
         for entity in country.metadata["entities"].values()
         if entity["plural"] != "people"
     }
-    household = add_yearly_variables(
+    household, omitted = add_yearly_variables(
         {"people": {"you": {"age": {"2026": 40}}}, **groups}, country_id
     )
 
+    assert find_unreadable_numbers(household, country.metadata) == []
+    assert read_number_inputs(household, country.tax_benefit_system) == household
+    for (plural, entity_id, name, period), default in omitted.items():
+        assert name not in household[plural][entity_id]
+        household[plural][entity_id][name] = {period: default}
     assert find_unreadable_numbers(household, country.metadata) == []
     assert read_number_inputs(household, country.tax_benefit_system) == household
 
