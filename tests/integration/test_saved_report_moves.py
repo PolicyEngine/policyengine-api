@@ -20,10 +20,12 @@ from sqlalchemy.exc import OperationalError
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
+    LegacyPolicyMapping,
     Report,
     Simulation,
     UserReportUserHousehold,
 )
+from policyengine_api.utils import hash_object
 from tests.integration.saved_report_rows import (
     NEXT_VERSION,
     SavedReportRows,
@@ -39,11 +41,17 @@ from tests.integration.saved_report_rows import (
 from tests.integration.stored_old_path_rows import (
     SAVED_AND_REPORTED,
     StoredRows,
+    add_dynamic,
+    add_v1_policy,
+    add_v2_policy,
     every_row,
     store_policies_under_old_paths,
 )
 from tests.integration.stored_policy_rewrite_runs import paths_runner
 from tests.integration.stored_policy_rewrite_support import (
+    FIRST_PERIOD,
+    INCOME_ELASTICITY,
+    OLD_MAIN_RATE,
     StoredCatalog,
     emptied_v1_sessions,
     uk_catalog_in,
@@ -61,6 +69,9 @@ if TYPE_CHECKING:
 
     CommandRun = tuple[int, dict[str, Any]]
     StoredContent = dict[str, list[dict[str, Any]]]
+
+# The API v1 ID of a policy whose copy's dynamic sets other values than it does.
+OTHER_DYNAMIC_POLICY = 30
 
 
 @pytest.fixture
@@ -125,6 +136,44 @@ def saved_reports(
         uk_catalog,
         stored_rows.copies[SAVED_AND_REPORTED].policy_id,
     )
+
+
+@pytest.fixture
+def saved_on_a_copy_with_another_dynamic(
+    policy_sessions: sessionmaker[OrmSession],
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    saved_reports: SavedReportRows,
+) -> UUID:
+    """Store a saved report on the old copy of a policy with another dynamic.
+
+    The API v1 policy sets an old National Insurance path and an elasticity.
+    Its copy's policy sets the same rate under the old path, and its copy's
+    dynamic another elasticity. Return the saved report's ID.
+    """
+    policy_json = {
+        OLD_MAIN_RATE: {FIRST_PERIOD: 0.15},
+        INCOME_ELASTICITY: {FIRST_PERIOD: -0.05},
+    }
+    with policy_sessions.begin() as session:
+        add_v1_policy(session, OTHER_DYNAMIC_POLICY, policy_json)
+    with v2_owner_sessions.begin() as session:
+        policy_id = add_v2_policy(
+            session, uk_catalog, {OLD_MAIN_RATE: {FIRST_PERIOD: 0.15}}
+        )
+        session.add(
+            LegacyPolicyMapping(
+                country_id="uk",
+                legacy_policy_id=OTHER_DYNAMIC_POLICY,
+                policy_id=policy_id,
+                dynamic_id=add_dynamic(
+                    session, uk_catalog, {INCOME_ELASTICITY: {FIRST_PERIOD: -0.07}}
+                ),
+                source_policy_hash=hash_object(policy_json),
+            )
+        )
+        report_id = store_report_on(session, saved_reports.service.catalog, policy_id)
+        return add_saved_report(session, report_id)
 
 
 def _left(document: dict[str, Any]) -> dict[UUID, dict[str, Any]]:
@@ -209,6 +258,58 @@ def test_a_saved_report_on_an_old_copy_that_nothing_replaced_passes_the_check(
         str(stored_rows.unmapped_policy_id)
     ]
     assert _moved(document).keys() == set(saved_reports.without_runs)
+
+
+def test_a_report_not_sent_again_on_an_old_copy_nothing_replaced_passes_the_check(
+    tmp_path: Path,
+    v2_owner_sessions: sessionmaker[Session],
+    stored_rows: StoredRows,
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """It is ``no_new_copy`` too, though its definition can't be sent again.
+
+    No run could move it either way, whatever the order of the plan's checks.
+    """
+    with v2_owner_sessions.begin() as session:
+        report_id = store_report_on(
+            session, saved_reports.service.catalog, stored_rows.unmapped_policy_id
+        )
+        session.get_one(Report, report_id).inputs = {"spm": {"include_childcare": True}}
+        saved_id = add_saved_report(session, report_id)
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert _left(document)[saved_id]["reason"] == "no_new_copy"
+    assert document["closing_check"]["passed"] is True
+
+
+def test_a_dry_run_lists_a_move_whose_old_copys_dynamic_has_other_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    saved_on_a_copy_with_another_dynamic: UUID,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The run moves it, so the dry run lists it as a move.
+
+    The new copy's policy has the old copy's policy values under current
+    names. A moved report's sides keep their dynamics, so the copy's dynamic
+    doesn't count.
+    """
+    monkeypatch.chdir(tmp_path)
+
+    exit_code, planned = run_paths("--dry-run")
+
+    assert exit_code == 0, planned
+    assert saved_on_a_copy_with_another_dynamic in _moved(planned)
+    exit_code, applied = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+    assert saved_on_a_copy_with_another_dynamic in _moved(applied)
+    assert _moved(planned).keys() == _moved(applied).keys()
 
 
 def test_a_dry_run_leaves_a_report_whose_sides_use_no_old_copy_as_a_run_does(

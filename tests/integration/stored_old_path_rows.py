@@ -216,6 +216,15 @@ def add_v2_policy(
     ).policy_id
 
 
+def add_dynamic(
+    session: Session, catalog: StoredCatalog, values_by_name: dict[str, Any]
+) -> UUID:
+    """Store an API v2 dynamic that sets the parameters under the names given."""
+    return create_resolved_dynamic(
+        session, dynamic_creation_input(_resolved_content(catalog, values_by_name))
+    ).dynamic_id
+
+
 def add_copy(
     session: Session, catalog: StoredCatalog, legacy_policy_id: int
 ) -> StoredCopy:
