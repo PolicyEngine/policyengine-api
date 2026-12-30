@@ -402,7 +402,7 @@ def read_stored_old_paths(databases: PolicyDatabases) -> StoredOldPaths:
     )
 
 
-def _values_of_v1_policy(
+def values_of_v1_policy(
     country_id: SupportedCountryId, policy_json: object
 ) -> PolicyValues | None:
     """Return an API v1 policy's values under current names, as its copy holds them.
@@ -501,7 +501,7 @@ def policies_with_their_copys_values(
             copied_values = values[mapping.policy_id]
             if mapping.dynamic_id is not None:
                 copied_values |= values[mapping.dynamic_id]
-            if copied_values == _values_of_v1_policy(country_id, policy.policy_json):
+            if copied_values == values_of_v1_policy(country_id, policy.policy_json):
                 equal_ids.add(policy_id)
     return equal_ids
 

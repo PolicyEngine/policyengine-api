@@ -11,11 +11,12 @@ with each old copy replaced by its new copy. Only the saved report's
 ``report_id`` changes, so its ID and links stay. The old report stays too.
 
 An old copy's new copy is a UK policy whose values, under their current
-names, are the old copy's: the copy that this run, or an earlier one, made or
-found for the old copy's API v1 policies. One on the running .py version's
-catalog comes first, then, in a dry run, which stores no copy, the API v1
-policies whose new copy would replace it, and then one on the newest other
-catalog version: an earlier run's, before API v1 moved to this .py version.
+names, are the old copy's, such as the copy that this run, or an earlier one,
+made or found for the old copy's API v1 policies. One on the running .py
+version's catalog comes first, then, in a dry run, which stores no copy, the
+API v1 policies whose new copy would replace it, and then one on the newest
+other catalog version: an earlier run's, before API v1 moved to this .py
+version.
 The simulation service reads a policy's values by their names, so a moved
 report calculates what the old one would have, and a run moves what an
 earlier one couldn't.
@@ -29,7 +30,8 @@ these reasons, when its report:
   names the old copy only as its own policy, which neither simulation uses
   (``no_side_uses_the_old_copy``);
 - ``no_new_copy``: uses an old copy whose values no policy has under current
-  names, which no run replaces, or ``several_new_copies``: more than one;
+  names, which no run replaces; this comes before every other reason but the
+  first. ``several_new_copies``: more than one has them;
 - ``failed``: the simulation service didn't give a report, or the saved
   report couldn't be written;
 - ``changed_since``: was calculated, or the saved report changed or was
@@ -61,7 +63,10 @@ from policyengine_api.data.v2.models import (
     TaxBenefitModelVersion,
     UserReportAssociation,
 )
-from policyengine_api.dynamic_parameters import canonical_parameter_name
+from policyengine_api.dynamic_parameters import (
+    canonical_parameter_name,
+    is_dynamic_parameter,
+)
 from policyengine_api.services.v2.policies.database_connectors.reads import (
     read_policy_catalog,
 )
@@ -86,8 +91,8 @@ from scripts.stored_policy_paths import (
     UK,
     CopyMapping,
     copies_values,
-    policies_with_their_copys_values,
-    read_mappings,
+    read_v1_policies,
+    values_of_v1_policy,
 )
 from scripts.stored_row_rewrites import backed_up_transaction
 
@@ -283,23 +288,31 @@ def _planned_copies(
 ) -> dict[UUID, tuple[int, ...]]:
     """Return the API v1 policies of each old copy that a run gives a new copy.
 
-    Only those whose old copy has their values count, since their new copy
-    then has the old copy's values under current names.
+    Only those whose policy values, under current names, are the old copy's
+    count: the new copy's policy then has them, as the run finds it. The
+    values of a dynamic don't count, as a moved report's sides keep theirs.
     """
-    mappings = read_mappings(databases.v2_sessions, UK)
-    candidates = {
-        policy_id: mappings[policy_id]
+    old_copy_of = {
+        policy_id: old_policy_id
         for old_policy_id in old_policy_ids
         for policy_id in stored.old_copies.get(old_policy_id, ())
-        if policy_id in copied_ids and policy_id in mappings
+        if policy_id in copied_ids
     }
-    equal_ids = policies_with_their_copys_values(
-        databases, UK, candidates, old_names_are_equal=True
-    )
+    policies = read_v1_policies(databases.v1_sessions, UK, old_copy_of)
+    with databases.v2_sessions() as session:
+        old_values = copies_values(
+            session,
+            [CopyMapping(old_id, None, "") for old_id in set(old_copy_of.values())],
+            lambda name: canonical_parameter_name(UK, name),
+        )
     planned: dict[UUID, tuple[int, ...]] = {}
-    for policy_id in sorted(equal_ids):
-        old_policy_id = candidates[policy_id].policy_id
-        planned[old_policy_id] = (*planned.get(old_policy_id, ()), policy_id)
+    for policy_id in sorted(policies):
+        values = values_of_v1_policy(UK, policies[policy_id].policy_json)
+        old_policy_id = old_copy_of[policy_id]
+        if values is not None and old_values[old_policy_id] == {
+            value for value in values if not is_dynamic_parameter(UK, value[0])
+        }:
+            planned[old_policy_id] = (*planned.get(old_policy_id, ()), policy_id)
     return planned
 
 
@@ -396,36 +409,46 @@ def _plan(
         if report.saved_reports
         and (not report.runs.has_runs or report.runs.every_run_failed)
     ]
-    to_send: list[
-        tuple[ReportOnOldCopies, ApiV2ReportDefinition, tuple[UUID, ...]]
-    ] = []
+    # Each report without runs, the old copies its sides use, and those whose
+    # new copies are looked up: those, or every old copy it names.
+    looked_up: list[tuple[ReportOnOldCopies, tuple[UUID, ...], tuple[UUID, ...]]] = []
     for report in reports:
         if report.runs.has_runs:
             outcome.leave(report, EVERY_RUN_FAILED)
-        elif report.definition is None:
-            outcome.leave(report, DEFINITION_NOT_REBUILT, report.not_rebuilt)
-        elif used := _old_copies_in_sides(report, report.definition):
-            to_send.append((report, report.definition, used))
-        else:
-            outcome.leave(report, DEFINITION_NOT_REBUILT, NO_SIDE_USES_IT)
+            continue
+        used = (
+            ()
+            if report.definition is None
+            else _old_copies_in_sides(report, report.definition)
+        )
+        looked_up.append((report, used, used or report.old_policy_ids))
     new_copies = _new_copies(
         databases,
         stored,
-        {old_policy_id for _, _, used in to_send for old_policy_id in used},
+        {old_policy_id for _, _, ids in looked_up for old_policy_id in ids},
         copied_ids,
         running_version_id,
     )
     to_move = []
-    for report, definition, used in to_send:
-        found = [new_copies[old_policy_id] for old_policy_id in used]
-        replacements = tuple(copy for copy in found if isinstance(copy, NewCopy))
-        several = [ids for ids in found if isinstance(ids, list) and ids]
-        if len(replacements) == len(found):
-            to_move.append(_ReportMove(report, definition, replacements))
+    for report, used, ids in looked_up:
+        found = [new_copies[old_policy_id] for old_policy_id in ids]
+        several = [
+            policy_ids
+            for policy_ids in found
+            if isinstance(policy_ids, list) and policy_ids
+        ]
+        # No run replaces an old copy without a new copy, so that comes first.
+        if any(copy == [] for copy in found):
+            outcome.leave(report, NO_NEW_COPY)
+        elif report.definition is None:
+            outcome.leave(report, DEFINITION_NOT_REBUILT, report.not_rebuilt)
+        elif not used:
+            outcome.leave(report, DEFINITION_NOT_REBUILT, NO_SIDE_USES_IT)
         elif several:
             outcome.leave(report, SEVERAL_NEW_COPIES, several[0])
         else:
-            outcome.leave(report, NO_NEW_COPY)
+            replacements = tuple(copy for copy in found if isinstance(copy, NewCopy))
+            to_move.append(_ReportMove(report, report.definition, replacements))
     return to_move, outcome
 
 
