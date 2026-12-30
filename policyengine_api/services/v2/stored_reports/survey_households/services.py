@@ -1,4 +1,4 @@
-"""Read a US nationwide report run's survey households from its two output files.
+"""Read a US nationwide or state report run's survey households from its output files.
 
 The files are the ones the workers totalled the report from, so the
 households' weighted totals are the report's. ``survey_household_source``

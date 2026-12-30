@@ -20,10 +20,14 @@ if TYPE_CHECKING:
     from policyengine_api.data.v2.models import ReportRun
     from policyengine_api.services.v2.stored_reports.types import StoredReportRows
 
-# Only the US national dataset is public, so UK survey households are never
-# given.
+# Both US datasets in API v2's catalog, the national populace_us_2024 and the
+# state and district populace_us_2024_acs_local, are in the public Hugging
+# Face repository policyengine/populace-us, so a US nationwide or state
+# report's households may be given one by one. UK survey households are never
+# given: the UK's dataset is private.
 SURVEY_HOUSEHOLD_COUNTRY = "us"
-SURVEY_HOUSEHOLD_REGION = "us"
+NATIONWIDE_REGION = "us"
+STATE_REGION_PREFIX = "state/"
 
 
 class SurveyHouseholdsNotAvailableError(ValueError):
@@ -37,25 +41,28 @@ class ReportRunNotSucceededError(ValueError):
 def require_survey_households_report(
     stored: StoredReportRows, *, year: int | None
 ) -> None:
-    """Allow only a US nationwide economy report, or a year of such a budget window.
+    """Allow only a US nationwide or state economy report, or a year of such a window.
 
-    Raise SurveyHouseholdsNotAvailableError for any other report, and for a
-    budget window read without a ``year``.
+    A budget window is allowed on the same regions as an economy report. A state
+    report's region code starts with ``state/``. Raise
+    SurveyHouseholdsNotAvailableError for any other report, and for a budget
+    window read without a ``year``.
     """
     report = stored.report
+    region_code = stored.region_code
     if (
         report.country != SURVEY_HOUSEHOLD_COUNTRY
         or report.type == "household"
-        or stored.region_code != SURVEY_HOUSEHOLD_REGION
+        or not _is_nationwide_or_state(region_code)
     ):
         described = (
             "a household report"
             if report.type == "household"
-            else f"of country {report.country!r} and region {stored.region_code!r}"
+            else f"of country {report.country!r} and region {region_code!r}"
         )
         msg = (
-            "Only a US nationwide economy report's survey households are given; "
-            f"report {report.id} is {described}"
+            "Only a US nationwide or state economy report's survey households are "
+            f"given; report {report.id} is {described}"
         )
         raise SurveyHouseholdsNotAvailableError(msg)
     if report.type == "budget_window" and year is None:
@@ -64,6 +71,13 @@ def require_survey_households_report(
             "given for one year: name it with year"
         )
         raise SurveyHouseholdsNotAvailableError(msg)
+
+
+def _is_nationwide_or_state(region_code: str | None) -> bool:
+    """Return whether the region code is the US's or one of its states'."""
+    return region_code is not None and (
+        region_code == NATIONWIDE_REGION or region_code.startswith(STATE_REGION_PREFIX)
+    )
 
 
 def require_succeeded_run(stored: StoredReportRows) -> ReportRun:

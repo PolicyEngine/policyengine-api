@@ -12,8 +12,8 @@ is an economy report, a household report or a budget window, which its
 create and start it, and reads it back. Running a report again checks it as
 a new report of its kind is checked, has the simulation service start its
 new run, and reads the report back; listing its runs reads them, newest
-first. A US nationwide report's run also gives its survey households, read
-from its simulations' output files.
+first. A US nationwide or state report's run also gives its survey
+households, read from its simulations' output files.
 """
 
 # No postponed annotations: FastAPI resolves each route's dependency
@@ -436,22 +436,23 @@ def _add_survey_household_route(
         response_model=SurveyHouseholdsResponse,
         responses=SURVEY_HOUSEHOLD_RESPONSES,
         openapi_extra=OPTIONAL_USER_CREDENTIAL,
-        summary="Read a US nationwide report's survey households",
+        summary="Read a US nationwide or state report's survey households",
         description=(
-            "Returns every survey household that one run of a US nationwide "
-            "economy report calculated, as one list per value, each in the same "
-            "household order: its weight (the number of real households it "
+            "Returns every survey household that one run of a US nationwide or "
+            "state economy report calculated, as one list per value, each in the "
+            "same household order: its weight (the number of real households it "
             "stands for), its people, its congressional district, its tenth of "
             "baseline net income, and its net income before and after the "
-            "reform. Values are not rounded, so their weighted totals are the "
-            "report's. No household ID is given. The run is the one GET "
+            "reform. A state report's households are those of its state. Values "
+            "are not rounded, so their weighted totals are the report's. No "
+            "household ID is given. The run is the one GET "
             "/v2/reports/{report_id} answers for the same run_id and user "
             "credential; for a budget window, name one of its years with year, "
             "and the households are those of that year's report run. Every "
-            "other report is refused with 422: a UK report's survey households "
-            "are never given. A run that has not succeeded answers 409, and one "
-            "whose simulation output no longer exists 410. Reading starts no "
-            "run."
+            "other report, a UK report among them, is refused with 422: a UK "
+            "report's survey households are never given. A run that has not "
+            "succeeded answers 409, and one whose simulation output no longer "
+            "exists 410. Reading starts no run."
         ),
     )
     def get_survey_households(

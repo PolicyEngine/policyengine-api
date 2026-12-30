@@ -19,7 +19,9 @@ def with_income_deciles(stored: StoredHouseholdColumns) -> SurveyHouseholdColumn
     person-weighted tenth, 1 to 10, and -1 when the income is negative. A
     nationwide run is calculated in groups of states, and its file holds
     tenths the model ranked inside each group, so they are ranked again here,
-    as the simulation service's workers do before they total a report.
+    as the simulation service's workers do before they total a report. A state
+    run is calculated as one simulation of its state's households, so ranking
+    them again gives each the tenth the model gave it.
     """
     net_incomes = stored.baseline_household_net_income
     weighted_incomes = MicroSeries(

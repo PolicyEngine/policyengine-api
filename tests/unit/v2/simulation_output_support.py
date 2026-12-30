@@ -104,7 +104,7 @@ class FakeBucket:
 
 
 def household_table(**changes: object) -> pd.DataFrame:
-    """Return one side's household table: six households of the national dataset.
+    """Return one side's household table: six households of a US dataset.
 
     They were calculated in two groups of states, the odd and the even
     ``household_id``s, so ``household_income_decile`` holds tenths ranked
