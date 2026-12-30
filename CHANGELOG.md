@@ -1,3 +1,10 @@
+## [5.90.0] - 2026-12-30
+
+### Added
+
+- GET /v2/user-reports takes an optional user_household_id: with it, the page lists only the user-report associations that include that user-household association of the user's, those naming a household report of its household and the society-wide ones it is linked to.
+
+
 ## [5.89.1] - 2026-12-30
 
 ### Fixed
