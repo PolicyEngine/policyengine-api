@@ -1,3 +1,10 @@
+## [5.91.1] - 2026-12-30
+
+### Changed
+
+- A US state report's run gives its survey households, as a nationwide report's does.
+
+
 ## [5.91.0] - 2026-12-30
 
 ### Added
