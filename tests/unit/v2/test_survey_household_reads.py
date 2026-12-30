@@ -72,6 +72,10 @@ if TYPE_CHECKING:
     from sqlalchemy.orm import sessionmaker
     from sqlmodel import Session
 
+    from policyengine_api.services.v2.stored_reports.survey_households.types import (
+        SurveyHouseholdColumns,
+    )
+
 RUN = RunSettings(
     versions={
         "country_package_version": CURRENT_VERSIONS.country_package_version,
@@ -170,14 +174,24 @@ def weighted_totals(households: pd.DataFrame) -> tuple[float, float]:
     )
 
 
-def test_a_runs_households_add_up_to_its_reports_totals(store: ReportStore) -> None:
-    baseline, reform = household_table(), reform_household_table()
+def read_households_checked_against_report_totals(
+    store: ReportStore,
+    *,
+    region_code: str,
+    baseline: pd.DataFrame,
+    reform: pd.DataFrame,
+) -> SurveyHouseholdColumns:
+    """Store a US report on the region whose run calculated these households.
+
+    Read its survey households, check that they are its run's and that their
+    weighted totals are its budget's, and return them.
+    """
     household_total, baseline_net_income = weighted_totals(baseline)
     _, reform_net_income = weighted_totals(reform)
     result = us_economy_result()
     result["budget"]["households"] = household_total
     result["budget"]["baseline_net_income"] = baseline_net_income
-    catalog = store.catalog(region_code="us")
+    catalog = store.catalog(region_code=region_code)
     report = store.report(catalog)
     run_ids = store.run(catalog, report, result=result)
     store.files(run_ids, baseline, reform)
@@ -209,6 +223,33 @@ def test_a_runs_households_add_up_to_its_reports_totals(store: ReportStore) -> N
             weights, households.reform_household_net_income, strict=True
         )
     ) == pytest.approx(reform_net_income, rel=1e-9)
+    return households
+
+
+def test_a_runs_households_add_up_to_its_reports_totals(store: ReportStore) -> None:
+    read_households_checked_against_report_totals(
+        store,
+        region_code="us",
+        baseline=household_table(),
+        reform=reform_household_table(),
+    )
+
+
+def test_a_state_reports_households_add_up_to_its_reports_totals(
+    store: ReportStore,
+) -> None:
+    # A state run calculates only its state's households: here Montana's,
+    # in its two congressional districts.
+    montana_districts = [3001, 3002, 3001, 3002, 3001, 3002]
+
+    households = read_households_checked_against_report_totals(
+        store,
+        region_code="state/mt",
+        baseline=household_table(congressional_district_geoid=montana_districts),
+        reform=reform_household_table(congressional_district_geoid=montana_districts),
+    )
+
+    assert households.congressional_district_geoid == montana_districts
 
 
 @pytest.mark.parametrize(
@@ -217,8 +258,9 @@ def test_a_runs_households_add_up_to_its_reports_totals(store: ReportStore) -> N
         pytest.param("uk", "uk", id="the UK"),
         pytest.param("uk", "country/wales", id="a UK nation"),
         pytest.param("uk", "us", id="the UK, whatever its region"),
-        pytest.param("us", "state/ca", id="a state"),
+        pytest.param("uk", "state/ca", id="the UK, even on a US state's region"),
         pytest.param("us", "congressional_district/CA-01", id="a district"),
+        pytest.param("us", "place/NJ-57000", id="a place"),
     ],
 )
 def test_other_reports_are_refused_before_any_file_is_read(
