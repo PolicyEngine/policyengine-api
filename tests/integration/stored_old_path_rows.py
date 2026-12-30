@@ -32,6 +32,7 @@ from policyengine_api.data.v2.models import (
     Simulation,
     User,
     UserPolicy,
+    UserReportAssociation,
 )
 from policyengine_api.services.v2.dynamics.services import create_resolved_dynamic
 from policyengine_api.services.v2.dynamics.transformations import (
@@ -133,6 +134,7 @@ V2_TABLES = (
     ParameterValue,
     Dynamic,
     DynamicParameterValue,
+    UserReportAssociation,
 )
 
 
@@ -212,6 +214,15 @@ def add_v2_policy(
     return create_resolved_policy(
         session, _resolved_content(catalog, values_by_name)
     ).policy_id
+
+
+def add_dynamic(
+    session: Session, catalog: StoredCatalog, values_by_name: dict[str, Any]
+) -> UUID:
+    """Store an API v2 dynamic that sets the parameters under the names given."""
+    return create_resolved_dynamic(
+        session, dynamic_creation_input(_resolved_content(catalog, values_by_name))
+    ).dynamic_id
 
 
 def add_copy(

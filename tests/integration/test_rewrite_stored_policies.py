@@ -20,6 +20,7 @@ from policyengine_api.data.v2.catalog.catalog_selection_validation import (
     MetadataCatalogNotPublishedError,
 )
 from policyengine_api.data.v2.models import (
+    BudgetWindowRun,
     Dynamic,
     DynamicParameter,
     DynamicParameterValue,
@@ -27,10 +28,21 @@ from policyengine_api.data.v2.models import (
     Parameter,
     ParameterValue,
     Policy,
+    Report,
+    ReportRun,
+    Simulation,
+    SimulationRun,
 )
 from policyengine_api.utils import hash_object
+from scripts.migrate_saved_records_to_api_v2 import MissingSettingError
 from scripts.stored_policy_paths import PolicyDatabases
 from scripts.stored_row_rewrites import BackupFile, backed_up_transaction, restore
+from tests.integration.saved_report_rows import (
+    SavedReportRows,
+    new_copy_id,
+    saved_report_columns,
+    store_saved_reports,
+)
 from tests.integration.stored_old_path_rows import (
     BOTH_NAMES_DIFFERENT_VALUES,
     BOTH_NAMES_SEPARATE_PERIODS,
@@ -349,6 +361,22 @@ def run_paths(
     )
 
 
+@pytest.fixture
+def saved_reports(
+    monkeypatch: pytest.MonkeyPatch,
+    v2_owner_sessions: sessionmaker[Session],
+    uk_catalog: StoredCatalog,
+    stored_rows: StoredRows,
+) -> Iterator[SavedReportRows]:
+    """Store saved reports on the shared old copy, and use the stand-in service."""
+    yield from store_saved_reports(
+        monkeypatch,
+        v2_owner_sessions,
+        uk_catalog,
+        stored_rows.copies[SAVED_AND_REPORTED].policy_id,
+    )
+
+
 def _policy_values(
     v2_sessions: sessionmaker[Session], policy_id: UUID
 ) -> dict[str, list[float]]:
@@ -409,22 +437,26 @@ def test_path_rewrite_is_repeatable(
     assert stored_content() == after_first_run
 
 
-@pytest.mark.usefixtures("stored_rows")
 def test_path_rewrite_and_restore_give_the_same_rows(
     tmp_path: Path,
     stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
     run_paths: Callable[..., CommandRun],
 ) -> None:
     """The undo puts every changed row back, and only the new copies stay.
 
     API v1's runtime role can't delete from ``policies``, so the undo lists
-    them. Undoing again changes nothing.
+    them. The reports that moved saved reports got stay too: the simulation
+    service stored them. Undoing again changes nothing.
     """
     before = stored_content()
     backup_file = tmp_path / "backup.jsonl"
     exit_code, applied = run_paths("--apply", "--backup-file", str(backup_file))
     assert exit_code == 0, applied
     assert stored_content() != before
+    assert {
+        UUID(saved["id"]) for saved in applied["user_report_associations"]["moved"]
+    } == set(saved_reports.without_runs)
 
     exit_code, restored = run_paths("--restore", str(backup_file))
 
@@ -448,6 +480,15 @@ def test_path_rewrite_and_restore_give_the_same_rows(
         after[table] = [
             row for row in after[table] if str(row[policy_column]) not in new_policy_ids
         ]
+    service = saved_reports.service
+    after["v2.reports"] = [
+        row for row in after["v2.reports"] if row["id"] not in service.stored_report_ids
+    ]
+    after["v2.simulations"] = [
+        row
+        for row in after["v2.simulations"]
+        if row["id"] not in service.simulation_ids
+    ]
     assert after == before
 
     exit_code, again = run_paths("--restore", str(backup_file))
@@ -473,7 +514,16 @@ def test_a_dry_run_lists_what_a_run_changes_and_writes_nothing(
     assert list(tmp_path.iterdir()) == []
     old_copy_id = str(stored_rows.copies[SAVED_AND_REPORTED].policy_id)
     assert planned["named_by"] == {
-        "reports": [{"id": str(stored_rows.report_id), "policy_ids": [old_copy_id]}],
+        "reports": [
+            {
+                "id": str(stored_rows.report_id),
+                "policy_ids": [old_copy_id],
+                "report_runs": 0,
+                "budget_window_runs": 0,
+                "failed_runs": 0,
+                "user_report_ids": [],
+            }
+        ],
         "simulations": [
             {"id": str(stored_rows.simulation_id), "policy_ids": [old_copy_id]}
         ],
@@ -481,6 +531,7 @@ def test_a_dry_run_lists_what_a_run_changes_and_writes_nothing(
             {"id": str(stored_rows.household_job_id), "policy_ids": [old_copy_id]}
         ],
     }
+    assert planned["user_report_associations"] == {"moved": [], "left": []}
     assert planned["dynamics_naming_an_old_path"] == {"count": 0, "ids": []}
     assert planned["naming_a_payroll_cap"] == {
         "api_v1_policies": {"count": 1, "ids": [US_PAYROLL_CAP]},
@@ -519,10 +570,10 @@ def test_a_new_copy_takes_only_its_own_policys_saved_policies(
     assert exit_code == 0, document
     old_copy_id = stored_rows.copies[SAVED_AND_REPORTED].policy_id
     mappings = copies_mapped(runtime_sessions)
-    new_copy_id = mappings[SAVED_AND_REPORTED][0]
-    assert new_copy_id != old_copy_id
-    assert mappings[SAME_CONTENT_OTHER_LABEL][0] == new_copy_id
-    assert _policy_values(runtime_sessions, new_copy_id) == {
+    copy_id = mappings[SAVED_AND_REPORTED][0]
+    assert copy_id != old_copy_id
+    assert mappings[SAME_CONTENT_OTHER_LABEL][0] == copy_id
+    assert _policy_values(runtime_sessions, copy_id) == {
         MAIN_RATE: [0.1, 0.11],
         PERSONAL_ALLOWANCE: [15000],
     }
@@ -535,8 +586,8 @@ def test_a_new_copy_takes_only_its_own_policys_saved_policies(
         mappings[OLD_ADDITIONAL_RATE_POLICY][0] == mappings[CURRENT_ADDITIONAL_RATE][0]
     )
     assert saved_policy_ids(runtime_sessions) == {
-        stored_rows.saved_by_legacy_id: new_copy_id,
-        stored_rows.saved_by_mirror: new_copy_id,
+        stored_rows.saved_by_legacy_id: copy_id,
+        stored_rows.saved_by_mirror: copy_id,
         stored_rows.saved_without_v1: old_copy_id,
         stored_rows.saved_of_left_policy: stored_rows.copies[
             BOTH_NAMES_DIFFERENT_VALUES
@@ -938,3 +989,306 @@ def test_the_undo_knows_a_number_that_mysql_wrote_in_another_form(
 
     assert restored.put_back == 1
     assert v1_policies(policy_sessions) == before
+
+
+def _definition(v2_sessions: sessionmaker[Session], report_id: UUID) -> dict[str, Any]:
+    """Return what a report calculates: its kind, place, year and two sides."""
+    with v2_sessions() as session:
+        report = session.get_one(Report, report_id)
+        baseline = session.get_one(Simulation, report.baseline_simulation_id)
+        reform = session.get_one(Simulation, report.reform_simulation_id)
+        return {
+            "type": report.type,
+            "year": report.year,
+            "region_id": report.region_id,
+            "dataset_id": report.dataset_id,
+            "budget_window_size": report.budget_window_size,
+            "baseline": (baseline.policy_id, baseline.dynamic_id),
+            "reform": (reform.policy_id, reform.dynamic_id),
+        }
+
+
+def test_a_saved_report_without_runs_moves_to_the_new_copy(
+    tmp_path: Path,
+    runtime_sessions: sessionmaker[Session],
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Each moves to the report with the new copy in place of the old one.
+
+    The economy report's two saved reports, a user's and a team's, move to
+    one new report, and the budget window's to another.
+    """
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert document["closing_check"]["passed"] is True
+    assert document["closing_check"]["saved_reports_without_runs_on_an_old_copy"] == {}
+    copy_id = new_copy_id(document, SAVED_AND_REPORTED)
+    saved = saved_report_columns(stored_content)
+    economy_id = saved[saved_reports.economy_saved]["report_id"]
+    window_id = saved[saved_reports.budget_window_saved]["report_id"]
+    assert saved[saved_reports.team_saved]["report_id"] == economy_id
+    assert {economy_id, window_id} == saved_reports.service.stored_report_ids
+    for old_report, new_report_id in (
+        (saved_reports.economy, economy_id),
+        (saved_reports.budget_window, window_id),
+    ):
+        old_definition = _definition(runtime_sessions, old_report.report_id)
+        assert old_definition["reform"] == (
+            saved_reports.service.catalog.policy_id,
+            None,
+        )
+        assert _definition(runtime_sessions, new_report_id) == old_definition | {
+            "reform": (copy_id, None)
+        }
+    old_copy_id = str(saved_reports.service.catalog.policy_id)
+    assert sorted(
+        (row["id"], row["old_report_id"], row["report_id"], row["new_copies"])
+        for row in document["user_report_associations"]["moved"]
+    ) == sorted(
+        (
+            str(saved_id),
+            str(old_report.report_id),
+            str(new_report_id),
+            [{"old_policy_id": old_copy_id, "policy_id": str(copy_id)}],
+        )
+        for saved_id, old_report, new_report_id in (
+            (saved_reports.economy_saved, saved_reports.economy, economy_id),
+            (saved_reports.team_saved, saved_reports.economy, economy_id),
+            (saved_reports.budget_window_saved, saved_reports.budget_window, window_id),
+        )
+    )
+
+
+def test_a_saved_report_with_a_run_keeps_its_report(
+    tmp_path: Path,
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """A report with a run keeps its saved reports, also when its runs all failed.
+
+    The one whose runs all failed is listed.
+    """
+    before = saved_report_columns(stored_content)
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    after = saved_report_columns(stored_content)
+    for saved_id in (saved_reports.calculated_saved, saved_reports.failed_saved):
+        assert after[saved_id] == before[saved_id]
+    assert after[saved_reports.calculated_saved]["current_report_run_id"] == (
+        saved_reports.calculated_run_id
+    )
+    failed = saved_reports.failed_saved
+    assert document["user_report_associations"]["left"] == [
+        {
+            "id": str(failed),
+            "old_report_id": str(saved_reports.failed.report_id),
+            "user_id": str(before[failed]["user_id"]),
+            "old_policy_ids": [str(saved_reports.service.catalog.policy_id)],
+            "reason": "every_run_failed",
+        }
+    ]
+
+
+def test_a_moved_saved_report_keeps_its_id_and_settings(
+    tmp_path: Path,
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """Only its report changes: its name, settings, owner and times stay."""
+    before = saved_report_columns(stored_content)
+    assert before[saved_reports.economy_saved]["provisions"]
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    after = saved_report_columns(stored_content)
+    assert after.keys() == before.keys()
+    for saved_id in saved_reports.without_runs:
+        assert after[saved_id]["report_id"] != before[saved_id]["report_id"]
+        assert after[saved_id] | {"report_id": None} == before[saved_id] | {
+            "report_id": None
+        }
+
+
+def _run_ids(v2_sessions: sessionmaker[Session]) -> dict[str, set[UUID]]:
+    """Return the ID of every run of a report, a budget window or a simulation."""
+    with v2_sessions() as session:
+        return {
+            model.__tablename__: set(session.scalars(select(col(model.id))))
+            for model in (ReportRun, BudgetWindowRun, SimulationRun)
+        }
+
+
+def test_moving_a_saved_report_starts_no_run(
+    tmp_path: Path,
+    v2_owner_sessions: sessionmaker[Session],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The service is asked once per report, for a report without a run."""
+    runs_before = _run_ids(v2_owner_sessions)
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 0, document
+    assert len(document["user_report_associations"]["moved"]) == 3
+    assert _run_ids(v2_owner_sessions) == runs_before
+    assert [
+        (method, request_path)
+        for method, request_path, _body in saved_reports.service.requests
+    ] == [("POST", "/reports/without-run")] * 2
+
+
+def test_a_dry_run_lists_the_saved_reports_a_run_moves_and_sends_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """It names the API v1 policies whose new copy each would move to."""
+    monkeypatch.chdir(tmp_path)
+    before = stored_content()
+
+    exit_code, planned = run_paths("--dry-run")
+
+    assert exit_code == 0, planned
+    assert stored_content() == before
+    assert saved_reports.service.requests == []
+    old_copy_id = str(saved_reports.service.catalog.policy_id)
+    planned_moves = planned["user_report_associations"]["moved"]
+    assert {UUID(row["id"]) for row in planned_moves} == set(saved_reports.without_runs)
+    for row in planned_moves:
+        assert "report_id" not in row
+        assert row["new_copies"] == [
+            {
+                "old_policy_id": old_copy_id,
+                "new_copy_of_api_v1_policy_ids": [
+                    SAVED_AND_REPORTED,
+                    SAME_CONTENT_OTHER_LABEL,
+                ],
+            }
+        ]
+
+    exit_code, applied = run_paths("--apply")
+
+    assert exit_code == 0, applied
+    assert {row["id"] for row in planned_moves} == {
+        row["id"] for row in applied["user_report_associations"]["moved"]
+    }
+    assert (
+        planned["user_report_associations"]["left"]
+        == applied["user_report_associations"]["left"]
+    )
+
+
+def test_a_saved_report_the_service_does_not_answer_for_moves_in_a_later_run(
+    tmp_path: Path,
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """It is listed and fails the check, and the next run moves it to the new copy."""
+    saved_reports.service.unavailable = True
+
+    exit_code, first = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "first.jsonl")
+    )
+
+    assert exit_code == 1, first
+    assert first["closing_check"]["saved_reports_without_runs_on_an_old_copy"] == {
+        "failed": 3
+    }
+    left = {
+        UUID(row["id"]): row
+        for row in first["user_report_associations"]["left"]
+        if row["reason"] == "failed"
+    }
+    assert left.keys() == set(saved_reports.without_runs)
+    assert {row["detail"]["error"] for row in left.values()} == {
+        "ReportSubmissionUnavailableError"
+    }
+    after_first_run = saved_report_columns(stored_content)
+    saved_reports.service.unavailable = False
+
+    exit_code, second = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "second.jsonl")
+    )
+
+    assert exit_code == 0, second
+    assert second["api_v2_policies"]["new_copies"] == []
+    assert {
+        UUID(row["id"]) for row in second["user_report_associations"]["moved"]
+    } == set(saved_reports.without_runs)
+    copy_id = str(new_copy_id(first, SAVED_AND_REPORTED))
+    for row in second["user_report_associations"]["moved"]:
+        assert row["new_copies"][0]["policy_id"] == copy_id
+    after = saved_report_columns(stored_content)
+    for saved_id in saved_reports.without_runs:
+        assert after[saved_id]["report_id"] != after_first_run[saved_id]["report_id"]
+
+
+def test_a_report_with_an_spm_selection_is_left_and_fails_the_check(
+    tmp_path: Path,
+    v2_owner_sessions: sessionmaker[Session],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """The simulation service is never sent a report's SPM selection again."""
+    with v2_owner_sessions.begin() as session:
+        report = session.get_one(Report, saved_reports.economy.report_id)
+        report.inputs = {"spm": {"include_childcare": True}}
+
+    exit_code, document = run_paths(
+        "--apply", "--backup-file", str(tmp_path / "backup.jsonl")
+    )
+
+    assert exit_code == 1, document
+    check = document["closing_check"]
+    assert check["saved_reports_without_runs_on_an_old_copy"] == {
+        "definition_not_rebuilt": 2
+    }
+    assert {
+        (UUID(row["id"]), row["detail"])
+        for row in document["user_report_associations"]["left"]
+        if row["reason"] == "definition_not_rebuilt"
+    } == {
+        (saved_reports.economy_saved, "spm_selection"),
+        (saved_reports.team_saved, "spm_selection"),
+    }
+    assert [
+        UUID(row["id"]) for row in document["user_report_associations"]["moved"]
+    ] == [saved_reports.budget_window_saved]
+
+
+def test_a_run_without_the_simulation_services_settings_writes_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    stored_content: Callable[[], StoredContent],
+    saved_reports: SavedReportRows,
+    run_paths: Callable[..., CommandRun],
+) -> None:
+    """A run with a saved report to move stops before it writes anything."""
+    monkeypatch.delenv("SIMULATION_ENTRYPOINT_URL")
+    before = stored_content()
+
+    with pytest.raises(MissingSettingError, match="SIMULATION_ENTRYPOINT_URL"):
+        run_paths("--apply", "--backup-file", str(tmp_path / "backup.jsonl"))
+
+    assert stored_content() == before
+    assert saved_reports.service.requests == []

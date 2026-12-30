@@ -179,10 +179,11 @@ def check_simulation_client_settings(environ: Mapping[str, str]) -> None:
         raise MissingSettingError(msg)
 
 
-def _report_submitter_from_environment() -> SimulationServiceReportSubmitter:
+def report_submitter_from_environment() -> SimulationServiceReportSubmitter:
     """Build the simulation service's report client from the deployed settings.
 
-    Loading API v1's simulation client builds API v1's logging runtime, which
+    ``rewrite_stored_policies.py paths`` builds its client here too. Loading
+    API v1's simulation client builds API v1's logging runtime, which
     writes log records to the standard output it finds when it is built. It
     is loaded with standard output sent to standard error, so the command's
     JSON document is alone on standard output. Raise MissingSettingError
@@ -233,7 +234,7 @@ def _migrator_from_environment(
     with contextlib.ExitStack() as resources:
         report_submitter = (
             resources.enter_context(
-                contextlib.closing(_report_submitter_from_environment())
+                contextlib.closing(report_submitter_from_environment())
             )
             if submits_reports
             else None

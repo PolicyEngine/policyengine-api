@@ -1,0 +1,1 @@
+The command that gives stored UK policies their parameters' current names now also moves each saved report whose report has never been calculated, and uses a policy copy that names an old parameter name, to the report with the new copy in its place. The simulation service finds or creates that report and starts no run, and the undo puts each saved report's old report back.
