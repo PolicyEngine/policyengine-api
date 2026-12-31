@@ -31,6 +31,7 @@ from policyengine_api.fastapi_routes.v2.mcp.token_support import (
     MCP_ADMINS_ONLY_MESSAGE,
     McpSettings,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 from policyengine_api.constants import POLICYENGINE_VERSION
 from policyengine_api.data.v2.models import UserType
@@ -43,6 +44,7 @@ from policyengine_api.services.v2.household_calculations.types import (
     InlineHouseholdCalculationInput,
 )
 from policyengine_api.services.v2.metadata.types import (
+    MetadataDetailResult,
     MetadataModel,
     MetadataModelSelectionResult,
     MetadataModelVersionDetail,
@@ -50,6 +52,9 @@ from policyengine_api.services.v2.metadata.types import (
     MetadataParameterSummary,
     MetadataRegion,
     MetadataRegionType,
+)
+from policyengine_api.services.v2.metadata.validators import (
+    MetadataResourceNotFoundError,
 )
 from policyengine_api.services.v2.policies.types import (
     NativePolicyCreation,
@@ -83,7 +88,17 @@ from policyengine_api.services.v2.user_reports.types import (
 from policyengine_api.services.v2.user_types.validators import (
     require_minimum_user_type,
 )
+from tests.unit.credential_token_support import USER_SUBJECT
 from tests.unit.v2.household_calculation_support import policy_read
+from tests.unit.v2.mcp_support import (
+    ADMINS_ONLY_MESSAGE,
+    call_tool,
+    configure_mcp,
+    mcp_application,
+    mcp_client,
+    mcp_token,
+    tool_error_text,
+)
 from tests.unit.v2.stored_report_support import (
     CREATED_AT,
     CURRENT_VERSIONS,
@@ -119,6 +134,12 @@ NEW_RUN_ID = UUID("00000000-0000-4000-8000-00000000f00d")
 REGION_ID = UUID("00000000-0000-4000-8000-00000000f00e")
 DATASET_ID = UUID("00000000-0000-4000-8000-00000000f00f")
 CTC_PARAMETER = "gov.irs.credits.ctc.amount.base[0].amount"
+# Stand-ins for parameters whose values are true or false, and text.
+BOOLEAN_PARAMETER = "gov.contrib.ctc.fully_refundable.in_effect"
+TEXT_PARAMETER = "gov.contrib.example.filing_rule"
+BOOLEAN_PARAMETER_ID = UUID("00000000-0000-4000-8000-00000000f012")
+TEXT_PARAMETER_ID = UUID("00000000-0000-4000-8000-00000000f013")
+WHOLE_PERIOD = "2026-01-01.2100-12-31"
 CTC_REFORM = {CTC_PARAMETER: {"2026-01-01.2100-12-31": 3000}}
 # A single adult in Utah earning 50,000 in 2026: the household the staging
 # check calculates.
@@ -197,6 +218,46 @@ def calculation_read(
     )
 
 
+def economy_report_read(*, version: str = POLICYENGINE_VERSION) -> Any:
+    """Return a new society-wide report with its pending run on ``version``."""
+    return report_read(
+        status="pending",
+        run=report_run_read(
+            id=NEW_RUN_ID,
+            status="pending",
+            policyengine_version=version,
+            completed_at=None,
+        ),
+        result=None,
+        cliffs=None,
+    )
+
+
+def catalog_parameter(
+    parameter_id: UUID, name: str, data_type: str
+) -> MetadataParameterSummary:
+    """Return a policy parameter of the running catalog with ``data_type`` values."""
+    return MetadataParameterSummary(
+        id=parameter_id,
+        name=name,
+        label=None,
+        description=None,
+        data_type=data_type,
+        unit=None,
+        period="year",
+        economy=True,
+        household=True,
+    )
+
+
+CATALOG_PARAMETERS = (
+    catalog_parameter(PARAMETER_ID, CTC_PARAMETER, "float"),
+    catalog_parameter(BOOLEAN_PARAMETER_ID, BOOLEAN_PARAMETER, "bool"),
+    catalog_parameter(TEXT_PARAMETER_ID, TEXT_PARAMETER, "str"),
+)
+CATALOG_REGION_CODES = frozenset({"us", "state/ut"})
+
+
 def household_report_read() -> HouseholdReportRead:
     """Return a new household report of current law alone, with its pending run."""
     return HouseholdReportRead(
@@ -251,21 +312,15 @@ class Services:
     calculation_reads: list[HouseholdCalculationRead] = field(
         default_factory=lambda: [calculation_read()]
     )
-    economy_report: Any = field(
-        default_factory=lambda: report_read(
-            status="pending",
-            run=report_run_read(
-                id=NEW_RUN_ID,
-                status="pending",
-                policyengine_version=POLICYENGINE_VERSION,
-                completed_at=None,
-            ),
-            result=None,
-            cliffs=None,
-        )
-    )
+    economy_report: Any = field(default_factory=economy_report_read)
     household_report: HouseholdReportRead = field(default_factory=household_report_read)
+    # Each failure, when set, is raised by the call it is named after.
+    calculation_read_failure: Exception | None = None
     report_failure: Exception | None = None
+    user_report_failure: Exception | None = None
+    # A saved reform or household from the older system has no API v2 record.
+    older_saved_reform: bool = False
+    older_saved_household: bool = False
 
     def record(self, name: str, **arguments: Any) -> None:
         self.calls.append((name, arguments))
@@ -298,6 +353,8 @@ class Services:
 
     def get_calculation(self, calculation_id: UUID) -> HouseholdCalculationRead:
         self.record("get_calculation", calculation_id=calculation_id)
+        if self.calculation_read_failure is not None:
+            raise self.calculation_read_failure
         if len(self.calculation_reads) > 1:
             return self.calculation_reads.pop(0)
         return self.calculation_reads[0]
@@ -337,6 +394,24 @@ class Services:
             has_more=True,
         )
 
+    def get_region_by_code(
+        self, country_id: str, region_code: str, policyengine_version: Any = None
+    ) -> Any:
+        self.record(
+            "get_region_by_code",
+            country_id=country_id,
+            region_code=region_code,
+            policyengine_version=policyengine_version,
+        )
+        if region_code not in CATALOG_REGION_CODES:
+            msg = f"region {region_code!r} was not found"
+            raise MetadataResourceNotFoundError(msg)
+        page = self.list_regions(country_id, policyengine_version)
+        return MetadataDetailResult[MetadataRegion](
+            policyengine_version=page.policyengine_version,
+            item=page.items[0].model_copy(update={"code": region_code}),
+        )
+
     def list_parameters(
         self, country_id: str, policyengine_version: Any = None, **page: Any
     ) -> Any:
@@ -347,22 +422,9 @@ class Services:
             **page,
         )
         names = page["parameter_filter"].names or ()
-        known = [
-            MetadataParameterSummary(
-                id=PARAMETER_ID,
-                name=CTC_PARAMETER,
-                label="Child Tax Credit base amount",
-                description=None,
-                data_type="float",
-                unit="currency-USD",
-                period="year",
-                economy=True,
-                household=True,
-            )
-        ]
         return MetadataPageResult[MetadataParameterSummary](
             policyengine_version=POLICYENGINE_VERSION,
-            items=[item for item in known if item.name in names],
+            items=[item for item in CATALOG_PARAMETERS if item.name in names],
             offset=page.get("offset", 0),
             limit=page.get("limit", 100),
             has_more=False,
@@ -409,6 +471,8 @@ class Services:
         if association_id != SAVED_USER_POLICY_ID:
             msg = f"user-policy association {association_id} was not found"
             raise UserPolicyNotFoundError(msg)
+        if self.older_saved_reform:
+            return user_policy_read(SAVED_USER_POLICY_ID, None)
         return user_policy_read(SAVED_USER_POLICY_ID, SAVED_POLICY_ID)
 
     def create_user_policy(
@@ -438,8 +502,8 @@ class Services:
             id=USER_HOUSEHOLD_ID,
             country_id="us",
             user_id=USER_ID,
-            household_id=HOUSEHOLD_ID,
-            legacy_household_id=None,
+            household_id=None if self.older_saved_household else HOUSEHOLD_ID,
+            legacy_household_id=17 if self.older_saved_household else None,
             name="Utah adult",
             description=None,
             archived=False,
@@ -467,6 +531,8 @@ class Services:
             principal=principal,
             association_input=association_input,
         )
+        if self.user_report_failure is not None:
+            raise self.user_report_failure
         fields = association_input
         return UserReportRead(
             id=USER_REPORT_ID,
@@ -492,24 +558,30 @@ class Services:
             updated_at=CREATED_AT,
         )
 
-    def dependencies(self) -> NativeRouteDependencies:
-        """Return route dependencies whose every factory answers these stand-ins."""
+    def service_factories(self) -> dict[str, Any]:
+        """Return a factory of these stand-ins for each service the tools call."""
 
         def this() -> Any:
             return self
 
+        return {
+            "v2_metadata_reader_factory": this,
+            "v2_policy_service_factory": this,
+            "v2_household_calculation_service_factory": this,
+            "v2_stored_report_service_factory": this,
+            "v2_user_policy_service_factory": this,
+            "v2_user_household_service_factory": this,
+            "v2_user_report_service_factory": this,
+            "v2_user_type_service_factory": this,
+        }
+
+    def dependencies(self) -> NativeRouteDependencies:
+        """Return route dependencies whose every factory answers these stand-ins."""
         return NativeRouteDependencies(
             readiness_probe=lambda: True,
             gateway_client_factory=lambda: None,
             metadata_reader_factory=lambda: None,
-            v2_metadata_reader_factory=this,
-            v2_policy_service_factory=this,
-            v2_household_calculation_service_factory=this,
-            v2_stored_report_service_factory=this,
-            v2_user_policy_service_factory=this,
-            v2_user_household_service_factory=this,
-            v2_user_report_service_factory=this,
-            v2_user_type_service_factory=this,
+            **self.service_factories(),
         )
 
     def stored_or_started(self) -> list[str]:
@@ -524,13 +596,14 @@ class Services:
         return [name for name, _ in self.calls if name in writes]
 
 
-def user_policy_read(association_id: UUID, policy_id: UUID) -> UserPolicyRead:
+def user_policy_read(association_id: UUID, policy_id: UUID | None) -> UserPolicyRead:
+    """Return a saved reform; one without ``policy_id`` is from the older system."""
     return UserPolicyRead(
         id=association_id,
         country_id="us",
         user_id=USER_ID,
         policy_id=policy_id,
-        legacy_policy_id=None,
+        legacy_policy_id=17 if policy_id is None else None,
         name="$3,000 child tax credit",
         description=None,
         baseline="current-law",
@@ -742,11 +815,23 @@ def test_calculation_tools_return_the_installed_policyengine_version() -> None:
 
 
 def test_calculation_answers_give_the_versions_the_job_ran_on() -> None:
-    services = Services(calculation_reads=[calculation_read(version="9.9.9")])
+    services = Services(
+        calculation_reads=[calculation_read(version="9.9.9")],
+        economy_report=economy_report_read(version="9.9.8"),
+    )
+    server = tool_server(services)
 
-    answer = call(tool_server(services), "calculate_household", calculation_arguments())
+    calculated = call(server, "calculate_household", calculation_arguments())
+    read = call(
+        server,
+        "read_household_calculation",
+        {"country": "us", "calculation_id": str(CALCULATION_ID)},
+    )
+    created = call(server, "create_report", economy_report_arguments())
 
-    assert answer["policyengine_version"] == "9.9.9"
+    assert calculated["policyengine_version"] == "9.9.9"
+    assert read["policyengine_version"] == "9.9.9"
+    assert created["policyengine_version"] == "9.9.8"
 
 
 def test_create_report_saves_one_association_with_the_run() -> None:
@@ -1004,7 +1089,9 @@ def test_failed_report_names_the_new_saved_reform() -> None:
         tool_server(services), "create_report", economy_report_arguments()
     )
 
-    assert "The simulation service is unavailable" in message
+    assert (
+        "The simulation service is unavailable. The new reform stays saved" in message
+    )
     assert str(NEW_USER_POLICY_ID) in message
     assert services.called("create_user_policy")
     assert services.called("create_user_report") == []
@@ -1081,3 +1168,196 @@ def test_standard_user_is_refused(subject: str) -> None:
     for name, message in messages.items():
         assert MCP_ADMINS_ONLY_MESSAGE in message, name
     assert services.calls == []
+
+
+@pytest.mark.parametrize(
+    ("parameter", "given", "stored"),
+    [
+        (CTC_PARAMETER, "3000", 3000),
+        (CTC_PARAMETER, " 2.5 ", 2.5),
+        (CTC_PARAMETER, 3000.0, 3000),
+        (CTC_PARAMETER, "inf", "Infinity"),
+        (CTC_PARAMETER, float("-inf"), "-Infinity"),
+        (BOOLEAN_PARAMETER, "true", True),
+        (BOOLEAN_PARAMETER, 0, False),
+        (TEXT_PARAMETER, "single", "single"),
+    ],
+)
+def test_reform_values_are_typed_as_app_v3_types_them(
+    parameter: str, given: Any, stored: Any
+) -> None:
+    services = Services()
+
+    call(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(reform={parameter: {WHOLE_PERIOD: given}}),
+    )
+
+    (policy,) = services.called("create_policy")
+    (value,) = policy["command"].parameter_values
+    assert value.value == stored
+    assert type(value.value) is type(stored)
+
+
+@pytest.mark.parametrize(
+    ("parameter", "given"),
+    [
+        (CTC_PARAMETER, "three thousand"),
+        (CTC_PARAMETER, True),
+        (BOOLEAN_PARAMETER, "yes"),
+        (TEXT_PARAMETER, 5),
+    ],
+)
+def test_create_report_refuses_a_value_of_the_wrong_type(
+    parameter: str, given: Any
+) -> None:
+    services = Services()
+
+    message = refusal(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(reform={parameter: {WHOLE_PERIOD: given}}),
+    )
+
+    assert parameter in message
+    assert services.stored_or_started() == []
+
+
+def test_create_report_refuses_a_dynamic_parameter() -> None:
+    services = Services()
+    dynamic_parameter = "gov.simulation.labor_supply_responses.elasticities.income"
+
+    message = refusal(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(reform={dynamic_parameter: {WHOLE_PERIOD: 0.1}}),
+    )
+
+    assert dynamic_parameter in message
+    assert "dynamic" in message
+    assert "does not have" not in message
+    assert services.stored_or_started() == []
+
+
+def test_create_report_refuses_an_unreadable_period() -> None:
+    services = Services()
+
+    message = refusal(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(reform={CTC_PARAMETER: {"from next year": 3000}}),
+    )
+
+    assert "from next year" in message
+    assert services.stored_or_started() == []
+
+
+def test_create_report_refuses_an_unknown_region_before_storing() -> None:
+    services = Services()
+
+    message = refusal(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(region_code="state/zz"),
+    )
+
+    assert "state/zz" in message
+    assert "list_regions" in message
+    (read,) = services.called("get_region_by_code")
+    assert read["policyengine_version"] is None
+    assert services.stored_or_started() == []
+
+
+@pytest.mark.parametrize("older_record", ["saved_reform", "saved_household"])
+def test_create_report_refuses_a_saved_record_from_the_older_system(
+    older_record: str,
+) -> None:
+    if older_record == "saved_reform":
+        services = Services(older_saved_reform=True)
+        arguments = economy_report_arguments(
+            reform=None, saved_reform_id=str(SAVED_USER_POLICY_ID)
+        )
+        older_id = SAVED_USER_POLICY_ID
+    else:
+        services = Services(older_saved_household=True)
+        arguments = {
+            "country": "us",
+            "kind": "household",
+            "name": "Utah adult under current law",
+            "saved_household_id": str(USER_HOUSEHOLD_ID),
+        }
+        older_id = USER_HOUSEHOLD_ID
+
+    message = refusal(tool_server(services), "create_report", arguments)
+
+    assert str(older_id) in message
+    assert "older system" in message
+    assert services.stored_or_started() == []
+
+
+def test_failed_read_during_the_wait_names_the_calculation() -> None:
+    services = Services(
+        calculation_read_failure=SimulationServiceUnavailableError(
+            "The simulation service is unavailable"
+        )
+    )
+
+    message = refusal(
+        tool_server(services), "calculate_household", calculation_arguments()
+    )
+
+    assert "The simulation service is unavailable." in message
+    assert str(CALCULATION_ID) in message
+    assert "read_household_calculation" in message
+    assert len(services.called("submit_calculation")) == 1
+
+
+def test_unsaved_report_names_the_report_and_its_run() -> None:
+    services = Services(user_report_failure=SQLAlchemyError("connection lost"))
+
+    message = refusal(
+        tool_server(services), "create_report", economy_report_arguments()
+    )
+
+    assert str(services.economy_report.id) in message
+    assert str(NEW_RUN_ID) in message
+    assert str(NEW_USER_POLICY_ID) in message
+    assert len(services.called("create_report")) == 1
+
+
+def test_every_tool_argument_is_described() -> None:
+    server = tool_server(Services())
+
+    tools = anyio.run(server.list_tools)
+
+    for tool in tools:
+        for argument, schema in tool.input_schema["properties"].items():
+            assert schema.get("description"), (tool.name, argument)
+
+
+def test_calculate_household_answers_through_the_mcp_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_mcp(monkeypatch)
+    services = Services()
+    services.user_types[USER_SUBJECT] = UserType.ADMIN
+    application = mcp_application(**services.service_factories())
+
+    with mcp_client(application) as client:
+        answered = call_tool(client, "calculate_household", calculation_arguments())
+        refused = call_tool(
+            client,
+            "calculate_household",
+            calculation_arguments(),
+            token=mcp_token(sub=STANDARD_SUBJECT),
+        )
+
+    assert answered.get("isError") is not True, answered
+    assert answered["structuredContent"]["values"] == {
+        "households": {
+            "your household": {"household_net_income": {"2026": UTAH_NET_INCOME}}
+        }
+    }
+    assert ADMINS_ONLY_MESSAGE in tool_error_text(refused)
+    assert len(services.called("submit_calculation")) == 1
