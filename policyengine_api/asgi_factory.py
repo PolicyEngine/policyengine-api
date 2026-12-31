@@ -42,6 +42,7 @@ from policyengine_api.observability.identifiers import (
     normalize_observability_id,
 )
 from policyengine_api.request_caller import (
+    MCP_SERVED_STATE,
     bind_request_caller,
     caller_attributes,
     check_request_caller,
@@ -522,6 +523,8 @@ def create_asgi_app(
         # Ahead of the native routers and the Flask mount, which would answer
         # these paths otherwise.
         app.router.routes.extend(mcp_routes.routes)
+        # The caller check leaves these paths to the MCP server only now.
+        setattr(app.state, MCP_SERVED_STATE, True)
     _include_native_routers(app, route_settings, dependencies)
 
     app.mount("/", WSGIMiddleware(wsgi_app))

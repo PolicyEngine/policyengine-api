@@ -213,7 +213,10 @@ class McpTokenVerifier:
         """
         return await run_in_threadpool(self._verify, token)
 
-    def _verify(self, token: str) -> AccessToken | None:
+    def _verify(self, header_value: str) -> AccessToken | None:
+        # The SDK passes what follows "Bearer ", which keeps any further
+        # spaces; RFC 6750 allows them, and authenticate_bearer strips them.
+        token = header_value.strip()
         try:
             principal = authenticate_bearer(f"Bearer {token}", self._auth_settings)
         except (MissingBearerTokenError, InvalidBearerTokenError):

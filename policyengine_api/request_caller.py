@@ -35,10 +35,11 @@ the load balancer, because Cloud Run's startup probe calls ``/health`` on the
 container directly. Each such refusal is the same INFO event, with
 ``refusal_reason=credential_required`` and the caller's kind.
 
-The MCP server's two paths (:data:`MCP_PATHS`) are public too, for every
-method, and their ``Authorization`` is not checked here, with enforcement on
-or off: :func:`check_request_caller` returns the caller with no credential
-for them, unless the request repeats ``Authorization``. Their tokens'
+Where the app serves the MCP server, its two paths (:data:`MCP_PATHS`) are
+public too, for every method, and their ``Authorization`` is not checked
+here, with enforcement on or off: :func:`check_request_caller` returns the
+caller with no credential for them, unless the request repeats
+``Authorization``. Where it doesn't, they are ordinary paths. Their tokens'
 audience is the MCP server's own address, never API v1's
 (``PUBLIC_API_AUTH_AUDIENCE``), so this check would refuse every one; the MCP
 server checks them itself (:mod:`policyengine_api.fastapi_routes.v2.mcp`).
@@ -104,6 +105,9 @@ CORS_PREFLIGHT_METHOD = "OPTIONS"
 MCP_PATH = "/v2/mcp"
 MCP_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/v2/mcp"
 MCP_PATHS = frozenset({MCP_PATH, MCP_RESOURCE_METADATA_PATH})
+# The attribute of the app's ``state`` that is True once the app serves the
+# MCP server's routes (``asgi_factory.create_asgi_app``).
+MCP_SERVED_STATE = "mcp_served"
 CORS_PREFLIGHT_HEADERS = ("origin", "access-control-request-method")
 REFUSAL_EVENT = "public_api_credential_refused"
 UNAVAILABLE_EVENT = "public_api_credential_check_unavailable"
@@ -185,8 +189,15 @@ def is_public_request(request: Request) -> bool:
 
 
 def is_mcp_request(request: Request) -> bool:
-    """Return whether ``request`` is for one of the MCP server's paths."""
-    return request.scope["path"] in MCP_PATHS
+    """Return whether ``request`` is for one of the MCP server's paths.
+
+    Only where the app serves the MCP server: elsewhere nothing would check
+    those paths' credentials, so they stay ordinary paths.
+    """
+    if request.scope["path"] not in MCP_PATHS:
+        return False
+    application = request.scope.get("app")
+    return getattr(getattr(application, "state", None), MCP_SERVED_STATE, False) is True
 
 
 def _identify(authorization: str) -> RequestCaller:

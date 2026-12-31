@@ -123,16 +123,19 @@ no longer reach Cloud Run.
   `policyengine_api/request_caller.py`. A route made public there must be
   allowed here before rule 800, or the load balancer refuses it.
 - **The MCP server's paths are public routes.** API v1 serves API v2's MCP
-  server at `/v2/mcp` (`policyengine_api/fastapi_routes/v2/mcp`), and
-  `is_public_request` exempts both of its paths, for every method: the MCP
-  server checks its own tokens, issued for its own address. An MCP client
+  server at `/v2/mcp` (`policyengine_api/fastapi_routes/v2/mcp`) wherever
+  `PUBLIC_API_MCP_RESOURCE_URL` is set, and there `is_public_request`
+  exempts both of its paths, for every method: the MCP server checks its
+  own tokens, issued for its own address. An MCP client
   first sends its request without a token, and reads the address of the
   protected resource metadata from the 401's `WWW-Authenticate` header,
   then fetches that metadata without a token. Rule 800's 403 page has
   neither, so the client can't sign the person in: rule 773 allows both
   paths before rule 800. Until it exists, the load balancer refuses an MCP
-  client's first requests. The MCP server answers only requests whose
-  `Host` is its own address's, so the `*.run.app` URLs don't reach it either.
+  client's first requests. `/v2/mcp` answers only requests whose `Host` is
+  the MCP address's, so a `*.run.app` URL other than that address doesn't
+  reach it. The metadata answers whatever the `Host`: it is public and the
+  same for every request.
 - **Apply rule 800 only while enforcement is on.** With
   `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` off, the Public API serves requests
   without a credential, and rule 800 would refuse them.
