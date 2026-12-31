@@ -8,16 +8,28 @@ from uuid import UUID
 import pytest
 
 from policyengine_api.data.v2.models import UserType
+from policyengine_api.fastapi_routes.v2.mcp.read_tool_support import (
+    household_report_outcome,
+)
 from policyengine_api.services.v2.associations.validators import (
     AssociationNotFoundError,
 )
+from policyengine_api.services.v2.households.types import HouseholdRead
 from policyengine_api.services.v2.metadata.types import (
     MetadataPageResult,
     MetadataParameterSummary,
 )
+from policyengine_api.services.v2.policies.types import (
+    PolicyParameterValueRead,
+    PolicyRead,
+)
 from policyengine_api.services.v2.user_households.types import (
     UserHouseholdPage,
     UserHouseholdRead,
+)
+from policyengine_api.services.v2.user_policies.types import (
+    UserPolicyPage,
+    UserPolicyRead,
 )
 from policyengine_api.services.v2.user_reports.types import UserReportPage
 from tests.unit.credential_token_support import bearer, user_token
@@ -47,6 +59,14 @@ OLDER_SAVED_REPORT_ID = UUID("00000000-0000-0000-0000-00000000b002")
 SAVED_HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-00000000c001")
 HOUSEHOLD_ID = UUID("00000000-0000-0000-0000-00000000c002")
 PARAMETER_ID = UUID("00000000-0000-0000-0000-00000000d001")
+SAVED_REFORM_ID = UUID("00000000-0000-0000-0000-00000000e001")
+OLDER_SAVED_REFORM_ID = UUID("00000000-0000-0000-0000-00000000e002")
+POLICY_ID = UUID("00000000-0000-0000-0000-00000000e003")
+MODEL_ID = UUID("00000000-0000-0000-0000-00000000e004")
+MODEL_VERSION_ID = UUID("00000000-0000-0000-0000-00000000e005")
+PARAMETER_VALUE_ID = UUID("00000000-0000-0000-0000-00000000e006")
+OWNER_ID = UUID("00000000-0000-0000-0000-00000000b0aa")
+CHILD_TAX_CREDIT = "gov.irs.credits.ctc.amount.base[0].amount"
 RUNNING_PY_VERSION = "6.25.3"
 AREA_LIST_FIELDS = (
     "constituency_impact",
@@ -131,7 +151,7 @@ def _user_household() -> UserHouseholdRead:
     return UserHouseholdRead(
         id=SAVED_HOUSEHOLD_ID,
         country_id="us",
-        user_id=UUID("00000000-0000-0000-0000-00000000b0aa"),
+        user_id=OWNER_ID,
         household_id=HOUSEHOLD_ID,
         legacy_household_id=None,
         name="Two children",
@@ -336,3 +356,185 @@ def test_standard_user_is_refused(user_type: UserType | None) -> None:
     assert len(user_types.principals) == len(READ_TOOL_NAMES)
     assert all(service.calls == [] for service in services.values())
     assert reader.calls == []
+
+
+def _user_policy(**changes: Any) -> UserPolicyRead:
+    values: dict[str, Any] = {
+        "id": SAVED_REFORM_ID,
+        "country_id": "us",
+        "user_id": OWNER_ID,
+        "policy_id": POLICY_ID,
+        "legacy_policy_id": None,
+        "name": "Larger child tax credit",
+        "description": None,
+        "baseline": None,
+        "provenance": None,
+        "archived": False,
+        "created_at": CREATED_AT,
+        "updated_at": CREATED_AT,
+    }
+    return UserPolicyRead(**{**values, **changes})
+
+
+def test_list_saved_reforms_lists_the_persons_associations() -> None:
+    user_policies = RecordingService(
+        next_result=UserPolicyPage(
+            items=(
+                _user_policy(),
+                # Saved in API v1 only.
+                _user_policy(
+                    id=OLDER_SAVED_REFORM_ID, policy_id=None, legacy_policy_id=7
+                ),
+            ),
+            offset=100,
+            limit=100,
+            has_more=True,
+        )
+    )
+    application = mcp_application(
+        v2_user_policy_service_factory=lambda: user_policies,
+        v2_user_type_service_factory=FakeUserTypes,
+    )
+    with mcp_client(application) as client:
+        result = call_tool(
+            client, "list_saved_reforms", {"country": "us", "offset": 100}
+        )
+
+    answer = result["structuredContent"]
+    assert [item["id"] for item in answer["items"]] == [
+        str(SAVED_REFORM_ID),
+        str(OLDER_SAVED_REFORM_ID),
+    ]
+    assert [item["older_system"] for item in answer["items"]] == [False, True]
+    assert answer["next_offset"] == 102
+    ((name, arguments),) = user_policies.calls
+    assert name == "list_user_policies"
+    assert arguments["offset"] == 100
+    assert arguments["limit"] == 100
+
+
+def test_read_saved_reform_lists_its_parameter_values() -> None:
+    user_policies = RecordingService(next_result=_user_policy())
+    policies = RecordingService(
+        next_result=PolicyRead(
+            id=POLICY_ID,
+            country_id="us",
+            tax_benefit_model_id=MODEL_ID,
+            tax_benefit_model_version_id=MODEL_VERSION_ID,
+            created_at=CREATED_AT,
+            updated_at=CREATED_AT,
+            parameter_values=(
+                PolicyParameterValueRead(
+                    id=PARAMETER_VALUE_ID,
+                    parameter_id=PARAMETER_ID,
+                    parameter_name=CHILD_TAX_CREDIT,
+                    value=3000,
+                    start_date=CREATED_AT,
+                    end_date=None,
+                ),
+            ),
+        )
+    )
+    application = mcp_application(
+        v2_user_policy_service_factory=lambda: user_policies,
+        v2_policy_service_factory=lambda: policies,
+        v2_user_type_service_factory=FakeUserTypes,
+    )
+    with mcp_client(application) as client:
+        result = call_tool(
+            client,
+            "read_saved_reform",
+            {"country": "us", "saved_reform_id": str(SAVED_REFORM_ID)},
+        )
+
+    answer = result["structuredContent"]
+    assert answer["saved_reform"]["policy_id"] == str(POLICY_ID)
+    assert [
+        (value["parameter_name"], value["value"], value["end_date"])
+        for value in answer["parameter_values"]
+    ] == [(CHILD_TAX_CREDIT, 3000, None)]
+    assert policies.calls == [
+        ("get_policy", {"country_id": "us", "policy_id": POLICY_ID})
+    ]
+
+
+def test_read_saved_household_returns_its_people_and_groups() -> None:
+    user_households = RecordingService(next_result=_user_household())
+    households = RecordingService(
+        next_result=HouseholdRead(
+            id=HOUSEHOLD_ID,
+            country_id="us",
+            default_year=2026,
+            household_data={
+                "people": [{"name": "parent", "age": 40}, {"name": "child", "age": 6}],
+                "tax_unit": [{"members": ["parent", "child"]}],
+                "spm": {"members": ["parent", "child"]},
+            },
+            created_at=CREATED_AT,
+            updated_at=CREATED_AT,
+        )
+    )
+    application = mcp_application(
+        v2_user_household_service_factory=lambda: user_households,
+        v2_household_service_factory=lambda: households,
+        v2_user_type_service_factory=FakeUserTypes,
+    )
+    with mcp_client(application) as client:
+        result = call_tool(
+            client,
+            "read_saved_household",
+            {"country": "us", "saved_household_id": str(SAVED_HOUSEHOLD_ID)},
+        )
+
+    answer = result["structuredContent"]
+    assert answer["saved_household"]["link"] == (
+        f"{APP_URL}/us/households/{SAVED_HOUSEHOLD_ID}"
+    )
+    assert answer["default_year"] == 2026
+    assert [person["name"] for person in answer["people"]] == ["parent", "child"]
+    assert answer["groups"] == {"tax_unit": [{"members": ["parent", "child"]}]}
+    assert answer["spm"] == {"members": ["parent", "child"]}
+    assert households.calls == [
+        ("get_household", {"country_id": "us", "household_id": HOUSEHOLD_ID})
+    ]
+
+
+def test_household_report_outcome_lists_only_changed_values() -> None:
+    def household(net_income: float, credit: float, *, filing: str) -> dict[str, Any]:
+        return {
+            "households": {
+                "home": {
+                    "household_net_income": {"2026": net_income},
+                    "members": ["parent"],
+                }
+            },
+            "tax_units": {
+                "unit": {"ctc": {"2026": credit}, "filing_status": {"2026": filing}}
+            },
+        }
+
+    outcome = household_report_outcome(
+        household(50000.0, 2000.0, filing="single"),
+        # Within the tolerance, so not a change.
+        household(50000.0000001, 3000.0, filing="single"),
+    )
+
+    changes = [
+        (value.variable, value.baseline, value.reform)
+        for value in outcome.changed_values
+    ]
+    assert changes == [("ctc", 2000.0, 3000.0)]
+    assert [
+        (value.group, value.member, value.period, value.baseline)
+        for value in outcome.household_net_income
+    ] == [("households", "home", "2026", 50000.0)]
+
+
+def test_household_report_outcome_of_the_baseline_alone_changes_nothing() -> None:
+    baseline = {"households": {"home": {"household_net_income": {"2026": 1.0}}}}
+
+    outcome = household_report_outcome(baseline, None)
+
+    assert outcome.changed_values == []
+    (net_income,) = outcome.household_net_income
+    assert (net_income.baseline, net_income.reform) == (1.0, None)

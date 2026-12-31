@@ -17,6 +17,7 @@ from tests.unit.credential_token_support import (
 from tests.unit.v2.mcp_support import (
     MCP_RESOURCE_URL,
     MCP_RESOURCE_URL_ENV,
+    PROTOCOL_HEADERS,
     RESOURCE_METADATA_URL,
     configure_mcp,
     mcp_application,
@@ -117,3 +118,17 @@ def test_settings_refuse_an_address_not_ending_in_v2_mcp(
 
     with pytest.raises(RuntimeError, match=MCP_RESOURCE_URL_ENV):
         mcp_application()
+
+
+def test_token_after_extra_spaces_is_accepted() -> None:
+    # RFC 6750 allows more than one space after "Bearer".
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.post(
+            "/v2/mcp",
+            headers={**PROTOCOL_HEADERS, "Authorization": f"Bearer   {mcp_token()}"},
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert _refusals(application) == []

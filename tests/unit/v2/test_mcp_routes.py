@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.unit.credential_token_support import ISSUER
+from tests.unit.credential_token_support import ISSUER, bearer, user_token
 from tests.unit.v2.mcp_support import (
     MCP_RESOURCE_URL,
     READ_TOOL_NAMES,
@@ -64,3 +64,23 @@ def test_tool_list_names_the_eight_read_tools() -> None:
     for tool in tools:
         assert "policyengine_version" not in tool["inputSchema"]["properties"]
         assert tool["annotations"]["readOnlyHint"] is True
+
+
+def test_resource_metadata_checks_no_token() -> None:
+    # The metadata is public: a token sent with it, here API v1's own, is
+    # neither checked nor recorded as refused.
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.get(
+            "/.well-known/oauth-protected-resource/v2/mcp",
+            headers={"Authorization": bearer(user_token())},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["resource"] == MCP_RESOURCE_URL
+    refusals = [
+        recorded_call
+        for recorded_call in application.runtime.event.call_args_list
+        if recorded_call.args == ("public_api_credential_refused",)
+    ]
+    assert refusals == []

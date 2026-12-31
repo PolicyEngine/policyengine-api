@@ -402,6 +402,24 @@ def test_mcp_paths_skip_the_caller_check(monkeypatch: pytest.MonkeyPatch) -> Non
     assert tool_list.status_code == 200, tool_list.text
 
 
+@pytest.mark.usefixtures("enforcement_on")
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("POST", "/v2/mcp"), ("GET", "/.well-known/oauth-protected-resource/v2/mcp")],
+)
+def test_mcp_paths_are_checked_where_no_mcp_server_is_served(
+    method: str, path: str
+) -> None:
+    # Without the MCP server's address, the app serves no MCP route, so its
+    # paths are ordinary paths that the caller check refuses.
+    application = _application()
+
+    response = application.client.request(method, path)
+
+    _assert_refused(response, method)
+    assert _route_calls(application) == 0
+
+
 def test_mcp_token_is_refused_outside_the_mcp_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
