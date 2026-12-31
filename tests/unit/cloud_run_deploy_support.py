@@ -68,7 +68,14 @@ def public_api_auth_env() -> dict[str, str]:
         "PUBLIC_API_AUTH_REQUIRED": "1",
         "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/",
         "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
+        # The MCP server's address, its tokens' audience.
+        "PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/v2/mcp",
     }
+
+
+def app_url_env() -> dict[str, str]:
+    """Return the app's address, which emails and the MCP server's links name."""
+    return {"POLICYENGINE_APP_URL": "https://app.policyengine.org"}
 
 
 def v2_target_env() -> dict[str, str]:
@@ -122,6 +129,7 @@ def required_runtime_env() -> dict[str, str]:
         **v2_target_env(),
         **gateway_auth_env(),
         **public_api_auth_env(),
+        **app_url_env(),
     }
 
 

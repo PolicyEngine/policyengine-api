@@ -472,6 +472,12 @@ def test_deploy_cloud_run_candidate_passes_user_auth_settings():
     assert "PUBLIC_API_AUTH_REQUIRED=1" in result.stdout
     assert "PUBLIC_API_AUTH_ISSUER=https://auth.example.test/" in result.stdout
     assert "PUBLIC_API_AUTH_AUDIENCE=https://api.policyengine.org/" in result.stdout
+    # The MCP server's address and the app's, which its links point into.
+    assert (
+        r"\|PUBLIC_API_MCP_RESOURCE_URL=https://api.policyengine.org/v2/mcp\|"
+        in result.stdout
+    )
+    assert r"\|POLICYENGINE_APP_URL=https://app.policyengine.org" in result.stdout
     # Enforcement is deployed switched off unless the variable is 1. The
     # command trace escapes the "|" between settings.
     assert r"\|PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=0\|" in result.stdout
@@ -568,7 +574,6 @@ def test_deploy_cloud_run_candidate_passes_postmark_settings_when_set():
             CLOUD_RUN_TAG="stage3-test",
             POSTMARK_SERVER_TOKEN_SECRET_RESOURCE="",
             POSTMARK_SENDER_ADDRESS="",
-            POLICYENGINE_APP_URL="",
         ),
     )
     with_postmark = _run_script(
@@ -579,13 +584,16 @@ def test_deploy_cloud_run_candidate_passes_postmark_settings_when_set():
             CLOUD_RUN_TAG="stage3-test",
             POSTMARK_SERVER_TOKEN_SECRET_RESOURCE=postmark_resource,
             POSTMARK_SENDER_ADDRESS="no-reply@policyengine.org",
-            POLICYENGINE_APP_URL="https://app.policyengine.org",
         ),
     )
 
     assert without_postmark.returncode == 0, without_postmark.stderr
     assert "POSTMARK" not in without_postmark.stdout
-    assert "POLICYENGINE_APP_URL" not in without_postmark.stdout
+    # The app's address is deployed with or without Postmark: the MCP
+    # server's links point into it too.
+    assert r"\|POLICYENGINE_APP_URL=https://app.policyengine.org" in (
+        without_postmark.stdout
+    )
     assert with_postmark.returncode == 0, with_postmark.stderr
     # The command trace escapes the list's separators.
     for setting in (
