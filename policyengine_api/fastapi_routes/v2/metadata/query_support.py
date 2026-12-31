@@ -19,6 +19,7 @@ from policyengine_api.query_parameters import (
     DynamicParameterChildrenQuery,
     ParameterChildrenQuery,
     ParameterCollectionQuery,
+    ParameterSearchFileQuery,
     ParameterValueCollectionQuery,
     RegionCollectionQuery,
     VariableCollectionQuery,
@@ -26,6 +27,9 @@ from policyengine_api.query_parameters import (
 
 CatalogQueryDependency = Annotated[
     CatalogQuery, Depends(query_dependency(CatalogQuery))
+]
+ParameterSearchFileQueryDependency = Annotated[
+    ParameterSearchFileQuery, Depends(query_dependency(ParameterSearchFileQuery))
 ]
 CatalogVersionQueryDependency = Annotated[
     CatalogVersionQuery, Depends(query_dependency(CatalogVersionQuery))

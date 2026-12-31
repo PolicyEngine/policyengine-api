@@ -12,6 +12,7 @@ from policyengine_api.fastapi_routes.v2.metadata.query_support import (
     CatalogQueryDependency,
     ParameterChildrenQueryDependency,
     ParameterCollectionQueryDependency,
+    ParameterSearchFileQueryDependency,
     ParameterValueCollectionQueryDependency,
 )
 from policyengine_api.fastapi_routes.v2.metadata.response_models import (
@@ -46,13 +47,13 @@ from policyengine_api.services.v2.metadata.types import (
 
 if TYPE_CHECKING:
     from policyengine_api.fastapi_routes.dependencies import NativeRouteDependencies
-    from policyengine_api.query_parameters import CatalogQuery
+    from policyengine_api.query_parameters import ParameterSearchFileQuery
 
 
 def _serve_parameter_search_file(
     dependencies: NativeRouteDependencies,
     request: Request,
-    query: CatalogQuery,
+    query: ParameterSearchFileQuery,
 ) -> Response:
     """Serve the selected version's search file in the encoding it accepts.
 
@@ -182,10 +183,16 @@ def build_v2_metadata_parameter_router(
             **PARAMETER_SEARCH_FILE_ERROR_RESPONSES,
         },
         summary="Get a catalog version's parameter search file",
+        description=(
+            "Serves the selected catalog version's parameter search file in the "
+            "format API v2 publishes. `format`, when given, must be that format, "
+            "2, so an address that names it always holds that format; any other "
+            "value returns 422."
+        ),
     )
     def get_parameter_search_file(
         request: Request,
-        query: CatalogQueryDependency,
+        query: ParameterSearchFileQueryDependency,
     ) -> Response:
         return _serve_parameter_search_file(dependencies, request, query)
 

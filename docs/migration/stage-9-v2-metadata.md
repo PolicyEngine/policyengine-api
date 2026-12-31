@@ -654,9 +654,11 @@ file. A later file format adds a row for the version instead of changing the
 stored one. The evidence's `parameter_search_files_written` lists each file
 written with its model, version and uncompressed and compressed sizes in bytes.
 
-`/v2/parameters/search-file` (query `country_id` and optional
-`policyengine_version`) serves the selected version's file of the current
-format. A client that accepts gzip receives the stored bytes with
+`/v2/parameters/search-file` (query `country_id`, optional
+`policyengine_version` and optional `format`) serves the selected version's
+file of the current format. `format`, when given, must be the current format,
+2, so a client can put the format in the address it caches; any other value
+returns 422. A client that accepts gzip receives the stored bytes with
 `Content-Encoding: gzip`; any other client receives the uncompressed JSON. The
 body is the file itself, not the `status`/`result` envelope. Each
 representation has its own strong `ETag`, made from the SHA-256 of the

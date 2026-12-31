@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, get_args
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,6 +11,9 @@ from fastapi.testclient import TestClient
 from pydantic import Field, ValidationError
 from werkzeug.datastructures import MultiDict
 
+from policyengine_api.data.v2.catalog.parameter_search_file import (
+    PARAMETER_SEARCH_FILE_FORMAT,
+)
 from policyengine_api.fastapi_routes.query_parameters import query_dependency
 from policyengine_api.query_parameters import (
     AnnualEconomyQuery,
@@ -19,6 +22,7 @@ from policyengine_api.query_parameters import (
     DuplicateScalarQueryParameterError,
     HouseholdCreateQuery,
     HouseholdDetailQuery,
+    ParameterSearchFileFormat,
     PolicyCollectionQuery,
     PolicyCreateQuery,
     ResourceId,
@@ -402,3 +406,7 @@ def test_all_query_models_reject_undeclared_parameters() -> None:
     }
     assert tolerant_models == set()
     assert query_parameters.StrictQueryParameters.model_config.get("extra") == "forbid"
+
+
+def test_the_search_file_format_type_allows_only_the_published_format() -> None:
+    assert get_args(ParameterSearchFileFormat) == (PARAMETER_SEARCH_FILE_FORMAT,)
