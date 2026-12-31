@@ -404,6 +404,8 @@ class Services:
     # A saved reform or household from the older system has no API v2 record.
     older_saved_reform: bool = False
     older_saved_household: bool = False
+    # The most items each catalog list answers a page; None answers them all.
+    catalog_page_size: int | None = None
 
     def record(self, name: str, **arguments: Any) -> None:
         self.calls.append((name, arguments))
@@ -505,12 +507,10 @@ class Services:
             **page,
         )
         names = page["parameter_filter"].names or ()
-        return MetadataPageResult[MetadataParameterSummary](
-            policyengine_version=POLICYENGINE_VERSION,
-            items=[item for item in CATALOG_PARAMETERS if item.name in names],
-            offset=page.get("offset", 0),
-            limit=page.get("limit", 100),
-            has_more=False,
+        return self.catalog_page(
+            MetadataPageResult[MetadataParameterSummary],
+            [item for item in CATALOG_PARAMETERS if item.name in names],
+            **page,
         )
 
     def list_parameter_values(
@@ -535,12 +535,22 @@ class Services:
             if parameter.name in names
             for index, value in enumerate(CURRENT_LAW_VALUES[parameter.id])
         ]
-        return MetadataPageResult[MetadataCanonicalParameterValue](
+        return self.catalog_page(
+            MetadataPageResult[MetadataCanonicalParameterValue], values, **page
+        )
+
+    def catalog_page(self, page_type: Any, items: list[Any], **page: Any) -> Any:
+        """Return the page of ``items`` that ``page``'s offset starts."""
+        offset = page.get("offset", 0)
+        limit = page.get("limit", 100)
+        if self.catalog_page_size is not None:
+            limit = min(limit, self.catalog_page_size)
+        return page_type(
             policyengine_version=POLICYENGINE_VERSION,
-            items=values,
-            offset=page.get("offset", 0),
-            limit=page.get("limit", 100),
-            has_more=False,
+            items=items[offset : offset + limit],
+            offset=offset,
+            limit=limit,
+            has_more=offset + limit < len(items),
         )
 
     def get_model_by_country(

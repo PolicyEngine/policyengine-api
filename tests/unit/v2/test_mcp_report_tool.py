@@ -39,6 +39,7 @@ from tests.unit.v2.mcp_calculation_support import (
     NEW_RUN_ID,
     NEW_USER_POLICY_ID,
     NONE_TYPE_PARAMETER,
+    NONE_TYPE_PARAMETER_ID,
     NULL_ONLY_PARAMETER,
     PARAMETER_ID,
     SAVED_POLICY_ID,
@@ -526,3 +527,55 @@ def test_create_report_refuses_a_year_the_catalog_lacks() -> None:
     assert "2024" in message
     assert "2036" in message
     assert services.stored_or_started() == []
+
+
+def test_create_report_reads_every_page_of_the_catalog() -> None:
+    # One item a page: the first page of the second parameter's current-law
+    # values holds only null, so stopping there would refuse 0.05.
+    services = Services(catalog_page_size=1)
+
+    call(
+        tool_server(services),
+        "create_report",
+        economy_report_arguments(
+            reform={
+                CTC_PARAMETER: {WHOLE_PERIOD: "3000"},
+                NONE_TYPE_PARAMETER: {WHOLE_PERIOD: "0.05"},
+            }
+        ),
+    )
+
+    parameter_reads = services.called("list_parameters")
+    value_reads = services.called("list_parameter_values")
+    assert [read["offset"] for read in parameter_reads] == [0, 1]
+    assert [read["offset"] for read in value_reads] == [0, 1, 2, 3]
+    (policy,) = services.called("create_policy")
+    stored = {
+        value.parameter_id: value.value for value in policy["command"].parameter_values
+    }
+    assert stored == {PARAMETER_ID: 3000, NONE_TYPE_PARAMETER_ID: 0.05}
+
+
+def test_report_whose_run_didnt_start_is_named() -> None:
+    # The report service created the report, then couldn't start its run:
+    # its 503 names only the report, which has no run to save for the person.
+    services = Services(
+        report_failure=SimulationServiceUnavailableError(
+            "The simulation service is unavailable (503 service_unavailable).",
+            created_record_id=CREATED_REPORT_ID,
+        )
+    )
+
+    message = refusal(
+        tool_server(services), "create_report", economy_report_arguments()
+    )
+
+    assert (
+        f"Report {CREATED_REPORT_ID} was created, but its run didn't start, "
+        "so it isn't saved for you." in message
+    )
+    assert (
+        f"The new reform stays saved as saved reform {NEW_USER_POLICY_ID}: "
+        "pass it as saved_reform_id to try again." in message
+    )
+    assert services.called("create_user_report") == []
