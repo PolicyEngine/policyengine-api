@@ -272,10 +272,13 @@ ParameterSearchFileFormat = Literal[2]
 It must equal ``PARAMETER_SEARCH_FILE_FORMAT``; a ``Literal`` can't take a
 variable, so a test ties the two. A client names this format in the address it
 caches, and API v2 refuses any other, so a cached copy at that address is
-always in this format. When API v2 publishes a new format, it must keep
-accepting this one until app v3 sends the new one: the app v3 that is deployed
-then still sends this one, and its format-2 rows remain, since publication only
-inserts rows.
+always in this format. When API v2 publishes a new format, it must go on
+answering a request that names this one, from this format's stored rows, until
+app v3 sends the new one, because the app v3 deployed then still sends this
+one. Widening this type alone is not enough: the search file read always reads
+``PARAMETER_SEARCH_FILE_FORMAT``, so it must then read the format the request
+names. Publication keeps a version's rows of an earlier format, because it only
+inserts them; only pruning a version deletes its rows.
 """
 
 
