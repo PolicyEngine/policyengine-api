@@ -7,18 +7,20 @@ HTML, delivery to the recipient's mail server, DKIM signing, suppression of
 addresses that bounced or complained, and the activity log, so none of that
 is done here.
 
-One settings group configures it, all or none:
+Two settings configure it, both or neither:
 
 - the server token, from exactly one source: ``POSTMARK_SERVER_TOKEN``, the
   token itself, for local use, or ``POSTMARK_SERVER_TOKEN_SECRET_RESOURCE``,
   the Secret Manager version that holds it, as deployments set it;
 - ``POSTMARK_SENDER_ADDRESS``, the From address, which may carry a display
-  name (``PolicyEngine <no-reply@policyengine.org>``);
-- ``POLICYENGINE_APP_URL``, the app's address the emails link to.
+  name (``PolicyEngine <no-reply@policyengine.org>``).
 
-Without them nothing is sent, and callers record that. This module never
-logs, or puts in an error message, an email address, the token or a template
-model.
+With them it also needs ``POLICYENGINE_APP_URL``, the app's address the
+emails link to (:mod:`policyengine_api.libs.app_links`). That address alone
+configures no email: every deployment sets it, because the MCP server's
+links point there too. Without the two settings nothing is sent, and callers
+record that. This module never logs, or puts in an error message, an email
+address, the token or a template model.
 """
 
 from __future__ import annotations
@@ -30,9 +32,14 @@ from dataclasses import dataclass, field
 from functools import cache
 from http import HTTPStatus
 from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
 
 import httpx
+
+from policyengine_api.libs.app_links import (
+    POLICYENGINE_APP_URL_ENV,
+    AppUrlConfigurationError,
+    load_app_url,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -40,7 +47,6 @@ if TYPE_CHECKING:
 POSTMARK_SERVER_TOKEN_ENV = "POSTMARK_SERVER_TOKEN"  # noqa: S105  # an environment variable name, not a secret
 POSTMARK_SERVER_TOKEN_SECRET_RESOURCE_ENV = "POSTMARK_SERVER_TOKEN_SECRET_RESOURCE"  # noqa: S105  # an environment variable name, not a secret
 POSTMARK_SENDER_ADDRESS_ENV = "POSTMARK_SENDER_ADDRESS"
-POLICYENGINE_APP_URL_ENV = "POLICYENGINE_APP_URL"
 POSTMARK_ENV_VARS = (
     POSTMARK_SERVER_TOKEN_ENV,
     POSTMARK_SERVER_TOKEN_SECRET_RESOURCE_ENV,
@@ -61,7 +67,6 @@ MAXIMUM_SENDER_LENGTH = 320
 # One address, optionally after a display name, with no line breaks: Postmark
 # reads the From field as one header value.
 SENDER_PATTERN = re.compile(r"^[^\r\n]*?<?[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>?$")
-LOCAL_APP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class PostmarkConfigurationError(RuntimeError):
@@ -98,33 +103,24 @@ class PostmarkSettings:
     server_token_resource: str = ""
 
 
-def _app_url(value: str) -> str:
-    """Return the app's address without a trailing slash, or raise."""
-    parts = urlsplit(value)
-    local = parts.scheme == "http" and parts.hostname in LOCAL_APP_HOSTS
-    if not parts.netloc or not (parts.scheme == "https" or local):
-        msg = (
-            f"{POLICYENGINE_APP_URL_ENV} must be an https address (http only "
-            "for localhost)"
-        )
-        raise PostmarkConfigurationError(msg)
-    if parts.query or parts.fragment or value.endswith(("?", "#")):
-        msg = f"{POLICYENGINE_APP_URL_ENV} must have no query or fragment"
-        raise PostmarkConfigurationError(msg)
-    return value.rstrip("/")
-
-
 def load_postmark_settings(
     environ: Mapping[str, str] | None = None,
 ) -> PostmarkSettings | None:
-    """Return complete Postmark settings, or ``None`` when none are set."""
+    """Return complete Postmark settings, or ``None`` when none are set.
+
+    ``POLICYENGINE_APP_URL`` alone configures no email: Postmark is
+    configured once a server-token source or the sender address is set.
+    """
     values = os.environ if environ is None else environ
     token = values.get(POSTMARK_SERVER_TOKEN_ENV, "").strip()
     token_resource = values.get(POSTMARK_SERVER_TOKEN_SECRET_RESOURCE_ENV, "").strip()
     sender = values.get(POSTMARK_SENDER_ADDRESS_ENV, "").strip()
-    app_url = values.get(POLICYENGINE_APP_URL_ENV, "").strip()
-    if not any((token, token_resource, sender, app_url)):
+    if not any((token, token_resource, sender)):
         return None
+    try:
+        app_url = load_app_url(values)
+    except AppUrlConfigurationError as error:
+        raise PostmarkConfigurationError(str(error)) from error
     if token and token_resource:
         msg = (
             f"Set exactly one of {POSTMARK_SERVER_TOKEN_ENV} or "
@@ -146,7 +142,7 @@ def load_postmark_settings(
         raise PostmarkConfigurationError(msg)
     return PostmarkSettings(
         sender_address=sender,
-        app_url=_app_url(app_url),
+        app_url=app_url,
         server_token=token,
         server_token_resource=token_resource,
     )

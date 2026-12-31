@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -26,6 +26,8 @@ from tests.unit.v2.mcp_support import (
 )
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     import httpx
 
 REFUSAL_EVENT = "public_api_credential_refused"
@@ -39,6 +41,15 @@ def _mcp_configured(monkeypatch: pytest.MonkeyPatch) -> None:
 def _tool_list(token: str) -> httpx.Response:
     with mcp_client(mcp_application()) as client:
         return rpc(client, "tools/list", token=token)
+
+
+def _refusals(application: SimpleNamespace) -> list[dict[str, Any]]:
+    """Return the keyword arguments of each refusal event the runtime recorded."""
+    return [
+        recorded_call.kwargs
+        for recorded_call in application.runtime.event.call_args_list
+        if recorded_call.args == (REFUSAL_EVENT,)
+    ]
 
 
 def _assert_refused_by_the_mcp_server(response: httpx.Response) -> None:
@@ -56,11 +67,7 @@ def test_api_v1_audience_is_refused() -> None:
         response = rpc(client, "tools/list", token=user_token())
 
     _assert_refused_by_the_mcp_server(response)
-    refusals = [
-        recorded_call.kwargs
-        for recorded_call in application.runtime.event.call_args_list
-        if recorded_call.args == (REFUSAL_EVENT,)
-    ]
+    refusals = _refusals(application)
     assert len(refusals) == 1
     assert refusals[0]["severity"] == "INFO"
     assert refusals[0]["attributes"]["refusal_reason"] == "invalid_token"
@@ -74,7 +81,14 @@ def test_client_credentials_token_is_refused() -> None:
         gty="client-credentials",
     )
 
-    _assert_refused_by_the_mcp_server(_tool_list(client_token))
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = rpc(client, "tools/list", token=client_token)
+
+    _assert_refused_by_the_mcp_server(response)
+    # Refused as a client's token, not as an invalid one: it names no person.
+    (refusal,) = _refusals(application)
+    assert refusal["attributes"]["refusal_reason"] == "client_from_user_issuer"
 
 
 def test_server_tenant_token_is_refused() -> None:

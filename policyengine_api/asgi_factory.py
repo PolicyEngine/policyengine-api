@@ -28,6 +28,8 @@ from policyengine_api.fastapi_routes.v2.errors_support import (
     V2RequestTooLargeError,
     v2_error_response,
 )
+from policyengine_api.fastapi_routes.v2.mcp.routes import build_mcp_routes
+from policyengine_api.fastapi_routes.v2.mcp.token_support import load_mcp_settings
 from policyengine_api.fastapi_routes.v2.routes import build_v2_router
 from policyengine_api.migration_flags import (
     RouteImplementation,
@@ -60,6 +62,7 @@ if TYPE_CHECKING:
     from contextlib import AbstractAsyncContextManager
     from contextvars import Token
 
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
     from policyengine_observability import ObservabilityRuntime
     from starlette.routing import BaseRoute
     from starlette.types import ASGIApp, Scope
@@ -348,13 +351,21 @@ async def _serve_with_request_context(
 
 def _lifespan_with_shutdown(
     shutdown_callback: Callable[[], None] | None,
+    mcp_session_manager: StreamableHTTPSessionManager | None = None,
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
-    """Build a lifespan that calls ``shutdown_callback``, if any, as the app stops."""
+    """Build a lifespan that calls ``shutdown_callback``, if any, as the app stops.
+
+    With the MCP server's session manager, the app serves inside its
+    ``run()``, which the MCP SDK requires and allows once per manager.
+    """
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
-            yield
+            async with contextlib.AsyncExitStack() as stack:
+                if mcp_session_manager is not None:
+                    await stack.enter_async_context(mcp_session_manager.run())
+                yield
         finally:
             if shutdown_callback is not None:
                 shutdown_callback()
@@ -471,6 +482,14 @@ def create_asgi_app(
     if dependencies is None:
         dependencies = NativeRouteDependencies.defaults()
     request_runtime = observability_runtime or get_runtime()
+    # The MCP server runs only where its address is configured: every
+    # deployment, but not local runs or tests that leave it out.
+    mcp_settings = load_mcp_settings()
+    mcp_routes = (
+        None
+        if mcp_settings is None
+        else build_mcp_routes(dependencies, mcp_settings, runtime=request_runtime)
+    )
 
     app = FastAPI(
         title="PolicyEngine API",
@@ -478,7 +497,10 @@ def create_asgi_app(
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
-        lifespan=_lifespan_with_shutdown(shutdown_callback),
+        lifespan=_lifespan_with_shutdown(
+            shutdown_callback,
+            None if mcp_routes is None else mcp_routes.session_manager,
+        ),
     )
     # compresslevel 4 instead of starlette's default 9: /us/metadata is ~70MB
     # raw, and level-9 compression inside the request costs seconds of CPU on
@@ -496,6 +518,10 @@ def create_asgi_app(
         _unavailable_v2_authentication
     )
     _register_request_context_middleware(app, request_runtime)
+    if mcp_routes is not None:
+        # Ahead of the native routers and the Flask mount, which would answer
+        # these paths otherwise.
+        app.router.routes.extend(mcp_routes.routes)
     _include_native_routers(app, route_settings, dependencies)
 
     app.mount("/", WSGIMiddleware(wsgi_app))

@@ -33,14 +33,16 @@ from policyengine_api.services.v2.user_types.validators import (
 )
 from tests.unit.credential_token_support import (
     AUDIENCE,
+    BROWSER_SIGN_IN_CLIENT_ID,
     ISSUER,
     SERVER_ISSUER,
     SERVER_ISSUER_ENV,
     SERVER_SIGNING_KEY,
     SIGNING_KEY,
+    USER_SUBJECT,
     StaticJWKClient,
     bearer,
-    user_token,
+    signed_token,
 )
 
 if TYPE_CHECKING:
@@ -98,8 +100,19 @@ def configure_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def mcp_token(**claims: object) -> str:
-    """Return a signed-in person's token for the MCP server's address."""
-    return user_token(**{"aud": MCP_RESOURCE_URL, **claims})
+    """Return a signed-in person's token for the MCP server's address.
+
+    ``claims`` replace the person's, so a test can make it another kind of
+    token, such as a client's.
+    """
+    return signed_token(
+        **{
+            "sub": USER_SUBJECT,
+            "azp": BROWSER_SIGN_IN_CLIENT_ID,
+            "aud": MCP_RESOURCE_URL,
+            **claims,
+        }
+    )
 
 
 def mcp_application(**service_factories: Any) -> SimpleNamespace:

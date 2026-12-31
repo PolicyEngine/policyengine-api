@@ -34,6 +34,14 @@ matching, so ``/`` and unknown paths are refused as well, unless
 the load balancer, because Cloud Run's startup probe calls ``/health`` on the
 container directly. Each such refusal is the same INFO event, with
 ``refusal_reason=credential_required`` and the caller's kind.
+
+The MCP server's two paths (:data:`MCP_PATHS`) are public too, for every
+method, and their ``Authorization`` is not checked here, with enforcement on
+or off: :func:`check_request_caller` returns the caller with no credential
+for them, unless the request repeats ``Authorization``. Their tokens'
+audience is the MCP server's own address, never API v1's
+(``PUBLIC_API_AUTH_AUDIENCE``), so this check would refuse every one; the MCP
+server checks them itself (:mod:`policyengine_api.fastapi_routes.v2.mcp`).
 """
 
 from __future__ import annotations
@@ -90,6 +98,12 @@ PUBLIC_ROUTES = frozenset(
     {("GET", "/health"), ("HEAD", "/health"), ("GET", "/v2/openapi.json")}
 )
 CORS_PREFLIGHT_METHOD = "OPTIONS"
+# The MCP server's address and its OAuth protected resource metadata (RFC
+# 9728), matched on the decoded path the routers match, exactly, for every
+# method. The MCP server checks their credentials itself.
+MCP_PATH = "/v2/mcp"
+MCP_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/v2/mcp"
+MCP_PATHS = frozenset({MCP_PATH, MCP_RESOURCE_METADATA_PATH})
 CORS_PREFLIGHT_HEADERS = ("origin", "access-control-request-method")
 REFUSAL_EVENT = "public_api_credential_refused"
 UNAVAILABLE_EVENT = "public_api_credential_check_unavailable"
@@ -158,14 +172,21 @@ def is_public_request(request: Request) -> bool:
     middleware defines one; it carries no credential. The middleware answers
     those before this check, so the exemption only keeps that answer from
     depending on the middleware's position. An ``OPTIONS`` request without
-    either header is refused like any other.
+    either header is refused like any other. The MCP server's paths are
+    public for every method: the MCP server refuses requests without its
+    token itself.
     """
     method = request.method
     if method == CORS_PREFLIGHT_METHOD and all(
         header in request.headers for header in CORS_PREFLIGHT_HEADERS
     ):
         return True
-    return (method, request.scope["path"]) in PUBLIC_ROUTES
+    return is_mcp_request(request) or (method, request.scope["path"]) in PUBLIC_ROUTES
+
+
+def is_mcp_request(request: Request) -> bool:
+    """Return whether ``request`` is for one of the MCP server's paths."""
+    return request.scope["path"] in MCP_PATHS
 
 
 def _identify(authorization: str) -> RequestCaller:
@@ -240,7 +261,9 @@ async def check_request_caller(
 
     A credential that fails validation is refused whether or not enforcement
     is on; with enforcement on, so is any non-public request that is not from
-    a server. A server's caller includes the dashboard it names.
+    a server. A server's caller includes the dashboard it names. A request
+    for one of the MCP server's paths is the caller with no credential: the
+    MCP server checks its token.
     """
     caller = await _checked_credential(request, runtime)
     if isinstance(caller, Response):
@@ -272,14 +295,19 @@ async def _checked_credential(
     """Return the caller the request's credential shows, or its refusal.
 
     A request without ``Authorization``, or with one of only spaces and tabs,
-    has no credential. One with two or more ``Authorization`` headers is refused, so
-    no layer can read a different one from the layer that checked it. A token
+    has no credential, and so does one for the MCP server's paths, whose
+    token isn't checked here. One with two or more ``Authorization`` headers
+    is refused, so no layer can read a different one from the layer that
+    checked it. A token
     is checked in a worker thread, because fetching signing keys blocks.
     """
     authorization_values = request.headers.getlist(AUTHORIZATION_HEADER)
     if len(authorization_values) > 1:
         _record_refusal(runtime, request, RefusalReason.DUPLICATE_HEADER)
         return authentication_required_response()
+    if is_mcp_request(request):
+        # The MCP server checks its own token, issued for its own audience.
+        return NO_CREDENTIAL
     authorization = authorization_values[0] if authorization_values else ""
     # Only HTTP whitespace (space and tab) makes a header blank; any other
     # character, such as a no-break space, is a credential to check.

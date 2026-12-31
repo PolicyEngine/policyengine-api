@@ -134,6 +134,28 @@ if [[ -n "${PUBLIC_API_AUTH_ISSUER:-}" && "${PUBLIC_API_AUTH_ISSUER}" != https:/
   exit 1
 fi
 
+# API v2's MCP server at /v2/mcp (policyengine_api.fastapi_routes.v2.mcp).
+# Its address is also the audience of the tokens the users' tenant issues for
+# it, so it must differ from API v1's own audience: each refuses the other's
+# tokens. Every deployment that signs users in serves it; one without users'
+# sign-in can't, so it must leave the address unset.
+mcp_url="${PUBLIC_API_MCP_RESOURCE_URL:-}"
+if [[ -n "${PUBLIC_API_AUTH_ISSUER:-}" ]]; then
+  cloud_run_require_env PUBLIC_API_MCP_RESOURCE_URL
+elif [[ -n "${mcp_url}" ]]; then
+  echo "PUBLIC_API_MCP_RESOURCE_URL requires PUBLIC_API_AUTH_ISSUER" >&2
+  exit 1
+fi
+mcp_url_pattern='^https://[^/?#@[:space:]]+/v2/mcp$'
+if [[ -n "${mcp_url}" && ! "${mcp_url}" =~ ${mcp_url_pattern} ]]; then
+  echo "PUBLIC_API_MCP_RESOURCE_URL must be an https address whose path is /v2/mcp, with no query or fragment" >&2
+  exit 1
+fi
+if [[ -n "${mcp_url}" && "${mcp_url%/}" == "${PUBLIC_API_AUTH_AUDIENCE%/}" ]]; then
+  echo "PUBLIC_API_MCP_RESOURCE_URL must differ from PUBLIC_API_AUTH_AUDIENCE" >&2
+  exit 1
+fi
+
 # Optional: the issuer of server tokens, API v1's own Auth0 tenant (decision
 # 1.1 · 5). Server tokens carry the same audience as users' tokens, and the
 # two issuers must differ, because the server issuer's tokens are accepted only
@@ -218,28 +240,30 @@ if (( auth0_user_profiles_count != 0 )) && [[ -z "${PUBLIC_API_AUTH_ISSUER:-}" ]
   exit 1
 fi
 
+# The app's address, which emails and the MCP server's links point into.
+# The links open the app, so its address is HTTPS, and has no query or
+# fragment for the links' paths to follow.
+cloud_run_require_env POLICYENGINE_APP_URL
+app_url_pattern='^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?$'
+if [[ ! "${POLICYENGINE_APP_URL}" =~ ${app_url_pattern} ]]; then
+  echo "POLICYENGINE_APP_URL must be an https address with no query or fragment" >&2
+  exit 1
+fi
+
 # Optional: invitation and type-change emails go through Postmark only when
-# its server token's Secret Manager version, the sender address and the app's
-# address the emails link to are all set. Staging and production may both
-# configure it, each with its own Postmark server.
+# its server token's Secret Manager version and the sender address are both
+# set. Staging and production may both configure it, each with its own
+# Postmark server.
 postmark_count=0
 for name in \
   POSTMARK_SERVER_TOKEN_SECRET_RESOURCE \
-  POSTMARK_SENDER_ADDRESS \
-  POLICYENGINE_APP_URL; do
+  POSTMARK_SENDER_ADDRESS; do
   if [[ -n "${!name:-}" ]]; then
     postmark_count=$((postmark_count + 1))
   fi
 done
-if (( postmark_count != 0 && postmark_count != 3 )); then
-  echo "Set POSTMARK_SERVER_TOKEN_SECRET_RESOURCE, POSTMARK_SENDER_ADDRESS, and POLICYENGINE_APP_URL together, or none" >&2
-  exit 1
-fi
-# The emails' links open the app, so its address is HTTPS, and has no query
-# or fragment for the links' paths to follow.
-app_url_pattern='^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?$'
-if [[ -n "${POLICYENGINE_APP_URL:-}" && ! "${POLICYENGINE_APP_URL}" =~ ${app_url_pattern} ]]; then
-  echo "POLICYENGINE_APP_URL must be an https address with no query or fragment" >&2
+if (( postmark_count != 0 && postmark_count != 2 )); then
+  echo "Set POSTMARK_SERVER_TOKEN_SECRET_RESOURCE and POSTMARK_SENDER_ADDRESS together, or neither" >&2
   exit 1
 fi
 
