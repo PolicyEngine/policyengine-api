@@ -84,3 +84,17 @@ def test_resource_metadata_checks_no_token() -> None:
         if recorded_call.args == ("public_api_credential_refused",)
     ]
     assert refusals == []
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_resource_metadata_refuses_other_methods(method: str) -> None:
+    # API v1's caller check leaves this path to the MCP server for every
+    # method, so the MCP server answers each one: no request reaches Flask.
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.request(
+            method, "/.well-known/oauth-protected-resource/v2/mcp"
+        )
+
+    assert response.status_code == 405
+    assert application.flask_calls == []

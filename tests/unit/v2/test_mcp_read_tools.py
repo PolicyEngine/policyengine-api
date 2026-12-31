@@ -32,8 +32,12 @@ from policyengine_api.services.v2.user_policies.types import (
     UserPolicyRead,
 )
 from policyengine_api.services.v2.user_reports.types import UserReportPage
+from policyengine_api.services.v2.user_types.validators import (
+    UserTypeCheckUnavailableError,
+)
 from tests.unit.credential_token_support import bearer, user_token
 from tests.unit.v2.mcp_support import (
+    ACCOUNT_UNAVAILABLE_MESSAGE,
     ADMINS_ONLY_MESSAGE,
     APP_URL,
     CREATED_AT,
@@ -538,3 +542,52 @@ def test_household_report_outcome_of_the_baseline_alone_changes_nothing() -> Non
     assert outcome.changed_values == []
     (net_income,) = outcome.household_net_income
     assert (net_income.baseline, net_income.reform) == (1.0, None)
+
+
+class UnavailableUserTypes:
+    """Fail the user type check as a database that can't be read does."""
+
+    def require_minimum_user_type(
+        self, *, principal: object, minimum: UserType
+    ) -> UserType:
+        msg = "the user database could not be read"
+        raise UserTypeCheckUnavailableError(msg)
+
+
+def test_account_that_cant_be_checked_is_a_tool_error() -> None:
+    user_reports = RecordingService()
+    application = mcp_application(
+        v2_user_report_service_factory=lambda: user_reports,
+        v2_user_type_service_factory=UnavailableUserTypes,
+    )
+    with mcp_client(application) as client:
+        result = call_tool(client, "list_saved_reports", {"country": "us"})
+
+    assert ACCOUNT_UNAVAILABLE_MESSAGE in tool_error_text(result)
+    assert user_reports.calls == []
+
+
+def test_saved_report_of_the_older_system_reads_the_association_alone() -> None:
+    user_reports = _user_reports(
+        user_report_read(id=OLDER_SAVED_REPORT_ID, report_id=None, legacy_report_id=41)
+    )
+    reports = FakeReportService(report=report_read())
+    application = mcp_application(
+        v2_user_report_service_factory=lambda: user_reports,
+        v2_stored_report_service_factory=lambda: reports,
+        v2_user_type_service_factory=FakeUserTypes,
+    )
+    with mcp_client(application) as client:
+        result = call_tool(
+            client,
+            "read_saved_report",
+            {"country": "us", "saved_report_id": str(OLDER_SAVED_REPORT_ID)},
+        )
+
+    answer = result["structuredContent"]
+    assert answer["saved_report"]["older_system"] is True
+    assert answer["saved_report"]["link"] == (
+        f"{APP_URL}/us/report/{OLDER_SAVED_REPORT_ID}"
+    )
+    assert (answer["kind"], answer["run"], answer["result"]) == (None, None, None)
+    assert reports.calls == []

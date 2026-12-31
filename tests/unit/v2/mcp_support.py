@@ -60,6 +60,9 @@ APP_URL = "https://app.example.test"
 MCP_RESOURCE_URL_ENV = "PUBLIC_API_MCP_RESOURCE_URL"
 APP_URL_ENV = "POLICYENGINE_APP_URL"
 ADMINS_ONLY_MESSAGE = "Only admins can use this server for now"
+ACCOUNT_UNAVAILABLE_MESSAGE = (
+    "Your PolicyEngine account can't be checked now; try again later"
+)
 READ_TOOL_NAMES = frozenset(
     {
         "list_saved_reports",
@@ -128,7 +131,9 @@ def mcp_application(**service_factories: Any) -> SimpleNamespace:
     flask_calls: list[str] = []
     flask_app = Flask(__name__)
 
-    @flask_app.route("/<path:resource>", methods=["GET", "POST"])
+    @flask_app.route(
+        "/<path:resource>", methods=["GET", "POST", "PUT", "PATCH", "DELETE"]
+    )
     def fallback(resource: str):
         flask_calls.append(resource)
         return jsonify({"source": "flask"})
