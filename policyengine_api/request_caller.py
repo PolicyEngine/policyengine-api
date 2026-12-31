@@ -101,7 +101,8 @@ PUBLIC_ROUTES = frozenset(
 CORS_PREFLIGHT_METHOD = "OPTIONS"
 # The MCP server's address and its OAuth protected resource metadata (RFC
 # 9728), matched on the decoded path the routers match, exactly, for every
-# method. The MCP server checks their credentials itself.
+# method. The MCP server answers every method on both: it checks the token
+# for its address, its metadata is public, and other methods get 405.
 MCP_PATH = "/v2/mcp"
 MCP_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/v2/mcp"
 MCP_PATHS = frozenset({MCP_PATH, MCP_RESOURCE_METADATA_PATH})

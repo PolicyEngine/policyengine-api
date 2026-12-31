@@ -9,9 +9,11 @@ answered 401 with ``WWW-Authenticate: Bearer resource_metadata="<that
 address>"``; :class:`~.token_support.McpTokenVerifier` decides which tokens
 are accepted.
 
-Both routes skip API v1's caller check (``request_caller.MCP_PATHS``): the
-SDK checks the token itself, for the MCP server's audience, which API v1's
-caller check would refuse.
+Where the app serves them, both paths skip API v1's caller check, for
+every method (``request_caller.MCP_PATHS``). ``/v2/mcp`` needs a token for
+the MCP server's own audience, which API v1's caller check would refuse, and
+the SDK checks it; the metadata is public. Each path answers 405 to a method
+it doesn't serve, so no request for them reaches another route.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
+from starlette.applications import Starlette
 from starlette.routing import Route
 
 from policyengine_api.constants import VERSION
@@ -112,16 +115,26 @@ def build_mcp_routes(
     The MCP address's endpoint is the SDK's HTTP app, which checks the token
     and routes the request by its path again. It answers only requests whose
     ``Host`` is the MCP address's, and whose ``Origin``, when sent, is that
-    address's origin. The protected resource metadata is the SDK's own
-    public route, outside that app, so no token sent with it is checked.
+    address's origin. The protected resource metadata's endpoint is a small
+    app holding only the SDK's public metadata route, so no token sent with
+    it is checked. Each endpoint answers every method, 405 for those it
+    doesn't serve, because API v1's caller check leaves both paths to the MCP
+    server for every method.
     """
     server = build_mcp_server(dependencies, settings, runtime=runtime)
-    auth = _auth_settings(settings)
+    auth = server.settings.auth
+    if auth is None or auth.resource_server_url is None:
+        msg = "The MCP server was built without its resource address"
+        raise McpConfigurationError(msg)
     (metadata_route,) = create_protected_resource_routes(
-        resource_url=AnyHttpUrl(settings.resource_url),
-        authorization_servers=[AnyHttpUrl(settings.issuer)],
-        # The scopes the SDK app's own metadata route would list.
-        scopes_supported=auth.required_scopes,
+        resource_url=auth.resource_server_url,
+        authorization_servers=[auth.issuer_url],
+        # The SDK's own rule, which its 401 challenge follows too.
+        scopes_supported=(
+            auth.required_scopes
+            if auth.scopes_supported is None
+            else auth.scopes_supported
+        ),
     )
     if metadata_route.path != MCP_RESOURCE_METADATA_PATH:
         msg = f"The MCP SDK serves the metadata at {metadata_route.path}"
@@ -136,6 +149,13 @@ def build_mcp_routes(
         ),
     )
     return McpRoutes(
-        routes=(Route(MCP_PATH, endpoint=sdk_app, name="mcp"), metadata_route),
+        routes=(
+            Route(MCP_PATH, endpoint=sdk_app, name="mcp"),
+            Route(
+                MCP_RESOURCE_METADATA_PATH,
+                endpoint=Starlette(routes=[metadata_route]),
+                name="mcp_resource_metadata",
+            ),
+        ),
         session_manager=server.session_manager,
     )
