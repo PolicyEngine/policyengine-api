@@ -266,6 +266,38 @@ class CatalogQuery(CountryQuery):
     policyengine_version: PolicyEngineVersion | None = None
 
 
+ParameterSearchFileFormat = Literal[2]
+"""The parameter search file format API v2 publishes and accepts in a request.
+
+It must equal ``PARAMETER_SEARCH_FILE_FORMAT``; a ``Literal`` can't take a
+variable, so a test ties the two. A client names this format in the address it
+caches, and API v2 refuses any other, so a cached copy at that address is
+always in this format. When API v2 publishes a new format, it must go on
+answering a request that names this one, from this format's stored rows, until
+app v3 sends the new one, because the app v3 deployed then still sends this
+one. Widening this type alone is not enough: the search file read always reads
+``PARAMETER_SEARCH_FILE_FORMAT``, so it must then read the format the request
+names. Publication keeps a version's rows of an earlier format, because it only
+inserts them; only pruning a version deletes its rows.
+"""
+
+
+class ParameterSearchFileQuery(CatalogQuery):
+    """The parameter search file read: a catalog version and an optional format."""
+
+    format: (
+        Annotated[ParameterSearchFileFormat, BeforeValidator(parse_integer_query_value)]
+        | None
+    ) = Field(
+        default=None,
+        description=(
+            "The search file format the client reads. API v2 refuses a format "
+            "it doesn't publish, so a client can put the format in the address "
+            "it caches"
+        ),
+    )
+
+
 class PaginationQuery(StrictQueryParameters):
     """Canonical bounded offset/limit pagination."""
 

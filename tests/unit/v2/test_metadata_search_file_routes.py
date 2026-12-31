@@ -257,10 +257,30 @@ def test_search_file_route_reports_a_missing_file_as_unavailable() -> None:
     assert reader.closed
 
 
+def test_search_file_route_serves_the_named_format() -> None:
+    client = metadata_route_client(_search_file_reader)
+    query = {"country_id": "us", "policyengine_version": "4.20.3"}
+
+    without_format = client.get(SEARCH_FILE_PATH, params=query)
+    with_format = client.get(SEARCH_FILE_PATH, params={**query, "format": "2"})
+
+    assert without_format.status_code == 200
+    assert with_format.status_code == 200
+    assert with_format.content == without_format.content
+    assert with_format.headers["etag"] == without_format.headers["etag"]
+    assert with_format.headers["cache-control"] == "public, max-age=86400"
+
+
 @pytest.mark.parametrize(
     "query",
     [
         "country_id=us&format=1",
+        "country_id=us&format=3",
+        "country_id=us&format=two",
+        "country_id=us&format=2.0",
+        "country_id=us&format=",
+        "country_id=us&format=2&format=2",
+        "country_id=us&file_format=2",
         "country_id=us&country_id=uk",
         "country_id=ca",
         "",
@@ -281,6 +301,7 @@ def test_search_file_route_rejects_invalid_queries(query: str) -> None:
         "status": "error",
         "message": "Invalid API v2 request",
     }
+    assert "cache-control" not in response.headers
     assert calls == []
 
 
@@ -289,9 +310,14 @@ def test_search_file_openapi_declares_its_query_and_content() -> None:
 
     operation = schema["paths"][SEARCH_FILE_PATH]["get"]
     parameters = {parameter["name"]: parameter for parameter in operation["parameters"]}
-    assert set(parameters) == {"country_id", "policyengine_version"}
+    assert set(parameters) == {"country_id", "policyengine_version", "format"}
     assert parameters["country_id"]["required"] is True
     assert parameters["policyengine_version"]["required"] is False
+    assert parameters["format"]["required"] is False
+    assert parameters["format"]["schema"]["anyOf"] == [
+        {"const": 2, "type": "integer"},
+        {"type": "null"},
+    ]
     ok = operation["responses"]["200"]
     assert ok["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/MetadataParameterSearchFileContent"

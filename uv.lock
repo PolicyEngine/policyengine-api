@@ -3184,7 +3184,7 @@ models = [
 
 [[package]]
 name = "policyengine-api"
-version = "5.91.1"
+version = "5.92.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2wsgi" },
