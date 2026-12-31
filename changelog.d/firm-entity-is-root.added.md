@@ -1,0 +1,1 @@
+Describe each entity in `/{country}/metadata` with policyengine-core's own `is_person` flag and a new `is_root` flag, so a root entity such as the UK `firm` entity is described as a root, not as a person.
