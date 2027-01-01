@@ -137,7 +137,10 @@ def test_google_connected_apps_file_answers_head(
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
-    assert response.content == b""
+    # The headers of the file's GET answer, whose body HEAD leaves out.
+    assert response.headers["content-length"] == str(
+        len(GOOGLE_CONNECTED_APPS_FILE.encode())
+    )
     assert application.flask_calls == []
 
 

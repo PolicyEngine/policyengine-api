@@ -493,6 +493,29 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
             },
             "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
         ),
+        # The other issuers are compared as the app reads them: without
+        # surrounding spaces or any trailing slash.
+        (
+            {
+                "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test//",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/ ",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test//",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://server-auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER",
+        ),
         (
             {
                 "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
@@ -589,6 +612,24 @@ def test_validate_cloud_run_deploy_env_accepts_disabled_user_auth():
     # Without users' sign-in there is no MCP server to serve.
     env.pop("PUBLIC_API_MCP_RESOURCE_URL")
     env.pop("PUBLIC_API_MCP_AUTH_ISSUER")
+
+    result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "mcp_issuer",
+    [
+        "https://mcp-auth.example.test/",
+        "https://mcp-auth.example.test/tenant/",
+        "https://mcp-auth.example.test/a/",
+        "https://mcp-auth.example.test:8443/",
+    ],
+)
+def test_validate_cloud_run_deploy_env_accepts_an_mcp_issuer(mcp_issuer):
+    env = _script_env(**_required_runtime_env())
+    env["PUBLIC_API_MCP_AUTH_ISSUER"] = mcp_issuer
 
     result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
 
