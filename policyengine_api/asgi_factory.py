@@ -484,7 +484,8 @@ def create_asgi_app(
         dependencies = NativeRouteDependencies.defaults()
     request_runtime = observability_runtime or get_runtime()
     # The MCP server runs only where its address is configured: every
-    # deployment, but not local runs or tests that leave it out.
+    # deployment that signs users in, but not local runs or tests that leave
+    # it out.
     mcp_settings = load_mcp_settings()
     mcp_routes = (
         None

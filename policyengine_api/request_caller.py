@@ -35,12 +35,13 @@ the load balancer, because Cloud Run's startup probe calls ``/health`` on the
 container directly. Each such refusal is the same INFO event, with
 ``refusal_reason=credential_required`` and the caller's kind.
 
-Where the app serves the MCP server, its two paths (:data:`MCP_PATHS`) are
-public too, for every method, and their ``Authorization`` is not checked
+Where the app serves the MCP server, its three paths (:data:`MCP_PATHS`)
+are public too, for every method, and their ``Authorization`` is not checked
 here, with enforcement on or off: :func:`check_request_caller` returns the
 caller with no credential for them, unless the request repeats
-``Authorization``. Where it doesn't, they are ordinary paths. Their tokens'
-audience is the MCP server's own address, never API v1's
+``Authorization``. Where it doesn't, they are ordinary paths. The MCP
+server's tokens come from the MCP tenant (``PUBLIC_API_MCP_AUTH_ISSUER``),
+for the MCP server's own address, never API v1's
 (``PUBLIC_API_AUTH_AUDIENCE``), so this check would refuse every one; the MCP
 server checks them itself (:mod:`policyengine_api.fastapi_routes.v2.mcp`).
 """
@@ -99,13 +100,17 @@ PUBLIC_ROUTES = frozenset(
     {("GET", "/health"), ("HEAD", "/health"), ("GET", "/v2/openapi.json")}
 )
 CORS_PREFLIGHT_METHOD = "OPTIONS"
-# The MCP server's address and its OAuth protected resource metadata (RFC
-# 9728), matched on the decoded path the routers match, exactly, for every
-# method. The MCP server answers every method on both: it checks the token
-# for its address, its metadata is public, and other methods get 405.
+# The MCP server's address, its OAuth protected resource metadata (RFC 9728)
+# and the domain check file Google's Connected Apps platform reads, matched
+# on the decoded path the routers match, exactly, for every method. The MCP
+# server answers every method on all three: it checks the token for its
+# address, the other two are public, and other methods get 405.
 MCP_PATH = "/v2/mcp"
 MCP_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource/v2/mcp"
-MCP_PATHS = frozenset({MCP_PATH, MCP_RESOURCE_METADATA_PATH})
+MCP_GOOGLE_CONNECTED_APPS_PATH = "/.well-known/google-connected-apps"
+MCP_PATHS = frozenset(
+    {MCP_PATH, MCP_RESOURCE_METADATA_PATH, MCP_GOOGLE_CONNECTED_APPS_PATH}
+)
 # The attribute of the app's ``state`` that is True once the app serves the
 # MCP server's routes (``asgi_factory.create_asgi_app``).
 MCP_SERVED_STATE = "mcp_served"

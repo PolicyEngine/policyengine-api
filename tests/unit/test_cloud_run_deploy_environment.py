@@ -381,6 +381,7 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
                 "PUBLIC_API_AUTH_ISSUER": None,
                 "PUBLIC_API_AUTH_AUDIENCE": None,
                 "PUBLIC_API_MCP_RESOURCE_URL": None,
+                "PUBLIC_API_MCP_AUTH_ISSUER": None,
                 "AUTH0_USER_PROFILES_DOMAIN": "policyengine.us.auth0.com",
                 "AUTH0_USER_PROFILES_CLIENT_ID": "profile-reader",
                 "AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE": (
@@ -412,6 +413,7 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
                 "PUBLIC_API_AUTH_ISSUER": None,
                 "PUBLIC_API_AUTH_AUDIENCE": None,
                 "PUBLIC_API_MCP_RESOURCE_URL": None,
+                "PUBLIC_API_MCP_AUTH_ISSUER": None,
                 "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
             },
             "PUBLIC_API_SERVER_AUTH_ISSUER requires PUBLIC_API_AUTH_AUDIENCE",

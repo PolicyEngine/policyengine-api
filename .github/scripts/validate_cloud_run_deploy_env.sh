@@ -155,6 +155,44 @@ if [[ -n "${mcp_url}" && "${mcp_url%/}" == "${PUBLIC_API_AUTH_AUDIENCE%/}" ]]; t
   echo "PUBLIC_API_MCP_RESOURCE_URL must differ from PUBLIC_API_AUTH_AUDIENCE" >&2
   exit 1
 fi
+# The MCP tenant, the Auth0 tenant that issues the MCP server's tokens and
+# signs people in through the users' tenant. It is its own tenant, so it
+# differs from the users' tenant and from the server tenant.
+mcp_issuer="${PUBLIC_API_MCP_AUTH_ISSUER:-}"
+if [[ -n "${mcp_url}" ]]; then
+  cloud_run_require_env PUBLIC_API_MCP_AUTH_ISSUER
+elif [[ -n "${mcp_issuer}" ]]; then
+  echo "PUBLIC_API_MCP_AUTH_ISSUER requires PUBLIC_API_MCP_RESOURCE_URL" >&2
+  exit 1
+fi
+mcp_issuer_pattern='^https://[^/?#@[:space:]]+(/[^?#@[:space:]]*)?/$'
+if [[ -n "${mcp_issuer}" && ! "${mcp_issuer}" =~ ${mcp_issuer_pattern} ]]; then
+  echo "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /, with no query or fragment" >&2
+  exit 1
+fi
+if [[ -n "${mcp_issuer}" && "${mcp_issuer%/}" == "${PUBLIC_API_AUTH_ISSUER%/}" ]]; then
+  echo "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER" >&2
+  exit 1
+fi
+if [[ -n "${mcp_issuer}" && -n "${PUBLIC_API_SERVER_AUTH_ISSUER:-}" \
+  && "${mcp_issuer%/}" == "${PUBLIC_API_SERVER_AUTH_ISSUER%/}" ]]; then
+  echo "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER" >&2
+  exit 1
+fi
+# Optional: the domain check file Google's Connected Apps platform reads. It
+# must be one JSON object, and the deploy joins its settings with "|".
+google_file="${PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE:-}"
+if [[ -n "${google_file}" ]]; then
+  if [[ "${google_file}" == *"|"* ]] || ! python3 -I -c '
+import json
+import sys
+
+sys.exit(0 if isinstance(json.loads(sys.argv[1]), dict) else 1)
+' "${google_file}" 2>/dev/null; then
+    echo "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |" >&2
+    exit 1
+  fi
+fi
 
 # Optional: the issuer of server tokens, API v1's own Auth0 tenant (decision
 # 1.1 · 5). Server tokens carry the same audience as users' tokens, and the

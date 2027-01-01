@@ -104,7 +104,7 @@ tabs). Rules 770–773 allow the public routes first:
 | 770 | allow | `GET` and `HEAD /health` |
 | 771 | allow | `GET /v2/openapi.json` |
 | 772 | allow | CORS preflights: `OPTIONS` with `Origin` and `Access-Control-Request-Method` |
-| 773 | allow | API v2's MCP server: every method on `/v2/mcp` and `/.well-known/oauth-protected-resource/v2/mcp`. Not created yet: task F9 · 7 of the detailed-save API project creates it |
+| 773 | allow | API v2's MCP server: every method on `/v2/mcp`, `/.well-known/oauth-protected-resource/v2/mcp` and `/.well-known/google-connected-apps`. Not created yet: task F9 · 7 of the detailed-save API project creates it |
 | 800 | `deny(403)` | `!has(request.headers['authorization']) \|\| request.headers['authorization'].matches('^[[:blank:]]*$')` |
 
 Rule 800 refuses only requests the Public API would refuse anyway, so they
@@ -125,17 +125,20 @@ no longer reach Cloud Run.
 - **The MCP server's paths are public routes.** API v1 serves API v2's MCP
   server at `/v2/mcp` (`policyengine_api/fastapi_routes/v2/mcp`) wherever
   `PUBLIC_API_MCP_RESOURCE_URL` is set, and there `is_public_request`
-  exempts both of its paths, for every method: the MCP server checks its
-  own tokens, issued for its own address. An MCP client
+  exempts its three paths, for every method: the MCP server checks its
+  own tokens, which the MCP tenant (`PUBLIC_API_MCP_AUTH_ISSUER`) issues for
+  its own address. An MCP client
   first sends its request without a token, and reads the address of the
   protected resource metadata from the 401's `WWW-Authenticate` header,
   then fetches that metadata without a token. Rule 800's 403 page has
-  neither, so the client can't sign the person in: rule 773 allows both
-  paths before rule 800. Until it exists, the load balancer refuses an MCP
-  client's first requests. `/v2/mcp` answers only requests whose `Host` is
-  the MCP address's, so a `*.run.app` URL other than that address doesn't
-  reach it. The metadata answers whatever the `Host`: it is public and the
-  same for every request.
+  neither, so the client can't sign the person in. Google's Connected Apps
+  platform also fetches the domain check file at
+  `/.well-known/google-connected-apps` without a token. Rule 773 allows the
+  three paths before rule 800. Until it exists, the load balancer refuses an
+  MCP client's first requests and Google's fetch. `/v2/mcp` answers only
+  requests whose `Host` is the MCP address's, so a `*.run.app` URL other than
+  that address doesn't reach it. The metadata and Google's file answer
+  whatever the `Host`: they are public and the same for every request.
 - **Apply rule 800 only while enforcement is on.** With
   `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED` off, the Public API serves requests
   without a credential, and rule 800 would refuse them.

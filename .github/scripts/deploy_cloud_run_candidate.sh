@@ -56,9 +56,10 @@ env_vars=(
   # Empty accepts no server token (see validate_cloud_run_deploy_env.sh).
   "PUBLIC_API_SERVER_AUTH_ISSUER=${PUBLIC_API_SERVER_AUTH_ISSUER:-}"
   # API v2's MCP server at /v2/mcp: its address, which is also its tokens'
-  # audience. Empty serves no MCP server, which validation allows only
-  # without users' sign-in.
+  # audience, and the MCP tenant that issues them. Empty serves no MCP
+  # server, which validation allows only without users' sign-in.
   "PUBLIC_API_MCP_RESOURCE_URL=${PUBLIC_API_MCP_RESOURCE_URL:-}"
+  "PUBLIC_API_MCP_AUTH_ISSUER=${PUBLIC_API_MCP_AUTH_ISSUER:-}"
   # The app's address, which emails and the MCP server's links point into.
   "POLICYENGINE_APP_URL=${POLICYENGINE_APP_URL}"
 )
@@ -93,6 +94,15 @@ if [[ -n "${POSTMARK_SERVER_TOKEN_SECRET_RESOURCE:-}" ]]; then
   env_vars+=(
     "POSTMARK_SERVER_TOKEN_SECRET_RESOURCE=${POSTMARK_SERVER_TOKEN_SECRET_RESOURCE}"
     "POSTMARK_SENDER_ADDRESS=${POSTMARK_SENDER_ADDRESS}"
+  )
+fi
+
+# Optional: the domain check file Google's Connected Apps platform reads at
+# /.well-known/google-connected-apps. Validation allows only a JSON object
+# without the "|" that joins these settings.
+if [[ -n "${PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE:-}" ]]; then
+  env_vars+=(
+    "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE=${PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE}"
   )
 fi
 
