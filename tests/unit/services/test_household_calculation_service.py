@@ -1,5 +1,6 @@
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -22,6 +23,7 @@ from policyengine_api.runtime_cache.household_calculations import (
     HouseholdCalculationCache,
     HouseholdCalculationIdentity,
 )
+from policyengine_api.services import household_calculation_service
 from policyengine_api.services.household_calculation_service import (
     CalculationResult,
     HouseholdCalculationOptions,
@@ -302,7 +304,17 @@ def test_a_default_that_only_lost_digits_stays_the_default(monkeypatch):
     assert result.household["people"]["you"]["monthly_benefit"] == {"2026": -1}
 
 
+class _DateIn2026(date):
+    """A ``date`` whose today is in 2026, the year the tests' households use."""
+
+    @classmethod
+    def today(cls):
+        return cls(2026, 6, 1)
+
+
 def test_a_grid_of_two_axes_returns_blank_inputs_for_every_point(monkeypatch):
+    # No age is given for "you", so the household year is today's year.
+    monkeypatch.setattr(household_calculation_service, "date", _DateIn2026)
     pay, age = (
         {"name": name, "period": "2026", "min": low, "max": high, "count": count}
         for name, low, high, count in (
