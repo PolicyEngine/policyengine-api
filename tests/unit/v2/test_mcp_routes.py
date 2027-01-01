@@ -1,11 +1,14 @@
-"""The MCP server's two routes, served ahead of the native routers and Flask."""
+"""The MCP server's three routes, served ahead of the native routers and Flask."""
 
 from __future__ import annotations
 
 import pytest
 
-from tests.unit.credential_token_support import ISSUER, bearer, user_token
+from tests.unit.credential_token_support import bearer, user_token
 from tests.unit.v2.mcp_support import (
+    GOOGLE_CONNECTED_APPS_FILE_ENV,
+    GOOGLE_CONNECTED_APPS_PATH,
+    MCP_ISSUER,
     MCP_RESOURCE_URL,
     READ_TOOL_NAMES,
     RESOURCE_METADATA_URL,
@@ -14,6 +17,11 @@ from tests.unit.v2.mcp_support import (
     mcp_client,
     mcp_token,
     rpc,
+)
+
+# The shape of the file Google's Connected Console gives for a domain.
+GOOGLE_CONNECTED_APPS_FILE = (
+    '{"web_app_verification": {"verification_token": "test-verification-token"}}'
 )
 
 
@@ -32,14 +40,15 @@ def test_request_without_token_names_the_resource_metadata() -> None:
     assert f'resource_metadata="{RESOURCE_METADATA_URL}"' in challenge
 
 
-def test_resource_metadata_names_the_users_tenant() -> None:
+def test_resource_metadata_names_the_mcp_tenant() -> None:
     with mcp_client(mcp_application()) as client:
         response = client.get("/.well-known/oauth-protected-resource/v2/mcp")
 
     assert response.status_code == 200
     metadata = response.json()
     assert metadata["resource"] == MCP_RESOURCE_URL
-    assert metadata["authorization_servers"] == [ISSUER]
+    # Clients sign people in through the MCP tenant, never the users' tenant.
+    assert metadata["authorization_servers"] == [MCP_ISSUER]
 
 
 def test_mcp_paths_are_served_before_the_flask_app() -> None:
@@ -47,9 +56,11 @@ def test_mcp_paths_are_served_before_the_flask_app() -> None:
     with mcp_client(application) as client:
         unauthenticated = rpc(client, "tools/list")
         metadata = client.get("/.well-known/oauth-protected-resource/v2/mcp")
+        google_file = client.get(GOOGLE_CONNECTED_APPS_PATH)
 
     assert unauthenticated.status_code == 401
     assert metadata.status_code == 200
+    assert google_file.status_code == 404
     assert application.flask_calls == []
 
 
@@ -95,6 +106,46 @@ def test_resource_metadata_refuses_other_methods(method: str) -> None:
         response = client.request(
             method, "/.well-known/oauth-protected-resource/v2/mcp"
         )
+
+    assert response.status_code == 405
+    assert application.flask_calls == []
+
+
+def test_google_connected_apps_file_is_served_as_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(GOOGLE_CONNECTED_APPS_FILE_ENV, GOOGLE_CONNECTED_APPS_FILE)
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.get(GOOGLE_CONNECTED_APPS_PATH, follow_redirects=False)
+
+    # Google asks for 200 and no redirect, with the file exactly as given.
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.text == GOOGLE_CONNECTED_APPS_FILE
+    assert "location" not in response.headers
+    assert application.flask_calls == []
+
+
+def test_google_connected_apps_file_is_not_found_when_unset() -> None:
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.get(GOOGLE_CONNECTED_APPS_PATH)
+
+    assert response.status_code == 404
+    assert application.flask_calls == []
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_google_connected_apps_file_refuses_other_methods(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    # API v1's caller check leaves this path to the MCP server for every
+    # method, so the MCP server answers each one: no request reaches Flask.
+    monkeypatch.setenv(GOOGLE_CONNECTED_APPS_FILE_ENV, GOOGLE_CONNECTED_APPS_FILE)
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.request(method, GOOGLE_CONNECTED_APPS_PATH)
 
     assert response.status_code == 405
     assert application.flask_calls == []

@@ -70,6 +70,8 @@ def public_api_auth_env() -> dict[str, str]:
         "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/",
         # The MCP server's address, its tokens' audience.
         "PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/v2/mcp",
+        # The MCP tenant, which issues the MCP server's tokens.
+        "PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test/",
     }
 
 

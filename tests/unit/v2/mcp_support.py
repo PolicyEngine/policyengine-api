@@ -1,10 +1,12 @@
 """Shared helpers for tests of API v2's MCP server at ``/v2/mcp``.
 
 Requests go through the ASGI application production serves, with real RS256
-tokens. The users' tenant (``ISSUER``) issues both API v1's tokens
-(``AUDIENCE``) and the MCP server's (``MCP_RESOURCE_URL``); the decoder this
-module installs checks each token's audience, as Auth0's keys and
-``JWTDecoder`` do in production.
+tokens. The users' tenant (``ISSUER``) issues API v1's tokens (``AUDIENCE``);
+the MCP tenant (``MCP_ISSUER``), with its own signing key, issues the MCP
+server's (``MCP_RESOURCE_URL``), whose ``sub`` is ``MCP_SUBJECT_PREFIX``
+followed by the person's ``sub`` in the users' tenant. The decoder this
+module installs checks each token's issuer, key and audience, as Auth0's keys
+and ``JWTDecoder`` do in production.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 from uuid import UUID
 
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 from flask import Flask, jsonify
 
@@ -59,6 +62,14 @@ RESOURCE_METADATA_URL = (
 APP_URL = "https://app.example.test"
 MCP_RESOURCE_URL_ENV = "PUBLIC_API_MCP_RESOURCE_URL"
 APP_URL_ENV = "POLICYENGINE_APP_URL"
+# The MCP tenant: the Auth0 tenant that issues the assistants' tokens.
+MCP_ISSUER = "https://mcp-auth.example.test/"
+MCP_ISSUER_ENV = "PUBLIC_API_MCP_AUTH_ISSUER"
+MCP_SIGNING_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+# The start of every MCP tenant user's sub: its sign-in connection's prefix.
+MCP_SUBJECT_PREFIX = "oauth2|policyengine-users|"
+GOOGLE_CONNECTED_APPS_FILE_ENV = "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE"
+GOOGLE_CONNECTED_APPS_PATH = "/.well-known/google-connected-apps"
 ADMINS_ONLY_MESSAGE = "Only admins can use this server for now"
 ACCOUNT_UNAVAILABLE_MESSAGE = (
     "Your PolicyEngine account can't be checked now; try again later"
@@ -89,8 +100,14 @@ def configure_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(user_auth.PUBLIC_API_AUTH_AUDIENCE_ENV, AUDIENCE)
     monkeypatch.setenv(SERVER_ISSUER_ENV, SERVER_ISSUER)
     monkeypatch.setenv(MCP_RESOURCE_URL_ENV, MCP_RESOURCE_URL)
+    monkeypatch.setenv(MCP_ISSUER_ENV, MCP_ISSUER)
     monkeypatch.setenv(APP_URL_ENV, APP_URL)
-    signing_keys = {ISSUER: SIGNING_KEY, SERVER_ISSUER: SERVER_SIGNING_KEY}
+    monkeypatch.delenv(GOOGLE_CONNECTED_APPS_FILE_ENV, raising=False)
+    signing_keys = {
+        ISSUER: SIGNING_KEY,
+        SERVER_ISSUER: SERVER_SIGNING_KEY,
+        MCP_ISSUER: MCP_SIGNING_KEY,
+    }
     monkeypatch.setattr(
         user_auth,
         "_decoder",
@@ -102,19 +119,23 @@ def configure_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def mcp_token(**claims: object) -> str:
-    """Return a signed-in person's token for the MCP server's address.
+def mcp_token(account_id: str = USER_SUBJECT, **claims: object) -> str:
+    """Return the MCP tenant's token of a signed-in person for the MCP address.
 
-    ``claims`` replace the person's, so a test can make it another kind of
-    token, such as a client's.
+    Its ``sub`` is the MCP tenant's user ID: ``MCP_SUBJECT_PREFIX`` followed
+    by ``account_id``, the person's ``sub`` in the users' tenant. ``claims``
+    replace the defaults, so a test can make it another kind of token, such
+    as a client's.
     """
     return signed_token(
+        signing_key=MCP_SIGNING_KEY,
         **{
-            "sub": USER_SUBJECT,
+            "iss": MCP_ISSUER,
+            "sub": f"{MCP_SUBJECT_PREFIX}{account_id}",
             "azp": BROWSER_SIGN_IN_CLIENT_ID,
             "aud": MCP_RESOURCE_URL,
             **claims,
-        }
+        },
     )
 
 

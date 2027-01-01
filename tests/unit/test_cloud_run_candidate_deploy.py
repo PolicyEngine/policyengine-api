@@ -6,6 +6,7 @@ The tests use dry runs, or fake gcloud and docker commands first on PATH.
 from __future__ import annotations
 
 import os
+import shlex
 from typing import TYPE_CHECKING
 
 import pytest
@@ -477,6 +478,13 @@ def test_deploy_cloud_run_candidate_passes_user_auth_settings():
         r"\|PUBLIC_API_MCP_RESOURCE_URL=https://api.policyengine.org/v2/mcp\|"
         in result.stdout
     )
+    # The MCP tenant, which issues the MCP server's tokens.
+    assert (
+        r"\|PUBLIC_API_MCP_AUTH_ISSUER=https://mcp-auth.example.test/\|"
+        in result.stdout
+    )
+    # Google's domain check file is deployed only where it is set.
+    assert "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE" not in result.stdout
     assert r"\|POLICYENGINE_APP_URL=https://app.policyengine.org" in result.stdout
     # Enforcement is deployed switched off unless the variable is 1. The
     # command trace escapes the "|" between settings.
@@ -605,3 +613,31 @@ def test_deploy_cloud_run_candidate_passes_postmark_settings_when_set():
     # The resource names the token's version; the token itself never reaches
     # the deploy.
     assert "POSTMARK_SERVER_TOKEN=" not in with_postmark.stdout
+
+
+def test_deploy_cloud_run_candidate_passes_the_google_connected_apps_file():
+    google_file = '{"web_app_verification": {"verification_token": "test-token"}}'
+    result = _run_script(
+        ".github/scripts/deploy_cloud_run_candidate.sh",
+        _script_env(
+            **_required_runtime_env(),
+            CLOUD_RUN_IMAGE_URI="us-central1-docker.pkg.dev/project/repo/api:sha",
+            CLOUD_RUN_TAG="stage3-test",
+            PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE=google_file,
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    # The command trace quotes each argument as the shell would read it.
+    (deploy_command,) = [
+        line
+        for line in result.stdout.splitlines()
+        if line.startswith("+ gcloud run deploy ")
+    ]
+    arguments = shlex.split(deploy_command)
+    settings = arguments[arguments.index("--set-env-vars") + 1]
+    assert settings.startswith("^|^")
+    assert (
+        f"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE={google_file}"
+        in settings.removeprefix("^|^").split("|")
+    )

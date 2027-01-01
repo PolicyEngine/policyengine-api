@@ -131,6 +131,8 @@ def test_release_tests_drop_deployment_settings(tmp_path: Path) -> None:
             "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED": "1",
             "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
             "PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/v2/mcp",
+            "PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test/",
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": '{"web_app_verification": {}}',
             "RUNTIME_CACHE_MODE": "local",
             "RUNTIME_CACHE_URL": "redis://127.0.0.1:6379/0",
         },
@@ -150,6 +152,8 @@ def test_release_tests_drop_deployment_settings(tmp_path: Path) -> None:
     assert "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED" not in names
     assert "PUBLIC_API_SERVER_AUTH_ISSUER" not in names
     assert "PUBLIC_API_MCP_RESOURCE_URL" not in names
+    assert "PUBLIC_API_MCP_AUTH_ISSUER" not in names
+    assert "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE" not in names
     assert "RUNTIME_CACHE_MODE=local" in dumped
     assert "RUNTIME_CACHE_URL=redis://127.0.0.1:6379/0" in dumped
     # make test runs this runner's shard of the suite.

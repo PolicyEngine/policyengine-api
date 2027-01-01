@@ -456,6 +456,53 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
             {"POLICYENGINE_APP_URL": None},
             "Missing required Cloud Run deployment configuration: POLICYENGINE_APP_URL",
         ),
+        # The MCP tenant issues the MCP server's tokens wherever it is served.
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": None},
+            "Missing required Cloud Run deployment configuration: "
+            "PUBLIC_API_MCP_AUTH_ISSUER",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "http://mcp-auth.example.test/"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://server-auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_AUTH_REQUIRED": "0",
+                "PUBLIC_API_AUTH_ISSUER": None,
+                "PUBLIC_API_AUTH_AUDIENCE": None,
+                "PUBLIC_API_MCP_RESOURCE_URL": None,
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER requires PUBLIC_API_MCP_RESOURCE_URL",
+        ),
+        # Google reads the file as JSON, and the deploy joins settings with |.
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": '["web_app_verification"]'},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
+        ),
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": "web_app_verification"},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
+        ),
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": '{"token": "a|b"}'},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
+        ),
     ],
 )
 def test_validate_cloud_run_deploy_env_rejects_unsafe_user_auth_settings(
@@ -522,6 +569,23 @@ def test_validate_cloud_run_deploy_env_accepts_disabled_user_auth():
     env.pop("PUBLIC_API_AUTH_AUDIENCE")
     # Without users' sign-in there is no MCP server to serve.
     env.pop("PUBLIC_API_MCP_RESOURCE_URL")
+    env.pop("PUBLIC_API_MCP_AUTH_ISSUER")
+
+    result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "file_contents",
+    ["", '{"web_app_verification": {"verification_token": "test-token"}}'],
+    ids=["unset", "json-object"],
+)
+def test_validate_cloud_run_deploy_env_accepts_the_google_connected_apps_file(
+    file_contents,
+):
+    env = _script_env(**_required_runtime_env())
+    env["PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE"] = file_contents
 
     result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
 

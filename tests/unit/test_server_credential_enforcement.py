@@ -36,6 +36,8 @@ from tests.unit.credential_token_support import (
     user_token,
 )
 from tests.unit.v2.mcp_support import (
+    GOOGLE_CONNECTED_APPS_FILE_ENV,
+    GOOGLE_CONNECTED_APPS_PATH,
     configure_mcp,
     mcp_application,
     mcp_client,
@@ -394,18 +396,25 @@ def test_mcp_paths_skip_the_caller_check(monkeypatch: pytest.MonkeyPatch) -> Non
     # check would refuse; with enforcement on, a person's token still reaches it.
     configure_mcp(monkeypatch)
     monkeypatch.setenv(ENFORCEMENT_ENV, "1")
+    monkeypatch.setenv(GOOGLE_CONNECTED_APPS_FILE_ENV, '{"web_app_verification": {}}')
     with mcp_client(mcp_application()) as client:
         metadata = client.get("/.well-known/oauth-protected-resource/v2/mcp")
         tool_list = rpc(client, "tools/list", token=mcp_token())
+        google_file = client.get(GOOGLE_CONNECTED_APPS_PATH)
 
     assert metadata.status_code == 200
     assert tool_list.status_code == 200, tool_list.text
+    assert google_file.status_code == 200
 
 
 @pytest.mark.usefixtures("enforcement_on")
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("POST", "/v2/mcp"), ("GET", "/.well-known/oauth-protected-resource/v2/mcp")],
+    [
+        ("POST", "/v2/mcp"),
+        ("GET", "/.well-known/oauth-protected-resource/v2/mcp"),
+        ("GET", "/.well-known/google-connected-apps"),
+    ],
 )
 def test_mcp_paths_are_checked_where_no_mcp_server_is_served(
     method: str, path: str
