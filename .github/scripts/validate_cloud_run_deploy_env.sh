@@ -176,8 +176,8 @@ elif [[ -n "${mcp_issuer}" ]]; then
   echo "PUBLIC_API_MCP_AUTH_ISSUER requires PUBLIC_API_MCP_RESOURCE_URL" >&2
   exit 1
 fi
-# One slash at its end: the app removes every trailing slash before it
-# compares issuers, and the comparisons below remove one.
+# One slash at its end, as the app writes every issuer after removing all
+# of its trailing slashes.
 mcp_issuer_pattern='^https://[^/?#@[:space:]]+(/[^?#@[:space:]]*[^/?#@[:space:]])?/$'
 if [[ -n "${mcp_issuer}" && ! "${mcp_issuer}" =~ ${mcp_issuer_pattern} ]]; then
   echo "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /, with one slash at its end and no query or fragment" >&2

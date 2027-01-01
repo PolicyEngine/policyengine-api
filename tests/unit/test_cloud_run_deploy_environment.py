@@ -476,8 +476,8 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
             {"PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/"},
             "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
         ),
-        # The app removes every trailing slash, so a second one would hide
-        # another tenant's issuer from the comparisons below.
+        # The app writes every issuer with one trailing slash, so the check
+        # allows no second one.
         (
             {"PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test//"},
             "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
