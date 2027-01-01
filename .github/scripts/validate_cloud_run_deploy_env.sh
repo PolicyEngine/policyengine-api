@@ -135,7 +135,7 @@ if [[ -n "${PUBLIC_API_AUTH_ISSUER:-}" && "${PUBLIC_API_AUTH_ISSUER}" != https:/
 fi
 
 # API v2's MCP server at /v2/mcp (policyengine_api.fastapi_routes.v2.mcp).
-# Its address is also the audience of the tokens the users' tenant issues for
+# Its address is also the audience of the tokens the MCP tenant issues for
 # it, so it must differ from API v1's own audience: each refuses the other's
 # tokens. Every deployment that signs users in serves it; one without users'
 # sign-in can't, so it must leave the address unset.
@@ -165,9 +165,11 @@ elif [[ -n "${mcp_issuer}" ]]; then
   echo "PUBLIC_API_MCP_AUTH_ISSUER requires PUBLIC_API_MCP_RESOURCE_URL" >&2
   exit 1
 fi
-mcp_issuer_pattern='^https://[^/?#@[:space:]]+(/[^?#@[:space:]]*)?/$'
+# One slash at its end: the app removes every trailing slash before it
+# compares issuers, and the comparisons below remove one.
+mcp_issuer_pattern='^https://[^/?#@[:space:]]+(/[^?#@[:space:]]*[^/?#@[:space:]])?/$'
 if [[ -n "${mcp_issuer}" && ! "${mcp_issuer}" =~ ${mcp_issuer_pattern} ]]; then
-  echo "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /, with no query or fragment" >&2
+  echo "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /, with one slash at its end and no query or fragment" >&2
   exit 1
 fi
 if [[ -n "${mcp_issuer}" && "${mcp_issuer%/}" == "${PUBLIC_API_AUTH_ISSUER%/}" ]]; then

@@ -74,7 +74,11 @@ credential is a runtime event at INFO, `public_api_credential_refused`, with
 `refusal_reason`, the method, the path, `request.id` (the response's
 `X-PolicyEngine-Request-Id`) and, for a validly signed client token without
 `internal_api:access` (`refusal_reason=client_not_allowed`) or from the
-users' tenant, `caller.client_id`. With
+users' tenant, `caller.client_id`. API v2's MCP server at `/v2/mcp` records
+its own refusals as the same event, with `url.path` `/v2/mcp`; a validly
+signed MCP tenant token refused because its `sub` names no account adds
+`mcp.refusal_detail=subject`, and no other refusal carries that attribute.
+With
 `PUBLIC_API_SERVER_CREDENTIAL_REQUIRED=1`, a request
 refused for having no server credential is the same event, with
 `refusal_reason=credential_required` and its `caller.kind`. A refused request

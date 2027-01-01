@@ -52,7 +52,10 @@ from policyengine_api.libs.app_links import (
     AppUrlConfigurationError,
     load_app_url,
 )
-from policyengine_api.libs.server_credentials import RefusalReason
+from policyengine_api.libs.server_credentials import (
+    PUBLIC_API_SERVER_AUTH_ISSUER_ENV,
+    RefusalReason,
+)
 from policyengine_api.libs.user_auth import (
     PUBLIC_API_AUTH_ISSUER_ENV,
     InvalidBearerTokenError,
@@ -179,12 +182,14 @@ def checked_resource_url(value: str) -> str:
     return value
 
 
-def checked_mcp_issuer(value: str, users_issuer: str) -> str:
+def checked_mcp_issuer(value: str, users_issuer: str, server_issuer: str) -> str:
     """Return the MCP tenant's issuer, ending in a slash, or raise.
 
     It is checked as ``load_user_auth_settings`` checks the users' issuer,
-    and must differ from it: the MCP server accepts no token of the users'
-    tenant. Error messages never repeat the value.
+    and must differ from it, because the MCP server accepts no token of the
+    users' tenant, and from the server tenant's, which issues only
+    client-credentials tokens. Each is compared after every trailing slash
+    is removed. Error messages never repeat the value.
     """
     if not value:
         msg = (
@@ -197,12 +202,13 @@ def checked_mcp_issuer(value: str, users_issuer: str) -> str:
         validate_issuer_url(issuer, PUBLIC_API_MCP_AUTH_ISSUER_ENV)
     except UserAuthConfigurationError as error:
         raise McpConfigurationError(str(error)) from error
-    if issuer == users_issuer:
-        msg = (
-            f"{PUBLIC_API_MCP_AUTH_ISSUER_ENV} must differ from "
-            f"{PUBLIC_API_AUTH_ISSUER_ENV}"
-        )
-        raise McpConfigurationError(msg)
+    for other_issuer, other_setting in (
+        (users_issuer, PUBLIC_API_AUTH_ISSUER_ENV),
+        (server_issuer, PUBLIC_API_SERVER_AUTH_ISSUER_ENV),
+    ):
+        if other_issuer and issuer == _normalized_issuer(other_issuer):
+            msg = f"{PUBLIC_API_MCP_AUTH_ISSUER_ENV} must differ from {other_setting}"
+            raise McpConfigurationError(msg)
     return issuer
 
 
@@ -237,9 +243,10 @@ def load_mcp_settings(environ: Mapping[str, str] | None = None) -> McpSettings |
     ``PUBLIC_API_MCP_RESOURCE_URL`` turns the server on; every deployment
     that signs users in sets it (``validate_cloud_run_deploy_env.sh``). It
     then needs the users' issuer, read as ``load_user_auth_settings`` reads
-    it, the MCP tenant's issuer and the app's address; without any of them,
-    or with an unusable value, it raises, as it does for an unusable Google
-    domain check file.
+    it, the MCP tenant's issuer, which must differ from the users' and the
+    server tenant's, and the app's address; without any of them, or with an
+    unusable value, it raises, as it does for an unusable Google domain check
+    file.
     """
     values = os.environ if environ is None else environ
     resource_url = values.get(PUBLIC_API_MCP_RESOURCE_URL_ENV, "").strip()
@@ -255,7 +262,9 @@ def load_mcp_settings(environ: Mapping[str, str] | None = None) -> McpSettings |
         msg = f"{PUBLIC_API_MCP_RESOURCE_URL_ENV} requires {PUBLIC_API_AUTH_ISSUER_ENV}"
         raise McpConfigurationError(msg)
     mcp_issuer = checked_mcp_issuer(
-        values.get(PUBLIC_API_MCP_AUTH_ISSUER_ENV, "").strip(), issuer
+        values.get(PUBLIC_API_MCP_AUTH_ISSUER_ENV, "").strip(),
+        issuer,
+        values.get(PUBLIC_API_SERVER_AUTH_ISSUER_ENV, "").strip(),
     )
     if app_url is None:
         msg = f"{PUBLIC_API_MCP_RESOURCE_URL_ENV} requires {POLICYENGINE_APP_URL_ENV}"

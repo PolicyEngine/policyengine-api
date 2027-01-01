@@ -414,9 +414,11 @@ has a custom domain.
   `oauth2|policyengine-users|`. The rest of `sub` is the person's `sub` in the
   users' tenant, so the MCP server acts for the account, keyed by
   `PUBLIC_API_AUTH_ISSUER` and that `sub`, that app v3 signs in to. Every
-  other route refuses these tokens, as it refuses any token whose audience
-  isn't `PUBLIC_API_AUTH_AUDIENCE`.
-- Deploy validation requires the three issuers to differ.
+  other route refuses these tokens, because their issuer is neither
+  `PUBLIC_API_AUTH_ISSUER` nor `PUBLIC_API_SERVER_AUTH_ISSUER`, and their
+  audience isn't `PUBLIC_API_AUTH_AUDIENCE`.
+- Deploy validation and the MCP server's startup require the three issuers
+  to differ.
 - Staging and production differ in both issuer and audience, so a token from
   one environment is refused in the other.
 - `policyengine-api` and `policyengine-api-staging` refuse user access to their
