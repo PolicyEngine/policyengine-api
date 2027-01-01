@@ -516,6 +516,13 @@ jobs:
       PUBLIC_API_AUTH_AUDIENCE: ${{ vars.PUBLIC_API_AUTH_AUDIENCE }}
       PUBLIC_API_SERVER_CREDENTIAL_REQUIRED: ${{ vars.PUBLIC_API_SERVER_CREDENTIAL_REQUIRED }}
       PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}
+      # API v2's MCP server at /v2/mcp: its address, which is also the
+      # audience of its tokens; the MCP tenant, the Auth0 tenant that issues
+      # them; and Google's domain check file, set only where Google's
+      # Connected Apps platform needs it.
+      PUBLIC_API_MCP_RESOURCE_URL: ${{ vars.PUBLIC_API_MCP_RESOURCE_URL }}
+      PUBLIC_API_MCP_AUTH_ISSUER: ${{ vars.PUBLIC_API_MCP_AUTH_ISSUER }}
+      PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE: ${{ vars.PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE }}
       # Read-only (read:users) Auth0 client for admins' views of users. Unlike
       # the production-only account-deletion settings, it can't delete the
       # staging CI user.
@@ -523,10 +530,12 @@ jobs:
       AUTH0_USER_PROFILES_CLIENT_ID: ${{ vars.AUTH0_USER_PROFILES_CLIENT_ID }}
       AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE: ${{ secrets.AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE }}
       # Invitation and type-change emails through the environment's Postmark
-      # server: its token's Secret Manager version, the sender address, and
-      # the app's address the emails link to. All three, or none.
+      # server: its token's Secret Manager version and the sender address,
+      # both or neither.
       POSTMARK_SERVER_TOKEN_SECRET_RESOURCE: ${{ secrets.POSTMARK_SERVER_TOKEN_SECRET_RESOURCE }}
       POSTMARK_SENDER_ADDRESS: ${{ vars.POSTMARK_SENDER_ADDRESS }}
+      # The app's address, which the emails and the MCP server's links point
+      # into. Required.
       POLICYENGINE_APP_URL: ${{ vars.POLICYENGINE_APP_URL }}
       CLOUD_RUN_SERVICE: policyengine-api-staging
       CLOUD_RUN_RUNTIME_CACHE_ENVIRONMENT: staging
@@ -870,6 +879,13 @@ jobs:
       PUBLIC_API_AUTH_AUDIENCE: ${{ vars.PUBLIC_API_AUTH_AUDIENCE }}
       PUBLIC_API_SERVER_CREDENTIAL_REQUIRED: ${{ vars.PUBLIC_API_SERVER_CREDENTIAL_REQUIRED }}
       PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}
+      # API v2's MCP server at /v2/mcp: its address, which is also the
+      # audience of its tokens; the MCP tenant, the Auth0 tenant that issues
+      # them; and Google's domain check file, set only where Google's
+      # Connected Apps platform needs it.
+      PUBLIC_API_MCP_RESOURCE_URL: ${{ vars.PUBLIC_API_MCP_RESOURCE_URL }}
+      PUBLIC_API_MCP_AUTH_ISSUER: ${{ vars.PUBLIC_API_MCP_AUTH_ISSUER }}
+      PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE: ${{ vars.PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE }}
       AUTH0_MANAGEMENT_DOMAIN: ${{ vars.AUTH0_MANAGEMENT_DOMAIN }}
       AUTH0_MANAGEMENT_CLIENT_ID: ${{ vars.AUTH0_MANAGEMENT_CLIENT_ID }}
       AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE: ${{ secrets.AUTH0_MANAGEMENT_CLIENT_SECRET_RESOURCE }}

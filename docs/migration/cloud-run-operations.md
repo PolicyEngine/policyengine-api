@@ -357,13 +357,17 @@ so `old_gateway_direct` is not checked.
 
 ## Auth0 tenants and tokens
 
-Four Auth0 tenants issue the tokens API v1 accepts or requests. Each
-environment signs users in through one tenant and gives PolicyEngine's servers
-their tokens from another (decisions 1.1 · 5 and 6.1 · 1). User sign-in stays
-on `policyengine` and `policyengine-dev`; it doesn't move to API v1's own
-tenants. The settings named
-below hold the live values. This section records them as of 2026-11-18,
-because the repository alone can't show which tenant issues what.
+Six Auth0 tenants issue the tokens API v1 accepts or requests. Each
+environment signs users in through one tenant, gives PolicyEngine's servers
+their tokens from another (decisions 1.1 · 5 and 6.1 · 1), and gives AI
+assistants their tokens for API v2's MCP server from a third, the MCP tenant,
+which signs people in through that environment's users' tenant. User sign-in
+stays on `policyengine` and `policyengine-dev`; it doesn't move to API v1's own
+tenants or to the MCP tenants, which hold no accounts of their own. The
+settings named below hold the live values. This section records them as of
+2026-11-18, and the two MCP tenants as planned on 2027-01-01, before they
+were created, because the repository alone can't show which tenant issues
+what.
 
 | Tenant | Used by | What it issues | Issuer (`iss`) |
 | --- | --- | --- | --- |
@@ -371,6 +375,8 @@ because the repository alone can't show which tenant issues what.
 | `policyengine-dev` | Staging, app v3 previews and local development | Signed-in users' tokens, the staging test user's tokens, and Management API tokens for API v1 | `https://policyengine-dev.uk.auth0.com/` |
 | `policyengine-api` | Production | Client-credentials tokens for API v1's production server clients | `https://policyengine-api.uk.auth0.com/` |
 | `policyengine-api-staging` | Staging | Client-credentials tokens for API v1's staging server clients | `https://policyengine-api-staging.uk.auth0.com/` |
+| `policyengine-mcp` | Production | AI assistants' tokens of a signed-in person for API v2's MCP server at `https://api.policyengine.org/v2/mcp`; it signs people in through `policyengine` | Its own `*.auth0.com` domain, which `PUBLIC_API_MCP_AUTH_ISSUER` holds |
+| `policyengine-mcp-dev` | Staging | AI assistants' tokens of a signed-in person for staging's MCP address; it signs people in through `policyengine-dev` | Its own `*.auth0.com` domain, which `PUBLIC_API_MCP_AUTH_ISSUER` holds |
 
 A token's issuer is the address it was requested from, so `policyengine` has
 two: its custom domain and its own `*.auth0.com` domain. Only `policyengine`
@@ -381,6 +387,7 @@ has a custom domain.
 | Token | Requested by | Production tenant and audience | Staging tenant and audience | Settings |
 | --- | --- | --- | --- | --- |
 | Signed-in user, sent to API v1 | App v3; a PolicyEngine server may forward it in `PolicyEngine-User-Authorization` | `policyengine` through `auth.policyengine.org`, `https://api.policyengine.org/` | `policyengine-dev`, `https://staging-api.policyengine.org/` | `PUBLIC_API_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE` |
+| Signed-in user, sent to API v2's MCP server | An AI assistant's MCP client, after the person signs in | `policyengine-mcp`, `https://api.policyengine.org/v2/mcp` | `policyengine-mcp-dev`, staging's MCP address | `PUBLIC_API_MCP_AUTH_ISSUER`, `PUBLIC_API_MCP_RESOURCE_URL`; accepted only at `/v2/mcp`, beside `/.well-known/oauth-protected-resource/v2/mcp` and `/.well-known/google-connected-apps`, which need no token |
 | Server, sent to API v1 | PolicyEngine's servers | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `PUBLIC_API_SERVER_AUTH_ISSUER`, `PUBLIC_API_AUTH_AUDIENCE`; the server's grant holds `internal_api:access` ([Giving a server access to API v1](#giving-a-server-access-to-api-v1)) |
 | CI server, sent to API v1 | Deployed-API test jobs in `push.yml` | `policyengine-api`, `https://api.policyengine.org/` | `policyengine-api-staging`, `https://staging-api.policyengine.org/` | `CI_SERVER_AUTH0_*` |
 | CI test user, sent to API v1 | Staging live tests, by the password-realm grant on the `policyengine-staging-ci` connection | None | `policyengine-dev`, `https://staging-api.policyengine.org/` | `STAGING_AUTH0_TEST_*` |
@@ -401,7 +408,17 @@ has a custom domain.
   route, `GET /health` included, and the INFO event
   `public_api_credential_refused` with `refusal_reason` `client_not_allowed`
   and `caller.client_id`.
-- Deploy validation requires the two issuers to differ.
+- From `PUBLIC_API_MCP_AUTH_ISSUER` it accepts tokens at `/v2/mcp` only:
+  a person's token whose audience is `PUBLIC_API_MCP_RESOURCE_URL` and whose
+  `sub` starts with the prefix of the MCP tenant's sign-in connection,
+  `oauth2|policyengine-users|`. The rest of `sub` is the person's `sub` in the
+  users' tenant, so the MCP server acts for the account, keyed by
+  `PUBLIC_API_AUTH_ISSUER` and that `sub`, that app v3 signs in to. Every
+  other route refuses these tokens, because their issuer is neither
+  `PUBLIC_API_AUTH_ISSUER` nor `PUBLIC_API_SERVER_AUTH_ISSUER`, and their
+  audience isn't `PUBLIC_API_AUTH_AUDIENCE`.
+- Deploy validation and the MCP server's startup require the three issuers
+  to differ.
 - Staging and production differ in both issuer and audience, so a token from
   one environment is refused in the other.
 - `policyengine-api` and `policyengine-api-staging` refuse user access to their

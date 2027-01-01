@@ -35,6 +35,15 @@ from tests.unit.credential_token_support import (
     server_token,
     user_token,
 )
+from tests.unit.v2.mcp_support import (
+    GOOGLE_CONNECTED_APPS_FILE_ENV,
+    GOOGLE_CONNECTED_APPS_PATH,
+    configure_mcp,
+    mcp_application,
+    mcp_client,
+    mcp_token,
+    rpc,
+)
 
 ENFORCEMENT_ENV = "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED"
 REFUSAL_BODY = b'{"status":"error","message":"Authentication is required"}'
@@ -380,3 +389,61 @@ def test_enforcement_without_a_server_issuer_fails_closed(
 
     assert refused.status_code == 503
     assert health.status_code == 200
+
+
+def test_mcp_paths_skip_the_caller_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The MCP server's token is for its own address, which API v1's caller
+    # check would refuse; with enforcement on, a person's token still reaches it.
+    configure_mcp(monkeypatch)
+    monkeypatch.setenv(ENFORCEMENT_ENV, "1")
+    monkeypatch.setenv(GOOGLE_CONNECTED_APPS_FILE_ENV, '{"web_app_verification": {}}')
+    with mcp_client(mcp_application()) as client:
+        metadata = client.get("/.well-known/oauth-protected-resource/v2/mcp")
+        tool_list = rpc(client, "tools/list", token=mcp_token())
+        google_file = client.get(GOOGLE_CONNECTED_APPS_PATH)
+
+    assert metadata.status_code == 200
+    assert tool_list.status_code == 200, tool_list.text
+    assert google_file.status_code == 200
+
+
+@pytest.mark.usefixtures("enforcement_on")
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/v2/mcp"),
+        ("GET", "/.well-known/oauth-protected-resource/v2/mcp"),
+        ("GET", "/.well-known/google-connected-apps"),
+    ],
+)
+def test_mcp_paths_are_checked_where_no_mcp_server_is_served(
+    method: str, path: str
+) -> None:
+    # Without the MCP server's address, the app serves no MCP route, so its
+    # paths are ordinary paths that the caller check refuses.
+    application = _application()
+
+    response = application.client.request(method, path)
+
+    _assert_refused(response, method)
+    assert _route_calls(application) == 0
+
+
+def test_mcp_token_is_refused_outside_the_mcp_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configure_mcp(monkeypatch)
+    application = mcp_application()
+    token = mcp_token()
+    with mcp_client(application) as client:
+        tool_list = rpc(client, "tools/list", token=token)
+        response = client.get(
+            "/v2/user-reports",
+            params={"country_id": "us"},
+            headers={"Authorization": bearer(token)},
+        )
+
+    # The token the MCP server accepts is refused everywhere else.
+    assert tool_list.status_code == 200, tool_list.text
+    _assert_refused(response)
+    assert application.flask_calls == []

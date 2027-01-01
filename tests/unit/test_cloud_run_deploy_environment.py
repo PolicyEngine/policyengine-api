@@ -12,6 +12,9 @@ from tests.unit.cloud_run_deploy_support import (
     TEST_V2_RUNTIME_SECRET_RESOURCE,
 )
 from tests.unit.cloud_run_deploy_support import (
+    app_url_env as _app_url_env,
+)
+from tests.unit.cloud_run_deploy_support import (
     gateway_auth_env as _gateway_auth_env,
 )
 from tests.unit.cloud_run_deploy_support import (
@@ -78,6 +81,7 @@ def test_validate_cloud_run_deploy_env_accepts_direct_mode_from_environment():
             **_v2_target_env(),
             **_gateway_auth_env(),
             **_public_api_auth_env(),
+            **_app_url_env(),
             **_observability_env(),
         ),
     )
@@ -234,6 +238,7 @@ def test_validate_cloud_run_deploy_env_requires_only_selected_url(
         **_v2_target_env(),
         **_gateway_auth_env(),
         **_public_api_auth_env(),
+        **_app_url_env(),
         **_observability_env(),
     )
     missing_result = _run_script(
@@ -375,6 +380,8 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
                 "PUBLIC_API_AUTH_REQUIRED": "0",
                 "PUBLIC_API_AUTH_ISSUER": None,
                 "PUBLIC_API_AUTH_AUDIENCE": None,
+                "PUBLIC_API_MCP_RESOURCE_URL": None,
+                "PUBLIC_API_MCP_AUTH_ISSUER": None,
                 "AUTH0_USER_PROFILES_DOMAIN": "policyengine.us.auth0.com",
                 "AUTH0_USER_PROFILES_CLIENT_ID": "profile-reader",
                 "AUTH0_USER_PROFILES_CLIENT_SECRET_RESOURCE": (
@@ -405,9 +412,138 @@ def test_deployment_validation_rejects_shared_staging_database_targets(
                 "PUBLIC_API_AUTH_REQUIRED": "0",
                 "PUBLIC_API_AUTH_ISSUER": None,
                 "PUBLIC_API_AUTH_AUDIENCE": None,
+                "PUBLIC_API_MCP_RESOURCE_URL": None,
+                "PUBLIC_API_MCP_AUTH_ISSUER": None,
                 "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
             },
             "PUBLIC_API_SERVER_AUTH_ISSUER requires PUBLIC_API_AUTH_AUDIENCE",
+        ),
+        # The MCP server is served wherever users sign in, and only there.
+        (
+            {"PUBLIC_API_MCP_RESOURCE_URL": None},
+            "Missing required Cloud Run deployment configuration: "
+            "PUBLIC_API_MCP_RESOURCE_URL",
+        ),
+        (
+            {
+                "PUBLIC_API_AUTH_REQUIRED": "0",
+                "PUBLIC_API_AUTH_ISSUER": None,
+                "PUBLIC_API_AUTH_AUDIENCE": None,
+            },
+            "PUBLIC_API_MCP_RESOURCE_URL requires PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {"PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/mcp"},
+            "PUBLIC_API_MCP_RESOURCE_URL must be an https address whose path is "
+            "/v2/mcp",
+        ),
+        (
+            {"PUBLIC_API_MCP_RESOURCE_URL": "http://api.policyengine.org/v2/mcp"},
+            "PUBLIC_API_MCP_RESOURCE_URL must be an https address whose path is "
+            "/v2/mcp",
+        ),
+        (
+            {"PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/v2/mcp?x=1"},
+            "PUBLIC_API_MCP_RESOURCE_URL must be an https address whose path is "
+            "/v2/mcp",
+        ),
+        (
+            {
+                "PUBLIC_API_MCP_RESOURCE_URL": "https://api.policyengine.org/v2/mcp",
+                "PUBLIC_API_AUTH_AUDIENCE": "https://api.policyengine.org/v2/mcp",
+            },
+            "PUBLIC_API_MCP_RESOURCE_URL must differ from PUBLIC_API_AUTH_AUDIENCE",
+        ),
+        (
+            {"POLICYENGINE_APP_URL": None},
+            "Missing required Cloud Run deployment configuration: POLICYENGINE_APP_URL",
+        ),
+        # The MCP tenant issues the MCP server's tokens wherever it is served.
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": None},
+            "Missing required Cloud Run deployment configuration: "
+            "PUBLIC_API_MCP_AUTH_ISSUER",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "http://mcp-auth.example.test/"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        # The app writes every issuer with one trailing slash, so the check
+        # allows no second one.
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://mcp-auth.example.test//"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {"PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test//"},
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        (
+            {
+                "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://server-auth.example.test//",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /",
+        ),
+        # The other issuers are compared as the app reads them: without
+        # surrounding spaces or any trailing slash.
+        (
+            {
+                "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test//",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_AUTH_ISSUER": "https://auth.example.test/ ",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test//",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://server-auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_SERVER_AUTH_ISSUER": "https://server-auth.example.test/",
+                "PUBLIC_API_MCP_AUTH_ISSUER": "https://server-auth.example.test/",
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER",
+        ),
+        (
+            {
+                "PUBLIC_API_AUTH_REQUIRED": "0",
+                "PUBLIC_API_AUTH_ISSUER": None,
+                "PUBLIC_API_AUTH_AUDIENCE": None,
+                "PUBLIC_API_MCP_RESOURCE_URL": None,
+            },
+            "PUBLIC_API_MCP_AUTH_ISSUER requires PUBLIC_API_MCP_RESOURCE_URL",
+        ),
+        # Google reads the file as JSON, and the deploy joins settings with |.
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": '["web_app_verification"]'},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
+        ),
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": "web_app_verification"},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
+        ),
+        (
+            {"PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE": '{"token": "a|b"}'},
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE must be a JSON object without |",
         ),
     ],
 )
@@ -473,6 +609,43 @@ def test_validate_cloud_run_deploy_env_accepts_disabled_user_auth():
     env["PUBLIC_API_AUTH_REQUIRED"] = "0"
     env.pop("PUBLIC_API_AUTH_ISSUER")
     env.pop("PUBLIC_API_AUTH_AUDIENCE")
+    # Without users' sign-in there is no MCP server to serve.
+    env.pop("PUBLIC_API_MCP_RESOURCE_URL")
+    env.pop("PUBLIC_API_MCP_AUTH_ISSUER")
+
+    result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "mcp_issuer",
+    [
+        "https://mcp-auth.example.test/",
+        "https://mcp-auth.example.test/tenant/",
+        "https://mcp-auth.example.test/a/",
+        "https://mcp-auth.example.test:8443/",
+    ],
+)
+def test_validate_cloud_run_deploy_env_accepts_an_mcp_issuer(mcp_issuer):
+    env = _script_env(**_required_runtime_env())
+    env["PUBLIC_API_MCP_AUTH_ISSUER"] = mcp_issuer
+
+    result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "file_contents",
+    ["", '{"web_app_verification": {"verification_token": "test-token"}}'],
+    ids=["unset", "json-object"],
+)
+def test_validate_cloud_run_deploy_env_accepts_the_google_connected_apps_file(
+    file_contents,
+):
+    env = _script_env(**_required_runtime_env())
+    env["PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE"] = file_contents
 
     result = _run_script(".github/scripts/validate_cloud_run_deploy_env.sh", env)
 
@@ -495,7 +668,6 @@ POSTMARK_SETTINGS = {
         "projects/policyengine-api/secrets/postmark-server-token/versions/latest"
     ),
     "POSTMARK_SENDER_ADDRESS": "PolicyEngine <no-reply@policyengine.org>",
-    "POLICYENGINE_APP_URL": "https://app.policyengine.org",
 }
 
 
@@ -514,8 +686,8 @@ def test_validate_cloud_run_deploy_env_requires_every_postmark_setting_or_none(
 
     assert result.returncode == 1
     assert (
-        "Set POSTMARK_SERVER_TOKEN_SECRET_RESOURCE, POSTMARK_SENDER_ADDRESS, and "
-        "POLICYENGINE_APP_URL together, or none"
+        "Set POSTMARK_SERVER_TOKEN_SECRET_RESOURCE and POSTMARK_SENDER_ADDRESS "
+        "together, or neither"
     ) in result.stderr
 
 
@@ -543,10 +715,7 @@ def test_validate_cloud_run_deploy_env_allows_postmark_in_staging_and_production
 def test_validate_cloud_run_deploy_env_requires_an_https_app_url(app_url: str):
     result = _run_script(
         ".github/scripts/validate_cloud_run_deploy_env.sh",
-        _script_env(
-            **_required_runtime_env(),
-            **(POSTMARK_SETTINGS | {"POLICYENGINE_APP_URL": app_url}),
-        ),
+        _script_env(**(_required_runtime_env() | {"POLICYENGINE_APP_URL": app_url})),
     )
 
     assert result.returncode == 1

@@ -72,6 +72,11 @@ def _send(sender: PostmarkEmailSender) -> None:
 def test_settings_are_optional_and_all_or_none() -> None:
     assert load_postmark_settings({}) is None
     assert build_postmark_email_sender({}) is None
+    # Every deployment sets the app's address, for the MCP server's links
+    # too; alone, it configures no email.
+    app_url_only = {"POLICYENGINE_APP_URL": APP_URL}
+    assert load_postmark_settings(app_url_only) is None
+    assert build_postmark_email_sender(app_url_only) is None
     for left_out in COMPLETE_SETTINGS:
         partial = {
             name: value for name, value in COMPLETE_SETTINGS.items() if name != left_out

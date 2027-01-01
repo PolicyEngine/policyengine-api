@@ -585,6 +585,10 @@ def test_push_workflow_wires_user_auth_settings_and_staging_test_user():
             "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED: "
             "${{ vars.PUBLIC_API_SERVER_CREDENTIAL_REQUIRED }}",
             "PUBLIC_API_SERVER_AUTH_ISSUER: ${{ vars.PUBLIC_API_SERVER_AUTH_ISSUER }}",
+            "PUBLIC_API_MCP_RESOURCE_URL: ${{ vars.PUBLIC_API_MCP_RESOURCE_URL }}",
+            "PUBLIC_API_MCP_AUTH_ISSUER: ${{ vars.PUBLIC_API_MCP_AUTH_ISSUER }}",
+            "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE: "
+            "${{ vars.PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE }}",
         ):
             assert line in job
     # Management API deletion is production-only: the staging live test
@@ -601,6 +605,8 @@ def test_push_workflow_wires_user_auth_settings_and_staging_test_user():
     # The release tests never see the signed-in user settings.
     release_tests_job = _workflow_job_block(workflow, RELEASE_TESTS_JOB)
     assert "PUBLIC_API_AUTH" not in release_tests_job
+    assert "PUBLIC_API_MCP" not in release_tests_job
+    assert "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE" not in release_tests_job
     assert f"run: {RELEASE_TESTS_COMMAND}" in release_tests_job
     release_tests = (REPO / ".github/scripts/run_release_tests.sh").read_text(
         encoding="utf-8"
@@ -611,6 +617,9 @@ def test_push_workflow_wires_user_auth_settings_and_staging_test_user():
         "PUBLIC_API_AUTH_AUDIENCE",
         "PUBLIC_API_SERVER_CREDENTIAL_REQUIRED",
         "PUBLIC_API_SERVER_AUTH_ISSUER",
+        "PUBLIC_API_MCP_RESOURCE_URL",
+        "PUBLIC_API_MCP_AUTH_ISSUER",
+        "PUBLIC_API_GOOGLE_CONNECTED_APPS_FILE",
     ):
         assert f"-u {name} " in release_tests
 
