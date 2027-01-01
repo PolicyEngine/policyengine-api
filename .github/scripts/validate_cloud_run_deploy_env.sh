@@ -158,6 +158,17 @@ fi
 # The MCP tenant, the Auth0 tenant that issues the MCP server's tokens and
 # signs people in through the users' tenant. It is its own tenant, so it
 # differs from the users' tenant and from the server tenant.
+# An issuer as the app compares it: without surrounding spaces or any
+# trailing slash.
+comparable_issuer() {
+  local issuer="$1"
+  issuer="${issuer#"${issuer%%[![:space:]]*}"}"
+  issuer="${issuer%"${issuer##*[![:space:]]}"}"
+  while [[ "${issuer}" == */ ]]; do
+    issuer="${issuer%/}"
+  done
+  printf '%s' "${issuer}"
+}
 mcp_issuer="${PUBLIC_API_MCP_AUTH_ISSUER:-}"
 if [[ -n "${mcp_url}" ]]; then
   cloud_run_require_env PUBLIC_API_MCP_AUTH_ISSUER
@@ -172,14 +183,15 @@ if [[ -n "${mcp_issuer}" && ! "${mcp_issuer}" =~ ${mcp_issuer_pattern} ]]; then
   echo "PUBLIC_API_MCP_AUTH_ISSUER must be an https address ending in /, with one slash at its end and no query or fragment" >&2
   exit 1
 fi
-if [[ -n "${mcp_issuer}" && "${mcp_issuer%/}" == "${PUBLIC_API_AUTH_ISSUER%/}" ]]; then
-  echo "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_AUTH_ISSUER" >&2
-  exit 1
-fi
-if [[ -n "${mcp_issuer}" && -n "${PUBLIC_API_SERVER_AUTH_ISSUER:-}" \
-  && "${mcp_issuer%/}" == "${PUBLIC_API_SERVER_AUTH_ISSUER%/}" ]]; then
-  echo "PUBLIC_API_MCP_AUTH_ISSUER must differ from PUBLIC_API_SERVER_AUTH_ISSUER" >&2
-  exit 1
+if [[ -n "${mcp_issuer}" ]]; then
+  for other_issuer_setting in PUBLIC_API_AUTH_ISSUER PUBLIC_API_SERVER_AUTH_ISSUER; do
+    other_issuer="$(comparable_issuer "${!other_issuer_setting:-}")"
+    if [[ -n "${other_issuer}" \
+      && "$(comparable_issuer "${mcp_issuer}")" == "${other_issuer}" ]]; then
+      echo "PUBLIC_API_MCP_AUTH_ISSUER must differ from ${other_issuer_setting}" >&2
+      exit 1
+    fi
+  done
 fi
 # Optional: the domain check file Google's Connected Apps platform reads. It
 # must be one JSON object, and the deploy joins its settings with "|".
