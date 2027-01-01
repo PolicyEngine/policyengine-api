@@ -127,6 +127,20 @@ def test_google_connected_apps_file_is_served_as_configured(
     assert application.flask_calls == []
 
 
+def test_google_connected_apps_file_answers_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(GOOGLE_CONNECTED_APPS_FILE_ENV, GOOGLE_CONNECTED_APPS_FILE)
+    application = mcp_application()
+    with mcp_client(application) as client:
+        response = client.head(GOOGLE_CONNECTED_APPS_PATH)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert response.content == b""
+    assert application.flask_calls == []
+
+
 def test_google_connected_apps_file_is_not_found_when_unset() -> None:
     application = mcp_application()
     with mcp_client(application) as client:

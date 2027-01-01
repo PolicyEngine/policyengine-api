@@ -52,6 +52,7 @@ SUBJECTS_WITHOUT_AN_ACCOUNT = [
     pytest.param(USER_SUBJECT, id="users-tenant-form"),
     pytest.param(f"oauth2|another-connection|{USER_SUBJECT}", id="other-connection"),
     pytest.param(MCP_SUBJECT_PREFIX, id="prefix-alone"),
+    pytest.param(f"{MCP_SUBJECT_PREFIX}  ", id="prefix-and-spaces"),
 ]
 
 
@@ -215,6 +216,9 @@ def test_settings_refuse_an_address_not_ending_in_v2_mcp(
         pytest.param("http://mcp-auth.example.test/", id="not-https"),
         pytest.param(ISSUER, id="the-users-tenant"),
         pytest.param(ISSUER.rstrip("/"), id="the-users-tenant-without-slash"),
+        # The server tenant issues only client-credentials tokens.
+        pytest.param(SERVER_ISSUER, id="the-server-tenant"),
+        pytest.param(f"{SERVER_ISSUER}/", id="the-server-tenant-with-two-slashes"),
     ],
 )
 def test_settings_require_the_mcp_tenant_issuer(
