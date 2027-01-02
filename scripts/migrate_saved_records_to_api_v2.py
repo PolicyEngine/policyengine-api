@@ -10,16 +10,16 @@ The one-time migration (D4 · 1). Usage::
 
 It reads every saved reform, saved household, saved report and saved
 simulation that holds an API v1 reference and no API v2 reference, oldest
-first, and gives each of the first three the API v2 record that API v1
-reference stands for: a saved reform its API v1 policy's copy, split into a
-policy and a dynamic, with a saved dynamic of the same name when the API v1
-policy sets model assumptions; a saved household its API v1 household's
-copy; a saved report the report the simulation service finds or creates for
-the API v1 report's definition. Each row keeps its API v1 reference; a
-saved report drops it when an update names another API v2 report for it.
-Saved reports include team reports, user-report associations with no user.
-Saved
-simulations are only listed. Running it again picks up what is left.
+first, and gives saved reforms and saved reports the API v2 record that API
+v1 reference stands for: a saved reform its API v1 policy's copy, split into
+a policy and a dynamic, with a saved dynamic of the same name when the API v1
+policy sets model assumptions; a saved report the report the simulation
+service finds or creates for the API v1 report's definition. Saved
+households and saved reports of one household are only listed: their owners
+enter the household again. Saved simulations are only listed too. Each
+migrated row keeps its API v1 reference; a saved report drops it when an
+update names another API v2 report for it. Saved reports include team
+reports, user-report associations with no user. Running it again picks up what is left.
 
 - ``--dry-run`` reads both databases and writes nothing; it calls no other
   service.
@@ -40,8 +40,8 @@ It prints one JSON document: counts of each kind's rows by outcome, every
 row's result (the API v2 ID it now holds, or why not), and the closing
 check, which counts the rows still holding only an API v1 reference by why.
 It exits 0 when the check passes (nothing failed, and nothing is left but
-rows with missing parameters and saved simulations), 1 when it doesn't, and
-2 for bad arguments.
+rows with missing parameters and rows that are only listed), 1 when it
+doesn't, and 2 for bad arguments.
 
 Run it from a checkout of the commit deployed in that environment, since
 copies bind to the running .py version's catalog. It connects as the
@@ -61,7 +61,7 @@ deployed API v1 does:
   credentials stop the run before it connects, rather than failing every
   saved report. API v1's simulation client also reads the v1 economy
   routes' setting when loaded, so set
-  ``SIM_ENTRYPOINT=cloud_run_simulation_entrypoint`` too. Each saved report's
+  ``SIM_ENTRYPOINT=cloud_run_simulation_entrypoint`` too. Each region
   report is found or created through ``POST /reports/without-run``, which
   starts no run: app v3 starts a report's first run when it is opened.
   A dry run calls no other service.
@@ -276,8 +276,9 @@ def _user_id(text: str) -> UUID:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "Give saved records that hold only an API v1 reference their "
-            "API v2 records, and check what is left."
+            "Give saved reforms and saved reports of a region that hold only an "
+            "API v1 reference their API v2 records, list the other saved "
+            "records, and check what is left."
         )
     )
     parser.add_argument(
@@ -303,14 +304,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--limit",
         type=_positive_integer,
-        help="Migrate at most this many rows of each kind, oldest first",
+        help=(
+            "Take at most this many rows of each kind, oldest first; rows left "
+            "or only listed count again in the next run"
+        ),
     )
     parser.add_argument(
         "--kind",
         action="append",
         choices=[kind.value for kind in SavedRecordKind],
         dest="kinds",
-        help="Migrate this kind of saved record only; repeat for more (all without it)",
+        help="Take this kind of saved record only; repeat for more (all without it)",
     )
     parser.add_argument(
         "--compare-sample",

@@ -2,28 +2,29 @@
 
 A run reads the saved reforms, saved households, saved reports and saved
 simulations that hold an API v1 reference and no API v2 reference, oldest
-first, and gives each of the first three its API v2 record:
+first, and gives saved reforms and saved reports their API v2 record:
 
 - a saved reform its API v1 policy's copy in API v2, found or made by API
   v1's policy copy (``mirror_legacy_policy_in_session``), which splits the
   policy's model assumptions into a dynamic; an API v1 policy with
   assumptions also gives the owner a saved dynamic with the saved reform's
   name and description;
-- a saved household its API v1 household's copy
-  (``mirror_legacy_household_in_session``);
 - a saved report the report the simulation service finds or creates by key
   for the API v1 report's definition, each side's API v1 policy copied and
   split as above. A side left with no policy values names no policy
   (C1 · 35, 9a), so identical API v1 reports end on one report.
 
-Saved simulations are only listed. A row whose policies set a parameter the
-running catalog lacks is left on its API v1 reference and listed (A1 · 6),
-unless the run drops missing parameters (the second mode, for E1 · 4): then
-it migrates from the parameters that still exist, stored without an API v1 ID
-mapping, and a row whose every parameter is missing is still left. A row
-keeps its API v1 reference too; a row holding both is the record that it was
-migrated. A dry run reads both databases, writes nothing and calls no other
-service.
+Saved households, saved reports of one household and saved simulations are
+only listed, and no household is read or copied: each row keeps its API v1
+reference. Owners enter a listed household again.
+
+A row whose policies set a parameter the running catalog lacks is left on its
+API v1 reference and listed (A1 · 6), unless the run drops missing parameters
+(the second mode, for E1 · 4): then it migrates from the parameters that still
+exist, stored without an API v1 ID mapping, and a row whose every parameter is
+missing is still left. A row keeps its API v1 reference too; a row holding
+both is the record that it was migrated. A dry run reads both databases,
+writes nothing and calls no other service.
 
 Each saved record is written in its own transaction, and a saved report's
 copies commit before the simulation service is asked for the report, since
@@ -50,16 +51,15 @@ from policyengine_api.services.v2.saved_record_migration.database_connectors.rea
     read_saved_reforms_holding_only_v1_policies,
     read_saved_reports_holding_only_v1_reports,
     read_saved_simulations_holding_only_v1_simulations,
+    report_names_a_household,
 )
 from policyengine_api.services.v2.saved_record_migration.database_connectors.reads_v1_records import (  # noqa: E501  # a dotted module path cannot be wrapped
-    read_v1_household_snapshot,
     read_v1_policy_snapshot,
     read_v1_report,
     read_v1_report_result,
     read_v1_simulations,
 )
 from policyengine_api.services.v2.saved_record_migration.database_connectors.updates import (  # noqa: E501  # a dotted module path cannot be wrapped
-    set_saved_household_household,
     set_saved_reform_policy,
     set_saved_report_report,
 )
@@ -90,6 +90,7 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
     SavedRecordMigrationRefusal,
     require_catalog_region_code,
     saved_dynamic_input,
+    v1_report_kind,
     validate_v1_report,
 )
 from policyengine_api.services.v2.stored_reports.economy_results.transformations import (  # noqa: E501  # a dotted module path cannot be wrapped
@@ -106,9 +107,6 @@ if TYPE_CHECKING:
     from sqlmodel import Session
 
     from policyengine_api.data.v2.catalog.region_references import RegionReference
-    from policyengine_api.services.v2.households.types import (
-        LegacyHouseholdSnapshot,
-    )
     from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
     from policyengine_api.services.v2.saved_record_migration.database_session import (
         SavedRecordMigrationDatabaseSession,
@@ -122,6 +120,8 @@ if TYPE_CHECKING:
         PolicyMigrationPlan,
         ReportSubmitter,
         V1ReportDefinition,
+        V1ReportRecord,
+        V1SimulationRecord,
     )
 
 
@@ -337,8 +337,8 @@ class V2SavedRecordMigrationService:
     ) -> list[PendingSavedRecord]:
         """Return the rows of the chosen kinds holding only an API v1 reference.
 
-        Saved reforms come first, then households and reports, which reuse
-        the copies they made, then simulations.
+        Saved reforms come first, then households, then reports, which reuse
+        the copies the reforms made, then simulations.
         """
         countries = options.country_ids
         users = options.user_ids
@@ -383,8 +383,6 @@ class V2SavedRecordMigrationService:
         try:
             if record.kind is SavedRecordKind.SAVED_REFORM:
                 return self._migrate_saved_reform(record, options)
-            if record.kind is SavedRecordKind.SAVED_HOUSEHOLD:
-                return self._migrate_saved_household(record, options)
             if record.kind is SavedRecordKind.SAVED_REPORT:
                 return self._migrate_saved_report(record, options, reports_this_run)
             return _result(record, RowOutcome.NOT_MIGRATED)
@@ -484,59 +482,12 @@ class V2SavedRecordMigrationService:
             raise _refusal(FailureReason.V1_RECORD_NOT_FOUND, msg)
         return snapshot
 
-    # Saved households.
-
-    def _v1_household(
-        self, country_id: str, household_id: int
-    ) -> LegacyHouseholdSnapshot:
-        with self._v1_database_session.read() as session:
-            try:
-                snapshot = read_v1_household_snapshot(
-                    session, country_id=country_id, household_id=household_id
-                )
-            except ValidationError as error:
-                msg = f"API v1 household {household_id} can't be read: {error}"
-                raise _refusal(FailureReason.HOUSEHOLD_NOT_COPYABLE, msg) from error
-        if snapshot is None:
-            msg = f"API v1 household {household_id} doesn't exist"
-            raise _refusal(FailureReason.V1_RECORD_NOT_FOUND, msg)
-        return snapshot
-
-    def _migrate_saved_household(
-        self, record: PendingSavedRecord, options: MigrationOptions
-    ) -> SavedRecordResult:
-        from policyengine_api.services.v2.saved_record_migration.copies.services import (  # noqa: E501  # a dotted module path cannot be wrapped
-            household_copy_in_session,
-        )
-
-        snapshot = self._v1_household(record.country_id, record.legacy_id)
-        with self._session(options) as session:
-            household_id, _ = household_copy_in_session(
-                session, snapshot, apply=options.apply
-            )
-            if options.apply and (
-                household_id is None
-                or not set_saved_household_household(
-                    session,
-                    row_id=record.row_id,
-                    legacy_household_id=record.legacy_id,
-                    household_id=household_id,
-                )
-            ):
-                msg = "the saved household no longer holds only its API v1 household"
-                raise _refusal(FailureReason.ROW_CHANGED, msg)
-        return _result(record, RowOutcome.MIGRATED, api_v2_id=household_id)
-
     # Saved reports.
 
     def _v1_report(
         self, record: PendingSavedRecord
-    ) -> tuple[
-        V1ReportDefinition,
-        dict[int, LegacyPolicySnapshot],
-        LegacyHouseholdSnapshot | None,
-    ]:
-        """Read the API v1 report's definition, its policies and its household."""
+    ) -> tuple[V1ReportRecord, V1SimulationRecord, V1SimulationRecord | None]:
+        """Read the API v1 report and its simulations, the second None without one."""
         with self._v1_database_session.read() as session:
             report = read_v1_report(
                 session, country_id=record.country_id, report_id=record.legacy_id
@@ -559,20 +510,17 @@ class V2SavedRecordMigrationService:
             if report.simulation_2_id is None
             else simulations.get(report.simulation_2_id)
         )
-        definition = validate_v1_report(report, baseline, reform)
-        policy_ids = {definition.baseline_policy_id}
-        if definition.reform_policy_id is not None:
-            policy_ids.add(definition.reform_policy_id)
-        snapshots = {
-            policy_id: self._v1_policy(record.country_id, policy_id)
+        return report, baseline, reform
+
+    def _v1_report_policies(
+        self, definition: V1ReportDefinition
+    ) -> dict[int, LegacyPolicySnapshot]:
+        """Read the policies the API v1 report's definition names, by ID."""
+        policy_ids = {definition.baseline_policy_id, definition.reform_policy_id}
+        return {
+            policy_id: self._v1_policy(definition.country_id, policy_id)
             for policy_id in sorted(policy_ids)
         }
-        household = (
-            None
-            if definition.legacy_household_id is None
-            else self._v1_household(record.country_id, definition.legacy_household_id)
-        )
-        return definition, snapshots, household
 
     def _report_id(self, definition: ApiV2ReportDefinition) -> UUID:
         """Ask the simulation service to find or create the report."""
@@ -596,6 +544,9 @@ class V2SavedRecordMigrationService:
 
     def _point_saved_report(self, record: PendingSavedRecord, report_id: UUID) -> None:
         with self._database_session.transaction() as session:
+            if report_names_a_household(session, report_id=report_id):
+                msg = "the simulation service answered with a report of one household"
+                raise _refusal(FailureReason.REPORT_REFUSED, msg)
             if not set_saved_report_report(
                 session,
                 row_id=record.row_id,
@@ -640,27 +591,27 @@ class V2SavedRecordMigrationService:
     ) -> SavedRecordResult:
         """Find or create the report of the saved report's API v1 report.
 
-        Its copies are committed before the simulation service is asked for
-        the report. The result names the report, or why there is none; it
-        doesn't point the saved row at it.
+        A report of one household is only listed, before anything is copied.
+        Another report's copies are committed before the simulation service is
+        asked for the report. The result names the report, or why there is
+        none; it doesn't point the saved row at it.
         """
         from policyengine_api.services.v2.saved_record_migration.copies.services import (  # noqa: E501  # a dotted module path cannot be wrapped
-            household_copy_in_session,
             plan_policy_in_session,
             report_side_in_session,
         )
 
+        report, baseline, reform = self._v1_report(record)
+        if v1_report_kind(report, baseline, reform) is V1ReportKind.HOUSEHOLD:
+            return _result(record, RowOutcome.NOT_MIGRATED)
         if options.apply and self._report_submitter is None:
             raise _refusal(FailureReason.SIMULATION_SERVICE_UNAVAILABLE, _NO_CLIENT)
-        definition, snapshots, household = self._v1_report(record)
-        region_code = (
-            require_catalog_region_code(
-                record.country_id,
-                definition.region or "",
-                self._country_regions(record.country_id),
-            )
-            if definition.kind is V1ReportKind.ECONOMY
-            else None
+        definition = validate_v1_report(report, baseline, reform)
+        snapshots = self._v1_report_policies(definition)
+        region_code = require_catalog_region_code(
+            record.country_id,
+            definition.region,
+            self._country_regions(record.country_id),
         )
         with self._session(options) as session:
             plans = {
@@ -681,14 +632,9 @@ class V2SavedRecordMigrationService:
                     }
                 )
             )
-            own_policy_id = (
-                definition.baseline_policy_id
-                if definition.reform_policy_id is None
-                else definition.reform_policy_id
-            )
             left = _left_for_missing_parameters(
                 record,
-                plans[own_policy_id],
+                plans[definition.reform_policy_id],
                 missing_parameters=missing,
                 drop_missing_parameters=options.drop_missing_parameters,
             )
@@ -703,31 +649,13 @@ class V2SavedRecordMigrationService:
                 )
                 for policy_id, plan in plans.items()
             }
-            household_id, household_year = (
-                (None, None)
-                if household is None
-                else household_copy_in_session(session, household, apply=options.apply)
-            )
-        notes = (
-            (
-                f"the report calculates its household's year, {household_year}, "
-                f"not the API v1 report's {definition.year}",
-            )
-            if household is not None and household_year != definition.year
-            else ()
-        )
         report_id = (
             self._report_id(
                 api_v2_report_definition(
                     definition,
                     baseline=sides[definition.baseline_policy_id],
-                    reform=(
-                        None
-                        if definition.reform_policy_id is None
-                        else sides[definition.reform_policy_id]
-                    ),
+                    reform=sides[definition.reform_policy_id],
                     region_code=region_code,
-                    household_id=household_id,
                     budget_window_years=window,
                 )
             )
@@ -739,5 +667,4 @@ class V2SavedRecordMigrationService:
             RowOutcome.MIGRATED,
             api_v2_id=report_id,
             dropped_parameters=missing,
-            notes=notes,
         )

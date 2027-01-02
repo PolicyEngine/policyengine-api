@@ -14,7 +14,6 @@ from sqlalchemy import update
 from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
-    UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
 )
@@ -56,24 +55,6 @@ def set_saved_report_report(
         )
         .values(report_id=report_id)
         .returning(col(UserReportAssociation.id))
-        .execution_options(synchronize_session=False)
-    ).scalar_one_or_none()
-    return changed is not None
-
-
-def set_saved_household_household(
-    session: Session, *, row_id: UUID, legacy_household_id: int, household_id: UUID
-) -> bool:
-    """Point a saved household holding only its API v1 household at ``household_id``."""
-    changed = session.execute(
-        update(UserHouseholdAssociation)
-        .where(
-            col(UserHouseholdAssociation.id) == row_id,
-            col(UserHouseholdAssociation.household_id).is_(None),
-            col(UserHouseholdAssociation.legacy_household_id) == legacy_household_id,
-        )
-        .values(household_id=household_id)
-        .returning(col(UserHouseholdAssociation.id))
         .execution_options(synchronize_session=False)
     ).scalar_one_or_none()
     return changed is not None

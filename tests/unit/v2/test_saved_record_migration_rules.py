@@ -53,6 +53,7 @@ from policyengine_api.services.v2.saved_record_migration.types import (
 from policyengine_api.services.v2.saved_record_migration.validators import (
     SavedRecordMigrationRefusal,
     require_catalog_region_code,
+    v1_report_kind,
     validate_v1_report,
 )
 
@@ -149,10 +150,8 @@ def test_an_economy_comparison_compares_simulation_one_with_simulation_two() -> 
     assert definition == V1ReportDefinition(
         country_id="us",
         legacy_report_id=900,
-        kind=V1ReportKind.ECONOMY,
         year=2026,
         region="state/ca",
-        legacy_household_id=None,
         baseline_policy_id=2,
         reform_policy_id=77,
     )
@@ -163,33 +162,34 @@ def test_a_single_economy_simulation_names_its_policy_on_both_sides() -> None:
         _report(simulation_2_id=None), _simulation(11, policy_id=77), None
     )
 
-    assert definition.kind is V1ReportKind.ECONOMY
     assert definition.baseline_policy_id == 77
     assert definition.reform_policy_id == 77
 
 
-def test_a_household_comparison_names_the_household_and_both_policies() -> None:
-    definition = validate_v1_report(
-        _report(),
-        _simulation(11, population_type="household", population_id="0501"),
-        _simulation(12, population_type="household", population_id="501", policy_id=77),
+@pytest.mark.parametrize(
+    ("report", "households"),
+    [
+        pytest.param(_report(), ("501", "501"), id="a comparison"),
+        pytest.param(_report(simulation_2_id=None), ("501", None), id="one simulation"),
+        pytest.param(_report(), ("501", "502"), id="two households"),
+        pytest.param(_report(), ("household-1", "household-1"), id="a text ID"),
+        pytest.param(_report(year="next year"), ("501", "501"), id="a text year"),
+    ],
+)
+def test_a_report_of_one_household_is_told_apart_and_has_no_definition(
+    report: V1ReportRecord, households: tuple[str, str | None]
+) -> None:
+    baseline, reform = (
+        None
+        if household is None
+        else _simulation(number, population_type="household", population_id=household)
+        for number, household in zip((11, 12), households, strict=True)
     )
+    assert baseline is not None
 
-    assert definition.kind is V1ReportKind.HOUSEHOLD
-    assert definition.legacy_household_id == 501
-    assert definition.region is None
-    assert (definition.baseline_policy_id, definition.reform_policy_id) == (2, 77)
-
-
-def test_a_single_household_simulation_has_no_reform() -> None:
-    definition = validate_v1_report(
-        _report(simulation_2_id=None),
-        _simulation(11, population_type="household", population_id="501"),
-        None,
-    )
-
-    assert definition.reform_policy_id is None
-    assert definition.baseline_policy_id == 2
+    assert v1_report_kind(report, baseline, reform) is V1ReportKind.HOUSEHOLD
+    with pytest.raises(ValueError, match="only listed"):
+        validate_v1_report(report, baseline, reform)
 
 
 @pytest.mark.parametrize(
@@ -206,18 +206,6 @@ def test_a_single_household_simulation_has_no_reform() -> None:
             _simulation(11),
             _simulation(12, population_id="state/ny"),
             id="regions differ",
-        ),
-        pytest.param(
-            _report(),
-            _simulation(11, population_type="household", population_id="501"),
-            _simulation(12, population_type="household", population_id="502"),
-            id="households differ",
-        ),
-        pytest.param(
-            _report(),
-            _simulation(11, population_type="household", population_id="first"),
-            _simulation(12, population_type="household", population_id="first"),
-            id="household ID not a number",
         ),
         pytest.param(
             _report(simulation_2_id=None),
@@ -356,18 +344,14 @@ def test_kept_uk_parameters_take_their_current_spelling() -> None:
 # The API v2 report definition.
 
 
-def _v1_definition(
-    kind: V1ReportKind = V1ReportKind.ECONOMY, *, reform_policy_id: int | None = 77
-) -> V1ReportDefinition:
+def _v1_definition() -> V1ReportDefinition:
     return V1ReportDefinition(
         country_id="us",
         legacy_report_id=900,
-        kind=kind,
         year=2026,
-        region="state/ca" if kind is V1ReportKind.ECONOMY else None,
-        legacy_household_id=501 if kind is V1ReportKind.HOUSEHOLD else None,
+        region="state/ca",
         baseline_policy_id=2,
-        reform_policy_id=reform_policy_id,
+        reform_policy_id=77,
     )
 
 
@@ -382,7 +366,6 @@ def test_an_economy_report_without_a_window_is_an_economy_report(
         baseline=PolicySide(policy_id=None, dynamic_id=None),
         reform=reform,
         region_code="state/ca",
-        household_id=None,
         budget_window_years=budget_window_years,
     )
 
@@ -400,30 +383,12 @@ def test_a_saved_window_of_two_or_more_years_makes_a_budget_window() -> None:
         baseline=PolicySide(policy_id=None, dynamic_id=None),
         reform=PolicySide(policy_id=POLICY_ID, dynamic_id=None),
         region_code="us",
-        household_id=None,
         budget_window_years=10,
     )
 
     assert definition.kind is ApiV2ReportKind.BUDGET_WINDOW
     assert definition.budget_window_size == 10
     assert definition.year == 2026
-
-
-def test_a_household_report_names_its_household_and_no_year_or_region() -> None:
-    definition = api_v2_report_definition(
-        _v1_definition(V1ReportKind.HOUSEHOLD, reform_policy_id=None),
-        baseline=PolicySide(policy_id=POLICY_ID, dynamic_id=None),
-        reform=None,
-        region_code=None,
-        household_id=HOUSEHOLD_ID,
-        budget_window_years=None,
-    )
-
-    assert definition.kind is ApiV2ReportKind.HOUSEHOLD
-    assert definition.household_id == HOUSEHOLD_ID
-    assert definition.reform is None
-    assert definition.year is None
-    assert definition.region_code is None
 
 
 # The closing check.

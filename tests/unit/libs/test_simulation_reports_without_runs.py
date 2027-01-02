@@ -1,6 +1,6 @@
 """Find or create the migration's reports through the simulation service, with no run.
 
-The one-time saved-record migration (D4 · 1) sends each saved report's API v2
+The one-time saved-record migration (D4 · 1) sends each region report's API v2
 definition to the simulation service's ``POST /reports/without-run`` (D4 · 0)
 and keeps the report ID it answers.
 """

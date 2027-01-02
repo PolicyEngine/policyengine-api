@@ -7,14 +7,12 @@ simulation service and the helpers are in ``saved_record_migration_support``.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import select
-from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
-    LegacyHouseholdMapping,
     UserDynamic,
     UserHouseholdAssociation,
     UserPolicy,
@@ -254,7 +252,7 @@ def test_the_second_mode_keeps_the_parameters_that_still_exist(
 # Saved households and saved simulations.
 
 
-def test_a_saved_household_is_pointed_at_its_v1_household_s_copy(
+def test_a_saved_household_is_listed_and_not_migrated(
     runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
 ) -> None:
     saved = save_row(
@@ -269,19 +267,16 @@ def test_a_saved_household_is_pointed_at_its_v1_household_s_copy(
         v1_sessions,
         simulation_service_for(v2_owner_sessions, stored_rows),
     )
+    before = row_counts(v2_owner_sessions)
 
     run = migrate(service, stored_rows)
 
-    with v2_owner_sessions() as session:
-        household_id = session.scalar(
-            select(LegacyHouseholdMapping.household_id).where(
-                col(LegacyHouseholdMapping.legacy_household_id) == V1_HOUSEHOLD
-            )
-        )
-    assert household_id is not None
+    assert row_counts(v2_owner_sessions) == before
     row = stored_row(v2_owner_sessions, UserHouseholdAssociation, saved)
-    assert (row.household_id, row.legacy_household_id) == (household_id, V1_HOUSEHOLD)
-    assert result_of(run, saved).api_v2_id == household_id
+    assert (row.household_id, row.legacy_household_id) == (None, V1_HOUSEHOLD)
+    listed = result_of(run, saved)
+    assert (listed.outcome, listed.api_v2_id) == (RowOutcome.NOT_MIGRATED, None)
+    assert remaining_of(run, SavedRecordKind.SAVED_HOUSEHOLD).not_migrated == 1
     assert run.closing_check.passed
 
 
@@ -388,7 +383,7 @@ def test_a_saved_budget_window_becomes_a_budget_window_report(
     assert result_of(run, saved).outcome is RowOutcome.MIGRATED
 
 
-def test_a_household_report_names_the_household_s_copy(
+def test_a_report_of_one_household_is_listed_and_not_migrated(
     runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
 ) -> None:
     saved = save_row(
@@ -399,35 +394,18 @@ def test_a_household_report_names_the_household_s_copy(
     )
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
+    before = row_counts(v2_owner_sessions)
 
     run = migrate(service, stored_rows)
 
-    household_mapping_id = None
-    with v2_owner_sessions() as session:
-        household_mapping_id = session.scalar(
-            select(LegacyHouseholdMapping.household_id).where(
-                col(LegacyHouseholdMapping.legacy_household_id) == V1_HOUSEHOLD
-            )
-        )
-    reform_mapping = policy_mapping(v2_owner_sessions, CTC_REFORM)
-    assert reform_mapping is not None
-    assert simulation_service.definitions == [
-        ApiV2ReportDefinition(
-            country_id="us",
-            kind=ApiV2ReportKind.HOUSEHOLD,
-            baseline=PolicySide(policy_id=None, dynamic_id=None),
-            reform=PolicySide(policy_id=reform_mapping.policy_id, dynamic_id=None),
-            year=None,
-            region_code=None,
-            budget_window_size=None,
-            household_id=household_mapping_id,
-        )
-    ]
-    assert result_of(run, saved).outcome is RowOutcome.MIGRATED
-    assert (
-        stored_row(v2_owner_sessions, UserReportAssociation, saved).report_id
-        is not None
-    )
+    assert row_counts(v2_owner_sessions) == before
+    assert simulation_service.definitions == []
+    listed = result_of(run, saved)
+    assert (listed.outcome, listed.api_v2_id) == (RowOutcome.NOT_MIGRATED, None)
+    row = stored_row(v2_owner_sessions, UserReportAssociation, saved)
+    assert (row.report_id, row.legacy_report_id) == (None, HOUSEHOLD_REPORT)
+    assert remaining_of(run, SavedRecordKind.SAVED_REPORT).not_migrated == 1
+    assert run.closing_check.passed
 
 
 def test_reports_that_cant_migrate_are_left_with_a_reason(
@@ -449,7 +427,7 @@ def test_reports_that_cant_migrate_are_left_with_a_reason(
         v2_owner_sessions,
         UserReportAssociation,
         user_id=stored_rows.first_user,
-        legacy_report_id=HOUSEHOLD_REPORT,
+        legacy_report_id=ECONOMY_REPORT,
     )
     no_v1_report = save_row(
         v2_owner_sessions,
@@ -458,7 +436,7 @@ def test_reports_that_cant_migrate_are_left_with_a_reason(
         legacy_report_id=940_399,
     )
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
-    simulation_service.refused.add(ApiV2ReportKind.HOUSEHOLD)
+    simulation_service.refused.add(ApiV2ReportKind.ECONOMY)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
 
     run = migrate(service, stored_rows)
@@ -479,9 +457,9 @@ def test_reports_that_cant_migrate_are_left_with_a_reason(
     remaining = remaining_of(run, SavedRecordKind.SAVED_REPORT)
     assert (remaining.missing_parameters, remaining.failed) == (1, 3)
     assert not run.closing_check.passed
-    # Only the household report reached the simulation service.
+    # Only the refused report reached the simulation service.
     assert [item.kind for item in simulation_service.definitions] == [
-        ApiV2ReportKind.HOUSEHOLD
+        ApiV2ReportKind.ECONOMY
     ]
 
 
@@ -590,6 +568,36 @@ def test_the_limit_leaves_rows_the_closing_check_counts(
     assert [result.outcome for result in run.results] == [RowOutcome.MIGRATED]
     assert remaining_of(run, SavedRecordKind.SAVED_REFORM).not_attempted == 1
     assert not run.closing_check.passed
+
+
+def test_a_listed_report_counts_towards_the_limit_in_every_run(
+    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
+) -> None:
+    listed, _later = (
+        save_row(
+            v2_owner_sessions,
+            UserReportAssociation,
+            user_id=stored_rows.first_user,
+            legacy_report_id=legacy_report_id,
+            created_at=datetime(2026, 1, day, tzinfo=UTC),
+        )
+        for day, legacy_report_id in ((1, HOUSEHOLD_REPORT), (2, ECONOMY_REPORT))
+    )
+    service = migration_service(
+        runtime_sessions,
+        v1_sessions,
+        simulation_service_for(v2_owner_sessions, stored_rows),
+    )
+
+    for _run in range(2):
+        run = migrate(service, stored_rows, limit=1)
+
+        assert [(result.row_id, result.outcome) for result in run.results] == [
+            (listed, RowOutcome.NOT_MIGRATED)
+        ]
+        remaining = remaining_of(run, SavedRecordKind.SAVED_REPORT)
+        assert (remaining.not_migrated, remaining.not_attempted) == (1, 1)
+        assert not run.closing_check.passed
 
 
 def test_a_run_of_some_kinds_leaves_the_others_alone(

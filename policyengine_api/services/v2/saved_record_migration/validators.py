@@ -80,22 +80,18 @@ def _report_year(report: V1ReportRecord) -> int:
     return int(year)
 
 
-def _legacy_household_id(simulation: V1SimulationRecord) -> int:
-    population = simulation.population_id.strip()
-    if not population.isdigit():
-        msg = (
-            f"API v1 simulation {simulation.simulation_id} names household "
-            f"{simulation.population_id!r}, not a household ID"
-        )
-        raise _unreadable(msg)
-    return int(population)
-
-
-def _check_simulations(
+def v1_report_kind(
     report: V1ReportRecord,
     baseline: V1SimulationRecord,
     reform: V1SimulationRecord | None,
 ) -> V1ReportKind:
+    """Return whether the API v1 report simulates a region or one household.
+
+    ``baseline`` is the report's simulation 1 and ``reform`` its simulation
+    2, None for a report of one simulation. Raise SavedRecordMigrationRefusal
+    (``v1_report_unreadable``) when the simulations aren't the report's, or
+    are of another country or of different population types.
+    """
     if baseline.simulation_id != report.simulation_1_id or (
         (reform.simulation_id if reform is not None else None) != report.simulation_2_id
     ):
@@ -122,41 +118,25 @@ def validate_v1_report(
     baseline: V1SimulationRecord,
     reform: V1SimulationRecord | None,
 ) -> V1ReportDefinition:
-    """Return the API v1 report's definition, as API v1's report spec reads it.
+    """Return the definition of an API v1 report of a region.
 
-    ``baseline`` is the report's simulation 1 and ``reform`` its simulation
-    2, None for a report of one simulation. Raise SavedRecordMigrationRefusal
-    (``v1_report_unreadable``) when the simulations aren't the report's, are
-    of another country or of different population types, cover different
-    regions or households, or when the year isn't a number.
+    It is as API v1's report spec reads it. Raise SavedRecordMigrationRefusal
+    (``v1_report_unreadable``) when ``v1_report_kind`` does, when the
+    simulations cover different regions, or when the year isn't a number.
+    Raise ValueError for a report of one household, which a run only lists.
     """
-    kind = _check_simulations(report, baseline, reform)
+    if v1_report_kind(report, baseline, reform) is not V1ReportKind.ECONOMY:
+        msg = "a report of one household is only listed"
+        raise ValueError(msg)
     year = _report_year(report)
-    if kind is V1ReportKind.HOUSEHOLD:
-        household_id = _legacy_household_id(baseline)
-        if reform is not None and _legacy_household_id(reform) != household_id:
-            msg = f"API v1 report {report.report_id} compares two different households"
-            raise _unreadable(msg)
-        return V1ReportDefinition(
-            country_id=report.country_id,
-            legacy_report_id=report.report_id,
-            kind=kind,
-            year=year,
-            region=None,
-            legacy_household_id=household_id,
-            baseline_policy_id=baseline.policy_id,
-            reform_policy_id=None if reform is None else reform.policy_id,
-        )
     if reform is not None and reform.population_id != baseline.population_id:
         msg = f"API v1 report {report.report_id} compares two different regions"
         raise _unreadable(msg)
     return V1ReportDefinition(
         country_id=report.country_id,
         legacy_report_id=report.report_id,
-        kind=kind,
         year=year,
         region=baseline.population_id,
-        legacy_household_id=None,
         baseline_policy_id=baseline.policy_id,
         # API v1 runs a report of one economy simulation with its policy on both
         # sides (ReportSpecService.build_report_spec).

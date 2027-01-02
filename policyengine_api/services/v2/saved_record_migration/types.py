@@ -1,8 +1,9 @@
 """Types of the one-time migration of saved records' API v1 references (D4 · 1).
 
-Saved reforms, saved reports and saved households that hold only an API v1
+Saved reforms, and saved reports of a region, that hold only an API v1
 reference are given the API v2 record that reference stands for; saved
-simulations holding only an API v1 reference are listed. Each row's outcome
+households, saved reports of one household and saved simulations holding only
+an API v1 reference are listed. Each row's outcome
 is a ``SavedRecordResult``, and a run's is a ``MigrationRun`` with its
 closing check.
 """
@@ -38,7 +39,8 @@ class RowOutcome(StrEnum):
     names sets a parameter the running catalog lacks (A1 · 6), and listed.
     ``every_parameter_missing``: in the second mode, left and listed because
     dropping those parameters leaves nothing the user set (decision (a)).
-    ``not_migrated``: a saved simulation, only listed.
+    ``not_migrated``: a saved household, a saved report of one household or a
+    saved simulation, only listed.
     """
 
     MIGRATED = "migrated"
@@ -55,7 +57,6 @@ class FailureReason(StrEnum):
     V1_REPORT_UNREADABLE = "v1_report_unreadable"
     UNKNOWN_REGION = "unknown_region"
     POLICY_NOT_COPYABLE = "policy_not_copyable"
-    HOUSEHOLD_NOT_COPYABLE = "household_not_copyable"
     CATALOG_NOT_PUBLISHED = "catalog_not_published"
     REPORT_REFUSED = "report_refused"
     SIMULATION_SERVICE_UNAVAILABLE = "simulation_service_unavailable"
@@ -87,7 +88,8 @@ class MigrationOptions:
     service. ``drop_missing_parameters`` is the second mode, for the last run
     (E1 · 4): rows whose policies set parameters the running catalog lacks
     migrate from the parameters that still exist. ``limit`` caps the rows of
-    each kind a run takes, oldest first; ``user_ids`` keeps the run to those
+    each kind a run takes, oldest first, and rows a run leaves or only lists
+    count towards it again in the next run; ``user_ids`` keeps the run to those
     owners' rows, and ``kinds`` to those kinds of saved record. The closing
     check covers the same countries, owners and kinds.
     """
@@ -140,23 +142,20 @@ class V1SimulationRecord:
 
 @dataclass(frozen=True)
 class V1ReportDefinition:
-    """An API v1 report as API v1's report spec reads it (``ReportSpecService``).
+    """An API v1 report of a region, as API v1's report spec reads it.
 
-    Simulation 1 is the baseline and simulation 2 the reform. A report of one
-    economy simulation names that simulation's policy on both sides; a report
-    of one household simulation has no reform. ``region`` is an economy
-    report's API v1 region, and ``legacy_household_id`` a household report's
-    API v1 household.
+    Simulation 1 is the baseline and simulation 2 the reform; a report of one
+    simulation names that simulation's policy on both sides
+    (``ReportSpecService``). ``region`` is its API v1 region. A report of one
+    household has no definition here, since a run only lists it.
     """
 
     country_id: str
     legacy_report_id: int
-    kind: V1ReportKind
     year: int
-    region: str | None
-    legacy_household_id: int | None
+    region: str
     baseline_policy_id: int
-    reform_policy_id: int | None
+    reform_policy_id: int
 
 
 @dataclass(frozen=True)
@@ -247,10 +246,10 @@ class ReportSubmitter(Protocol):
 class SavedRecordResult:
     """What a run did with one saved record.
 
-    ``api_v2_id`` is the policy, report or household ID the row now
-    holds. In a dry run it is the existing copy a saved reform or saved
-    household would hold, or None when a run would make a new one, and None
-    for a saved report, whose report only a run asks for.
+    ``api_v2_id`` is the policy or report ID the row now holds. In a dry run
+    it is the existing copy a saved reform would hold, or None when a run
+    would make a new one, and None for a saved report, whose report only a
+    run asks for.
     ``missing_parameters`` lists the parameters the running catalog lacks of a
     row left for them, and ``dropped_parameters`` those the second mode left
     out of a row it migrated. ``notes`` hold facts about a migrated row a
@@ -277,8 +276,8 @@ class RemainingV1References:
 
     Each is counted once, by what the run did with it: left for missing
     parameters, left because every parameter is missing, failed, not reached
-    by the run (beyond its limit, or saved after it read the rows), or, for
-    saved simulations, only listed.
+    by the run (beyond its limit, or saved after it read the rows), or only
+    listed (``RowOutcome.NOT_MIGRATED``).
     """
 
     kind: SavedRecordKind
@@ -294,7 +293,7 @@ class ClosingCheck:
     """The rows left holding only an API v1 reference, by kind, and the verdict.
 
     It passes when nothing failed and every row left is one the decisions
-    leave: rows with missing parameters, and saved simulations.
+    leave: rows with missing parameters, and rows that are only listed.
     """
 
     remaining: tuple[RemainingV1References, ...]

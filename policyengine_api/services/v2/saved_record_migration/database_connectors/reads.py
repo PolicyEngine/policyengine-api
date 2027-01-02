@@ -14,7 +14,6 @@ from sqlmodel import col
 
 from policyengine_api.data.v2.models import (
     BudgetSummary,
-    Household,
     Report,
     ReportRun,
     ReportRunStatus,
@@ -153,10 +152,13 @@ def read_saved_simulations_holding_only_v1_simulations(
     )
 
 
-def read_household_default_year(session: Session, household_id: UUID) -> int | None:
-    """Return the year a stored household calculates, or None without one."""
-    return session.scalar(
-        select(col(Household.default_year)).where(col(Household.id) == household_id)
+def report_names_a_household(session: Session, *, report_id: UUID) -> bool:
+    """Return whether the stored report is of one household."""
+    return (
+        session.scalar(
+            select(col(Report.household_id)).where(col(Report.id) == report_id)
+        )
+        is not None
     )
 
 
