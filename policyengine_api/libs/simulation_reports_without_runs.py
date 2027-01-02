@@ -1,7 +1,7 @@
 """Find or create the saved-record migration's reports, starting no run (D4 · 1).
 
-The one-time saved-record migration gives each saved report that holds only
-an API v1 report output the API v2 report the simulation service finds or
+The one-time saved-record migration gives each saved report of a region that
+holds only an API v1 report output the API v2 report the simulation service finds or
 creates for that output's definition. ``SimulationServiceReportSubmitter``
 sends the definition to the service's ``POST /reports/without-run``
 (D4 · 0). The route looks the report up by the key ``POST /reports`` uses,

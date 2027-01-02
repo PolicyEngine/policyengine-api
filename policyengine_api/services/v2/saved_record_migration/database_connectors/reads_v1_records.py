@@ -12,13 +12,11 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from policyengine_api.data.v1_models import (
-    Household,
     Policy,
     ReportOutput,
     ReportOutputRun,
     Simulation,
 )
-from policyengine_api.services.v2.households.types import LegacyHouseholdSnapshot
 from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 from policyengine_api.services.v2.saved_record_migration.types import (
     V1ReportRecord,
@@ -53,32 +51,6 @@ def read_v1_policy_snapshot(
             "api_version": policy.api_version,
             "policy_json": copy.deepcopy(policy.policy_json),
             "source_policy_hash": policy.policy_hash,
-        }
-    )
-
-
-def read_v1_household_snapshot(
-    session: Session, *, country_id: str, household_id: int
-) -> LegacyHouseholdSnapshot | None:
-    """Return a detached copy of the API v1 household, or None when it doesn't exist.
-
-    Raise pydantic's ValidationError when the stored row can't be a snapshot.
-    """
-    household = session.scalars(
-        select(Household).where(
-            Household.id == household_id, Household.country_id == country_id
-        )
-    ).first()
-    if household is None:
-        return None
-    return LegacyHouseholdSnapshot.model_validate(
-        {
-            "country_id": household.country_id,
-            "legacy_household_id": household.id,
-            "label": household.label,
-            "api_version": household.api_version,
-            "household_json": copy.deepcopy(household.household_json),
-            "source_household_hash": household.household_hash,
         }
     )
 

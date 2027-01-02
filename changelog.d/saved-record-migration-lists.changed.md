@@ -1,0 +1,1 @@
+The saved-record migration (`scripts/migrate_saved_records_to_api_v2.py`) only lists saved households and saved reports of one household that hold an API v1 reference alone; their owners enter the household again.

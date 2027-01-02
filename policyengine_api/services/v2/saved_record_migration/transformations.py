@@ -19,7 +19,6 @@ from policyengine_api.services.v2.saved_record_migration.types import (
     RemainingV1References,
     RowOutcome,
     SavedRecordKind,
-    V1ReportKind,
 )
 
 if TYPE_CHECKING:
@@ -153,32 +152,19 @@ def budget_window_size(budget_window_years: int | None) -> int | None:
     return budget_window_years
 
 
-def api_v2_report_definition(  # noqa: PLR0913  # the API v1 definition, then each part the copies give
+def api_v2_report_definition(  # the API v1 definition, then each part the copies give
     definition: V1ReportDefinition,
     *,
     baseline: PolicySide,
-    reform: PolicySide | None,
-    region_code: str | None,
-    household_id: UUID | None,
+    reform: PolicySide,
+    region_code: str,
     budget_window_years: int | None,
 ) -> ApiV2ReportDefinition:
     """Return the report the simulation service is asked to find or create.
 
-    A household report names its household and calculates the household's
-    own year. An economy report names its year and region, and is a budget
-    window when the saved report kept a window of two or more years.
+    It names its year and region, never a household, and is a budget window
+    when the saved report kept a window of two or more years.
     """
-    if definition.kind is V1ReportKind.HOUSEHOLD:
-        return ApiV2ReportDefinition(
-            country_id=definition.country_id,
-            kind=ApiV2ReportKind.HOUSEHOLD,
-            baseline=baseline,
-            reform=reform,
-            year=None,
-            region_code=None,
-            budget_window_size=None,
-            household_id=household_id,
-        )
     window = budget_window_size(budget_window_years)
     return ApiV2ReportDefinition(
         country_id=definition.country_id,

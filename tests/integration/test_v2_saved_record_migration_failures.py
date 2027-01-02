@@ -17,7 +17,6 @@ from sqlmodel import col
 from policyengine_api.data.v2.models import (
     LegacyPolicyMapping,
     UserDynamic,
-    UserHouseholdAssociation,
     UserPolicy,
     UserReportAssociation,
 )
@@ -48,7 +47,6 @@ from tests.integration.saved_record_migration_support import (
     OTHER_REMOVED_PARAMETER,
     REMOVED_PARAMETER,
     RUNNING_VERSION,
-    V1_HOUSEHOLD,
     ApiV2Rows,
     migrate,
     migration_service,
@@ -156,12 +154,12 @@ def test_a_refused_report_is_asked_for_once_for_all_its_saved_reports(
             v2_owner_sessions,
             UserReportAssociation,
             user_id=user_id,
-            legacy_report_id=HOUSEHOLD_REPORT,
+            legacy_report_id=ECONOMY_REPORT,
         )
         for user_id in (stored_rows.first_user, stored_rows.second_user)
     ]
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
-    simulation_service.refused.add(ApiV2ReportKind.HOUSEHOLD)
+    simulation_service.refused.add(ApiV2ReportKind.ECONOMY)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
 
     run = migrate(service, stored_rows)
@@ -182,7 +180,8 @@ def test_an_unexpected_error_fails_its_row_and_the_run_goes_on(
         v2_owner_sessions,
         UserReportAssociation,
         user_id=stored_rows.first_user,
-        legacy_report_id=HOUSEHOLD_REPORT,
+        legacy_report_id=ECONOMY_REPORT,
+        budget_window_years=10,
     )
     later = save_row(
         v2_owner_sessions,
@@ -191,7 +190,7 @@ def test_an_unexpected_error_fails_its_row_and_the_run_goes_on(
         legacy_report_id=ECONOMY_REPORT,
     )
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
-    simulation_service.broken.add(ApiV2ReportKind.HOUSEHOLD)
+    simulation_service.broken.add(ApiV2ReportKind.BUDGET_WINDOW)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
 
     run = migrate(service, stored_rows)
@@ -398,44 +397,6 @@ def test_a_run_without_the_simulation_service_writes_nothing_for_a_report(
     assert policy_mapping(v2_owner_sessions, CTC_REFORM_WITH_ELASTICITY) is None
 
 
-def test_an_unexpected_error_in_a_saved_household_fails_its_row_alone(
-    runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows, monkeypatch
-) -> None:
-    from policyengine_api.services.v2.households import services as households
-
-    def broken_copy(*_arguments: object) -> None:
-        message = "the household copy broke"
-        raise RuntimeError(message)
-
-    monkeypatch.setattr(households, "mirror_legacy_household_in_session", broken_copy)
-    saved_reform = save_row(
-        v2_owner_sessions,
-        UserPolicy,
-        user_id=stored_rows.first_user,
-        legacy_policy_id=CTC_REFORM,
-    )
-    saved_household = save_row(
-        v2_owner_sessions,
-        UserHouseholdAssociation,
-        user_id=stored_rows.first_user,
-        legacy_household_id=V1_HOUSEHOLD,
-    )
-    service = migration_service(
-        runtime_sessions,
-        v1_sessions,
-        simulation_service_for(v2_owner_sessions, stored_rows),
-    )
-
-    run = migrate(service, stored_rows)
-
-    failed = result_of(run, saved_household)
-    assert (failed.failure_reason, failed.failure_detail) == (
-        FailureReason.UNEXPECTED_ERROR,
-        "RuntimeError: the household copy broke",
-    )
-    assert result_of(run, saved_reform).outcome is RowOutcome.MIGRATED
-
-
 def test_an_unexpected_report_error_is_met_once_for_all_its_saved_reports(
     runtime_sessions, v1_sessions, v2_owner_sessions, stored_rows
 ) -> None:
@@ -444,12 +405,12 @@ def test_an_unexpected_report_error_is_met_once_for_all_its_saved_reports(
             v2_owner_sessions,
             UserReportAssociation,
             user_id=user_id,
-            legacy_report_id=HOUSEHOLD_REPORT,
+            legacy_report_id=ECONOMY_REPORT,
         )
         for user_id in (stored_rows.first_user, stored_rows.second_user)
     ]
     simulation_service = simulation_service_for(v2_owner_sessions, stored_rows)
-    simulation_service.broken.add(ApiV2ReportKind.HOUSEHOLD)
+    simulation_service.broken.add(ApiV2ReportKind.ECONOMY)
     service = migration_service(runtime_sessions, v1_sessions, simulation_service)
 
     run = migrate(service, stored_rows)

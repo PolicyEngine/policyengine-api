@@ -85,7 +85,7 @@ INCOME_ELASTICITY = "gov.simulation.labor_supply_responses.elasticities.income"
 REMOVED_PARAMETER = "gov.simulation.reported_snap"
 OTHER_REMOVED_PARAMETER = "gov.irs.credits.eitc.removed_rate"
 PERIOD = "2026-01-01.2100-12-31"
-REFUSAL_CODE = "unknown_household"
+REFUSAL_CODE = "unknown_region"
 # What a database error's second line holds: the statement and the row's values.
 ROW_CONTENTS = "[parameters: {'household_json': 'a person's details'}]"
 
@@ -270,7 +270,7 @@ class RecordingSimulationService:
             if definition.household_id is not None:
                 assert session.get(Household, definition.household_id) is not None
         if definition.kind in self.refused:
-            message = "the simulation service refused the household report"
+            message = "the simulation service refused the report"
             raise ReportSubmissionRefusedError(REFUSAL_CODE, message)
         if definition.kind in self.broken:
             message = f"the stand-in simulation service broke\n{ROW_CONTENTS}"

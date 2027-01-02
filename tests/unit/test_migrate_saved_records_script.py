@@ -169,7 +169,7 @@ def test_both_countries_are_migrated_unless_one_is_named() -> None:
     assert factory.migrator.options[0].country_ids == ("uk", "us")
 
 
-def test_kinds_named_are_migrated_in_the_order_rows_are_taken() -> None:
+def test_kinds_named_are_taken_in_the_order_rows_are_taken() -> None:
     factory = RecordingFactory(FakeMigrator())
 
     _run(["--kind", "saved_household", "--kind", "saved_reform"], factory)
@@ -180,7 +180,7 @@ def test_kinds_named_are_migrated_in_the_order_rows_are_taken() -> None:
     )
 
 
-def test_every_kind_is_migrated_unless_one_is_named() -> None:
+def test_every_kind_is_taken_unless_one_is_named() -> None:
     factory = RecordingFactory(FakeMigrator())
 
     _run([], factory)

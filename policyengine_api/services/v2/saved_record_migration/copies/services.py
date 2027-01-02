@@ -1,4 +1,4 @@
-"""The policy and household copies the one-time saved-record migration makes.
+"""The policy copies the one-time saved-record migration makes.
 
 An API v1 policy is planned before anything is written: its parameters are
 looked up in the running catalog, its policy's among policy parameters and
@@ -8,10 +8,9 @@ API v1's policy copy (``mirror_legacy_policy_in_session``), which splits its
 model assumptions into a dynamic and maps the API v1 ID to the pair. What the
 second mode keeps of a policy with missing parameters is stored on its own,
 without an API v1 ID mapping, since it isn't a copy of the API v1 policy
-(A1 · 6). An API v1 household is copied by
-``mirror_legacy_household_in_session``. Each step works in the caller's
-session, and a step that can't copy raises SavedRecordMigrationRefusal with
-its reason.
+(A1 · 6). No household is copied. Each step works in the caller's session,
+and a step that can't copy raises SavedRecordMigrationRefusal with its
+reason.
 """
 
 from __future__ import annotations
@@ -32,21 +31,6 @@ from policyengine_api.services.v2.dynamics.transformations import (
 from policyengine_api.services.v2.dynamics.validators import (
     DynamicCreationIntegrityError,
 )
-from policyengine_api.services.v2.households.database_connectors.reads import (
-    read_legacy_household_mapping,
-)
-from policyengine_api.services.v2.households.transformations import (
-    LEGACY_HOUSEHOLD_FINGERPRINT_VERSION,
-    legacy_household_fingerprint,
-    translate_legacy_household,
-)
-from policyengine_api.services.v2.households.validators import (
-    HouseholdCreationIntegrityError,
-    HouseholdValidationError,
-    LegacyHouseholdMappingIntegrityError,
-    LegacyHouseholdTranslationError,
-    verify_legacy_household_mapping,
-)
 from policyengine_api.services.v2.policies.database_connectors.reads import (
     read_legacy_policy_mapping,
     read_parameters_by_name,
@@ -63,9 +47,6 @@ from policyengine_api.services.v2.policies.validators import (
     PolicyCreationIntegrityError,
     verify_legacy_policy_mapping,
 )
-from policyengine_api.services.v2.saved_record_migration.database_connectors.reads import (  # noqa: E501  # a dotted module path cannot be wrapped
-    read_household_default_year,
-)
 from policyengine_api.services.v2.saved_record_migration.transformations import (
     kept_policy_snapshot,
 )
@@ -80,14 +61,9 @@ from policyengine_api.services.v2.saved_record_migration.validators import (
 )
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from sqlmodel import Session
 
     from policyengine_api.data.v2.models import DynamicParameter, Parameter
-    from policyengine_api.services.v2.households.types import (
-        LegacyHouseholdSnapshot,
-    )
     from policyengine_api.services.v2.policies.types import LegacyPolicySnapshot
 
 POLICY_COPY_ERRORS = (
@@ -96,13 +72,6 @@ POLICY_COPY_ERRORS = (
     PolicyCatalogValidationError,
     PolicyCreationIntegrityError,
     DynamicCreationIntegrityError,
-    ValidationError,
-)
-HOUSEHOLD_COPY_ERRORS = (
-    LegacyHouseholdTranslationError,
-    LegacyHouseholdMappingIntegrityError,
-    HouseholdValidationError,
-    HouseholdCreationIntegrityError,
     ValidationError,
 )
 
@@ -290,55 +259,3 @@ def report_side_in_session(
         policy_id=stored.policy_id if plan.sets_policy_values else None,
         dynamic_id=stored.dynamic_id,
     )
-
-
-def household_copy_in_session(
-    session: Session, snapshot: LegacyHouseholdSnapshot, *, apply: bool
-) -> tuple[UUID | None, int | None]:
-    """Return the API v1 household's copy and the year it calculates.
-
-    A run finds or makes the copy. A dry run translates the household, to
-    find the error a copy would raise, and names an existing copy or none.
-    """
-    from policyengine_api.services.v2.households.services import (
-        mirror_legacy_household_in_session,
-        normalize_creation_input,
-    )
-
-    try:
-        if apply:
-            copied = mirror_legacy_household_in_session(session, snapshot)
-            return copied.household_id, read_household_default_year(
-                session, copied.household_id
-            )
-        translated = normalize_creation_input(translate_legacy_household(snapshot))
-    except HOUSEHOLD_COPY_ERRORS as error:
-        msg = (
-            f"API v1 household {snapshot.legacy_household_id} can't be copied: {error}"
-        )
-        raise SavedRecordMigrationRefusal(
-            FailureReason.HOUSEHOLD_NOT_COPYABLE, msg
-        ) from error
-    mapping = read_legacy_household_mapping(
-        session,
-        country_id=snapshot.country_id,
-        legacy_household_id=snapshot.legacy_household_id,
-        lock=False,
-    )
-    if mapping is not None:
-        # A mapping from another source fails the copy, so the dry run too.
-        try:
-            verify_legacy_household_mapping(
-                mapping,
-                fingerprint_version=LEGACY_HOUSEHOLD_FINGERPRINT_VERSION,
-                fingerprint_sha256=legacy_household_fingerprint(snapshot),
-            )
-        except HOUSEHOLD_COPY_ERRORS as error:
-            msg = (
-                f"API v1 household {snapshot.legacy_household_id} can't be copied: "
-                f"{error}"
-            )
-            raise SavedRecordMigrationRefusal(
-                FailureReason.HOUSEHOLD_NOT_COPYABLE, msg
-            ) from error
-    return None if mapping is None else mapping.household_id, translated.default_year
